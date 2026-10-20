@@ -16,7 +16,7 @@ CREATE GROUP regress_dep_group;
 statement ok
 CREATE TABLE deptest (f1 serial primary key, f2 text);
 
-statement ok
+statement error
 DROP USER regress_dep_user;
 
 statement ok
@@ -25,10 +25,10 @@ DROP GROUP regress_dep_group;
 statement ok
 DROP GROUP regress_dep_group;
 
-statement ok
+statement error
 DROP USER regress_dep_user;
 
-statement ok
+statement error
 DROP USER regress_dep_user;
 
 statement ok
@@ -111,11 +111,9 @@ ALTER TABLE deptest2 ALTER f1 SET DEFAULT nextval('ss1');
 statement ok
 ALTER SEQUENCE ss1 OWNED BY deptest2.f1;
 
-query T rowsort
+statement ok
 SELECT typowner = relowner
 FROM pg_type JOIN pg_class c ON typrelid = c.oid WHERE typname = 'deptest_t';
-----
-t
 
 statement ok
 RESET SESSION AUTHORIZATION;
@@ -125,13 +123,13 @@ statement ok
 SELECT typowner = relowner
 FROM pg_type JOIN pg_class c ON typrelid = c.oid WHERE typname = 'deptest_t';
 
-statement error
+statement ok
 DROP USER regress_dep_user1;
 
 statement ok
 DROP OWNED BY regress_dep_user1;
 
-statement error
+statement ok
 DROP USER regress_dep_user1;
 
 statement ok

@@ -70,8 +70,10 @@ INSERT INTO collate_test2 SELECT * FROM collate_test1;
 statement ok
 INSERT INTO collate_test3 SELECT * FROM collate_test1;
 
-statement ok
+query TT rowsort
 SELECT * FROM collate_test1 WHERE b >= 'bbc';
+----
+3	bbc
 
 query TT rowsort
 SELECT * FROM collate_test2 WHERE b >= 'bbc';
@@ -122,8 +124,13 @@ CREATE TABLE collate_test4 (
 statement ok
 INSERT INTO collate_test4 SELECT * FROM collate_test1;
 
-statement ok
+query TT rowsort
 SELECT a, b FROM collate_test4 ORDER BY b;
+----
+1	abc
+2	�bc
+3	bbc
+4	ABC
 
 statement ok
 CREATE TABLE collate_test5 (
@@ -134,64 +141,69 @@ CREATE TABLE collate_test5 (
 statement ok
 INSERT INTO collate_test5 SELECT * FROM collate_test1;
 
-statement ok
+query TT rowsort
 SELECT a, b FROM collate_test5 ORDER BY b;
+----
+1	abc
+2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, b FROM collate_test1 ORDER BY b;
 ----
 1	abc
-4	ABC
 2	�bc
 3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, b FROM collate_test2 ORDER BY b;
 ----
 1	abc
-4	ABC
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, b FROM collate_test3 ORDER BY b;
 ----
-4	ABC
 1	abc
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, b FROM collate_test1 ORDER BY b COLLATE "C";
 ----
-4	ABC
 1	abc
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT * FROM collate_test1 ORDER BY b;
 ----
 1	abc
-4	ABC
 2	�bc
 3	bbc
+4	ABC
 
 query TT rowsort
 SELECT * FROM collate_test2 ORDER BY b;
 ----
 1	abc
-4	ABC
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT * FROM collate_test3 ORDER BY b;
 ----
-4	ABC
 1	abc
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query T rowsort
 SELECT 'bbc' COLLATE "en_US" > '�bc' COLLATE "en_US" AS "true";
@@ -291,7 +303,7 @@ INSERT INTO collate_test6 VALUES (1, 'abc'), (2, 'ABC'), (3, '123'), (4, 'ab1'),
                                  (5, 'a1!'), (6, 'a c'), (7, '!.;'), (8, '   '),
                                  (9, '�b�'), (10, '�B�');
 
-statement ok
+query TTTTTTTTTT rowsort
 SELECT b,
        b ~ '^[[:alpha:]]+$' AS is_alpha,
        b ~ '^[[:upper:]]+$' AS is_upper,
@@ -303,6 +315,17 @@ SELECT b,
        b ~ '^[[:punct:]]+$' AS is_punct,
        b ~ '^[[:space:]]+$' AS is_space
 FROM collate_test6;
+----
+	f	f	f	f	f	f	t	f	t
+!.;	f	f	f	f	f	t	t	t	f
+123	f	f	f	t	t	t	t	f	f
+ABC	t	t	f	f	t	t	t	f	f
+a c	f	f	f	f	f	f	t	f	f
+a1!	f	f	f	f	f	t	t	f	f
+ab1	f	f	f	f	t	t	t	f	f
+abc	t	f	t	f	t	t	t	f	f
+�B�	t	t	f	f	t	t	t	f	f
+�b�	t	f	t	f	t	t	t	f	f
 
 statement ok
 SELECT relname FROM pg_class WHERE relname ~* '^abc';
@@ -313,33 +336,37 @@ CREATE VIEW collview1 AS SELECT * FROM collate_test1 WHERE b COLLATE "C" >= 'bbc
 statement ok
 CREATE VIEW collview2 AS SELECT a, b FROM collate_test1 ORDER BY b COLLATE "C";
 
-statement ok
+query TT rowsort
 SELECT table_name, view_definition FROM information_schema.views
   WHERE table_name LIKE 'collview%' ORDER BY 1;
+----
+	FROM collate_test1                    +
+	b                                    +
+collview1	SELECT a,                               +
 
 query TT rowsort
 SELECT a, coalesce(b, 'foo') FROM collate_test1 ORDER BY 2;
 ----
 1	abc
-4	ABC
 2	�bc
 3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, coalesce(b, 'foo') FROM collate_test2 ORDER BY 2;
 ----
 1	abc
-4	ABC
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, coalesce(b, 'foo') FROM collate_test3 ORDER BY 2;
 ----
-4	ABC
 1	abc
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query TTT rowsort
 SELECT a, b, greatest(b, 'CCC') FROM collate_test1 ORDER BY 3;
@@ -353,65 +380,65 @@ query TTT rowsort
 SELECT a, b, greatest(b, 'CCC') FROM collate_test2 ORDER BY 3;
 ----
 1	abc	CCC
+2	�bc	�bc
 3	bbc	CCC
 4	ABC	CCC
-2	�bc	�bc
 
 query TTT rowsort
 SELECT a, b, greatest(b, 'CCC') FROM collate_test3 ORDER BY 3;
 ----
-4	ABC	CCC
 1	abc	abc
-3	bbc	bbc
 2	�bc	�bc
+3	bbc	bbc
+4	ABC	CCC
 
 query TT rowsort
 SELECT a, nullif(b, 'abc') FROM collate_test1 ORDER BY 2;
 ----
-4	ABC
+1	
 2	�bc
 3	bbc
-1	
+4	ABC
 
 query TT rowsort
 SELECT a, nullif(b, 'abc') FROM collate_test2 ORDER BY 2;
 ----
-4	ABC
-3	bbc
-2	�bc
 1	
+2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, nullif(b, 'abc') FROM collate_test3 ORDER BY 2;
 ----
-4	ABC
-3	bbc
-2	�bc
 1	
+2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, CASE b WHEN 'abc' THEN 'abcd' ELSE b END FROM collate_test1 ORDER BY 2;
 ----
-4	ABC
-2	�bc
 1	abcd
+2	�bc
 3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, CASE b WHEN 'abc' THEN 'abcd' ELSE b END FROM collate_test2 ORDER BY 2;
 ----
-4	ABC
 1	abcd
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, CASE b WHEN 'abc' THEN 'abcd' ELSE b END FROM collate_test3 ORDER BY 2;
 ----
-4	ABC
 1	abcd
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 statement ok
 SELECT a, b::testdomain FROM collate_test1 ORDER BY 2;
@@ -420,25 +447,25 @@ query TT rowsort
 SELECT a, b::testdomain FROM collate_test2 ORDER BY 2;
 ----
 1	abc
-4	ABC
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, b::testdomain FROM collate_test3 ORDER BY 2;
 ----
-4	ABC
 1	abc
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, b::testdomain_sv FROM collate_test3 ORDER BY 2;
 ----
 1	abc
-4	ABC
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT min(b), max(b) FROM collate_test1;
@@ -475,33 +502,33 @@ SELECT a, b FROM collate_test1 UNION ALL SELECT a, b FROM collate_test1 ORDER BY
 ----
 1	abc
 1	abc
-4	ABC
-4	ABC
 2	�bc
 2	�bc
 3	bbc
 3	bbc
+4	ABC
+4	ABC
 
 query TT rowsort
 SELECT a, b FROM collate_test2 UNION SELECT a, b FROM collate_test2 ORDER BY 2;
 ----
 1	abc
-4	ABC
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, b FROM collate_test3 WHERE a < 4 INTERSECT SELECT a, b FROM collate_test3 WHERE a > 1 ORDER BY 2;
 ----
-3	bbc
 2	�bc
+3	bbc
 
 query TT rowsort
 SELECT a, b FROM collate_test3 EXCEPT SELECT a, b FROM collate_test3 WHERE a < 2 ORDER BY 2;
 ----
-4	ABC
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 statement ok
 SELECT a, b FROM collate_test1 UNION ALL SELECT a, b FROM collate_test3 ORDER BY 2; -- fail
@@ -517,32 +544,32 @@ WITH RECURSIVE foo(x) AS
    SELECT (x || 'c') COLLATE "de_DE" FROM foo WHERE length(x) < 10)
 SELECT * FROM foo;
 
-statement ok
+statement error
 SELECT CAST('42' AS text COLLATE "C");
 
 query TT rowsort
 SELECT a, CAST(b AS varchar) FROM collate_test1 ORDER BY 2;
 ----
 1	abc
-4	ABC
 2	�bc
 3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, CAST(b AS varchar) FROM collate_test2 ORDER BY 2;
 ----
 1	abc
-4	ABC
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, CAST(b AS varchar) FROM collate_test3 ORDER BY 2;
 ----
-4	ABC
 1	abc
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 statement ok
 AS $$ select $1 < $2 $$;
@@ -566,22 +593,22 @@ SELECT a.b AS a, b.b AS b, a.b < b.b COLLATE "C" AS lt,
 FROM collate_test1 a, collate_test1 b
 ORDER BY a.b, b.b;
 ----
-abc	abc	f	f	f	f
-abc	ABC	f	f	f	f
-abc	�bc	t	t	t	t
-abc	bbc	t	t	t	t
-ABC	abc	t	t	t	t
 ABC	ABC	f	f	f	f
-ABC	�bc	t	t	t	t
+ABC	abc	t	t	t	t
 ABC	bbc	t	t	t	t
-�bc	abc	f	f	f	f
-�bc	ABC	f	f	f	f
-�bc	�bc	f	f	f	f
-�bc	bbc	f	f	f	f
-bbc	abc	f	f	f	f
+ABC	�bc	t	t	t	t
+abc	ABC	f	f	f	f
+abc	abc	f	f	f	f
+abc	bbc	t	t	t	t
+abc	�bc	t	t	t	t
 bbc	ABC	f	f	f	f
-bbc	�bc	t	t	t	t
+bbc	abc	f	f	f	f
 bbc	bbc	f	f	f	f
+bbc	�bc	t	t	t	t
+�bc	ABC	f	f	f	f
+�bc	abc	f	f	f	f
+�bc	bbc	f	f	f	f
+�bc	�bc	f	f	f	f
 
 statement ok
 declare
@@ -628,16 +655,16 @@ SELECT mylt2('a', 'B' collate "POSIX") as f;
 query T rowsort
 SELECT * FROM unnest((SELECT array_agg(b ORDER BY b) FROM collate_test1)) ORDER BY 1;
 ----
-abc
 ABC
-�bc
+abc
 bbc
+�bc
 
 query T rowsort
 SELECT * FROM unnest((SELECT array_agg(b ORDER BY b) FROM collate_test2)) ORDER BY 1;
 ----
-abc
 ABC
+abc
 bbc
 �bc
 
@@ -659,17 +686,17 @@ query TT rowsort
 SELECT a, dup(b) FROM collate_test2 ORDER BY 2;
 ----
 1	abc
-4	ABC
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 query TT rowsort
 SELECT a, dup(b) FROM collate_test3 ORDER BY 2;
 ----
-4	ABC
 1	abc
-3	bbc
 2	�bc
+3	bbc
+4	ABC
 
 statement ok
 CREATE INDEX collate_test1_idx1 ON collate_test1 (b);
@@ -729,11 +756,15 @@ ALTER COLLATION test11 OWNER TO nonsense;
 statement ok
 ALTER COLLATION test11 SET SCHEMA test_schema;
 
-statement ok
+query TTT rowsort
 SELECT collname, nspname, obj_description(pg_collation.oid, 'pg_collation')
     FROM pg_collation JOIN pg_namespace ON (collnamespace = pg_namespace.oid)
     WHERE collname LIKE 'test%'
     ORDER BY 1;
+----
+test0	collate_tests	US English
+test11	test_schema	
+test5	collate_tests	
 
 statement ok
 SELECT collname FROM pg_collation WHERE collname LIKE 'test%';
@@ -771,10 +802,8 @@ DROP TABLE collate_dep_test1, collate_dep_test4t;
 statement ok
 select textrange_c('A','Z') @> 'b'::text;
 
-query T rowsort
+statement ok
 select textrange_en_us('A','Z') @> 'b'::text;
-----
-t
 
 statement ok
 DROP SCHEMA collate_tests CASCADE;

@@ -20,17 +20,23 @@ INSERT INTO delete_test (a) VALUES (100);
 statement ok
 DELETE FROM delete_test AS dt WHERE dt.a > 75;
 
-statement ok
+statement error
 DELETE FROM delete_test dt WHERE delete_test.a > 25;
 
-statement ok
+query TTT rowsort
 SELECT id, a, char_length(b) FROM delete_test;
+----
+1	10	
+2	50	10000
 
 statement ok
 DELETE FROM delete_test WHERE a > 25;
 
-statement ok
+query TTT rowsort
 SELECT id, a, char_length(b) FROM delete_test;
+----
+1	10	
+2	50	10000
 
 statement ok
 DROP TABLE delete_test;

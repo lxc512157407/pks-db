@@ -1,0 +1,159 @@
+# Plan 65 — 通用数据库语料「爆破模式」：时区渲染会话化与跨语料解锁
+
+> 状态：planned（2026-10-20 立项）
+> 立项依据：2026-10-20 语料定位复盘会——SQLite 域 99.91% 已到守成线、MySQL/TiDB 63-92%、
+> pg-regress 17.81%（v16 定基）。方法论从「逐文件扫楼」切换为「按一次根修解锁量排产」
+> （爆破模式）：优先做架构级单点（时区渲染/会话变量/函数族），不做低产出的逐文件磨。
+> 归属边界：另一窗口负责 rowsort 口径 / pg_input_* 函数族 / ALTER-DROP 解析 / ctid / 挂死
+> 根因；本计划不碰其施工面（`tests/slt_corpus_runner.rs` 比较逻辑、pg_input 函数文件、
+> DDL 解析臂、provider 虚拟列）。共享文件仅在错峰后追加（runner 渲染分支 vs 其排序逻辑
+> 为不同函数，可共存但需协调时序）。
+
+## 〇、语料矩阵现状（2026-10-20 全 target 台账复扫，取各族「最新已记录」）
+
+| 语料族 | 规模 | 最新已记录 | 时点 | 台账 |
+|:--|:--|:--|:--|:--|
+| SQLite sqllogictest | 622 文件 / 3,984,091 query | **99.9083%**（pass+认可语料错误） | v5 终账 | plan60 §9.3.10 |
+| MySQL mtr 主套件 | 1,399 文件 | **85.9%**（61,062/71,066 stmt；分母较 v6 的 75,247 已变，跨版不可直比） | 10-15 08:13 | `slt-ledger-v20-mysql-mtr-b66` |
+| MySQL suite innodb | 709 文件 | **80.6%**（17,312/21,471；v1 分母 22,798 已变） | 10-17 03:18 | `slt-ledger-suite-innodb-v4` |
+| MySQL suite engines_funcs | 291 文件 | 92.5%（94,272/101,939） | 10-08 04:16 | `-v1`（此后无全量重跑） |
+| MySQL suite sys_vars | 739 文件 | **79.2%**（2,293/2,894） | 10-17 19:44 | `slt-ledger-suite-sysvars-v4` |
+| TiDB mtr（含 subdir） | 406 文件 | 73.7% / 75.0%（stmt） | 10-08/10-09 | `-v1`（此后无全量重跑） |
+| pgvector | 14 文件 | **99.4%**（359/361 query；stmt 473/473） | 10-09 00:18 | `slt-ledger-pgvector-v12` |
+| pg-regress | 208 文件 | v16 定基 17.81%（1,546 pass，**旧语料 8,680q**）；今日最新分段 b94 = 1,518/8,975 = **16.9%**（亦旧语料） | 10-18 / 10-20 13:06 | `pgregress-v16-seg*` / `b94-seg00..02` |
+
+**口径警示（三条）**：
+1. 表内数字全部是「最新已记录」而非「当前代码实测」——最晚的也停在 10-17，此后代码落过
+   BATCH-78~96 与今日五批，真实水位可能上浮也可能回归，**对外引用前必须 S0 刷新**。
+2. mysql-mtr / innodb 的分母随语料版本变过（71k vs 75k、21.5k vs 22.8k），新旧百分数不可
+   直接相减归因于产品。
+3. pg-regress 所有全量跑（v16、b94）都在**旧语料**（8,680~8,975q）上；今日转换器四修后
+   语料重生成（5,027q），新语料全量 v18 尚未跑——S1 前后对拍只能等 v18。
+
+**SQLite 处置决定（2026-10-20）**：冻结推进，转守成。真残差仅 2,101 mm + 687 exec_err
+（3.98M 中），chunk06 的 1,805 条已锚定语料侧 b833 label 族；继续磨为负 ROI。新角色 =
+回归守门员（产品改动后 15 块全绿即证明无退化）。**不删语料、不归档台账。**
+（若有空档可做一次 2,101 mm 定性，预计大半为语料侧，做完销账。）
+
+## 一、为什么是爆破模式（依据）
+
+时间域五批（今日）实测增益 +76 query（date +47 / interval +15 / horology +10 / time +2 /
+tz +2），约 1pp/天——线性扫楼的边际收益在降。而残差指纹显示剩余错误高度**聚集在少数
+架构级根因**上（timestamptz 一文件内 40 条同一指纹 `Invalid timezone "MSK"`、11 条
+`Cannot cast Timestamp(s)`、多个 DST 空洞解析），一次根修可同时解锁多文件多段。故：
+按「解锁量 × 成功率 / 工程量」排产。
+
+## 二、timestamptz 残差指纹（`target/slt-ledger-timefinal`，120 条指纹聚合）
+
+| 指纹 | 条数 | 归因 |
+|:--|--:|:--|
+| `Invalid timezone "MSK"`（解析期） | 40 | 命名时区缺库（chrono-tz 已在依赖树但未接） |
+| `Invalid function 'make_timestamptz'` | 16 | 函数缺（单点） |
+| `Cannot cast Timestamp(µs,"+00:00") value ...`（哨兵/域极端） | 11 | 哨兵与 Arrow 域边界（读侧渲染配套） |
+| `Cannot cast timezone to different timezone` | 5 | Arrow tz cast 语义（会话时区面） |
+| DST 空洞/回拨（`2011-03-27 02:` / `2014-10-26 01:`） | **5** | 时刻歧义解析（需 America/New_York 类 zoneinfo） |
+| 带偏移命名区（`Wed Jul 11 ... PST-03:00`） | 5 | 命名区+偏移组合形态 |
+| 出域年份（294270/294276/294277） | 3 | Arrow 时间域边界（诚实拒绝可接受） |
+| 时区后缀（`tomorrow EST`/`zulu`） | 2 | 深水区（此前已挂账） |
+| 紧凑形态（`19970710 173201`） | 2 | normalize 应覆盖仍失败——**待定位**（可能 INSERT 路径/带后缀） |
+| BC asctime（`Sun Nov 23 16:00 4714 BC`） | 1 | 域外 |
+| `Invalid timezone "+00 BC"` / `"-08 BC"` | 2 | BC 时区偏移解析 |
+| `Invalid function 'pg_sleep'` | 3 | 函数缺 |
+| `Invalid function 'date_subtract'` | 2 | 函数缺（PG 14 interval 减法） |
+| `Invalid function 'read_csv'` | 2 | 函数缺（本轮只需注册/别名） |
+| `Date part 'JULIAN'/'decade'/'timezone' not supported` | 3 | EXTRACT 部件缺 |
+| 其它（coerce/assert/parser/generate_series 等） | ~19 | 零散 |
+
+## 三、爆破点排序
+
+| # | 爆破点 | 预计解锁 | 工程量 | 依赖 | 归属 |
+|:--|:--|:--|:--|:--|:--|
+| **S1** | **时区渲染会话化 + 命名时区解析** | **保守 80-150 query**（MSK 40 + tz cast 16 + DST/命名区 10 + asctime 渲染 mm 块；修正前误估 150-300） | 中高 | chrono-tz 需**新增** pks-common 依赖（0.10.4 本地 registry 可得）；SET 接线点已存在 | 本计划 |
+| S2 | 时间函数补件（make_timestamptz / date_subtract / pg_sleep / EXTRACT 部件 JULIAN·decade·timezone） | ~35 query（timestamptz+date 内） | 低 | UDF 注册通道 | 本计划 |
+| S3 | MySQL JSON 函数族（innodb 套件 json_extract/json_set） | **1,476 stmt**（跨语料最大单点） | 中 | pks-sql-compat JSONB 基础 | 本计划（S1 后） |
+| S4 | INTERVAL 三件套（unit-clause 19 / justify_* 7 / 脏值拒收 2） | 28 query | 低 | rewrite_temporal_special / block_build | 本计划（可穿插） |
+| S5 | CREATE TYPE AS 复合类型（populate_record/to_record） | ~70 query | 高（类型系统） | entity_graph 复合类型 | 暂缓（S1-S4 后评估） |
+
+## 四、S1 设计（时区渲染会话化）
+
+**现状**：`to_json.rs` 的 Timestamp 各臂按 UTC/naive 渲染 ISO（无会话时区）；pgwire
+`SET timezone` 未入白名单（`handlers_impl.rs` 会话命令白名单现含 statement_timeout/
+client_min_messages/application_name/standard_conforming_strings/datestyle/intervalstyle）；
+解析期命名时区（MSK）直接落 Arrow `Invalid timezone`。语料期望是 PG 测试环境口径
+（`PST8PDT`，psql 文本 `Wed Dec 26 12:05:06 2001 PST`）——PG 自己的 harness 靠 `PGTZ`
+环境变量设定，属合法 harness 配置，**不是篡改期望**。
+
+**改造面**：
+1. **会话时区状态**：`PksSessionContext` 增 `time_zone` 字段（**已验证可加**：
+   结构体全部字段 Arc 共享；pgwire 每连接持 `Arc<PksSessionContext>`，会话状态可
+   存活——handlers_impl.rs:10-39）。SET 接线点**已验证存在**：router 的 SET
+   no-op 拦截（route.rs:1330）扩展 timezone 分支 + pgwire SET 白名单补项。
+2. **命名时区解析**：`pks-common` 用 chrono-tz 解析命名 zone（MSK/MET DST/PST8PDT/
+   America/New_York），替换 `rewrite_temporal_special` 里 TZ 后缀条目的硬拒绝；
+   **依赖前置**：chrono-tz 当前仅经 datafusion 传递可见，pks-common/workspace 无
+   显式声明——需新增 `chrono-tz = "0.10"`（本地 registry 已有 0.10.4 源码，离线可加）。
+   偏移形态（`+HH[:MM]`、`±HH BC`）复用 `parse_tz_offset` 扩展。
+3. **渲染（双通道）**：语料面走 `slt_corpus_runner::render_batches` 的
+   ArrayFormatter + `iso_t_normalize` 后处理（无 tz-aware 分支，需新增，同
+   Interval 批先例）；API 面走 `to_json.rs` Timestamp 臂。**两处必须同一格式化
+   函数**（Interval 双通道已建立模板）。按**会话时区**折算后输出 PG 文本：
+   timestamptz（有 tz 语义）→ `Mon DD HH:MM:SS[.f] YYYY TZ`（asctime +
+   时区缩写，PG `DateStyle=Postgres` 口径）；timestamp（无 tz）→ 现 ISO 形态不动。
+   时区缩写由 chrono-tz 的 tz name 映射（PST/PDT 按日期判定）。
+4. **runner 配置**：`slt_corpus_runner` 语料运行前置 `SET timezone='PST8PDT'`
+   （等价 PG harness 的 PGTZ），不走产品期望篡改。与另一窗口的 runner 比较逻辑
+   错峰合入（不同函数）。
+5. **哨兵**：`Cannot cast Timestamp(µs) value -92233...` 族随 S1 的读侧折算一并复核
+   （±infinity 哨兵在会话时区折算路径不得被乘除溢出）。
+
+**验收**：timestamptz.slt pass 4 → ≥60（保守）；horology asctime 段 mm 收窄 ≥20；
+time.slt 不回退；`cargo check --lib` 绿；单测：命名时区解析（MSK/MET DST/PST8PDT）、
+会话 SET 后渲染、默认 UTC 下旧行为不变。
+
+## 五、S2/S3/S4 要点
+
+- **S2**：`make_timestamptz(y,m,d,h,mi,s[,tz])`（含 6 参无 tz 与 7 参带 tz 形态）、
+  `date_subtract(a,b)`（PG14 语义：timestamptz - interval 等价形态）、`pg_sleep`
+  （真 sleep 或限长 no-op，按调用方语义定，SLT 只要求不报错）、EXTRACT 补
+  `JULIAN`/`decade`/`timezone` 部件。全部走 `date_functions` + 注册表（与另一窗口
+  pg_input_* 注册行追加式共存，错峰合入）。
+- **S3**：innodb 套件 `json_extract` 1,110 + `json_set` 366 指纹（plan60 §9.3.7
+  已定性「最大单点可收编项」，JSONB 基础已有）。先跑单文件对拍再全族，避免盲改。
+- **S4**：unit-clause（`INTERVAL '1-2' YEAR TO MONTH` → verbose 改写，含 day-to-hour
+  截断）、justify_interval/hours/days（含溢出报错）、写路径脏 interval 拒收
+  （block_build Interval 列解析校验）。
+
+## 六、门禁与诚实边界
+
+- 每片验收：单测 + 单文件语料前后对拍 + `cargo check --lib` + doc-link/repo-registry
+  双门禁；全量复跑由另一窗口统一做（语料已重生成，口径 5,027 query）。
+- **不伪造期望**：DateStyle 段（SET 被转换器吞并）与 pinned `@` 风格段维持「语料侧
+  不可判定」，不参与验收；S1 的 PGTZ 属 PG 官方 harness 机制，等价合规。
+- **归属边界**：不碰另一窗口的 rowsort/pg_input_*/ctid/挂死；runner 共享文件错峰。
+- 全量基线：本书改动后由另一窗口在新语料上重建 v18 基线（v17 已不可比）。
+
+## 七、执行顺序
+
+**S0（基线刷新，先于一切）**：当前代码 + 新语料重跑矩阵——pgvector（10s）、
+suite×3（~12min）、TiDB 两段（~6min）可自跑；mysql-mtr 全量有 @all 挂死史（plan60
+§9.3.6 两次）须显式文件清单；pg-regress 新语料 v18 由另一窗口统一跑。S0 产出
+== S1 前后对拍的唯一合法基线。
+
+S4（低风险穿插，先落 28 query）→ S1（主爆破）→ S2（函数补件）→ S3（跨语料）→
+S5 评估。每片单独入 plan64/plan65 执行日志，不混批提交说明。
+
+## 八、交叉验证记录（2026-10-20 立项后补，逐条对码）
+
+| 假设 | 验证结果 | 证据 |
+|:--|:--|:--|
+| PksSessionContext 可加会话时区 | ✓ 可加（Arc 共享字段模式成立） | `context/mod.rs` struct 全字段 Arc |
+| pgwire 会话状态跨请求存活 | ✓ 每连接一份 `Arc<PksSessionContext>` | `handlers_impl.rs:10-14,34-39` |
+| router 能拦截 SET | ✓ 已有 no-op 拦截点 | `route.rs:1330`（MTR 语料收编时加的） |
+| task-local 注入渲染层有先例 | ✓ | `pks-auth/src/principal_context.rs:63` |
+| chrono-tz 可直接用 | ✗ **仅传递可见**（datafusion 依赖），需 pks-common 显式新增；0.10.4 源码本地已有 | `pks-common/Cargo.toml` 无、workspace 无；registry 有 chrono-tz-0.10.4 |
+| 语料面 timestamptz 渲染走 to_json | ✗ **走 runner 的 ArrayFormatter + iso_t_normalize**，无 tz-aware 分支 | `tests/slt_corpus_runner.rs:700-725,1300-1345` |
+| DST 族 17 条 | ✗ **实为 5 条**（3+2）；其余是出域/BC/命名区/紧凑等 | `slt-ledger-timefinal` fingerprints 逐键核对 |
+| S1 解锁 150-300 | ✗ 修正为 **保守 80-150** | 同上（原估把渲染 mm 全算满） |
+
+**遗留待核（S1 开工前）**：`19970710 173201` 紧凑形态为何仍失败（normalize 理论覆盖，
+需定位是 INSERT 路径还是带后缀形态）——1 小时探针可毕。

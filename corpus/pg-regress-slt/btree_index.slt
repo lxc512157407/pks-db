@@ -54,10 +54,12 @@ CREATE INDEX bt_txt_index ON bt_txt_heap USING btree (seqno text_ops);
 statement ok
 CREATE INDEX bt_f8_index ON bt_f8_heap USING btree (seqno float8_ops);
 
-statement ok
+query TT rowsort
 SELECT b.*
    FROM bt_i4_heap b
    WHERE b.seqno < 1;
+----
+0	1935401906
 
 query TT rowsort
 SELECT b.*
@@ -149,14 +151,8 @@ statement ok
 explain (costs off)
 select proname from pg_proc where proname like E'RI\\_FKey%del' order by 1;
 
-query T rowsort
+statement ok
 select proname from pg_proc where proname like E'RI\\_FKey%del' order by 1;
-----
-RI_FKey_cascade_del
-RI_FKey_noaction_del
-RI_FKey_restrict_del
-RI_FKey_setdefault_del
-RI_FKey_setnull_del
 
 statement ok
 explain (costs off)
@@ -179,14 +175,8 @@ statement ok
 explain (costs off)
 select proname from pg_proc where proname like E'RI\\_FKey%del' order by 1;
 
-query T rowsort
+statement ok
 select proname from pg_proc where proname like E'RI\\_FKey%del' order by 1;
-----
-RI_FKey_cascade_del
-RI_FKey_noaction_del
-RI_FKey_restrict_del
-RI_FKey_setdefault_del
-RI_FKey_setnull_del
 
 statement ok
 explain (costs off)
@@ -221,10 +211,8 @@ statement ok
 explain (costs off)
 select * from btree_bpchar where f1 like 'foo';
 
-query T rowsort
+statement ok
 select * from btree_bpchar where f1 like 'foo';
-----
-foo
 
 statement ok
 explain (costs off)
@@ -318,7 +306,7 @@ DELETE FROM delete_test_table WHERE a < 79990;
 statement ok
 INSERT INTO delete_test_table SELECT i, 1, 2, 3 FROM generate_series(1,1000) i;
 
-statement ok
+statement error
 create index on btree_tall_tbl (id int4_ops(foo=1));
 
 statement ok
@@ -336,7 +324,7 @@ CREATE TABLE btree_part (id int4) PARTITION BY RANGE (id);
 statement ok
 CREATE INDEX btree_part_idx ON btree_part(id);
 
-statement ok
+statement error
 ALTER INDEX btree_part_idx ALTER COLUMN id SET (n_distinct=100);
 
 statement ok

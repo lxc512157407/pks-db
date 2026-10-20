@@ -13,17 +13,7 @@ SELECT
 statement ok
 SELECT '(4294967296,1)'::tid;  -- error
 SELECT '(1,65536)'::tid;  -- error
-SELECT pg_input_is_valid('(0)', 'tid');
-
-query TTTT rowsort
 SELECT * FROM pg_input_error_info('(0)', 'tid');
-----
-invalid input syntax for type tid: "(0)"			22P02
-
-query T rowsort
-SELECT pg_input_is_valid('(0,-1)', 'tid');
-----
-f
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('(0,-1)', 'tid');

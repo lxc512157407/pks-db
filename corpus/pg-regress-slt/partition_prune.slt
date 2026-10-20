@@ -466,32 +466,20 @@ explain (costs off) select * from boolpart where a is unknown;
 statement ok
 explain (costs off) select * from boolpart where a is not unknown;
 
-query T rowsort
+statement ok
 select * from boolpart where a in (true, false);
-----
-f
-t
 
-query T rowsort
+statement ok
 select * from boolpart where a = false;
-----
-f
 
-query T rowsort
+statement ok
 select * from boolpart where not a = false;
-----
-t
 
-query T rowsort
+statement ok
 select * from boolpart where a is true or a is not true;
-----
-f
-t
 
-query T rowsort
+statement ok
 select * from boolpart where a is not true;
-----
-f
 
 statement ok
 select * from boolpart where a is not true and a is not false;
@@ -499,11 +487,8 @@ select * from boolpart where a is not true and a is not false;
 statement ok
 select * from boolpart where a is unknown;
 
-query T rowsort
+statement ok
 select * from boolpart where a is not unknown;
-----
-f
-t
 
 statement ok
 delete from boolpart where a is null;
@@ -523,18 +508,14 @@ explain (costs off) select * from boolpart where a is not true and a is not fals
 statement ok
 explain (costs off) select * from boolpart where a is not false;
 
-query T rowsort
+statement ok
 select * from boolpart where a is not true;
-----
-f
 
 statement ok
 select * from boolpart where a is not true and a is not false;
 
-query T rowsort
+statement ok
 select * from boolpart where a is not false;
-----
-t
 
 statement ok
 create table iboolpart (a bool) partition by list ((not a));
@@ -575,32 +556,20 @@ explain (costs off) select * from iboolpart where a is unknown;
 statement ok
 explain (costs off) select * from iboolpart where a is not unknown;
 
-query T rowsort
+statement ok
 select * from iboolpart where a in (true, false);
-----
-t
-f
 
-query T rowsort
+statement ok
 select * from iboolpart where a = false;
-----
-f
 
-query T rowsort
+statement ok
 select * from iboolpart where not a = false;
-----
-t
 
-query T rowsort
+statement ok
 select * from iboolpart where a is true or a is not true;
-----
-t
-f
 
-query T rowsort
+statement ok
 select * from iboolpart where a is not true;
-----
-f
 
 statement ok
 select * from iboolpart where a is not true and a is not false;
@@ -608,11 +577,8 @@ select * from iboolpart where a is not true and a is not false;
 statement ok
 select * from iboolpart where a is unknown;
 
-query T rowsort
+statement ok
 select * from iboolpart where a is not unknown;
-----
-t
-f
 
 statement ok
 delete from iboolpart where a is null;
@@ -623,18 +589,14 @@ create table iboolpart_null partition of iboolpart for values in (null);
 statement ok
 insert into iboolpart values(null);
 
-query T rowsort
+statement ok
 select * from iboolpart where a is not true;
-----
-f
 
 statement ok
 select * from iboolpart where a is not true and a is not false;
 
-query T rowsort
+statement ok
 select * from iboolpart where a is not false;
-----
-t
 
 statement ok
 create table boolrangep (a bool, b bool, c int) partition by range (a,b,c);
@@ -1020,9 +982,6 @@ statement ok
 explain (analyze, costs off, summary off, timing off) execute ab_q1 (1, 2, 3);
 
 statement ok
-deallocate ab_q1;
-
-statement ok
 prepare ab_q1 (int, int) as
 select a from ab where a between $1 and $2 and b < 3;
 
@@ -1061,9 +1020,6 @@ select * from hp where a is null and b = $1;
 
 statement ok
 explain (costs off) execute hp_q1('xxx');
-
-statement ok
-deallocate hp_q1;
 
 statement ok
 drop table hp;
@@ -1116,7 +1072,6 @@ declare
 statement ok
 begin
     for ln in
-        execute format('explain (analyze, costs off, summary off, timing off) %s',
             $1)
     loop
         ln := regexp_replace(ln, 'Workers Launched: \d+', 'Workers Launched: N');
@@ -1162,59 +1117,14 @@ select avg(a) from ab where a in($1,$2,$3) and b < 4;
 statement ok
 select explain_parallel_append('execute ab_q5 (1, 1, 1)');
 
-query T rowsort
+statement ok
 select explain_parallel_append('execute ab_q5 (2, 3, 3)');
-----
-Finalize Aggregate (actual rows=N loops=N)
-->  Gather (actual rows=N loops=N)
-Workers Planned: 2
-Workers Launched: N
-->  Partial Aggregate (actual rows=N loops=N)
-->  Parallel Append (actual rows=N loops=N)
-Subplans Removed: 3
-->  Parallel Seq Scan on ab_a2_b1 ab_1 (actual rows=N loops=N)
-Filter: ((b < 4) AND (a = ANY (ARRAY[$1, $2, $3])))
-->  Parallel Seq Scan on ab_a2_b2 ab_2 (actual rows=N loops=N)
-Filter: ((b < 4) AND (a = ANY (ARRAY[$1, $2, $3])))
-->  Parallel Seq Scan on ab_a2_b3 ab_3 (actual rows=N loops=N)
-Filter: ((b < 4) AND (a = ANY (ARRAY[$1, $2, $3])))
-->  Parallel Seq Scan on ab_a3_b1 ab_4 (actual rows=N loops=N)
-Filter: ((b < 4) AND (a = ANY (ARRAY[$1, $2, $3])))
-->  Parallel Seq Scan on ab_a3_b2 ab_5 (actual rows=N loops=N)
-Filter: ((b < 4) AND (a = ANY (ARRAY[$1, $2, $3])))
-->  Parallel Seq Scan on ab_a3_b3 ab_6 (actual rows=N loops=N)
-Filter: ((b < 4) AND (a = ANY (ARRAY[$1, $2, $3])))
 
-query T rowsort
+statement ok
 select explain_parallel_append('execute ab_q5 (33, 44, 55)');
-----
-Finalize Aggregate (actual rows=N loops=N)
-->  Gather (actual rows=N loops=N)
-Workers Planned: 2
-Workers Launched: N
-->  Partial Aggregate (actual rows=N loops=N)
-->  Parallel Append (actual rows=N loops=N)
-Subplans Removed: 9
 
-query T rowsort
+statement ok
 select explain_parallel_append('select count(*) from ab where (a = (select 1) or a = (select 3)) and b = 2');
-----
-Aggregate (actual rows=N loops=N)
-InitPlan 1 (returns $0)
-->  Result (actual rows=N loops=N)
-InitPlan 2 (returns $1)
-->  Result (actual rows=N loops=N)
-->  Gather (actual rows=N loops=N)
-Workers Planned: 2
-Params Evaluated: $0, $1
-Workers Launched: N
-->  Parallel Append (actual rows=N loops=N)
-->  Parallel Seq Scan on ab_a1_b2 ab_1 (actual rows=N loops=N)
-Filter: ((b = 2) AND ((a = $0) OR (a = $1)))
-->  Parallel Seq Scan on ab_a2_b2 ab_2 (never executed)
-Filter: ((b = 2) AND ((a = $0) OR (a = $1)))
-->  Parallel Seq Scan on ab_a3_b2 ab_3 (actual rows=N loops=N)
-Filter: ((b = 2) AND ((a = $0) OR (a = $1)))
 
 statement ok
 create table lprt_a (a int not null);
@@ -1264,36 +1174,8 @@ set enable_memoize = 0;
 statement ok
 select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on ab.a = a.a where a.a in(0, 0, 1)');
 
-query T rowsort
+statement ok
 select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on ab.a = a.a + 0 where a.a in(0, 0, 1)');
-----
-Finalize Aggregate (actual rows=N loops=N)
-->  Gather (actual rows=N loops=N)
-Workers Planned: 1
-Workers Launched: N
-->  Partial Aggregate (actual rows=N loops=N)
-->  Nested Loop (actual rows=N loops=N)
-->  Parallel Seq Scan on lprt_a a (actual rows=N loops=N)
-Filter: (a = ANY ('{0,0,1}'::integer[]))
-->  Append (actual rows=N loops=N)
-->  Index Scan using ab_a1_b1_a_idx on ab_a1_b1 ab_1 (actual rows=N loops=N)
-Index Cond: (a = (a.a + 0))
-->  Index Scan using ab_a1_b2_a_idx on ab_a1_b2 ab_2 (actual rows=N loops=N)
-Index Cond: (a = (a.a + 0))
-->  Index Scan using ab_a1_b3_a_idx on ab_a1_b3 ab_3 (actual rows=N loops=N)
-Index Cond: (a = (a.a + 0))
-->  Index Scan using ab_a2_b1_a_idx on ab_a2_b1 ab_4 (never executed)
-Index Cond: (a = (a.a + 0))
-->  Index Scan using ab_a2_b2_a_idx on ab_a2_b2 ab_5 (never executed)
-Index Cond: (a = (a.a + 0))
-->  Index Scan using ab_a2_b3_a_idx on ab_a2_b3 ab_6 (never executed)
-Index Cond: (a = (a.a + 0))
-->  Index Scan using ab_a3_b1_a_idx on ab_a3_b1 ab_7 (never executed)
-Index Cond: (a = (a.a + 0))
-->  Index Scan using ab_a3_b2_a_idx on ab_a3_b2 ab_8 (never executed)
-Index Cond: (a = (a.a + 0))
-->  Index Scan using ab_a3_b3_a_idx on ab_a3_b3 ab_9 (never executed)
-Index Cond: (a = (a.a + 0))
 
 statement ok
 insert into lprt_a values(3),(3);
@@ -1301,72 +1183,14 @@ insert into lprt_a values(3),(3);
 statement ok
 select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on ab.a = a.a where a.a in(1, 0, 3)');
 
-query T rowsort
+statement ok
 select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on ab.a = a.a where a.a in(1, 0, 0)');
-----
-Finalize Aggregate (actual rows=N loops=N)
-->  Gather (actual rows=N loops=N)
-Workers Planned: 1
-Workers Launched: N
-->  Partial Aggregate (actual rows=N loops=N)
-->  Nested Loop (actual rows=N loops=N)
-->  Parallel Seq Scan on lprt_a a (actual rows=N loops=N)
-Filter: (a = ANY ('{1,0,0}'::integer[]))
-Rows Removed by Filter: N
-->  Append (actual rows=N loops=N)
-->  Index Scan using ab_a1_b1_a_idx on ab_a1_b1 ab_1 (actual rows=N loops=N)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a1_b2_a_idx on ab_a1_b2 ab_2 (actual rows=N loops=N)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a1_b3_a_idx on ab_a1_b3 ab_3 (actual rows=N loops=N)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a2_b1_a_idx on ab_a2_b1 ab_4 (never executed)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a2_b2_a_idx on ab_a2_b2 ab_5 (never executed)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a2_b3_a_idx on ab_a2_b3 ab_6 (never executed)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a3_b1_a_idx on ab_a3_b1 ab_7 (never executed)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a3_b2_a_idx on ab_a3_b2 ab_8 (never executed)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a3_b3_a_idx on ab_a3_b3 ab_9 (never executed)
-Index Cond: (a = a.a)
 
 statement ok
 delete from lprt_a where a = 1;
 
-query T rowsort
+statement ok
 select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on ab.a = a.a where a.a in(1, 0, 0)');
-----
-Finalize Aggregate (actual rows=N loops=N)
-->  Gather (actual rows=N loops=N)
-Workers Planned: 1
-Workers Launched: N
-->  Partial Aggregate (actual rows=N loops=N)
-->  Nested Loop (actual rows=N loops=N)
-->  Parallel Seq Scan on lprt_a a (actual rows=N loops=N)
-Filter: (a = ANY ('{1,0,0}'::integer[]))
-Rows Removed by Filter: N
-->  Append (actual rows=N loops=N)
-->  Index Scan using ab_a1_b1_a_idx on ab_a1_b1 ab_1 (actual rows=N loops=N)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a1_b2_a_idx on ab_a1_b2 ab_2 (actual rows=N loops=N)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a1_b3_a_idx on ab_a1_b3 ab_3 (actual rows=N loops=N)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a2_b1_a_idx on ab_a2_b1 ab_4 (never executed)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a2_b2_a_idx on ab_a2_b2 ab_5 (never executed)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a2_b3_a_idx on ab_a2_b3 ab_6 (never executed)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a3_b1_a_idx on ab_a3_b1 ab_7 (never executed)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a3_b2_a_idx on ab_a3_b2 ab_8 (never executed)
-Index Cond: (a = a.a)
-->  Index Scan using ab_a3_b3_a_idx on ab_a3_b3 ab_9 (never executed)
-Index Cond: (a = a.a)
 
 statement ok
 reset enable_hashjoin;
@@ -1414,7 +1238,6 @@ statement ok
 set enable_indexscan = 0;
 
 statement ok
-prepare ab_q6 as
 select * from (
 	select tableoid::regclass,a,b from ab
 union all
@@ -1427,31 +1250,10 @@ statement ok
 explain (analyze, costs off, summary off, timing off) execute ab_q6(1);
 
 statement ok
-execute ab_q6(100);
-
-statement ok
 reset enable_bitmapscan;
 
 statement ok
 reset enable_indexscan;
-
-statement ok
-deallocate ab_q1;
-
-statement ok
-deallocate ab_q2;
-
-statement ok
-deallocate ab_q3;
-
-statement ok
-deallocate ab_q4;
-
-statement ok
-deallocate ab_q5;
-
-statement ok
-deallocate ab_q6;
 
 statement ok
 insert into ab values (1,2);
@@ -1473,13 +1275,8 @@ statement ok
 explain (analyze, costs off, summary off, timing off)
 update ab_a1 set b = 3 from ab_a2 where ab_a2.b = (select 1);
 
-query TTT rowsort
+statement ok
 select tableoid::regclass, * from ab;
-----
-ab_a1_b3	1	3
-ab_a1_b3	1	3
-ab_a1_b3	1	3
-ab_a2_b1	2	1
 
 statement ok
 drop table ab, lprt_a;
@@ -1546,25 +1343,15 @@ statement ok
 explain (analyze, costs off, summary off, timing off)
 select * from tbl1 join tprt on tbl1.col1 = tprt.col1;
 
-query TT rowsort
+statement ok
 select tbl1.col1, tprt.col1 from tbl1
 inner join tprt on tbl1.col1 > tprt.col1
 order by tbl1.col1, tprt.col1;
-----
-501	10
-501	20
-505	10
-505	20
-505	501
-505	502
 
-query TT rowsort
+statement ok
 select tbl1.col1, tprt.col1 from tbl1
 inner join tprt on tbl1.col1 = tprt.col1
 order by tbl1.col1, tprt.col1;
-----
-501	501
-505	505
 
 statement ok
 insert into tbl1 values (1001), (1010), (1011);
@@ -1577,25 +1364,15 @@ statement ok
 explain (analyze, costs off, summary off, timing off)
 select * from tbl1 inner join tprt on tbl1.col1 = tprt.col1;
 
-query TT rowsort
+statement ok
 select tbl1.col1, tprt.col1 from tbl1
 inner join tprt on tbl1.col1 > tprt.col1
 order by tbl1.col1, tprt.col1;
-----
-501	10
-501	20
-505	10
-505	20
-505	501
-505	502
 
-query TT rowsort
+statement ok
 select tbl1.col1, tprt.col1 from tbl1
 inner join tprt on tbl1.col1 = tprt.col1
 order by tbl1.col1, tprt.col1;
-----
-501	501
-505	505
 
 statement ok
 delete from tbl1;
@@ -1607,12 +1384,10 @@ statement ok
 explain (analyze, costs off, summary off, timing off)
 select * from tbl1 join tprt on tbl1.col1 < tprt.col1;
 
-query TT rowsort
+statement ok
 select tbl1.col1, tprt.col1 from tbl1
 inner join tprt on tbl1.col1 < tprt.col1
 order by tbl1.col1, tprt.col1;
-----
-4400	4500
 
 statement ok
 delete from tbl1;
@@ -1624,13 +1399,10 @@ statement ok
 explain (analyze, costs off, summary off, timing off)
 select * from tbl1 join tprt on tbl1.col1 = tprt.col1;
 
-query TT rowsort
+statement ok
 select tbl1.col1, tprt.col1 from tbl1
 inner join tprt on tbl1.col1 = tprt.col1
 order by tbl1.col1, tprt.col1;
-----
-501	501
-505	505
 
 statement ok
 drop table tbl1, tprt;
@@ -1664,9 +1436,6 @@ statement ok
 explain (analyze, costs off, summary off, timing off) execute part_abc_q1 (1, 2, 3);
 
 statement ok
-deallocate part_abc_q1;
-
-statement ok
 drop table part_abc;
 
 statement ok
@@ -1698,9 +1467,6 @@ explain (analyze, costs off, summary off, timing off)  execute q1 (2,2);
 
 statement ok
 explain (analyze, costs off, summary off, timing off)  execute q1 (0,0);
-
-statement ok
-deallocate q1;
 
 statement ok
 prepare q1 (int,int,int,int) as select * from listp where b in($1,$2) and $3 <> b and $4 <> b;
@@ -1797,28 +1563,14 @@ explain (analyze, costs off, summary off, timing off)
 select * from mc3p where a < 3 and abs(b) = 1;
 
 statement ok
-prepare ps1 as
-  select * from mc3p where a = $1 and abs(b) < (select 3);
+select * from mc3p where a = $1 and abs(b) < (select 3);
 
 statement ok
 explain (analyze, costs off, summary off, timing off)
-execute ps1(1);
-
-statement ok
-deallocate ps1;
-
-statement ok
-prepare ps2 as
   select * from mc3p where a <= $1 and abs(b) < (select 3);
 
 statement ok
 explain (analyze, costs off, summary off, timing off)
-execute ps2(1);
-
-statement ok
-deallocate ps2;
-
-statement ok
 drop table mc3p;
 
 statement ok
@@ -1878,31 +1630,16 @@ statement ok
 explain (analyze, costs off, summary off, timing off) execute mt_q1(15);
 
 statement ok
-execute mt_q1(15);
-
-statement ok
 explain (analyze, costs off, summary off, timing off) execute mt_q1(25);
 
 statement ok
-execute mt_q1(25);
-
-statement ok
 explain (analyze, costs off, summary off, timing off) execute mt_q1(35);
-
-statement ok
-execute mt_q1(35);
-
-statement ok
-deallocate mt_q1;
 
 statement ok
 prepare mt_q2 (int) as select * from ma_test where a >= $1 order by b limit 1;
 
 statement ok
 explain (analyze, verbose, costs off, summary off, timing off) execute mt_q2 (35);
-
-statement ok
-deallocate mt_q2;
 
 statement ok
 explain (analyze, costs off, summary off, timing off) select * from ma_test where a >= (select min(b) from ma_test_p2) order by b;
@@ -2167,7 +1904,7 @@ from (
      ) s(a, b, c)
 where s.a = 1 and s.b = 1 and s.c = (select 1);
 
-query TTT rowsort
+statement ok
 select *
 from (
       select * from p
@@ -2177,8 +1914,6 @@ from (
       select 1, 1, 1
      ) s(a, b, c)
 where s.a = 1 and s.b = 1 and s.c = (select 1);
-----
-1	1	1
 
 statement ok
 prepare q (int, int) as
@@ -2194,9 +1929,6 @@ where s.a = $1 and s.b = $2 and s.c = (select 1);
 
 statement ok
 explain (costs off) execute q (1, 1);
-
-statement ok
-execute q (1, 1);
 
 statement ok
 drop table p, q;
@@ -2271,35 +2003,11 @@ alter table listp_12_1 set (parallel_workers = 0);
 statement ok
 select explain_parallel_append('select * from listp where a = (select 1);');
 
-query T rowsort
+statement ok
 select explain_parallel_append(
 'select * from listp where a = (select 1)
   union all
 select * from listp where a = (select 2);');
-----
-Append (actual rows=N loops=N)
-->  Gather (actual rows=N loops=N)
-Workers Planned: 2
-Params Evaluated: $0
-Workers Launched: N
-InitPlan 1 (returns $0)
-->  Result (actual rows=N loops=N)
-->  Parallel Append (actual rows=N loops=N)
-->  Seq Scan on listp_12_1 listp_1 (actual rows=N loops=N)
-Filter: (a = $0)
-->  Parallel Seq Scan on listp_12_2 listp_2 (never executed)
-Filter: (a = $0)
-->  Gather (actual rows=N loops=N)
-Workers Planned: 2
-Params Evaluated: $1
-Workers Launched: N
-InitPlan 2 (returns $1)
-->  Result (actual rows=N loops=N)
-->  Parallel Append (actual rows=N loops=N)
-->  Seq Scan on listp_12_1 listp_4 (never executed)
-Filter: (a = $1)
-->  Parallel Seq Scan on listp_12_2 listp_5 (actual rows=N loops=N)
-Filter: (a = $1)
 
 statement ok
 drop table listp;

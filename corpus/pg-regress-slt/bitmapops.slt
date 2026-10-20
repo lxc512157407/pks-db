@@ -24,8 +24,10 @@ set enable_seqscan=false;
 statement ok
 set work_mem = 64;
 
-statement ok
+query T rowsort
 SELECT count(*) FROM bmscantest WHERE a = 1 AND b = 1;
+----
+23
 
 query T rowsort
 SELECT count(*) FROM bmscantest WHERE a = 1 OR b = 1;

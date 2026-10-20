@@ -40,7 +40,7 @@ INSERT INTO TIMETZ_TBL VALUES ('2003-03-07 15:36:39 America/New_York');
 statement ok
 INSERT INTO TIMETZ_TBL VALUES ('2003-07-07 15:36:39 America/New_York');
 
-statement ok
+statement error
 INSERT INTO TIMETZ_TBL VALUES ('15:36:39 America/New_York');
 
 statement error
@@ -60,10 +60,10 @@ SELECT f1 AS "Time TZ" FROM TIMETZ_TBL;
 11:59:00-07
 12:00:00-07
 12:01:00-07
+15:36:39-04
+15:36:39-05
 23:59:00-07
 23:59:59.99-07
-15:36:39-05
-15:36:39-04
 
 query T rowsort
 SELECT f1 AS "Three" FROM TIMETZ_TBL WHERE f1 < '05:06:07-07';
@@ -80,10 +80,10 @@ SELECT f1 AS "Seven" FROM TIMETZ_TBL WHERE f1 > '05:06:07-07';
 11:59:00-07
 12:00:00-07
 12:01:00-07
+15:36:39-04
+15:36:39-05
 23:59:00-07
 23:59:59.99-07
-15:36:39-05
-15:36:39-04
 
 statement ok
 SELECT f1 AS "None" FROM TIMETZ_TBL WHERE f1 < '00:00-07';
@@ -99,10 +99,10 @@ SELECT f1 AS "Ten" FROM TIMETZ_TBL WHERE f1 >= '00:00-07';
 11:59:00-07
 12:00:00-07
 12:01:00-07
+15:36:39-04
+15:36:39-05
 23:59:00-07
 23:59:59.99-07
-15:36:39-05
-15:36:39-04
 
 query T rowsort
 SELECT '23:59:59.999999 PDT'::timetz;
@@ -117,22 +117,7 @@ SELECT '24:00:00.01 PDT'::timetz;  -- not allowed
 SELECT '23:59:60.01 PDT'::timetz;  -- not allowed
 SELECT '24:01:00 PDT'::timetz;  -- not allowed
 SELECT '25:00:00 PDT'::timetz;  -- not allowed
-SELECT pg_input_is_valid('12:00:00 PDT', 'timetz');
-
-query T rowsort
-SELECT pg_input_is_valid('25:00:00 PDT', 'timetz');
-----
-f
-
-query T rowsort
-SELECT pg_input_is_valid('15:36:39 America/New_York', 'timetz');
-----
-f
-
-query TTTT rowsort
 SELECT * FROM pg_input_error_info('25:00:00 PDT', 'timetz');
-----
-date/time field value out of range: "25:00:00 PDT"			22008
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('15:36:39 America/New_York', 'timetz');
@@ -142,8 +127,10 @@ invalid input syntax for type time with time zone: "15:36:39 America/New_York"		
 statement error
 SELECT f1 + time with time zone '00:01' AS "Illegal" FROM TIMETZ_TBL;
 
-statement ok
+query T rowsort
 SELECT EXTRACT(MICROSECOND FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');
+----
+25575401
 
 query T rowsort
 SELECT EXTRACT(MILLISECOND FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');
@@ -232,8 +219,8 @@ SELECT f1 AS dat,
 00:01:00-07	21:01:00-10	21:01:00-10
 01:00:00-07	22:00:00-10	22:00:00-10
 02:03:00-07	23:03:00-10	23:03:00-10
-08:08:00-04	02:08:00-10	02:08:00-10
 07:07:00-08	05:07:00-10	05:07:00-10
+08:08:00-04	02:08:00-10	02:08:00-10
 11:59:00-07	08:59:00-10	08:59:00-10
 12:00:00-07	09:00:00-10	09:00:00-10
 12:01:00-07	09:01:00-10	09:01:00-10

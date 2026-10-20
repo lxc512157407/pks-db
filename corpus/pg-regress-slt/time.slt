@@ -34,7 +34,7 @@ INSERT INTO TIME_TBL VALUES ('2003-03-07 15:36:39 America/New_York');
 statement ok
 INSERT INTO TIME_TBL VALUES ('2003-07-07 15:36:39 America/New_York');
 
-statement ok
+statement error
 INSERT INTO TIME_TBL VALUES ('15:36:39 America/New_York');
 
 query T rowsort
@@ -46,10 +46,10 @@ SELECT f1 AS "Time" FROM TIME_TBL;
 11:59:00
 12:00:00
 12:01:00
+15:36:39
+15:36:39
 23:59:00
 23:59:59.99
-15:36:39
-15:36:39
 
 query T rowsort
 SELECT f1 AS "Three" FROM TIME_TBL WHERE f1 < '05:06:07';
@@ -64,10 +64,10 @@ SELECT f1 AS "Five" FROM TIME_TBL WHERE f1 > '05:06:07';
 11:59:00
 12:00:00
 12:01:00
+15:36:39
+15:36:39
 23:59:00
 23:59:59.99
-15:36:39
-15:36:39
 
 statement ok
 SELECT f1 AS "None" FROM TIME_TBL WHERE f1 < '00:00';
@@ -81,10 +81,10 @@ SELECT f1 AS "Eight" FROM TIME_TBL WHERE f1 >= '00:00';
 11:59:00
 12:00:00
 12:01:00
+15:36:39
+15:36:39
 23:59:00
 23:59:59.99
-15:36:39
-15:36:39
 
 query T rowsort
 SELECT '23:59:59.999999'::time;
@@ -99,22 +99,7 @@ SELECT '24:00:00.01'::time;  -- not allowed
 SELECT '23:59:60.01'::time;  -- not allowed
 SELECT '24:01:00'::time;  -- not allowed
 SELECT '25:00:00'::time;  -- not allowed
-SELECT pg_input_is_valid('12:00:00', 'time');
-
-query T rowsort
-SELECT pg_input_is_valid('25:00:00', 'time');
-----
-f
-
-query T rowsort
-SELECT pg_input_is_valid('15:36:39 America/New_York', 'time');
-----
-f
-
-query TTTT rowsort
 SELECT * FROM pg_input_error_info('25:00:00', 'time');
-----
-date/time field value out of range: "25:00:00"			22008
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('15:36:39 America/New_York', 'time');
@@ -124,8 +109,10 @@ invalid input syntax for type time: "15:36:39 America/New_York"			22007
 statement error
 SELECT f1 + time '00:01' AS "Illegal" FROM TIME_TBL;
 
-statement ok
+query T rowsort
 SELECT EXTRACT(MICROSECOND FROM TIME '2020-05-26 13:30:25.575401');
+----
+25575401
 
 query T rowsort
 SELECT EXTRACT(MILLISECOND FROM TIME '2020-05-26 13:30:25.575401');

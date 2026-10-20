@@ -9,7 +9,7 @@ statement ok
 CREATE TABLE mchash1
   PARTITION OF mchash FOR VALUES WITH (MODULUS 4, REMAINDER 0);
 
-statement ok
+statement error
 SELECT satisfies_hash_partition(0, 4, 0, NULL);
 
 statement error

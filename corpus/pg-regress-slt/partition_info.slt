@@ -44,8 +44,10 @@ statement ok
 CREATE TABLE ptif_test3 PARTITION OF ptif_test
   FOR VALUES FROM (200) TO (maxvalue) PARTITION BY list (b);
 
-statement ok
+query T rowsort
 SELECT pg_partition_root('ptif_test');
+----
+ptif_test
 
 query T rowsort
 SELECT pg_partition_root('ptif_test0');
@@ -101,8 +103,10 @@ CREATE INDEX ptif_test3_index ON ptif_test3 (a);
 statement ok
 ALTER INDEX ptif_test_index ATTACH PARTITION ptif_test3_index;
 
-statement ok
+query T rowsort
 SELECT pg_partition_root('ptif_test_index');
+----
+ptif_test_index
 
 query T rowsort
 SELECT pg_partition_root('ptif_test0_index');
@@ -125,11 +129,11 @@ SELECT relid, parentrelid, level, isleaf
 ----
 ptif_test		0	f
 ptif_test0	ptif_test	1	f
+ptif_test01	ptif_test0	2	t
 ptif_test1	ptif_test	1	f
+ptif_test11	ptif_test1	2	t
 ptif_test2	ptif_test	1	t
 ptif_test3	ptif_test	1	f
-ptif_test01	ptif_test0	2	t
-ptif_test11	ptif_test1	2	t
 
 query TTTT rowsort
 SELECT relid, parentrelid, level, isleaf
@@ -156,9 +160,9 @@ ptif_test3	ptif_test	0	f
 query T rowsort
 SELECT * FROM pg_partition_ancestors('ptif_test01');
 ----
-ptif_test01
-ptif_test0
 ptif_test
+ptif_test0
+ptif_test01
 
 query T rowsort
 SELECT * FROM pg_partition_ancestors('ptif_test');
@@ -172,31 +176,31 @@ SELECT relid, parentrelid, level, isleaf
 ----
 ptif_test		0	f
 ptif_test0	ptif_test	1	f
+ptif_test01	ptif_test0	2	t
 ptif_test1	ptif_test	1	f
+ptif_test11	ptif_test1	2	t
 ptif_test2	ptif_test	1	t
 ptif_test3	ptif_test	1	f
-ptif_test01	ptif_test0	2	t
-ptif_test11	ptif_test1	2	t
 
 query TTTT rowsort
 SELECT relid, parentrelid, level, isleaf
   FROM pg_partition_tree('ptif_test_index');
 ----
-ptif_test_index		0	f
+ptif_test01_index	ptif_test0_index	2	t
 ptif_test0_index	ptif_test_index	1	f
+ptif_test11_index	ptif_test1_index	2	t
 ptif_test1_index	ptif_test_index	1	f
 ptif_test2_index	ptif_test_index	1	t
 ptif_test3_index	ptif_test_index	1	f
-ptif_test01_index	ptif_test0_index	2	t
-ptif_test11_index	ptif_test1_index	2	t
+ptif_test_index		0	f
 
 query TTTT rowsort
 SELECT relid, parentrelid, level, isleaf
   FROM pg_partition_tree('ptif_test0_index') p
   JOIN pg_class c ON (p.relid = c.oid);
 ----
-ptif_test0_index	ptif_test_index	0	f
 ptif_test01_index	ptif_test0_index	1	t
+ptif_test0_index	ptif_test_index	0	f
 
 query TTTT rowsort
 SELECT relid, parentrelid, level, isleaf
@@ -217,13 +221,13 @@ SELECT relid, parentrelid, level, isleaf
   FROM pg_partition_tree(pg_partition_root('ptif_test01_index')) p
   JOIN pg_class c ON (p.relid = c.oid);
 ----
-ptif_test_index		0	f
+ptif_test01_index	ptif_test0_index	2	t
 ptif_test0_index	ptif_test_index	1	f
+ptif_test11_index	ptif_test1_index	2	t
 ptif_test1_index	ptif_test_index	1	f
 ptif_test2_index	ptif_test_index	1	t
 ptif_test3_index	ptif_test_index	1	f
-ptif_test01_index	ptif_test0_index	2	t
-ptif_test11_index	ptif_test1_index	2	t
+ptif_test_index		0	f
 
 query T rowsort
 SELECT * FROM pg_partition_ancestors('ptif_test01_index');

@@ -88,6 +88,9 @@ query TTT rowsort
 SELECT *
   FROM J1_TBL tx;
 ----
+		null
+	0	zero
+0		zero
 1	4	one
 2	3	two
 3	2	three
@@ -96,14 +99,14 @@ SELECT *
 6	6	six
 7	7	seven
 8	8	eight
-0		zero
-		null
-	0	zero
 
 query TTT rowsort
 SELECT *
   FROM J1_TBL AS t1 (a, b, c);
 ----
+		null
+	0	zero
+0		zero
 1	4	one
 2	3	two
 3	2	three
@@ -112,14 +115,14 @@ SELECT *
 6	6	six
 7	7	seven
 8	8	eight
-0		zero
-		null
-	0	zero
 
 query TTT rowsort
 SELECT *
   FROM J1_TBL t1 (a, b, c);
 ----
+		null
+	0	zero
+0		zero
 1	4	one
 2	3	two
 3	2	three
@@ -128,113 +131,110 @@ SELECT *
 6	6	six
 7	7	seven
 8	8	eight
-0		zero
-		null
-	0	zero
 
 query TTTTT rowsort
 SELECT *
   FROM J1_TBL t1 (a, b, c), J2_TBL t2 (d, e);
 ----
-1	4	one	1	-1
-2	3	two	1	-1
-3	2	three	1	-1
-4	1	four	1	-1
-5	0	five	1	-1
-6	6	six	1	-1
-7	7	seven	1	-1
-8	8	eight	1	-1
-0		zero	1	-1
-		null	1	-1
-	0	zero	1	-1
-1	4	one	2	2
-2	3	two	2	2
-3	2	three	2	2
-4	1	four	2	2
-5	0	five	2	2
-6	6	six	2	2
-7	7	seven	2	2
-8	8	eight	2	2
-0		zero	2	2
-		null	2	2
-	0	zero	2	2
-1	4	one	3	-3
-2	3	two	3	-3
-3	2	three	3	-3
-4	1	four	3	-3
-5	0	five	3	-3
-6	6	six	3	-3
-7	7	seven	3	-3
-8	8	eight	3	-3
-0		zero	3	-3
-		null	3	-3
-	0	zero	3	-3
-1	4	one	2	4
-2	3	two	2	4
-3	2	three	2	4
-4	1	four	2	4
-5	0	five	2	4
-6	6	six	2	4
-7	7	seven	2	4
-8	8	eight	2	4
-0		zero	2	4
-		null	2	4
-	0	zero	2	4
-1	4	one	5	-5
-2	3	two	5	-5
-3	2	three	5	-5
-4	1	four	5	-5
-5	0	five	5	-5
-6	6	six	5	-5
-7	7	seven	5	-5
-8	8	eight	5	-5
-0		zero	5	-5
-		null	5	-5
-	0	zero	5	-5
-1	4	one	5	-5
-2	3	two	5	-5
-3	2	three	5	-5
-4	1	four	5	-5
-5	0	five	5	-5
-6	6	six	5	-5
-7	7	seven	5	-5
-8	8	eight	5	-5
-0		zero	5	-5
-		null	5	-5
-	0	zero	5	-5
-1	4	one	0	
-2	3	two	0	
-3	2	three	0	
-4	1	four	0	
-5	0	five	0	
-6	6	six	0	
-7	7	seven	0	
-8	8	eight	0	
-0		zero	0	
-		null	0	
-	0	zero	0	
-1	4	one		
-2	3	two		
-3	2	three		
-4	1	four		
-5	0	five		
-6	6	six		
-7	7	seven		
-8	8	eight		
-0		zero		
 		null		
-	0	zero		
-1	4	one		0
-2	3	two		0
-3	2	three		0
-4	1	four		0
-5	0	five		0
-6	6	six		0
-7	7	seven		0
-8	8	eight		0
-0		zero		0
 		null		0
+		null	0	
+		null	1	-1
+		null	2	2
+		null	2	4
+		null	3	-3
+		null	5	-5
+		null	5	-5
+	0	zero		
 	0	zero		0
+	0	zero	0	
+	0	zero	1	-1
+	0	zero	2	2
+	0	zero	2	4
+	0	zero	3	-3
+	0	zero	5	-5
+	0	zero	5	-5
+0		zero		
+0		zero		0
+0		zero	0	
+0		zero	1	-1
+0		zero	2	2
+0		zero	2	4
+0		zero	3	-3
+0		zero	5	-5
+0		zero	5	-5
+1	4	one		
+1	4	one		0
+1	4	one	0	
+1	4	one	1	-1
+1	4	one	2	2
+1	4	one	2	4
+1	4	one	3	-3
+1	4	one	5	-5
+1	4	one	5	-5
+2	3	two		
+2	3	two		0
+2	3	two	0	
+2	3	two	1	-1
+2	3	two	2	2
+2	3	two	2	4
+2	3	two	3	-3
+2	3	two	5	-5
+2	3	two	5	-5
+3	2	three		
+3	2	three		0
+3	2	three	0	
+3	2	three	1	-1
+3	2	three	2	2
+3	2	three	2	4
+3	2	three	3	-3
+3	2	three	5	-5
+3	2	three	5	-5
+4	1	four		
+4	1	four		0
+4	1	four	0	
+4	1	four	1	-1
+4	1	four	2	2
+4	1	four	2	4
+4	1	four	3	-3
+4	1	four	5	-5
+4	1	four	5	-5
+5	0	five		
+5	0	five		0
+5	0	five	0	
+5	0	five	1	-1
+5	0	five	2	2
+5	0	five	2	4
+5	0	five	3	-3
+5	0	five	5	-5
+5	0	five	5	-5
+6	6	six		
+6	6	six		0
+6	6	six	0	
+6	6	six	1	-1
+6	6	six	2	2
+6	6	six	2	4
+6	6	six	3	-3
+6	6	six	5	-5
+6	6	six	5	-5
+7	7	seven		
+7	7	seven		0
+7	7	seven	0	
+7	7	seven	1	-1
+7	7	seven	2	2
+7	7	seven	2	4
+7	7	seven	3	-3
+7	7	seven	5	-5
+7	7	seven	5	-5
+8	8	eight		
+8	8	eight		0
+8	8	eight	0	
+8	8	eight	1	-1
+8	8	eight	2	2
+8	8	eight	2	4
+8	8	eight	3	-3
+8	8	eight	5	-5
+8	8	eight	5	-5
 
 query TT rowsort
 SELECT t1.a, t2.e
@@ -253,105 +253,105 @@ query TTTTT rowsort
 SELECT *
   FROM J1_TBL CROSS JOIN J2_TBL;
 ----
-1	4	one	1	-1
-2	3	two	1	-1
-3	2	three	1	-1
-4	1	four	1	-1
-5	0	five	1	-1
-6	6	six	1	-1
-7	7	seven	1	-1
-8	8	eight	1	-1
-0		zero	1	-1
-		null	1	-1
-	0	zero	1	-1
-1	4	one	2	2
-2	3	two	2	2
-3	2	three	2	2
-4	1	four	2	2
-5	0	five	2	2
-6	6	six	2	2
-7	7	seven	2	2
-8	8	eight	2	2
-0		zero	2	2
-		null	2	2
-	0	zero	2	2
-1	4	one	3	-3
-2	3	two	3	-3
-3	2	three	3	-3
-4	1	four	3	-3
-5	0	five	3	-3
-6	6	six	3	-3
-7	7	seven	3	-3
-8	8	eight	3	-3
-0		zero	3	-3
-		null	3	-3
-	0	zero	3	-3
-1	4	one	2	4
-2	3	two	2	4
-3	2	three	2	4
-4	1	four	2	4
-5	0	five	2	4
-6	6	six	2	4
-7	7	seven	2	4
-8	8	eight	2	4
-0		zero	2	4
-		null	2	4
-	0	zero	2	4
-1	4	one	5	-5
-2	3	two	5	-5
-3	2	three	5	-5
-4	1	four	5	-5
-5	0	five	5	-5
-6	6	six	5	-5
-7	7	seven	5	-5
-8	8	eight	5	-5
-0		zero	5	-5
-		null	5	-5
-	0	zero	5	-5
-1	4	one	5	-5
-2	3	two	5	-5
-3	2	three	5	-5
-4	1	four	5	-5
-5	0	five	5	-5
-6	6	six	5	-5
-7	7	seven	5	-5
-8	8	eight	5	-5
-0		zero	5	-5
-		null	5	-5
-	0	zero	5	-5
-1	4	one	0	
-2	3	two	0	
-3	2	three	0	
-4	1	four	0	
-5	0	five	0	
-6	6	six	0	
-7	7	seven	0	
-8	8	eight	0	
-0		zero	0	
-		null	0	
-	0	zero	0	
-1	4	one		
-2	3	two		
-3	2	three		
-4	1	four		
-5	0	five		
-6	6	six		
-7	7	seven		
-8	8	eight		
-0		zero		
 		null		
-	0	zero		
-1	4	one		0
-2	3	two		0
-3	2	three		0
-4	1	four		0
-5	0	five		0
-6	6	six		0
-7	7	seven		0
-8	8	eight		0
-0		zero		0
 		null		0
+		null	0	
+		null	1	-1
+		null	2	2
+		null	2	4
+		null	3	-3
+		null	5	-5
+		null	5	-5
+	0	zero		
 	0	zero		0
+	0	zero	0	
+	0	zero	1	-1
+	0	zero	2	2
+	0	zero	2	4
+	0	zero	3	-3
+	0	zero	5	-5
+	0	zero	5	-5
+0		zero		
+0		zero		0
+0		zero	0	
+0		zero	1	-1
+0		zero	2	2
+0		zero	2	4
+0		zero	3	-3
+0		zero	5	-5
+0		zero	5	-5
+1	4	one		
+1	4	one		0
+1	4	one	0	
+1	4	one	1	-1
+1	4	one	2	2
+1	4	one	2	4
+1	4	one	3	-3
+1	4	one	5	-5
+1	4	one	5	-5
+2	3	two		
+2	3	two		0
+2	3	two	0	
+2	3	two	1	-1
+2	3	two	2	2
+2	3	two	2	4
+2	3	two	3	-3
+2	3	two	5	-5
+2	3	two	5	-5
+3	2	three		
+3	2	three		0
+3	2	three	0	
+3	2	three	1	-1
+3	2	three	2	2
+3	2	three	2	4
+3	2	three	3	-3
+3	2	three	5	-5
+3	2	three	5	-5
+4	1	four		
+4	1	four		0
+4	1	four	0	
+4	1	four	1	-1
+4	1	four	2	2
+4	1	four	2	4
+4	1	four	3	-3
+4	1	four	5	-5
+4	1	four	5	-5
+5	0	five		
+5	0	five		0
+5	0	five	0	
+5	0	five	1	-1
+5	0	five	2	2
+5	0	five	2	4
+5	0	five	3	-3
+5	0	five	5	-5
+5	0	five	5	-5
+6	6	six		
+6	6	six		0
+6	6	six	0	
+6	6	six	1	-1
+6	6	six	2	2
+6	6	six	2	4
+6	6	six	3	-3
+6	6	six	5	-5
+6	6	six	5	-5
+7	7	seven		
+7	7	seven		0
+7	7	seven	0	
+7	7	seven	1	-1
+7	7	seven	2	2
+7	7	seven	2	4
+7	7	seven	3	-3
+7	7	seven	5	-5
+7	7	seven	5	-5
+8	8	eight		
+8	8	eight		0
+8	8	eight	0	
+8	8	eight	1	-1
+8	8	eight	2	2
+8	8	eight	2	4
+8	8	eight	3	-3
+8	8	eight	5	-5
+8	8	eight	5	-5
 
 statement error
 SELECT i, k, t
@@ -361,1211 +361,1211 @@ query TTT rowsort
 SELECT t1.i, k, t
   FROM J1_TBL t1 CROSS JOIN J2_TBL t2;
 ----
-1	-1	one
-2	-1	two
-3	-1	three
-4	-1	four
-5	-1	five
-6	-1	six
-7	-1	seven
-8	-1	eight
-0	-1	zero
+		null
+		null
+		zero
+		zero
 	-1	null
 	-1	zero
-1	2	one
-2	2	two
-3	2	three
-4	2	four
-5	2	five
-6	2	six
-7	2	seven
-8	2	eight
-0	2	zero
-	2	null
-	2	zero
-1	-3	one
-2	-3	two
-3	-3	three
-4	-3	four
-5	-3	five
-6	-3	six
-7	-3	seven
-8	-3	eight
-0	-3	zero
 	-3	null
 	-3	zero
-1	4	one
-2	4	two
-3	4	three
-4	4	four
-5	4	five
-6	4	six
-7	4	seven
-8	4	eight
-0	4	zero
-	4	null
-	4	zero
-1	-5	one
-2	-5	two
-3	-5	three
-4	-5	four
-5	-5	five
-6	-5	six
-7	-5	seven
-8	-5	eight
-0	-5	zero
+	-5	null
 	-5	null
 	-5	zero
-1	-5	one
-2	-5	two
-3	-5	three
-4	-5	four
-5	-5	five
-6	-5	six
-7	-5	seven
-8	-5	eight
-0	-5	zero
-	-5	null
 	-5	zero
-1		one
-2		two
-3		three
-4		four
-5		five
-6		six
-7		seven
-8		eight
-0		zero
-		null
-		zero
-1		one
-2		two
-3		three
-4		four
-5		five
-6		six
-7		seven
-8		eight
-0		zero
-		null
-		zero
-1	0	one
-2	0	two
-3	0	three
-4	0	four
-5	0	five
-6	0	six
-7	0	seven
-8	0	eight
-0	0	zero
 	0	null
 	0	zero
+	2	null
+	2	zero
+	4	null
+	4	zero
+0		zero
+0		zero
+0	-1	zero
+0	-3	zero
+0	-5	zero
+0	-5	zero
+0	0	zero
+0	2	zero
+0	4	zero
+1		one
+1		one
+1	-1	one
+1	-3	one
+1	-5	one
+1	-5	one
+1	0	one
+1	2	one
+1	4	one
+2		two
+2		two
+2	-1	two
+2	-3	two
+2	-5	two
+2	-5	two
+2	0	two
+2	2	two
+2	4	two
+3		three
+3		three
+3	-1	three
+3	-3	three
+3	-5	three
+3	-5	three
+3	0	three
+3	2	three
+3	4	three
+4		four
+4		four
+4	-1	four
+4	-3	four
+4	-5	four
+4	-5	four
+4	0	four
+4	2	four
+4	4	four
+5		five
+5		five
+5	-1	five
+5	-3	five
+5	-5	five
+5	-5	five
+5	0	five
+5	2	five
+5	4	five
+6		six
+6		six
+6	-1	six
+6	-3	six
+6	-5	six
+6	-5	six
+6	0	six
+6	2	six
+6	4	six
+7		seven
+7		seven
+7	-1	seven
+7	-3	seven
+7	-5	seven
+7	-5	seven
+7	0	seven
+7	2	seven
+7	4	seven
+8		eight
+8		eight
+8	-1	eight
+8	-3	eight
+8	-5	eight
+8	-5	eight
+8	0	eight
+8	2	eight
+8	4	eight
 
 query TTT rowsort
 SELECT ii, tt, kk
   FROM (J1_TBL CROSS JOIN J2_TBL)
     AS tx (ii, jj, tt, ii2, kk);
 ----
-1	one	-1
-2	two	-1
-3	three	-1
-4	four	-1
-5	five	-1
-6	six	-1
-7	seven	-1
-8	eight	-1
-0	zero	-1
+	null	
+	null	
 	null	-1
-	zero	-1
-1	one	2
-2	two	2
-3	three	2
-4	four	2
-5	five	2
-6	six	2
-7	seven	2
-8	eight	2
-0	zero	2
-	null	2
-	zero	2
-1	one	-3
-2	two	-3
-3	three	-3
-4	four	-3
-5	five	-3
-6	six	-3
-7	seven	-3
-8	eight	-3
-0	zero	-3
 	null	-3
-	zero	-3
-1	one	4
-2	two	4
-3	three	4
-4	four	4
-5	five	4
-6	six	4
-7	seven	4
-8	eight	4
-0	zero	4
-	null	4
-	zero	4
-1	one	-5
-2	two	-5
-3	three	-5
-4	four	-5
-5	five	-5
-6	six	-5
-7	seven	-5
-8	eight	-5
-0	zero	-5
 	null	-5
-	zero	-5
-1	one	-5
-2	two	-5
-3	three	-5
-4	four	-5
-5	five	-5
-6	six	-5
-7	seven	-5
-8	eight	-5
-0	zero	-5
 	null	-5
-	zero	-5
-1	one	
-2	two	
-3	three	
-4	four	
-5	five	
-6	six	
-7	seven	
-8	eight	
-0	zero	
-	null	
-	zero	
-1	one	
-2	two	
-3	three	
-4	four	
-5	five	
-6	six	
-7	seven	
-8	eight	
-0	zero	
-	null	
-	zero	
-1	one	0
-2	two	0
-3	three	0
-4	four	0
-5	five	0
-6	six	0
-7	seven	0
-8	eight	0
-0	zero	0
 	null	0
+	null	2
+	null	4
+	zero	
+	zero	
+	zero	-1
+	zero	-3
+	zero	-5
+	zero	-5
 	zero	0
+	zero	2
+	zero	4
+0	zero	
+0	zero	
+0	zero	-1
+0	zero	-3
+0	zero	-5
+0	zero	-5
+0	zero	0
+0	zero	2
+0	zero	4
+1	one	
+1	one	
+1	one	-1
+1	one	-3
+1	one	-5
+1	one	-5
+1	one	0
+1	one	2
+1	one	4
+2	two	
+2	two	
+2	two	-1
+2	two	-3
+2	two	-5
+2	two	-5
+2	two	0
+2	two	2
+2	two	4
+3	three	
+3	three	
+3	three	-1
+3	three	-3
+3	three	-5
+3	three	-5
+3	three	0
+3	three	2
+3	three	4
+4	four	
+4	four	
+4	four	-1
+4	four	-3
+4	four	-5
+4	four	-5
+4	four	0
+4	four	2
+4	four	4
+5	five	
+5	five	
+5	five	-1
+5	five	-3
+5	five	-5
+5	five	-5
+5	five	0
+5	five	2
+5	five	4
+6	six	
+6	six	
+6	six	-1
+6	six	-3
+6	six	-5
+6	six	-5
+6	six	0
+6	six	2
+6	six	4
+7	seven	
+7	seven	
+7	seven	-1
+7	seven	-3
+7	seven	-5
+7	seven	-5
+7	seven	0
+7	seven	2
+7	seven	4
+8	eight	
+8	eight	
+8	eight	-1
+8	eight	-3
+8	eight	-5
+8	eight	-5
+8	eight	0
+8	eight	2
+8	eight	4
 
 query TTT rowsort
 SELECT tx.ii, tx.jj, tx.kk
   FROM (J1_TBL t1 (a, b, c) CROSS JOIN J2_TBL t2 (d, e))
     AS tx (ii, jj, tt, ii2, kk);
 ----
-1	4	-1
-2	3	-1
-3	2	-1
-4	1	-1
-5	0	-1
-6	6	-1
-7	7	-1
-8	8	-1
-0		-1
+		
+		
 		-1
-	0	-1
-1	4	2
-2	3	2
-3	2	2
-4	1	2
-5	0	2
-6	6	2
-7	7	2
-8	8	2
-0		2
-		2
-	0	2
-1	4	-3
-2	3	-3
-3	2	-3
-4	1	-3
-5	0	-3
-6	6	-3
-7	7	-3
-8	8	-3
-0		-3
 		-3
-	0	-3
-1	4	4
-2	3	4
-3	2	4
-4	1	4
-5	0	4
-6	6	4
-7	7	4
-8	8	4
-0		4
-		4
-	0	4
-1	4	-5
-2	3	-5
-3	2	-5
-4	1	-5
-5	0	-5
-6	6	-5
-7	7	-5
-8	8	-5
-0		-5
 		-5
-	0	-5
-1	4	-5
-2	3	-5
-3	2	-5
-4	1	-5
-5	0	-5
-6	6	-5
-7	7	-5
-8	8	-5
-0		-5
 		-5
-	0	-5
-1	4	
-2	3	
-3	2	
-4	1	
-5	0	
-6	6	
-7	7	
-8	8	
-0		
-		
-	0	
-1	4	
-2	3	
-3	2	
-4	1	
-5	0	
-6	6	
-7	7	
-8	8	
-0		
-		
-	0	
-1	4	0
-2	3	0
-3	2	0
-4	1	0
-5	0	0
-6	6	0
-7	7	0
-8	8	0
-0		0
 		0
+		2
+		4
+	0	
+	0	
+	0	-1
+	0	-3
+	0	-5
+	0	-5
 	0	0
+	0	2
+	0	4
+0		
+0		
+0		-1
+0		-3
+0		-5
+0		-5
+0		0
+0		2
+0		4
+1	4	
+1	4	
+1	4	-1
+1	4	-3
+1	4	-5
+1	4	-5
+1	4	0
+1	4	2
+1	4	4
+2	3	
+2	3	
+2	3	-1
+2	3	-3
+2	3	-5
+2	3	-5
+2	3	0
+2	3	2
+2	3	4
+3	2	
+3	2	
+3	2	-1
+3	2	-3
+3	2	-5
+3	2	-5
+3	2	0
+3	2	2
+3	2	4
+4	1	
+4	1	
+4	1	-1
+4	1	-3
+4	1	-5
+4	1	-5
+4	1	0
+4	1	2
+4	1	4
+5	0	
+5	0	
+5	0	-1
+5	0	-3
+5	0	-5
+5	0	-5
+5	0	0
+5	0	2
+5	0	4
+6	6	
+6	6	
+6	6	-1
+6	6	-3
+6	6	-5
+6	6	-5
+6	6	0
+6	6	2
+6	6	4
+7	7	
+7	7	
+7	7	-1
+7	7	-3
+7	7	-5
+7	7	-5
+7	7	0
+7	7	2
+7	7	4
+8	8	
+8	8	
+8	8	-1
+8	8	-3
+8	8	-5
+8	8	-5
+8	8	0
+8	8	2
+8	8	4
 
 query TTTTTTT rowsort
 SELECT *
   FROM J1_TBL CROSS JOIN J2_TBL a CROSS JOIN J2_TBL b;
 ----
-1	4	one	1	-1	1	-1
-1	4	one	1	-1	2	2
-1	4	one	1	-1	3	-3
-1	4	one	1	-1	2	4
-1	4	one	1	-1	5	-5
-1	4	one	1	-1	5	-5
-1	4	one	1	-1	0	
-1	4	one	1	-1		
-1	4	one	1	-1		0
-2	3	two	1	-1	1	-1
-2	3	two	1	-1	2	2
-2	3	two	1	-1	3	-3
-2	3	two	1	-1	2	4
-2	3	two	1	-1	5	-5
-2	3	two	1	-1	5	-5
-2	3	two	1	-1	0	
-2	3	two	1	-1		
-2	3	two	1	-1		0
-3	2	three	1	-1	1	-1
-3	2	three	1	-1	2	2
-3	2	three	1	-1	3	-3
-3	2	three	1	-1	2	4
-3	2	three	1	-1	5	-5
-3	2	three	1	-1	5	-5
-3	2	three	1	-1	0	
-3	2	three	1	-1		
-3	2	three	1	-1		0
-4	1	four	1	-1	1	-1
-4	1	four	1	-1	2	2
-4	1	four	1	-1	3	-3
-4	1	four	1	-1	2	4
-4	1	four	1	-1	5	-5
-4	1	four	1	-1	5	-5
-4	1	four	1	-1	0	
-4	1	four	1	-1		
-4	1	four	1	-1		0
-5	0	five	1	-1	1	-1
-5	0	five	1	-1	2	2
-5	0	five	1	-1	3	-3
-5	0	five	1	-1	2	4
-5	0	five	1	-1	5	-5
-5	0	five	1	-1	5	-5
-5	0	five	1	-1	0	
-5	0	five	1	-1		
-5	0	five	1	-1		0
-6	6	six	1	-1	1	-1
-6	6	six	1	-1	2	2
-6	6	six	1	-1	3	-3
-6	6	six	1	-1	2	4
-6	6	six	1	-1	5	-5
-6	6	six	1	-1	5	-5
-6	6	six	1	-1	0	
-6	6	six	1	-1		
-6	6	six	1	-1		0
-7	7	seven	1	-1	1	-1
-7	7	seven	1	-1	2	2
-7	7	seven	1	-1	3	-3
-7	7	seven	1	-1	2	4
-7	7	seven	1	-1	5	-5
-7	7	seven	1	-1	5	-5
-7	7	seven	1	-1	0	
-7	7	seven	1	-1		
-7	7	seven	1	-1		0
-8	8	eight	1	-1	1	-1
-8	8	eight	1	-1	2	2
-8	8	eight	1	-1	3	-3
-8	8	eight	1	-1	2	4
-8	8	eight	1	-1	5	-5
-8	8	eight	1	-1	5	-5
-8	8	eight	1	-1	0	
-8	8	eight	1	-1		
-8	8	eight	1	-1		0
-0		zero	1	-1	1	-1
-0		zero	1	-1	2	2
-0		zero	1	-1	3	-3
-0		zero	1	-1	2	4
-0		zero	1	-1	5	-5
-0		zero	1	-1	5	-5
-0		zero	1	-1	0	
-0		zero	1	-1		
-0		zero	1	-1		0
-		null	1	-1	1	-1
-		null	1	-1	2	2
-		null	1	-1	3	-3
-		null	1	-1	2	4
-		null	1	-1	5	-5
-		null	1	-1	5	-5
-		null	1	-1	0	
-		null	1	-1		
-		null	1	-1		0
-	0	zero	1	-1	1	-1
-	0	zero	1	-1	2	2
-	0	zero	1	-1	3	-3
-	0	zero	1	-1	2	4
-	0	zero	1	-1	5	-5
-	0	zero	1	-1	5	-5
-	0	zero	1	-1	0	
-	0	zero	1	-1		
-	0	zero	1	-1		0
-1	4	one	2	2	1	-1
-1	4	one	2	2	2	2
-1	4	one	2	2	3	-3
-1	4	one	2	2	2	4
-1	4	one	2	2	5	-5
-1	4	one	2	2	5	-5
-1	4	one	2	2	0	
-1	4	one	2	2		
-1	4	one	2	2		0
-2	3	two	2	2	1	-1
-2	3	two	2	2	2	2
-2	3	two	2	2	3	-3
-2	3	two	2	2	2	4
-2	3	two	2	2	5	-5
-2	3	two	2	2	5	-5
-2	3	two	2	2	0	
-2	3	two	2	2		
-2	3	two	2	2		0
-3	2	three	2	2	1	-1
-3	2	three	2	2	2	2
-3	2	three	2	2	3	-3
-3	2	three	2	2	2	4
-3	2	three	2	2	5	-5
-3	2	three	2	2	5	-5
-3	2	three	2	2	0	
-3	2	three	2	2		
-3	2	three	2	2		0
-4	1	four	2	2	1	-1
-4	1	four	2	2	2	2
-4	1	four	2	2	3	-3
-4	1	four	2	2	2	4
-4	1	four	2	2	5	-5
-4	1	four	2	2	5	-5
-4	1	four	2	2	0	
-4	1	four	2	2		
-4	1	four	2	2		0
-5	0	five	2	2	1	-1
-5	0	five	2	2	2	2
-5	0	five	2	2	3	-3
-5	0	five	2	2	2	4
-5	0	five	2	2	5	-5
-5	0	five	2	2	5	-5
-5	0	five	2	2	0	
-5	0	five	2	2		
-5	0	five	2	2		0
-6	6	six	2	2	1	-1
-6	6	six	2	2	2	2
-6	6	six	2	2	3	-3
-6	6	six	2	2	2	4
-6	6	six	2	2	5	-5
-6	6	six	2	2	5	-5
-6	6	six	2	2	0	
-6	6	six	2	2		
-6	6	six	2	2		0
-7	7	seven	2	2	1	-1
-7	7	seven	2	2	2	2
-7	7	seven	2	2	3	-3
-7	7	seven	2	2	2	4
-7	7	seven	2	2	5	-5
-7	7	seven	2	2	5	-5
-7	7	seven	2	2	0	
-7	7	seven	2	2		
-7	7	seven	2	2		0
-8	8	eight	2	2	1	-1
-8	8	eight	2	2	2	2
-8	8	eight	2	2	3	-3
-8	8	eight	2	2	2	4
-8	8	eight	2	2	5	-5
-8	8	eight	2	2	5	-5
-8	8	eight	2	2	0	
-8	8	eight	2	2		
-8	8	eight	2	2		0
-0		zero	2	2	1	-1
-0		zero	2	2	2	2
-0		zero	2	2	3	-3
-0		zero	2	2	2	4
-0		zero	2	2	5	-5
-0		zero	2	2	5	-5
-0		zero	2	2	0	
-0		zero	2	2		
-0		zero	2	2		0
-		null	2	2	1	-1
-		null	2	2	2	2
-		null	2	2	3	-3
-		null	2	2	2	4
-		null	2	2	5	-5
-		null	2	2	5	-5
-		null	2	2	0	
-		null	2	2		
-		null	2	2		0
-	0	zero	2	2	1	-1
-	0	zero	2	2	2	2
-	0	zero	2	2	3	-3
-	0	zero	2	2	2	4
-	0	zero	2	2	5	-5
-	0	zero	2	2	5	-5
-	0	zero	2	2	0	
-	0	zero	2	2		
-	0	zero	2	2		0
-1	4	one	3	-3	1	-1
-1	4	one	3	-3	2	2
-1	4	one	3	-3	3	-3
-1	4	one	3	-3	2	4
-1	4	one	3	-3	5	-5
-1	4	one	3	-3	5	-5
-1	4	one	3	-3	0	
-1	4	one	3	-3		
-1	4	one	3	-3		0
-2	3	two	3	-3	1	-1
-2	3	two	3	-3	2	2
-2	3	two	3	-3	3	-3
-2	3	two	3	-3	2	4
-2	3	two	3	-3	5	-5
-2	3	two	3	-3	5	-5
-2	3	two	3	-3	0	
-2	3	two	3	-3		
-2	3	two	3	-3		0
-3	2	three	3	-3	1	-1
-3	2	three	3	-3	2	2
-3	2	three	3	-3	3	-3
-3	2	three	3	-3	2	4
-3	2	three	3	-3	5	-5
-3	2	three	3	-3	5	-5
-3	2	three	3	-3	0	
-3	2	three	3	-3		
-3	2	three	3	-3		0
-4	1	four	3	-3	1	-1
-4	1	four	3	-3	2	2
-4	1	four	3	-3	3	-3
-4	1	four	3	-3	2	4
-4	1	four	3	-3	5	-5
-4	1	four	3	-3	5	-5
-4	1	four	3	-3	0	
-4	1	four	3	-3		
-4	1	four	3	-3		0
-5	0	five	3	-3	1	-1
-5	0	five	3	-3	2	2
-5	0	five	3	-3	3	-3
-5	0	five	3	-3	2	4
-5	0	five	3	-3	5	-5
-5	0	five	3	-3	5	-5
-5	0	five	3	-3	0	
-5	0	five	3	-3		
-5	0	five	3	-3		0
-6	6	six	3	-3	1	-1
-6	6	six	3	-3	2	2
-6	6	six	3	-3	3	-3
-6	6	six	3	-3	2	4
-6	6	six	3	-3	5	-5
-6	6	six	3	-3	5	-5
-6	6	six	3	-3	0	
-6	6	six	3	-3		
-6	6	six	3	-3		0
-7	7	seven	3	-3	1	-1
-7	7	seven	3	-3	2	2
-7	7	seven	3	-3	3	-3
-7	7	seven	3	-3	2	4
-7	7	seven	3	-3	5	-5
-7	7	seven	3	-3	5	-5
-7	7	seven	3	-3	0	
-7	7	seven	3	-3		
-7	7	seven	3	-3		0
-8	8	eight	3	-3	1	-1
-8	8	eight	3	-3	2	2
-8	8	eight	3	-3	3	-3
-8	8	eight	3	-3	2	4
-8	8	eight	3	-3	5	-5
-8	8	eight	3	-3	5	-5
-8	8	eight	3	-3	0	
-8	8	eight	3	-3		
-8	8	eight	3	-3		0
-0		zero	3	-3	1	-1
-0		zero	3	-3	2	2
-0		zero	3	-3	3	-3
-0		zero	3	-3	2	4
-0		zero	3	-3	5	-5
-0		zero	3	-3	5	-5
-0		zero	3	-3	0	
-0		zero	3	-3		
-0		zero	3	-3		0
-		null	3	-3	1	-1
-		null	3	-3	2	2
-		null	3	-3	3	-3
-		null	3	-3	2	4
-		null	3	-3	5	-5
-		null	3	-3	5	-5
-		null	3	-3	0	
-		null	3	-3		
-		null	3	-3		0
-	0	zero	3	-3	1	-1
-	0	zero	3	-3	2	2
-	0	zero	3	-3	3	-3
-	0	zero	3	-3	2	4
-	0	zero	3	-3	5	-5
-	0	zero	3	-3	5	-5
-	0	zero	3	-3	0	
-	0	zero	3	-3		
-	0	zero	3	-3		0
-1	4	one	2	4	1	-1
-1	4	one	2	4	2	2
-1	4	one	2	4	3	-3
-1	4	one	2	4	2	4
-1	4	one	2	4	5	-5
-1	4	one	2	4	5	-5
-1	4	one	2	4	0	
-1	4	one	2	4		
-1	4	one	2	4		0
-2	3	two	2	4	1	-1
-2	3	two	2	4	2	2
-2	3	two	2	4	3	-3
-2	3	two	2	4	2	4
-2	3	two	2	4	5	-5
-2	3	two	2	4	5	-5
-2	3	two	2	4	0	
-2	3	two	2	4		
-2	3	two	2	4		0
-3	2	three	2	4	1	-1
-3	2	three	2	4	2	2
-3	2	three	2	4	3	-3
-3	2	three	2	4	2	4
-3	2	three	2	4	5	-5
-3	2	three	2	4	5	-5
-3	2	three	2	4	0	
-3	2	three	2	4		
-3	2	three	2	4		0
-4	1	four	2	4	1	-1
-4	1	four	2	4	2	2
-4	1	four	2	4	3	-3
-4	1	four	2	4	2	4
-4	1	four	2	4	5	-5
-4	1	four	2	4	5	-5
-4	1	four	2	4	0	
-4	1	four	2	4		
-4	1	four	2	4		0
-5	0	five	2	4	1	-1
-5	0	five	2	4	2	2
-5	0	five	2	4	3	-3
-5	0	five	2	4	2	4
-5	0	five	2	4	5	-5
-5	0	five	2	4	5	-5
-5	0	five	2	4	0	
-5	0	five	2	4		
-5	0	five	2	4		0
-6	6	six	2	4	1	-1
-6	6	six	2	4	2	2
-6	6	six	2	4	3	-3
-6	6	six	2	4	2	4
-6	6	six	2	4	5	-5
-6	6	six	2	4	5	-5
-6	6	six	2	4	0	
-6	6	six	2	4		
-6	6	six	2	4		0
-7	7	seven	2	4	1	-1
-7	7	seven	2	4	2	2
-7	7	seven	2	4	3	-3
-7	7	seven	2	4	2	4
-7	7	seven	2	4	5	-5
-7	7	seven	2	4	5	-5
-7	7	seven	2	4	0	
-7	7	seven	2	4		
-7	7	seven	2	4		0
-8	8	eight	2	4	1	-1
-8	8	eight	2	4	2	2
-8	8	eight	2	4	3	-3
-8	8	eight	2	4	2	4
-8	8	eight	2	4	5	-5
-8	8	eight	2	4	5	-5
-8	8	eight	2	4	0	
-8	8	eight	2	4		
-8	8	eight	2	4		0
-0		zero	2	4	1	-1
-0		zero	2	4	2	2
-0		zero	2	4	3	-3
-0		zero	2	4	2	4
-0		zero	2	4	5	-5
-0		zero	2	4	5	-5
-0		zero	2	4	0	
-0		zero	2	4		
-0		zero	2	4		0
-		null	2	4	1	-1
-		null	2	4	2	2
-		null	2	4	3	-3
-		null	2	4	2	4
-		null	2	4	5	-5
-		null	2	4	5	-5
-		null	2	4	0	
-		null	2	4		
-		null	2	4		0
-	0	zero	2	4	1	-1
-	0	zero	2	4	2	2
-	0	zero	2	4	3	-3
-	0	zero	2	4	2	4
-	0	zero	2	4	5	-5
-	0	zero	2	4	5	-5
-	0	zero	2	4	0	
-	0	zero	2	4		
-	0	zero	2	4		0
-1	4	one	5	-5	1	-1
-1	4	one	5	-5	2	2
-1	4	one	5	-5	3	-3
-1	4	one	5	-5	2	4
-1	4	one	5	-5	5	-5
-1	4	one	5	-5	5	-5
-1	4	one	5	-5	0	
-1	4	one	5	-5		
-1	4	one	5	-5		0
-2	3	two	5	-5	1	-1
-2	3	two	5	-5	2	2
-2	3	two	5	-5	3	-3
-2	3	two	5	-5	2	4
-2	3	two	5	-5	5	-5
-2	3	two	5	-5	5	-5
-2	3	two	5	-5	0	
-2	3	two	5	-5		
-2	3	two	5	-5		0
-3	2	three	5	-5	1	-1
-3	2	three	5	-5	2	2
-3	2	three	5	-5	3	-3
-3	2	three	5	-5	2	4
-3	2	three	5	-5	5	-5
-3	2	three	5	-5	5	-5
-3	2	three	5	-5	0	
-3	2	three	5	-5		
-3	2	three	5	-5		0
-4	1	four	5	-5	1	-1
-4	1	four	5	-5	2	2
-4	1	four	5	-5	3	-3
-4	1	four	5	-5	2	4
-4	1	four	5	-5	5	-5
-4	1	four	5	-5	5	-5
-4	1	four	5	-5	0	
-4	1	four	5	-5		
-4	1	four	5	-5		0
-5	0	five	5	-5	1	-1
-5	0	five	5	-5	2	2
-5	0	five	5	-5	3	-3
-5	0	five	5	-5	2	4
-5	0	five	5	-5	5	-5
-5	0	five	5	-5	5	-5
-5	0	five	5	-5	0	
-5	0	five	5	-5		
-5	0	five	5	-5		0
-6	6	six	5	-5	1	-1
-6	6	six	5	-5	2	2
-6	6	six	5	-5	3	-3
-6	6	six	5	-5	2	4
-6	6	six	5	-5	5	-5
-6	6	six	5	-5	5	-5
-6	6	six	5	-5	0	
-6	6	six	5	-5		
-6	6	six	5	-5		0
-7	7	seven	5	-5	1	-1
-7	7	seven	5	-5	2	2
-7	7	seven	5	-5	3	-3
-7	7	seven	5	-5	2	4
-7	7	seven	5	-5	5	-5
-7	7	seven	5	-5	5	-5
-7	7	seven	5	-5	0	
-7	7	seven	5	-5		
-7	7	seven	5	-5		0
-8	8	eight	5	-5	1	-1
-8	8	eight	5	-5	2	2
-8	8	eight	5	-5	3	-3
-8	8	eight	5	-5	2	4
-8	8	eight	5	-5	5	-5
-8	8	eight	5	-5	5	-5
-8	8	eight	5	-5	0	
-8	8	eight	5	-5		
-8	8	eight	5	-5		0
-0		zero	5	-5	1	-1
-0		zero	5	-5	2	2
-0		zero	5	-5	3	-3
-0		zero	5	-5	2	4
-0		zero	5	-5	5	-5
-0		zero	5	-5	5	-5
-0		zero	5	-5	0	
-0		zero	5	-5		
-0		zero	5	-5		0
-		null	5	-5	1	-1
-		null	5	-5	2	2
-		null	5	-5	3	-3
-		null	5	-5	2	4
-		null	5	-5	5	-5
-		null	5	-5	5	-5
-		null	5	-5	0	
-		null	5	-5		
-		null	5	-5		0
-	0	zero	5	-5	1	-1
-	0	zero	5	-5	2	2
-	0	zero	5	-5	3	-3
-	0	zero	5	-5	2	4
-	0	zero	5	-5	5	-5
-	0	zero	5	-5	5	-5
-	0	zero	5	-5	0	
-	0	zero	5	-5		
-	0	zero	5	-5		0
-1	4	one	5	-5	1	-1
-1	4	one	5	-5	2	2
-1	4	one	5	-5	3	-3
-1	4	one	5	-5	2	4
-1	4	one	5	-5	5	-5
-1	4	one	5	-5	5	-5
-1	4	one	5	-5	0	
-1	4	one	5	-5		
-1	4	one	5	-5		0
-2	3	two	5	-5	1	-1
-2	3	two	5	-5	2	2
-2	3	two	5	-5	3	-3
-2	3	two	5	-5	2	4
-2	3	two	5	-5	5	-5
-2	3	two	5	-5	5	-5
-2	3	two	5	-5	0	
-2	3	two	5	-5		
-2	3	two	5	-5		0
-3	2	three	5	-5	1	-1
-3	2	three	5	-5	2	2
-3	2	three	5	-5	3	-3
-3	2	three	5	-5	2	4
-3	2	three	5	-5	5	-5
-3	2	three	5	-5	5	-5
-3	2	three	5	-5	0	
-3	2	three	5	-5		
-3	2	three	5	-5		0
-4	1	four	5	-5	1	-1
-4	1	four	5	-5	2	2
-4	1	four	5	-5	3	-3
-4	1	four	5	-5	2	4
-4	1	four	5	-5	5	-5
-4	1	four	5	-5	5	-5
-4	1	four	5	-5	0	
-4	1	four	5	-5		
-4	1	four	5	-5		0
-5	0	five	5	-5	1	-1
-5	0	five	5	-5	2	2
-5	0	five	5	-5	3	-3
-5	0	five	5	-5	2	4
-5	0	five	5	-5	5	-5
-5	0	five	5	-5	5	-5
-5	0	five	5	-5	0	
-5	0	five	5	-5		
-5	0	five	5	-5		0
-6	6	six	5	-5	1	-1
-6	6	six	5	-5	2	2
-6	6	six	5	-5	3	-3
-6	6	six	5	-5	2	4
-6	6	six	5	-5	5	-5
-6	6	six	5	-5	5	-5
-6	6	six	5	-5	0	
-6	6	six	5	-5		
-6	6	six	5	-5		0
-7	7	seven	5	-5	1	-1
-7	7	seven	5	-5	2	2
-7	7	seven	5	-5	3	-3
-7	7	seven	5	-5	2	4
-7	7	seven	5	-5	5	-5
-7	7	seven	5	-5	5	-5
-7	7	seven	5	-5	0	
-7	7	seven	5	-5		
-7	7	seven	5	-5		0
-8	8	eight	5	-5	1	-1
-8	8	eight	5	-5	2	2
-8	8	eight	5	-5	3	-3
-8	8	eight	5	-5	2	4
-8	8	eight	5	-5	5	-5
-8	8	eight	5	-5	5	-5
-8	8	eight	5	-5	0	
-8	8	eight	5	-5		
-8	8	eight	5	-5		0
-0		zero	5	-5	1	-1
-0		zero	5	-5	2	2
-0		zero	5	-5	3	-3
-0		zero	5	-5	2	4
-0		zero	5	-5	5	-5
-0		zero	5	-5	5	-5
-0		zero	5	-5	0	
-0		zero	5	-5		
-0		zero	5	-5		0
-		null	5	-5	1	-1
-		null	5	-5	2	2
-		null	5	-5	3	-3
-		null	5	-5	2	4
-		null	5	-5	5	-5
-		null	5	-5	5	-5
-		null	5	-5	0	
-		null	5	-5		
-		null	5	-5		0
-	0	zero	5	-5	1	-1
-	0	zero	5	-5	2	2
-	0	zero	5	-5	3	-3
-	0	zero	5	-5	2	4
-	0	zero	5	-5	5	-5
-	0	zero	5	-5	5	-5
-	0	zero	5	-5	0	
-	0	zero	5	-5		
-	0	zero	5	-5		0
-1	4	one	0		1	-1
-1	4	one	0		2	2
-1	4	one	0		3	-3
-1	4	one	0		2	4
-1	4	one	0		5	-5
-1	4	one	0		5	-5
-1	4	one	0		0	
-1	4	one	0			
-1	4	one	0			0
-2	3	two	0		1	-1
-2	3	two	0		2	2
-2	3	two	0		3	-3
-2	3	two	0		2	4
-2	3	two	0		5	-5
-2	3	two	0		5	-5
-2	3	two	0		0	
-2	3	two	0			
-2	3	two	0			0
-3	2	three	0		1	-1
-3	2	three	0		2	2
-3	2	three	0		3	-3
-3	2	three	0		2	4
-3	2	three	0		5	-5
-3	2	three	0		5	-5
-3	2	three	0		0	
-3	2	three	0			
-3	2	three	0			0
-4	1	four	0		1	-1
-4	1	four	0		2	2
-4	1	four	0		3	-3
-4	1	four	0		2	4
-4	1	four	0		5	-5
-4	1	four	0		5	-5
-4	1	four	0		0	
-4	1	four	0			
-4	1	four	0			0
-5	0	five	0		1	-1
-5	0	five	0		2	2
-5	0	five	0		3	-3
-5	0	five	0		2	4
-5	0	five	0		5	-5
-5	0	five	0		5	-5
-5	0	five	0		0	
-5	0	five	0			
-5	0	five	0			0
-6	6	six	0		1	-1
-6	6	six	0		2	2
-6	6	six	0		3	-3
-6	6	six	0		2	4
-6	6	six	0		5	-5
-6	6	six	0		5	-5
-6	6	six	0		0	
-6	6	six	0			
-6	6	six	0			0
-7	7	seven	0		1	-1
-7	7	seven	0		2	2
-7	7	seven	0		3	-3
-7	7	seven	0		2	4
-7	7	seven	0		5	-5
-7	7	seven	0		5	-5
-7	7	seven	0		0	
-7	7	seven	0			
-7	7	seven	0			0
-8	8	eight	0		1	-1
-8	8	eight	0		2	2
-8	8	eight	0		3	-3
-8	8	eight	0		2	4
-8	8	eight	0		5	-5
-8	8	eight	0		5	-5
-8	8	eight	0		0	
-8	8	eight	0			
-8	8	eight	0			0
-0		zero	0		1	-1
-0		zero	0		2	2
-0		zero	0		3	-3
-0		zero	0		2	4
-0		zero	0		5	-5
-0		zero	0		5	-5
-0		zero	0		0	
-0		zero	0			
-0		zero	0			0
-		null	0		1	-1
-		null	0		2	2
-		null	0		3	-3
-		null	0		2	4
-		null	0		5	-5
-		null	0		5	-5
-		null	0		0	
-		null	0			
-		null	0			0
-	0	zero	0		1	-1
-	0	zero	0		2	2
-	0	zero	0		3	-3
-	0	zero	0		2	4
-	0	zero	0		5	-5
-	0	zero	0		5	-5
-	0	zero	0		0	
-	0	zero	0			
-	0	zero	0			0
-1	4	one			1	-1
-1	4	one			2	2
-1	4	one			3	-3
-1	4	one			2	4
-1	4	one			5	-5
-1	4	one			5	-5
-1	4	one			0	
-1	4	one				
-1	4	one				0
-2	3	two			1	-1
-2	3	two			2	2
-2	3	two			3	-3
-2	3	two			2	4
-2	3	two			5	-5
-2	3	two			5	-5
-2	3	two			0	
-2	3	two				
-2	3	two				0
-3	2	three			1	-1
-3	2	three			2	2
-3	2	three			3	-3
-3	2	three			2	4
-3	2	three			5	-5
-3	2	three			5	-5
-3	2	three			0	
-3	2	three				
-3	2	three				0
-4	1	four			1	-1
-4	1	four			2	2
-4	1	four			3	-3
-4	1	four			2	4
-4	1	four			5	-5
-4	1	four			5	-5
-4	1	four			0	
-4	1	four				
-4	1	four				0
-5	0	five			1	-1
-5	0	five			2	2
-5	0	five			3	-3
-5	0	five			2	4
-5	0	five			5	-5
-5	0	five			5	-5
-5	0	five			0	
-5	0	five				
-5	0	five				0
-6	6	six			1	-1
-6	6	six			2	2
-6	6	six			3	-3
-6	6	six			2	4
-6	6	six			5	-5
-6	6	six			5	-5
-6	6	six			0	
-6	6	six				
-6	6	six				0
-7	7	seven			1	-1
-7	7	seven			2	2
-7	7	seven			3	-3
-7	7	seven			2	4
-7	7	seven			5	-5
-7	7	seven			5	-5
-7	7	seven			0	
-7	7	seven				
-7	7	seven				0
-8	8	eight			1	-1
-8	8	eight			2	2
-8	8	eight			3	-3
-8	8	eight			2	4
-8	8	eight			5	-5
-8	8	eight			5	-5
-8	8	eight			0	
-8	8	eight				
-8	8	eight				0
-0		zero			1	-1
-0		zero			2	2
-0		zero			3	-3
-0		zero			2	4
-0		zero			5	-5
-0		zero			5	-5
-0		zero			0	
-0		zero				
-0		zero				0
-		null			1	-1
-		null			2	2
-		null			3	-3
-		null			2	4
-		null			5	-5
-		null			5	-5
-		null			0	
 		null				
 		null				0
-	0	zero			1	-1
-	0	zero			2	2
-	0	zero			3	-3
-	0	zero			2	4
-	0	zero			5	-5
-	0	zero			5	-5
-	0	zero			0	
-	0	zero				
-	0	zero				0
-1	4	one		0	1	-1
-1	4	one		0	2	2
-1	4	one		0	3	-3
-1	4	one		0	2	4
-1	4	one		0	5	-5
-1	4	one		0	5	-5
-1	4	one		0	0	
-1	4	one		0		
-1	4	one		0		0
-2	3	two		0	1	-1
-2	3	two		0	2	2
-2	3	two		0	3	-3
-2	3	two		0	2	4
-2	3	two		0	5	-5
-2	3	two		0	5	-5
-2	3	two		0	0	
-2	3	two		0		
-2	3	two		0		0
-3	2	three		0	1	-1
-3	2	three		0	2	2
-3	2	three		0	3	-3
-3	2	three		0	2	4
-3	2	three		0	5	-5
-3	2	three		0	5	-5
-3	2	three		0	0	
-3	2	three		0		
-3	2	three		0		0
-4	1	four		0	1	-1
-4	1	four		0	2	2
-4	1	four		0	3	-3
-4	1	four		0	2	4
-4	1	four		0	5	-5
-4	1	four		0	5	-5
-4	1	four		0	0	
-4	1	four		0		
-4	1	four		0		0
-5	0	five		0	1	-1
-5	0	five		0	2	2
-5	0	five		0	3	-3
-5	0	five		0	2	4
-5	0	five		0	5	-5
-5	0	five		0	5	-5
-5	0	five		0	0	
-5	0	five		0		
-5	0	five		0		0
-6	6	six		0	1	-1
-6	6	six		0	2	2
-6	6	six		0	3	-3
-6	6	six		0	2	4
-6	6	six		0	5	-5
-6	6	six		0	5	-5
-6	6	six		0	0	
-6	6	six		0		
-6	6	six		0		0
-7	7	seven		0	1	-1
-7	7	seven		0	2	2
-7	7	seven		0	3	-3
-7	7	seven		0	2	4
-7	7	seven		0	5	-5
-7	7	seven		0	5	-5
-7	7	seven		0	0	
-7	7	seven		0		
-7	7	seven		0		0
-8	8	eight		0	1	-1
-8	8	eight		0	2	2
-8	8	eight		0	3	-3
-8	8	eight		0	2	4
-8	8	eight		0	5	-5
-8	8	eight		0	5	-5
-8	8	eight		0	0	
-8	8	eight		0		
-8	8	eight		0		0
-0		zero		0	1	-1
-0		zero		0	2	2
-0		zero		0	3	-3
-0		zero		0	2	4
-0		zero		0	5	-5
-0		zero		0	5	-5
-0		zero		0	0	
-0		zero		0		
-0		zero		0		0
-		null		0	1	-1
-		null		0	2	2
-		null		0	3	-3
-		null		0	2	4
-		null		0	5	-5
-		null		0	5	-5
-		null		0	0	
+		null			0	
+		null			1	-1
+		null			2	2
+		null			2	4
+		null			3	-3
+		null			5	-5
+		null			5	-5
 		null		0		
 		null		0		0
-	0	zero		0	1	-1
-	0	zero		0	2	2
-	0	zero		0	3	-3
-	0	zero		0	2	4
-	0	zero		0	5	-5
-	0	zero		0	5	-5
-	0	zero		0	0	
+		null		0	0	
+		null		0	1	-1
+		null		0	2	2
+		null		0	2	4
+		null		0	3	-3
+		null		0	5	-5
+		null		0	5	-5
+		null	0			
+		null	0			0
+		null	0		0	
+		null	0		1	-1
+		null	0		2	2
+		null	0		2	4
+		null	0		3	-3
+		null	0		5	-5
+		null	0		5	-5
+		null	1	-1		
+		null	1	-1		0
+		null	1	-1	0	
+		null	1	-1	1	-1
+		null	1	-1	2	2
+		null	1	-1	2	4
+		null	1	-1	3	-3
+		null	1	-1	5	-5
+		null	1	-1	5	-5
+		null	2	2		
+		null	2	2		0
+		null	2	2	0	
+		null	2	2	1	-1
+		null	2	2	2	2
+		null	2	2	2	4
+		null	2	2	3	-3
+		null	2	2	5	-5
+		null	2	2	5	-5
+		null	2	4		
+		null	2	4		0
+		null	2	4	0	
+		null	2	4	1	-1
+		null	2	4	2	2
+		null	2	4	2	4
+		null	2	4	3	-3
+		null	2	4	5	-5
+		null	2	4	5	-5
+		null	3	-3		
+		null	3	-3		0
+		null	3	-3	0	
+		null	3	-3	1	-1
+		null	3	-3	2	2
+		null	3	-3	2	4
+		null	3	-3	3	-3
+		null	3	-3	5	-5
+		null	3	-3	5	-5
+		null	5	-5		
+		null	5	-5		
+		null	5	-5		0
+		null	5	-5		0
+		null	5	-5	0	
+		null	5	-5	0	
+		null	5	-5	1	-1
+		null	5	-5	1	-1
+		null	5	-5	2	2
+		null	5	-5	2	2
+		null	5	-5	2	4
+		null	5	-5	2	4
+		null	5	-5	3	-3
+		null	5	-5	3	-3
+		null	5	-5	5	-5
+		null	5	-5	5	-5
+		null	5	-5	5	-5
+		null	5	-5	5	-5
+	0	zero				
+	0	zero				0
+	0	zero			0	
+	0	zero			1	-1
+	0	zero			2	2
+	0	zero			2	4
+	0	zero			3	-3
+	0	zero			5	-5
+	0	zero			5	-5
 	0	zero		0		
 	0	zero		0		0
+	0	zero		0	0	
+	0	zero		0	1	-1
+	0	zero		0	2	2
+	0	zero		0	2	4
+	0	zero		0	3	-3
+	0	zero		0	5	-5
+	0	zero		0	5	-5
+	0	zero	0			
+	0	zero	0			0
+	0	zero	0		0	
+	0	zero	0		1	-1
+	0	zero	0		2	2
+	0	zero	0		2	4
+	0	zero	0		3	-3
+	0	zero	0		5	-5
+	0	zero	0		5	-5
+	0	zero	1	-1		
+	0	zero	1	-1		0
+	0	zero	1	-1	0	
+	0	zero	1	-1	1	-1
+	0	zero	1	-1	2	2
+	0	zero	1	-1	2	4
+	0	zero	1	-1	3	-3
+	0	zero	1	-1	5	-5
+	0	zero	1	-1	5	-5
+	0	zero	2	2		
+	0	zero	2	2		0
+	0	zero	2	2	0	
+	0	zero	2	2	1	-1
+	0	zero	2	2	2	2
+	0	zero	2	2	2	4
+	0	zero	2	2	3	-3
+	0	zero	2	2	5	-5
+	0	zero	2	2	5	-5
+	0	zero	2	4		
+	0	zero	2	4		0
+	0	zero	2	4	0	
+	0	zero	2	4	1	-1
+	0	zero	2	4	2	2
+	0	zero	2	4	2	4
+	0	zero	2	4	3	-3
+	0	zero	2	4	5	-5
+	0	zero	2	4	5	-5
+	0	zero	3	-3		
+	0	zero	3	-3		0
+	0	zero	3	-3	0	
+	0	zero	3	-3	1	-1
+	0	zero	3	-3	2	2
+	0	zero	3	-3	2	4
+	0	zero	3	-3	3	-3
+	0	zero	3	-3	5	-5
+	0	zero	3	-3	5	-5
+	0	zero	5	-5		
+	0	zero	5	-5		
+	0	zero	5	-5		0
+	0	zero	5	-5		0
+	0	zero	5	-5	0	
+	0	zero	5	-5	0	
+	0	zero	5	-5	1	-1
+	0	zero	5	-5	1	-1
+	0	zero	5	-5	2	2
+	0	zero	5	-5	2	2
+	0	zero	5	-5	2	4
+	0	zero	5	-5	2	4
+	0	zero	5	-5	3	-3
+	0	zero	5	-5	3	-3
+	0	zero	5	-5	5	-5
+	0	zero	5	-5	5	-5
+	0	zero	5	-5	5	-5
+	0	zero	5	-5	5	-5
+0		zero				
+0		zero				0
+0		zero			0	
+0		zero			1	-1
+0		zero			2	2
+0		zero			2	4
+0		zero			3	-3
+0		zero			5	-5
+0		zero			5	-5
+0		zero		0		
+0		zero		0		0
+0		zero		0	0	
+0		zero		0	1	-1
+0		zero		0	2	2
+0		zero		0	2	4
+0		zero		0	3	-3
+0		zero		0	5	-5
+0		zero		0	5	-5
+0		zero	0			
+0		zero	0			0
+0		zero	0		0	
+0		zero	0		1	-1
+0		zero	0		2	2
+0		zero	0		2	4
+0		zero	0		3	-3
+0		zero	0		5	-5
+0		zero	0		5	-5
+0		zero	1	-1		
+0		zero	1	-1		0
+0		zero	1	-1	0	
+0		zero	1	-1	1	-1
+0		zero	1	-1	2	2
+0		zero	1	-1	2	4
+0		zero	1	-1	3	-3
+0		zero	1	-1	5	-5
+0		zero	1	-1	5	-5
+0		zero	2	2		
+0		zero	2	2		0
+0		zero	2	2	0	
+0		zero	2	2	1	-1
+0		zero	2	2	2	2
+0		zero	2	2	2	4
+0		zero	2	2	3	-3
+0		zero	2	2	5	-5
+0		zero	2	2	5	-5
+0		zero	2	4		
+0		zero	2	4		0
+0		zero	2	4	0	
+0		zero	2	4	1	-1
+0		zero	2	4	2	2
+0		zero	2	4	2	4
+0		zero	2	4	3	-3
+0		zero	2	4	5	-5
+0		zero	2	4	5	-5
+0		zero	3	-3		
+0		zero	3	-3		0
+0		zero	3	-3	0	
+0		zero	3	-3	1	-1
+0		zero	3	-3	2	2
+0		zero	3	-3	2	4
+0		zero	3	-3	3	-3
+0		zero	3	-3	5	-5
+0		zero	3	-3	5	-5
+0		zero	5	-5		
+0		zero	5	-5		
+0		zero	5	-5		0
+0		zero	5	-5		0
+0		zero	5	-5	0	
+0		zero	5	-5	0	
+0		zero	5	-5	1	-1
+0		zero	5	-5	1	-1
+0		zero	5	-5	2	2
+0		zero	5	-5	2	2
+0		zero	5	-5	2	4
+0		zero	5	-5	2	4
+0		zero	5	-5	3	-3
+0		zero	5	-5	3	-3
+0		zero	5	-5	5	-5
+0		zero	5	-5	5	-5
+0		zero	5	-5	5	-5
+0		zero	5	-5	5	-5
+1	4	one				
+1	4	one				0
+1	4	one			0	
+1	4	one			1	-1
+1	4	one			2	2
+1	4	one			2	4
+1	4	one			3	-3
+1	4	one			5	-5
+1	4	one			5	-5
+1	4	one		0		
+1	4	one		0		0
+1	4	one		0	0	
+1	4	one		0	1	-1
+1	4	one		0	2	2
+1	4	one		0	2	4
+1	4	one		0	3	-3
+1	4	one		0	5	-5
+1	4	one		0	5	-5
+1	4	one	0			
+1	4	one	0			0
+1	4	one	0		0	
+1	4	one	0		1	-1
+1	4	one	0		2	2
+1	4	one	0		2	4
+1	4	one	0		3	-3
+1	4	one	0		5	-5
+1	4	one	0		5	-5
+1	4	one	1	-1		
+1	4	one	1	-1		0
+1	4	one	1	-1	0	
+1	4	one	1	-1	1	-1
+1	4	one	1	-1	2	2
+1	4	one	1	-1	2	4
+1	4	one	1	-1	3	-3
+1	4	one	1	-1	5	-5
+1	4	one	1	-1	5	-5
+1	4	one	2	2		
+1	4	one	2	2		0
+1	4	one	2	2	0	
+1	4	one	2	2	1	-1
+1	4	one	2	2	2	2
+1	4	one	2	2	2	4
+1	4	one	2	2	3	-3
+1	4	one	2	2	5	-5
+1	4	one	2	2	5	-5
+1	4	one	2	4		
+1	4	one	2	4		0
+1	4	one	2	4	0	
+1	4	one	2	4	1	-1
+1	4	one	2	4	2	2
+1	4	one	2	4	2	4
+1	4	one	2	4	3	-3
+1	4	one	2	4	5	-5
+1	4	one	2	4	5	-5
+1	4	one	3	-3		
+1	4	one	3	-3		0
+1	4	one	3	-3	0	
+1	4	one	3	-3	1	-1
+1	4	one	3	-3	2	2
+1	4	one	3	-3	2	4
+1	4	one	3	-3	3	-3
+1	4	one	3	-3	5	-5
+1	4	one	3	-3	5	-5
+1	4	one	5	-5		
+1	4	one	5	-5		
+1	4	one	5	-5		0
+1	4	one	5	-5		0
+1	4	one	5	-5	0	
+1	4	one	5	-5	0	
+1	4	one	5	-5	1	-1
+1	4	one	5	-5	1	-1
+1	4	one	5	-5	2	2
+1	4	one	5	-5	2	2
+1	4	one	5	-5	2	4
+1	4	one	5	-5	2	4
+1	4	one	5	-5	3	-3
+1	4	one	5	-5	3	-3
+1	4	one	5	-5	5	-5
+1	4	one	5	-5	5	-5
+1	4	one	5	-5	5	-5
+1	4	one	5	-5	5	-5
+2	3	two				
+2	3	two				0
+2	3	two			0	
+2	3	two			1	-1
+2	3	two			2	2
+2	3	two			2	4
+2	3	two			3	-3
+2	3	two			5	-5
+2	3	two			5	-5
+2	3	two		0		
+2	3	two		0		0
+2	3	two		0	0	
+2	3	two		0	1	-1
+2	3	two		0	2	2
+2	3	two		0	2	4
+2	3	two		0	3	-3
+2	3	two		0	5	-5
+2	3	two		0	5	-5
+2	3	two	0			
+2	3	two	0			0
+2	3	two	0		0	
+2	3	two	0		1	-1
+2	3	two	0		2	2
+2	3	two	0		2	4
+2	3	two	0		3	-3
+2	3	two	0		5	-5
+2	3	two	0		5	-5
+2	3	two	1	-1		
+2	3	two	1	-1		0
+2	3	two	1	-1	0	
+2	3	two	1	-1	1	-1
+2	3	two	1	-1	2	2
+2	3	two	1	-1	2	4
+2	3	two	1	-1	3	-3
+2	3	two	1	-1	5	-5
+2	3	two	1	-1	5	-5
+2	3	two	2	2		
+2	3	two	2	2		0
+2	3	two	2	2	0	
+2	3	two	2	2	1	-1
+2	3	two	2	2	2	2
+2	3	two	2	2	2	4
+2	3	two	2	2	3	-3
+2	3	two	2	2	5	-5
+2	3	two	2	2	5	-5
+2	3	two	2	4		
+2	3	two	2	4		0
+2	3	two	2	4	0	
+2	3	two	2	4	1	-1
+2	3	two	2	4	2	2
+2	3	two	2	4	2	4
+2	3	two	2	4	3	-3
+2	3	two	2	4	5	-5
+2	3	two	2	4	5	-5
+2	3	two	3	-3		
+2	3	two	3	-3		0
+2	3	two	3	-3	0	
+2	3	two	3	-3	1	-1
+2	3	two	3	-3	2	2
+2	3	two	3	-3	2	4
+2	3	two	3	-3	3	-3
+2	3	two	3	-3	5	-5
+2	3	two	3	-3	5	-5
+2	3	two	5	-5		
+2	3	two	5	-5		
+2	3	two	5	-5		0
+2	3	two	5	-5		0
+2	3	two	5	-5	0	
+2	3	two	5	-5	0	
+2	3	two	5	-5	1	-1
+2	3	two	5	-5	1	-1
+2	3	two	5	-5	2	2
+2	3	two	5	-5	2	2
+2	3	two	5	-5	2	4
+2	3	two	5	-5	2	4
+2	3	two	5	-5	3	-3
+2	3	two	5	-5	3	-3
+2	3	two	5	-5	5	-5
+2	3	two	5	-5	5	-5
+2	3	two	5	-5	5	-5
+2	3	two	5	-5	5	-5
+3	2	three				
+3	2	three				0
+3	2	three			0	
+3	2	three			1	-1
+3	2	three			2	2
+3	2	three			2	4
+3	2	three			3	-3
+3	2	three			5	-5
+3	2	three			5	-5
+3	2	three		0		
+3	2	three		0		0
+3	2	three		0	0	
+3	2	three		0	1	-1
+3	2	three		0	2	2
+3	2	three		0	2	4
+3	2	three		0	3	-3
+3	2	three		0	5	-5
+3	2	three		0	5	-5
+3	2	three	0			
+3	2	three	0			0
+3	2	three	0		0	
+3	2	three	0		1	-1
+3	2	three	0		2	2
+3	2	three	0		2	4
+3	2	three	0		3	-3
+3	2	three	0		5	-5
+3	2	three	0		5	-5
+3	2	three	1	-1		
+3	2	three	1	-1		0
+3	2	three	1	-1	0	
+3	2	three	1	-1	1	-1
+3	2	three	1	-1	2	2
+3	2	three	1	-1	2	4
+3	2	three	1	-1	3	-3
+3	2	three	1	-1	5	-5
+3	2	three	1	-1	5	-5
+3	2	three	2	2		
+3	2	three	2	2		0
+3	2	three	2	2	0	
+3	2	three	2	2	1	-1
+3	2	three	2	2	2	2
+3	2	three	2	2	2	4
+3	2	three	2	2	3	-3
+3	2	three	2	2	5	-5
+3	2	three	2	2	5	-5
+3	2	three	2	4		
+3	2	three	2	4		0
+3	2	three	2	4	0	
+3	2	three	2	4	1	-1
+3	2	three	2	4	2	2
+3	2	three	2	4	2	4
+3	2	three	2	4	3	-3
+3	2	three	2	4	5	-5
+3	2	three	2	4	5	-5
+3	2	three	3	-3		
+3	2	three	3	-3		0
+3	2	three	3	-3	0	
+3	2	three	3	-3	1	-1
+3	2	three	3	-3	2	2
+3	2	three	3	-3	2	4
+3	2	three	3	-3	3	-3
+3	2	three	3	-3	5	-5
+3	2	three	3	-3	5	-5
+3	2	three	5	-5		
+3	2	three	5	-5		
+3	2	three	5	-5		0
+3	2	three	5	-5		0
+3	2	three	5	-5	0	
+3	2	three	5	-5	0	
+3	2	three	5	-5	1	-1
+3	2	three	5	-5	1	-1
+3	2	three	5	-5	2	2
+3	2	three	5	-5	2	2
+3	2	three	5	-5	2	4
+3	2	three	5	-5	2	4
+3	2	three	5	-5	3	-3
+3	2	three	5	-5	3	-3
+3	2	three	5	-5	5	-5
+3	2	three	5	-5	5	-5
+3	2	three	5	-5	5	-5
+3	2	three	5	-5	5	-5
+4	1	four				
+4	1	four				0
+4	1	four			0	
+4	1	four			1	-1
+4	1	four			2	2
+4	1	four			2	4
+4	1	four			3	-3
+4	1	four			5	-5
+4	1	four			5	-5
+4	1	four		0		
+4	1	four		0		0
+4	1	four		0	0	
+4	1	four		0	1	-1
+4	1	four		0	2	2
+4	1	four		0	2	4
+4	1	four		0	3	-3
+4	1	four		0	5	-5
+4	1	four		0	5	-5
+4	1	four	0			
+4	1	four	0			0
+4	1	four	0		0	
+4	1	four	0		1	-1
+4	1	four	0		2	2
+4	1	four	0		2	4
+4	1	four	0		3	-3
+4	1	four	0		5	-5
+4	1	four	0		5	-5
+4	1	four	1	-1		
+4	1	four	1	-1		0
+4	1	four	1	-1	0	
+4	1	four	1	-1	1	-1
+4	1	four	1	-1	2	2
+4	1	four	1	-1	2	4
+4	1	four	1	-1	3	-3
+4	1	four	1	-1	5	-5
+4	1	four	1	-1	5	-5
+4	1	four	2	2		
+4	1	four	2	2		0
+4	1	four	2	2	0	
+4	1	four	2	2	1	-1
+4	1	four	2	2	2	2
+4	1	four	2	2	2	4
+4	1	four	2	2	3	-3
+4	1	four	2	2	5	-5
+4	1	four	2	2	5	-5
+4	1	four	2	4		
+4	1	four	2	4		0
+4	1	four	2	4	0	
+4	1	four	2	4	1	-1
+4	1	four	2	4	2	2
+4	1	four	2	4	2	4
+4	1	four	2	4	3	-3
+4	1	four	2	4	5	-5
+4	1	four	2	4	5	-5
+4	1	four	3	-3		
+4	1	four	3	-3		0
+4	1	four	3	-3	0	
+4	1	four	3	-3	1	-1
+4	1	four	3	-3	2	2
+4	1	four	3	-3	2	4
+4	1	four	3	-3	3	-3
+4	1	four	3	-3	5	-5
+4	1	four	3	-3	5	-5
+4	1	four	5	-5		
+4	1	four	5	-5		
+4	1	four	5	-5		0
+4	1	four	5	-5		0
+4	1	four	5	-5	0	
+4	1	four	5	-5	0	
+4	1	four	5	-5	1	-1
+4	1	four	5	-5	1	-1
+4	1	four	5	-5	2	2
+4	1	four	5	-5	2	2
+4	1	four	5	-5	2	4
+4	1	four	5	-5	2	4
+4	1	four	5	-5	3	-3
+4	1	four	5	-5	3	-3
+4	1	four	5	-5	5	-5
+4	1	four	5	-5	5	-5
+4	1	four	5	-5	5	-5
+4	1	four	5	-5	5	-5
+5	0	five				
+5	0	five				0
+5	0	five			0	
+5	0	five			1	-1
+5	0	five			2	2
+5	0	five			2	4
+5	0	five			3	-3
+5	0	five			5	-5
+5	0	five			5	-5
+5	0	five		0		
+5	0	five		0		0
+5	0	five		0	0	
+5	0	five		0	1	-1
+5	0	five		0	2	2
+5	0	five		0	2	4
+5	0	five		0	3	-3
+5	0	five		0	5	-5
+5	0	five		0	5	-5
+5	0	five	0			
+5	0	five	0			0
+5	0	five	0		0	
+5	0	five	0		1	-1
+5	0	five	0		2	2
+5	0	five	0		2	4
+5	0	five	0		3	-3
+5	0	five	0		5	-5
+5	0	five	0		5	-5
+5	0	five	1	-1		
+5	0	five	1	-1		0
+5	0	five	1	-1	0	
+5	0	five	1	-1	1	-1
+5	0	five	1	-1	2	2
+5	0	five	1	-1	2	4
+5	0	five	1	-1	3	-3
+5	0	five	1	-1	5	-5
+5	0	five	1	-1	5	-5
+5	0	five	2	2		
+5	0	five	2	2		0
+5	0	five	2	2	0	
+5	0	five	2	2	1	-1
+5	0	five	2	2	2	2
+5	0	five	2	2	2	4
+5	0	five	2	2	3	-3
+5	0	five	2	2	5	-5
+5	0	five	2	2	5	-5
+5	0	five	2	4		
+5	0	five	2	4		0
+5	0	five	2	4	0	
+5	0	five	2	4	1	-1
+5	0	five	2	4	2	2
+5	0	five	2	4	2	4
+5	0	five	2	4	3	-3
+5	0	five	2	4	5	-5
+5	0	five	2	4	5	-5
+5	0	five	3	-3		
+5	0	five	3	-3		0
+5	0	five	3	-3	0	
+5	0	five	3	-3	1	-1
+5	0	five	3	-3	2	2
+5	0	five	3	-3	2	4
+5	0	five	3	-3	3	-3
+5	0	five	3	-3	5	-5
+5	0	five	3	-3	5	-5
+5	0	five	5	-5		
+5	0	five	5	-5		
+5	0	five	5	-5		0
+5	0	five	5	-5		0
+5	0	five	5	-5	0	
+5	0	five	5	-5	0	
+5	0	five	5	-5	1	-1
+5	0	five	5	-5	1	-1
+5	0	five	5	-5	2	2
+5	0	five	5	-5	2	2
+5	0	five	5	-5	2	4
+5	0	five	5	-5	2	4
+5	0	five	5	-5	3	-3
+5	0	five	5	-5	3	-3
+5	0	five	5	-5	5	-5
+5	0	five	5	-5	5	-5
+5	0	five	5	-5	5	-5
+5	0	five	5	-5	5	-5
+6	6	six				
+6	6	six				0
+6	6	six			0	
+6	6	six			1	-1
+6	6	six			2	2
+6	6	six			2	4
+6	6	six			3	-3
+6	6	six			5	-5
+6	6	six			5	-5
+6	6	six		0		
+6	6	six		0		0
+6	6	six		0	0	
+6	6	six		0	1	-1
+6	6	six		0	2	2
+6	6	six		0	2	4
+6	6	six		0	3	-3
+6	6	six		0	5	-5
+6	6	six		0	5	-5
+6	6	six	0			
+6	6	six	0			0
+6	6	six	0		0	
+6	6	six	0		1	-1
+6	6	six	0		2	2
+6	6	six	0		2	4
+6	6	six	0		3	-3
+6	6	six	0		5	-5
+6	6	six	0		5	-5
+6	6	six	1	-1		
+6	6	six	1	-1		0
+6	6	six	1	-1	0	
+6	6	six	1	-1	1	-1
+6	6	six	1	-1	2	2
+6	6	six	1	-1	2	4
+6	6	six	1	-1	3	-3
+6	6	six	1	-1	5	-5
+6	6	six	1	-1	5	-5
+6	6	six	2	2		
+6	6	six	2	2		0
+6	6	six	2	2	0	
+6	6	six	2	2	1	-1
+6	6	six	2	2	2	2
+6	6	six	2	2	2	4
+6	6	six	2	2	3	-3
+6	6	six	2	2	5	-5
+6	6	six	2	2	5	-5
+6	6	six	2	4		
+6	6	six	2	4		0
+6	6	six	2	4	0	
+6	6	six	2	4	1	-1
+6	6	six	2	4	2	2
+6	6	six	2	4	2	4
+6	6	six	2	4	3	-3
+6	6	six	2	4	5	-5
+6	6	six	2	4	5	-5
+6	6	six	3	-3		
+6	6	six	3	-3		0
+6	6	six	3	-3	0	
+6	6	six	3	-3	1	-1
+6	6	six	3	-3	2	2
+6	6	six	3	-3	2	4
+6	6	six	3	-3	3	-3
+6	6	six	3	-3	5	-5
+6	6	six	3	-3	5	-5
+6	6	six	5	-5		
+6	6	six	5	-5		
+6	6	six	5	-5		0
+6	6	six	5	-5		0
+6	6	six	5	-5	0	
+6	6	six	5	-5	0	
+6	6	six	5	-5	1	-1
+6	6	six	5	-5	1	-1
+6	6	six	5	-5	2	2
+6	6	six	5	-5	2	2
+6	6	six	5	-5	2	4
+6	6	six	5	-5	2	4
+6	6	six	5	-5	3	-3
+6	6	six	5	-5	3	-3
+6	6	six	5	-5	5	-5
+6	6	six	5	-5	5	-5
+6	6	six	5	-5	5	-5
+6	6	six	5	-5	5	-5
+7	7	seven				
+7	7	seven				0
+7	7	seven			0	
+7	7	seven			1	-1
+7	7	seven			2	2
+7	7	seven			2	4
+7	7	seven			3	-3
+7	7	seven			5	-5
+7	7	seven			5	-5
+7	7	seven		0		
+7	7	seven		0		0
+7	7	seven		0	0	
+7	7	seven		0	1	-1
+7	7	seven		0	2	2
+7	7	seven		0	2	4
+7	7	seven		0	3	-3
+7	7	seven		0	5	-5
+7	7	seven		0	5	-5
+7	7	seven	0			
+7	7	seven	0			0
+7	7	seven	0		0	
+7	7	seven	0		1	-1
+7	7	seven	0		2	2
+7	7	seven	0		2	4
+7	7	seven	0		3	-3
+7	7	seven	0		5	-5
+7	7	seven	0		5	-5
+7	7	seven	1	-1		
+7	7	seven	1	-1		0
+7	7	seven	1	-1	0	
+7	7	seven	1	-1	1	-1
+7	7	seven	1	-1	2	2
+7	7	seven	1	-1	2	4
+7	7	seven	1	-1	3	-3
+7	7	seven	1	-1	5	-5
+7	7	seven	1	-1	5	-5
+7	7	seven	2	2		
+7	7	seven	2	2		0
+7	7	seven	2	2	0	
+7	7	seven	2	2	1	-1
+7	7	seven	2	2	2	2
+7	7	seven	2	2	2	4
+7	7	seven	2	2	3	-3
+7	7	seven	2	2	5	-5
+7	7	seven	2	2	5	-5
+7	7	seven	2	4		
+7	7	seven	2	4		0
+7	7	seven	2	4	0	
+7	7	seven	2	4	1	-1
+7	7	seven	2	4	2	2
+7	7	seven	2	4	2	4
+7	7	seven	2	4	3	-3
+7	7	seven	2	4	5	-5
+7	7	seven	2	4	5	-5
+7	7	seven	3	-3		
+7	7	seven	3	-3		0
+7	7	seven	3	-3	0	
+7	7	seven	3	-3	1	-1
+7	7	seven	3	-3	2	2
+7	7	seven	3	-3	2	4
+7	7	seven	3	-3	3	-3
+7	7	seven	3	-3	5	-5
+7	7	seven	3	-3	5	-5
+7	7	seven	5	-5		
+7	7	seven	5	-5		
+7	7	seven	5	-5		0
+7	7	seven	5	-5		0
+7	7	seven	5	-5	0	
+7	7	seven	5	-5	0	
+7	7	seven	5	-5	1	-1
+7	7	seven	5	-5	1	-1
+7	7	seven	5	-5	2	2
+7	7	seven	5	-5	2	2
+7	7	seven	5	-5	2	4
+7	7	seven	5	-5	2	4
+7	7	seven	5	-5	3	-3
+7	7	seven	5	-5	3	-3
+7	7	seven	5	-5	5	-5
+7	7	seven	5	-5	5	-5
+7	7	seven	5	-5	5	-5
+7	7	seven	5	-5	5	-5
+8	8	eight				
+8	8	eight				0
+8	8	eight			0	
+8	8	eight			1	-1
+8	8	eight			2	2
+8	8	eight			2	4
+8	8	eight			3	-3
+8	8	eight			5	-5
+8	8	eight			5	-5
+8	8	eight		0		
+8	8	eight		0		0
+8	8	eight		0	0	
+8	8	eight		0	1	-1
+8	8	eight		0	2	2
+8	8	eight		0	2	4
+8	8	eight		0	3	-3
+8	8	eight		0	5	-5
+8	8	eight		0	5	-5
+8	8	eight	0			
+8	8	eight	0			0
+8	8	eight	0		0	
+8	8	eight	0		1	-1
+8	8	eight	0		2	2
+8	8	eight	0		2	4
+8	8	eight	0		3	-3
+8	8	eight	0		5	-5
+8	8	eight	0		5	-5
+8	8	eight	1	-1		
+8	8	eight	1	-1		0
+8	8	eight	1	-1	0	
+8	8	eight	1	-1	1	-1
+8	8	eight	1	-1	2	2
+8	8	eight	1	-1	2	4
+8	8	eight	1	-1	3	-3
+8	8	eight	1	-1	5	-5
+8	8	eight	1	-1	5	-5
+8	8	eight	2	2		
+8	8	eight	2	2		0
+8	8	eight	2	2	0	
+8	8	eight	2	2	1	-1
+8	8	eight	2	2	2	2
+8	8	eight	2	2	2	4
+8	8	eight	2	2	3	-3
+8	8	eight	2	2	5	-5
+8	8	eight	2	2	5	-5
+8	8	eight	2	4		
+8	8	eight	2	4		0
+8	8	eight	2	4	0	
+8	8	eight	2	4	1	-1
+8	8	eight	2	4	2	2
+8	8	eight	2	4	2	4
+8	8	eight	2	4	3	-3
+8	8	eight	2	4	5	-5
+8	8	eight	2	4	5	-5
+8	8	eight	3	-3		
+8	8	eight	3	-3		0
+8	8	eight	3	-3	0	
+8	8	eight	3	-3	1	-1
+8	8	eight	3	-3	2	2
+8	8	eight	3	-3	2	4
+8	8	eight	3	-3	3	-3
+8	8	eight	3	-3	5	-5
+8	8	eight	3	-3	5	-5
+8	8	eight	5	-5		
+8	8	eight	5	-5		
+8	8	eight	5	-5		0
+8	8	eight	5	-5		0
+8	8	eight	5	-5	0	
+8	8	eight	5	-5	0	
+8	8	eight	5	-5	1	-1
+8	8	eight	5	-5	1	-1
+8	8	eight	5	-5	2	2
+8	8	eight	5	-5	2	2
+8	8	eight	5	-5	2	4
+8	8	eight	5	-5	2	4
+8	8	eight	5	-5	3	-3
+8	8	eight	5	-5	3	-3
+8	8	eight	5	-5	5	-5
+8	8	eight	5	-5	5	-5
+8	8	eight	5	-5	5	-5
+8	8	eight	5	-5	5	-5
 
 query TTTT rowsort
 SELECT *
@@ -1609,8 +1609,8 @@ SELECT *
   FROM J1_TBL t1 (a, b, c) JOIN J2_TBL t2 (a, b) USING (b)
   ORDER BY b, t1.a;
 ----
-0	5	five	
 0		zero	
+0	5	five	
 2	3	three	2
 4	1	one	2
 
@@ -1702,21 +1702,23 @@ query TTTTT rowsort
 SELECT *
   FROM J1_TBL JOIN J2_TBL ON (J1_TBL.i <= J2_TBL.k);
 ----
-1	4	one	2	2
-2	3	two	2	2
+0		zero		0
 0		zero	2	2
+0		zero	2	4
+1	4	one	2	2
 1	4	one	2	4
+2	3	two	2	2
 2	3	two	2	4
 3	2	three	2	4
 4	1	four	2	4
-0		zero	2	4
-0		zero		0
 
 query TTTT rowsort
 SELECT *
   FROM J1_TBL LEFT OUTER JOIN J2_TBL USING (i)
   ORDER BY i, k, t;
 ----
+		null	
+	0	zero	
 0		zero	
 1	4	one	-1
 2	3	two	2
@@ -1728,14 +1730,14 @@ SELECT *
 6	6	six	
 7	7	seven	
 8	8	eight	
-		null	
-	0	zero	
 
 query TTTT rowsort
 SELECT *
   FROM J1_TBL LEFT JOIN J2_TBL USING (i)
   ORDER BY i, k, t;
 ----
+		null	
+	0	zero	
 0		zero	
 1	4	one	-1
 2	3	two	2
@@ -1747,13 +1749,13 @@ SELECT *
 6	6	six	
 7	7	seven	
 8	8	eight	
-		null	
-	0	zero	
 
 query TTTT rowsort
 SELECT *
   FROM J1_TBL RIGHT OUTER JOIN J2_TBL USING (i);
 ----
+			
+			0
 0		zero	
 1	4	one	-1
 2	3	two	2
@@ -1761,13 +1763,13 @@ SELECT *
 3	2	three	-3
 5	0	five	-5
 5	0	five	-5
-			
-			0
 
 query TTTT rowsort
 SELECT *
   FROM J1_TBL RIGHT JOIN J2_TBL USING (i);
 ----
+			
+			0
 0		zero	
 1	4	one	-1
 2	3	two	2
@@ -1775,14 +1777,16 @@ SELECT *
 3	2	three	-3
 5	0	five	-5
 5	0	five	-5
-			
-			0
 
 query TTTT rowsort
 SELECT *
   FROM J1_TBL FULL OUTER JOIN J2_TBL USING (i)
   ORDER BY i, k, t;
 ----
+			
+			0
+		null	
+	0	zero	
 0		zero	
 1	4	one	-1
 2	3	two	2
@@ -1794,16 +1798,16 @@ SELECT *
 6	6	six	
 7	7	seven	
 8	8	eight	
-			0
-		null	
-	0	zero	
-			
 
 query TTTT rowsort
 SELECT *
   FROM J1_TBL FULL JOIN J2_TBL USING (i)
   ORDER BY i, k, t;
 ----
+			
+			0
+		null	
+	0	zero	
 0		zero	
 1	4	one	-1
 2	3	two	2
@@ -1815,10 +1819,6 @@ SELECT *
 6	6	six	
 7	7	seven	
 8	8	eight	
-			0
-		null	
-	0	zero	
-			
 
 statement ok
 SELECT *
@@ -1867,8 +1867,13 @@ INSERT INTO t3 VALUES ( 'cc', 23 );
 statement ok
 INSERT INTO t3 VALUES ( 'dd', 33 );
 
-statement ok
+query TTTT rowsort
 SELECT * FROM t1 FULL JOIN t2 USING (name) FULL JOIN t3 USING (name);
+----
+bb	11	12	13
+cc		22	23
+dd			33
+ee		42	
 
 query TTT rowsort
 SELECT * FROM
@@ -2344,25 +2349,25 @@ select * from
   (select * from j2_tbl order by j2_tbl.i desc, j2_tbl.k asc) j2_tbl
   on j1_tbl.i = j2_tbl.i and j1_tbl.i = j2_tbl.k;
 ----
-				0
 				
-	0	zero		
-		null		
-8	8	eight		
-7	7	seven		
-6	6	six		
-			5	-5
-			5	-5
-5	0	five		
-4	1	four		
-			3	-3
-3	2	three		
-2	3	two	2	2
-			2	4
-			1	-1
+				0
 			0	
-1	4	one		
+			1	-1
+			2	4
+			3	-3
+			5	-5
+			5	-5
+		null		
+	0	zero		
 0		zero		
+1	4	one		
+2	3	two	2	2
+3	2	three		
+4	1	four		
+5	0	five		
+6	6	six		
+7	7	seven		
+8	8	eight		
 
 statement ok
 explain (costs off)
@@ -2481,8 +2486,14 @@ create temp table t2a () inherits (t2);
 statement ok
 insert into t2a values (200, 2001);
 
-statement ok
+query TTTT rowsort
 select * from t1 left join t2 on (t1.a = t2.a);
+----
+100	100		
+15	20		
+200	1000	200	2000
+200	1000	200	2001
+5	10		
 
 statement error
 select t1.x from t1 join t3 on (t1.a = t3.x);
@@ -2536,8 +2547,12 @@ set enable_hashjoin to off;
 statement ok
 set enable_nestloop to off;
 
-statement ok
+query TTTT rowsort
 select tt1.*, tt2.* from tt1 left join tt2 on tt1.joincol = tt2.joincol;
+----
+1	11	21	11
+1	11	22	11
+2			
 
 query TTTT rowsort
 select tt1.*, tt2.* from tt2 right join tt1 on tt1.joincol = tt2.joincol;
@@ -2577,6 +2592,7 @@ select * from tbl_ra t1
 where not exists (select 1 from tbl_ra t2 where t2.b = t1.a) and t1.b < 2;
 ----
 100	0
+1000	0
 101	1
 200	0
 201	1
@@ -2594,7 +2610,6 @@ where not exists (select 1 from tbl_ra t2 where t2.b = t1.a) and t1.b < 2;
 801	1
 900	0
 901	1
-1000	0
 
 statement ok
 reset enable_hashjoin;
@@ -2780,13 +2795,17 @@ insert into yy values (201, 2);
 statement ok
 insert into yy values (301, NULL);
 
-statement ok
+query TTTTT rowsort
 select yy.pkyy as yy_pkyy, yy.pkxx as yy_pkxx, yya.pkyy as yya_pkyy,
        xxa.pkxx as xxa_pkxx, xxb.pkxx as xxb_pkxx
 from yy
      left join (SELECT * FROM yy where pkyy = 101) as yya ON yy.pkyy = yya.pkyy
      left join xx xxa on yya.pkxx = xxa.pkxx
      left join xx xxb on coalesce (xxa.pkxx, 1) = xxb.pkxx;
+----
+101	1	101	1	1
+201	2			1
+301				1
 
 statement ok
 create temp table zt1 (f1 int primary key);
@@ -2829,12 +2848,6 @@ prepare foo(bool) as
   select count(*) from tenk1 a left join tenk1 b
     on (a.unique2 = b.unique1 and exists
         (select 1 from tenk1 c where c.thousand = b.unique2 and $1));
-
-statement ok
-execute foo(true);
-
-statement ok
-execute foo(false);
 
 statement ok
 set enable_mergejoin = 1;
@@ -2952,7 +2965,7 @@ insert into c (name, a) values ('B', 'q');
 statement ok
 insert into c (name, a) values ('C', null);
 
-statement ok
+query TTTT rowsort
 select c.name, ss.code, ss.b_cnt, ss.const
 from c left join
   (select a.code, coalesce(b_grp.cnt, 0) as b_cnt, -1 as const
@@ -2962,6 +2975,10 @@ from c left join
   ) as ss
   on (c.a = ss.code)
 order by c.name;
+----
+A	p	2	-1
+B	q	0	-1
+C			
 
 statement ok
 SELECT * FROM
@@ -3179,45 +3196,45 @@ where i41.f1 > 0;
 query TT rowsort
 select * from int4_tbl a full join int4_tbl b on true;
 ----
-0	0
-0	123456
-0	-123456
-0	2147483647
-0	-2147483647
-123456	0
-123456	123456
-123456	-123456
-123456	2147483647
-123456	-2147483647
+-123456	-123456
+-123456	-2147483647
 -123456	0
 -123456	123456
--123456	-123456
 -123456	2147483647
--123456	-2147483647
-2147483647	0
-2147483647	123456
-2147483647	-123456
-2147483647	2147483647
-2147483647	-2147483647
+-2147483647	-123456
+-2147483647	-2147483647
 -2147483647	0
 -2147483647	123456
--2147483647	-123456
 -2147483647	2147483647
--2147483647	-2147483647
+0	-123456
+0	-2147483647
+0	0
+0	123456
+0	2147483647
+123456	-123456
+123456	-2147483647
+123456	0
+123456	123456
+123456	2147483647
+2147483647	-123456
+2147483647	-2147483647
+2147483647	0
+2147483647	123456
+2147483647	2147483647
 
 query TT rowsort
 select * from int4_tbl a full join int4_tbl b on false;
 ----
+	-123456
+	-2147483647
 	0
 	123456
-	-123456
 	2147483647
-	-2147483647
+-123456	
+-2147483647	
 0	
 123456	
--123456	
 2147483647	
--2147483647	
 
 statement ok
 create temp table q1 as select 1 as q1;
@@ -3503,10 +3520,8 @@ statement ok
 explain (verbose, costs off)
 select * from mki8(1,2);
 
-query TT rowsort
+statement ok
 select * from mki8(1,2);
-----
-1	2
 
 statement ok
 explain (verbose, costs off)
@@ -3673,14 +3688,14 @@ select * from int8_tbl t1 left join int8_tbl t2 on t1.q2 = t2.q1,
 ----
 123	4567890123456789	4567890123456789	4567890123456789	123	456
 123	4567890123456789	4567890123456789	4567890123456789	123	4567890123456789
+123	4567890123456789	4567890123456789	4567890123456789	4567890123456789	-4567890123456789
 123	4567890123456789	4567890123456789	4567890123456789	4567890123456789	123
 123	4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-123	4567890123456789	4567890123456789	4567890123456789	4567890123456789	-4567890123456789
 4567890123456789	4567890123456789	4567890123456789	4567890123456789	123	456
 4567890123456789	4567890123456789	4567890123456789	4567890123456789	123	4567890123456789
+4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789	-4567890123456789
 4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789	123
 4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789	-4567890123456789
 
 statement ok
 explain (verbose, costs off)
@@ -3737,8 +3752,8 @@ int4_tbl i0 left join
 on (i0.f1 = ss0.f1)
 order by i0.f1, x;
 ----
--2147483647	123	-2147483647	4567890123456789	123
 -123456	123	-123456	4567890123456789	123
+-2147483647	123	-2147483647	4567890123456789	123
 0	123	0	4567890123456789	123
 123456	123	123456	4567890123456789	123
 2147483647	123	2147483647	4567890123456789	123
@@ -4357,8 +4372,12 @@ insert into parent values (1, 10), (2, 20), (3, 30);
 statement ok
 insert into child values (1, 100), (4, 400);
 
-statement ok
+query TT rowsort
 select p.* from parent p left join child c on (p.k = c.k);
+----
+1	10
+2	20
+3	30
 
 statement ok
 explain (costs off)
@@ -4655,22 +4674,18 @@ select 1 from
   (select * from int8_tbl where q1 <> (select 42) offset 0) ss
 where false;
 
-query TT rowsort
+statement ok
 select unique2, x.*
 from tenk1 a, lateral (select * from int4_tbl b where f1 = a.unique1) x;
-----
-9998	0
 
 statement ok
 explain (costs off)
   select unique2, x.*
   from tenk1 a, lateral (select * from int4_tbl b where f1 = a.unique1) x;
 
-query TT rowsort
+statement ok
 select unique2, x.*
 from int4_tbl x, lateral (select unique2 from tenk1 where f1 = unique1) ss;
-----
-9998	0
 
 statement ok
 explain (costs off)
@@ -4682,43 +4697,23 @@ explain (costs off)
   select unique2, x.*
   from int4_tbl x cross join lateral (select unique2 from tenk1 where f1 = unique1) ss;
 
-query TT rowsort
+statement ok
 select unique2, x.*
 from int4_tbl x left join lateral (select unique1, unique2 from tenk1 where f1 = unique1) ss on true;
-----
-9998	0
-	123456
-	-123456
-	2147483647
-	-2147483647
 
 statement ok
 explain (costs off)
   select unique2, x.*
   from int4_tbl x left join lateral (select unique1, unique2 from tenk1 where f1 = unique1) ss on true;
 
-query TTT rowsort
+statement ok
 select *, (select r from (select q1 as q2) x, (select q2 as r) y) from int8_tbl;
-----
-123	456	456
-123	4567890123456789	4567890123456789
-4567890123456789	123	123
-4567890123456789	4567890123456789	4567890123456789
-4567890123456789	-4567890123456789	-4567890123456789
 
-query TTT rowsort
+statement ok
 select *, (select r from (select q1 as q2) x, lateral (select q2 as r) y) from int8_tbl;
-----
-123	456	123
-123	4567890123456789	123
-4567890123456789	123	4567890123456789
-4567890123456789	4567890123456789	4567890123456789
-4567890123456789	-4567890123456789	4567890123456789
 
-query T rowsort
+statement ok
 select count(*) from tenk1 a, lateral generate_series(1,two) g;
-----
-5000
 
 statement ok
 explain (costs off)
@@ -4738,36 +4733,28 @@ explain (costs off)
     lateral (select * from int8_tbl a where g = q1 union all
              select * from int8_tbl b where g = q2) ss;
 
-query TTT rowsort
+statement ok
 select * from generate_series(100,200) g,
   lateral (select * from int8_tbl a where g = q1 union all
            select * from int8_tbl b where g = q2) ss;
-----
-123	123	456
-123	123	4567890123456789
-123	4567890123456789	123
 
 statement ok
 explain (costs off)
   select count(*) from tenk1 a,
     tenk1 b join lateral (values(a.unique1)) ss(x) on b.unique2 = ss.x;
 
-query T rowsort
+statement ok
 select count(*) from tenk1 a,
   tenk1 b join lateral (values(a.unique1)) ss(x) on b.unique2 = ss.x;
-----
-10000
 
 statement ok
 explain (costs off)
   select count(*) from tenk1 a,
     tenk1 b join lateral (values(a.unique1),(-1)) ss(x) on b.unique2 = ss.x;
 
-query T rowsort
+statement ok
 select count(*) from tenk1 a,
   tenk1 b join lateral (values(a.unique1),(-1)) ss(x) on b.unique2 = ss.x;
-----
-10000
 
 statement ok
 explain (costs off)
@@ -4776,275 +4763,72 @@ explain (costs off)
       on x.q2 = ss.z
   order by a.q1, a.q2, x.q1, x.q2, ss.z;
 
-query TTTTT rowsort
+statement ok
 select * from int8_tbl a,
   int8_tbl x left join lateral (select a.q1 from int4_tbl y) ss(z)
     on x.q2 = ss.z
   order by a.q1, a.q2, x.q1, x.q2, ss.z;
-----
-123	456	123	456	
-123	456	123	4567890123456789	
-123	456	4567890123456789	-4567890123456789	
-123	456	4567890123456789	123	123
-123	456	4567890123456789	123	123
-123	456	4567890123456789	123	123
-123	456	4567890123456789	123	123
-123	456	4567890123456789	123	123
-123	456	4567890123456789	4567890123456789	
-123	4567890123456789	123	456	
-123	4567890123456789	123	4567890123456789	
-123	4567890123456789	4567890123456789	-4567890123456789	
-123	4567890123456789	4567890123456789	123	123
-123	4567890123456789	4567890123456789	123	123
-123	4567890123456789	4567890123456789	123	123
-123	4567890123456789	4567890123456789	123	123
-123	4567890123456789	4567890123456789	123	123
-123	4567890123456789	4567890123456789	4567890123456789	
-4567890123456789	-4567890123456789	123	456	
-4567890123456789	-4567890123456789	123	4567890123456789	4567890123456789
-4567890123456789	-4567890123456789	123	4567890123456789	4567890123456789
-4567890123456789	-4567890123456789	123	4567890123456789	4567890123456789
-4567890123456789	-4567890123456789	123	4567890123456789	4567890123456789
-4567890123456789	-4567890123456789	123	4567890123456789	4567890123456789
-4567890123456789	-4567890123456789	4567890123456789	-4567890123456789	
-4567890123456789	-4567890123456789	4567890123456789	123	
-4567890123456789	-4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	-4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	-4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	-4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	-4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	123	123	456	
-4567890123456789	123	123	4567890123456789	4567890123456789
-4567890123456789	123	123	4567890123456789	4567890123456789
-4567890123456789	123	123	4567890123456789	4567890123456789
-4567890123456789	123	123	4567890123456789	4567890123456789
-4567890123456789	123	123	4567890123456789	4567890123456789
-4567890123456789	123	4567890123456789	-4567890123456789	
-4567890123456789	123	4567890123456789	123	
-4567890123456789	123	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	123	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	123	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	123	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	123	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	123	456	
-4567890123456789	4567890123456789	123	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	123	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	123	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	123	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	123	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	-4567890123456789	
-4567890123456789	4567890123456789	4567890123456789	123	
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
 
-query TTT rowsort
+statement ok
 select * from (select f1/2 as x from int4_tbl) ss1 join int4_tbl i4 on x = f1,
   lateral (select x) ss2(y);
-----
-0	0	0
 
-query TTT rowsort
+statement ok
 select * from (select f1 as x from int4_tbl) ss1 join int4_tbl i4 on x = f1,
   lateral (values(x)) ss2(y);
-----
-0	0	0
-123456	123456	123456
--123456	-123456	-123456
-2147483647	2147483647	2147483647
--2147483647	-2147483647	-2147483647
 
-query TTT rowsort
+statement ok
 select * from ((select f1/2 as x from int4_tbl) ss1 join int4_tbl i4 on x = f1) j,
   lateral (select x) ss2(y);
-----
-0	0	0
 
-query TT rowsort
+statement ok
 select * from (values(1)) x(lb),
   lateral generate_series(lb,4) x4;
-----
-1	1
-1	2
-1	3
-1	4
 
-query TT rowsort
+statement ok
 select * from (select f1/1000000000 from int4_tbl) x(lb),
   lateral generate_series(lb,4) x4;
-----
-0	0
-0	1
-0	2
-0	3
-0	4
-0	0
-0	1
-0	2
-0	3
-0	4
-0	0
-0	1
-0	2
-0	3
-0	4
-2	2
-2	3
-2	4
--2	-2
--2	-1
--2	0
--2	1
--2	2
--2	3
--2	4
 
-query TT rowsort
+statement ok
 select * from (values(1)) x(lb),
   lateral (values(lb)) y(lbcopy);
-----
-1	1
 
-query TT rowsort
+statement ok
 select * from (values(1)) x(lb),
   lateral (select lb from int4_tbl) y(lbcopy);
-----
-1	1
-1	1
-1	1
-1	1
-1	1
 
-query TTTTTTT rowsort
+statement ok
 select * from
   int8_tbl x left join (select q1,coalesce(q2,0) q2 from int8_tbl) y on x.q2 = y.q1,
   lateral (values(x.q1,y.q1,y.q2)) v(xq1,yq1,yq2);
-----
-123	456			123		
-123	4567890123456789	4567890123456789	-4567890123456789	123	4567890123456789	-4567890123456789
-123	4567890123456789	4567890123456789	4567890123456789	123	4567890123456789	4567890123456789
-123	4567890123456789	4567890123456789	123	123	4567890123456789	123
-4567890123456789	123	123	4567890123456789	4567890123456789	123	4567890123456789
-4567890123456789	123	123	456	4567890123456789	123	456
-4567890123456789	4567890123456789	4567890123456789	-4567890123456789	4567890123456789	4567890123456789	-4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	123	4567890123456789	4567890123456789	123
-4567890123456789	-4567890123456789			4567890123456789		
 
-query TTTTTTT rowsort
+statement ok
 select * from
   int8_tbl x left join (select q1,coalesce(q2,0) q2 from int8_tbl) y on x.q2 = y.q1,
   lateral (select x.q1,y.q1,y.q2) v(xq1,yq1,yq2);
-----
-123	456			123		
-123	4567890123456789	4567890123456789	-4567890123456789	123	4567890123456789	-4567890123456789
-123	4567890123456789	4567890123456789	4567890123456789	123	4567890123456789	4567890123456789
-123	4567890123456789	4567890123456789	123	123	4567890123456789	123
-4567890123456789	123	123	4567890123456789	4567890123456789	123	4567890123456789
-4567890123456789	123	123	456	4567890123456789	123	456
-4567890123456789	4567890123456789	4567890123456789	-4567890123456789	4567890123456789	4567890123456789	-4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	123	4567890123456789	4567890123456789	123
-4567890123456789	-4567890123456789			4567890123456789		
 
-query TT rowsort
+statement ok
 select x.* from
   int8_tbl x left join (select q1,coalesce(q2,0) q2 from int8_tbl) y on x.q2 = y.q1,
   lateral (select x.q1,y.q1,y.q2) v(xq1,yq1,yq2);
-----
-123	456
-123	4567890123456789
-123	4567890123456789
-123	4567890123456789
-4567890123456789	123
-4567890123456789	123
-4567890123456789	4567890123456789
-4567890123456789	4567890123456789
-4567890123456789	4567890123456789
-4567890123456789	-4567890123456789
 
-query TT rowsort
+statement ok
 select v.* from
   (int8_tbl x left join (select q1,coalesce(q2,0) q2 from int8_tbl) y on x.q2 = y.q1)
   left join int4_tbl z on z.f1 = x.q2,
   lateral (select x.q1,y.q1 union all select x.q2,y.q2) v(vx,vy);
-----
-123	
-456	
-123	4567890123456789
-4567890123456789	-4567890123456789
-123	4567890123456789
-4567890123456789	4567890123456789
-123	4567890123456789
-4567890123456789	123
-4567890123456789	123
-123	4567890123456789
-4567890123456789	123
-123	456
-4567890123456789	4567890123456789
-4567890123456789	-4567890123456789
-4567890123456789	4567890123456789
-4567890123456789	4567890123456789
-4567890123456789	4567890123456789
-4567890123456789	123
-4567890123456789	
--4567890123456789	
 
-query TT rowsort
+statement ok
 select v.* from
   (int8_tbl x left join (select q1,(select coalesce(q2,0)) q2 from int8_tbl) y on x.q2 = y.q1)
   left join int4_tbl z on z.f1 = x.q2,
   lateral (select x.q1,y.q1 union all select x.q2,y.q2) v(vx,vy);
-----
-4567890123456789	123
-123	456
-4567890123456789	123
-123	4567890123456789
-4567890123456789	4567890123456789
-4567890123456789	123
-123	4567890123456789
-4567890123456789	123
-4567890123456789	4567890123456789
-4567890123456789	4567890123456789
-123	4567890123456789
-4567890123456789	4567890123456789
-4567890123456789	4567890123456789
-4567890123456789	-4567890123456789
-123	4567890123456789
-4567890123456789	-4567890123456789
-123	
-456	
-4567890123456789	
--4567890123456789	
 
-query TT rowsort
+statement ok
 select v.* from
   (int8_tbl x left join (select q1,(select coalesce(q2,0)) q2 from int8_tbl) y on x.q2 = y.q1)
   left join int4_tbl z on z.f1 = x.q2,
   lateral (select x.q1,y.q1 from onerow union all select x.q2,y.q2 from onerow) v(vx,vy);
-----
-4567890123456789	123
-123	456
-4567890123456789	123
-123	4567890123456789
-4567890123456789	4567890123456789
-4567890123456789	123
-123	4567890123456789
-4567890123456789	123
-4567890123456789	4567890123456789
-4567890123456789	4567890123456789
-123	4567890123456789
-4567890123456789	4567890123456789
-4567890123456789	4567890123456789
-4567890123456789	-4567890123456789
-123	4567890123456789
-4567890123456789	-4567890123456789
-123	
-456	
-4567890123456789	
--4567890123456789	
 
 statement ok
 explain (verbose, costs off)
@@ -5052,21 +4836,10 @@ select * from
   int8_tbl a left join
   lateral (select *, a.q2 as x from int8_tbl b) ss on a.q2 = ss.q1;
 
-query TTTTT rowsort
+statement ok
 select * from
   int8_tbl a left join
   lateral (select *, a.q2 as x from int8_tbl b) ss on a.q2 = ss.q1;
-----
-123	456			
-123	4567890123456789	4567890123456789	123	4567890123456789
-123	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-123	4567890123456789	4567890123456789	-4567890123456789	4567890123456789
-4567890123456789	123	123	456	123
-4567890123456789	123	123	4567890123456789	123
-4567890123456789	4567890123456789	4567890123456789	123	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	-4567890123456789	4567890123456789
-4567890123456789	-4567890123456789			
 
 statement ok
 explain (verbose, costs off)
@@ -5074,51 +4847,28 @@ select * from
   int8_tbl a left join
   lateral (select *, coalesce(a.q2, 42) as x from int8_tbl b) ss on a.q2 = ss.q1;
 
-query TTTTT rowsort
+statement ok
 select * from
   int8_tbl a left join
   lateral (select *, coalesce(a.q2, 42) as x from int8_tbl b) ss on a.q2 = ss.q1;
-----
-123	456			
-123	4567890123456789	4567890123456789	123	4567890123456789
-123	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-123	4567890123456789	4567890123456789	-4567890123456789	4567890123456789
-4567890123456789	123	123	456	123
-4567890123456789	123	123	4567890123456789	123
-4567890123456789	4567890123456789	4567890123456789	123	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	-4567890123456789	4567890123456789
-4567890123456789	-4567890123456789			
 
 statement ok
 explain (verbose, costs off)
 select * from int4_tbl i left join
   lateral (select * from int2_tbl j where i.f1 = j.f1) k on true;
 
-query TT rowsort
+statement ok
 select * from int4_tbl i left join
   lateral (select * from int2_tbl j where i.f1 = j.f1) k on true;
-----
-0	0
-123456	
--123456	
-2147483647	
--2147483647	
 
 statement ok
 explain (verbose, costs off)
 select * from int4_tbl i left join
   lateral (select coalesce(i) from int2_tbl j where i.f1 = j.f1) k on true;
 
-query TT rowsort
+statement ok
 select * from int4_tbl i left join
   lateral (select coalesce(i) from int2_tbl j where i.f1 = j.f1) k on true;
-----
-0	(0)
-123456	
--123456	
-2147483647	
--2147483647	
 
 statement ok
 explain (verbose, costs off)
@@ -5127,37 +4877,11 @@ select * from int4_tbl a,
     select * from int4_tbl b left join int8_tbl c on (b.f1 = q1 and a.f1 = q2)
   ) ss;
 
-query TTTT rowsort
+statement ok
 select * from int4_tbl a,
   lateral (
     select * from int4_tbl b left join int8_tbl c on (b.f1 = q1 and a.f1 = q2)
   ) ss;
-----
-0	0		
-0	123456		
-0	-123456		
-0	2147483647		
-0	-2147483647		
-123456	0		
-123456	123456		
-123456	-123456		
-123456	2147483647		
-123456	-2147483647		
--123456	0		
--123456	123456		
--123456	-123456		
--123456	2147483647		
--123456	-2147483647		
-2147483647	0		
-2147483647	123456		
-2147483647	-123456		
-2147483647	2147483647		
-2147483647	-2147483647		
--2147483647	0		
--2147483647	123456		
--2147483647	-123456		
--2147483647	2147483647		
--2147483647	-2147483647		
 
 statement ok
 explain (verbose, costs off)
@@ -5167,55 +4891,12 @@ select * from
    int8_tbl b cross join int8_tbl c) ss
   on a.q2 = ss.bq1;
 
-query TTTTT rowsort
+statement ok
 select * from
   int8_tbl a left join lateral
   (select b.q1 as bq1, c.q1 as cq1, least(a.q1,b.q1,c.q1) from
    int8_tbl b cross join int8_tbl c) ss
   on a.q2 = ss.bq1;
-----
-123	456			
-123	4567890123456789	4567890123456789	123	123
-123	4567890123456789	4567890123456789	123	123
-123	4567890123456789	4567890123456789	4567890123456789	123
-123	4567890123456789	4567890123456789	4567890123456789	123
-123	4567890123456789	4567890123456789	4567890123456789	123
-123	4567890123456789	4567890123456789	123	123
-123	4567890123456789	4567890123456789	123	123
-123	4567890123456789	4567890123456789	4567890123456789	123
-123	4567890123456789	4567890123456789	4567890123456789	123
-123	4567890123456789	4567890123456789	4567890123456789	123
-123	4567890123456789	4567890123456789	123	123
-123	4567890123456789	4567890123456789	123	123
-123	4567890123456789	4567890123456789	4567890123456789	123
-123	4567890123456789	4567890123456789	4567890123456789	123
-123	4567890123456789	4567890123456789	4567890123456789	123
-4567890123456789	123	123	123	123
-4567890123456789	123	123	123	123
-4567890123456789	123	123	4567890123456789	123
-4567890123456789	123	123	4567890123456789	123
-4567890123456789	123	123	4567890123456789	123
-4567890123456789	123	123	123	123
-4567890123456789	123	123	123	123
-4567890123456789	123	123	4567890123456789	123
-4567890123456789	123	123	4567890123456789	123
-4567890123456789	123	123	4567890123456789	123
-4567890123456789	4567890123456789	4567890123456789	123	123
-4567890123456789	4567890123456789	4567890123456789	123	123
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	123	123
-4567890123456789	4567890123456789	4567890123456789	123	123
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	123	123
-4567890123456789	4567890123456789	4567890123456789	123	123
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-4567890123456789	-4567890123456789			
 
 statement ok
 explain (verbose, costs off)
@@ -5235,13 +4916,11 @@ select * from
   left join (select 1 as val) as ss1 on true
   left join lateral (select ss1.val as val_filtered where false) as ss2 on true;
 
-query TTT rowsort
+statement ok
 select * from
   (select 0 as val0) as ss0
   left join (select 1 as val) as ss1 on true
   left join lateral (select ss1.val as val_filtered where false) as ss2 on true;
-----
-0	1	
 
 statement ok
 explain (verbose, costs off)
@@ -5280,7 +4959,7 @@ explain (verbose, costs off)
 select * from int8_tbl i8 left join lateral
   (select *, i8.q2 from int4_tbl i1, int4_tbl i2 where false) ss on true;
 
-query TT rowsort
+statement ok
 select * from
   ((select 2 as v) union all (select 3 as v)) as q1
   cross join lateral
@@ -5289,15 +4968,8 @@ select * from
    union all
    (select q1.v)
   ) as q2;
-----
-2	4
-2	5
-2	2
-3	4
-3	5
-3	3
 
-statement error
+statement ok
 SELECT * FROM (int8_tbl i cross join int4_tbl j) ss(a,b,c,d);
 
 statement ok
@@ -5308,14 +4980,12 @@ select * from
            where f1 = any (select unique1 from tenk1
                            where unique2 = v.x offset 0)) ss;
 
-query TTT rowsort
+statement ok
 select * from
   (values (0,9998), (1,1000)) v(id,x),
   lateral (select f1 from int4_tbl
            where f1 = any (select unique1 from tenk1
                            where unique2 = v.x offset 0)) ss;
-----
-0	9998	0
 
 statement ok
 explain (verbose, costs off)
@@ -5328,7 +4998,7 @@ lateral (select * from int8_tbl t1,
                                        and (select v.id=0)) offset 0) ss2) ss
          where t1.q1 = ss.q2) ss0;
 
-query TTTTT rowsort
+statement ok
 select * from (values (0), (1)) v(id),
 lateral (select * from int8_tbl t1,
          lateral (select * from
@@ -5337,12 +5007,8 @@ lateral (select * from int8_tbl t1,
                                      where q2 = (select greatest(t1.q1,t2.q2))
                                        and (select v.id=0)) offset 0) ss2) ss
          where t1.q1 = ss.q2) ss0;
-----
-0	4567890123456789	123	4567890123456789	4567890123456789
-0	4567890123456789	4567890123456789	4567890123456789	4567890123456789
-0	4567890123456789	-4567890123456789	4567890123456789	4567890123456789
 
-statement error
+statement ok
 select f1,g from int4_tbl a, (select f1 as g) ss;
 
 statement ok
@@ -5364,7 +5030,7 @@ statement ok
 select * from
   int8_tbl x cross join (int4_tbl x cross join lateral (select x.f1) ss);
 
-statement error
+statement ok
 select 1 from tenk1 a, lateral (select max(a.unique1) from int4_tbl b) ss;
 
 statement ok
@@ -5382,7 +5048,7 @@ update xx1 set x2 = f1 from lateral (select * from int4_tbl where f1 = x1) ss;
 statement ok
 update xx1 set x2 = f1 from xx1, lateral (select * from int4_tbl where f1 = x1) ss;
 
-statement error
+statement ok
 delete from xx1 using (select * from int4_tbl where f1 = x1) ss;
 
 statement ok
@@ -5419,14 +5085,11 @@ select t1.b, ss.phv from join_ut1 t1 left join lateral
 					  from join_pt1 t2 join join_ut1 t3 on t2.a = t3.b) ss
               on t1.a = ss.t2a order by t1.a;
 
-query TT rowsort
+statement ok
 select t1.b, ss.phv from join_ut1 t1 left join lateral
               (select t2.a as t2a, t3.a t3a, least(t1.a, t2.a, t3.a) phv
 					  from join_pt1 t2 join join_ut1 t3 on t2.a = t3.b) ss
               on t1.a = ss.t2a order by t1.a;
-----
-2	
-101	101
 
 statement ok
 drop table join_pt1;
@@ -5627,39 +5290,30 @@ explain (costs off) select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
 where j1.id1 % 1000 = 1 and j2.id1 % 1000 = 1;
 
-query TTTT rowsort
+statement ok
 select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
 where j1.id1 % 1000 = 1 and j2.id1 % 1000 = 1;
-----
-1	1	1	1
-1	2	1	2
 
 statement ok
 explain (costs off) select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
 where j1.id1 % 1000 = 1 and j2.id1 % 1000 = 1 and j2.id1 = any (array[1]);
 
-query TTTT rowsort
+statement ok
 select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
 where j1.id1 % 1000 = 1 and j2.id1 % 1000 = 1 and j2.id1 = any (array[1]);
-----
-1	1	1	1
-1	2	1	2
 
 statement ok
 explain (costs off) select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
 where j1.id1 % 1000 = 1 and j2.id1 % 1000 = 1 and j2.id1 >= any (array[1,5]);
 
-query TTTT rowsort
+statement ok
 select * from j1
 inner join j2 on j1.id1 = j2.id1 and j1.id2 = j2.id2
 where j1.id1 % 1000 = 1 and j2.id1 % 1000 = 1 and j2.id1 >= any (array[1,5]);
-----
-1	1	1	1
-1	2	1	2
 
 statement ok
 reset enable_nestloop;

@@ -22,32 +22,39 @@ SELECT onek.unique1, onek.stringu1 FROM onek
    WHERE onek.unique1 < 20
    ORDER BY unique1 using >;
 ----
-19	TAAAAA
-18	SAAAAA
-17	RAAAAA
-16	QAAAAA
-15	PAAAAA
-14	OAAAAA
-13	NAAAAA
-12	MAAAAA
-11	LAAAAA
-10	KAAAAA
-9	JAAAAA
-8	IAAAAA
-7	HAAAAA
-6	GAAAAA
-5	FAAAAA
-4	EAAAAA
-3	DAAAAA
-2	CAAAAA
-1	BAAAAA
 0	AAAAAA
+1	BAAAAA
+10	KAAAAA
+11	LAAAAA
+12	MAAAAA
+13	NAAAAA
+14	OAAAAA
+15	PAAAAA
+16	QAAAAA
+17	RAAAAA
+18	SAAAAA
+19	TAAAAA
+2	CAAAAA
+3	DAAAAA
+4	EAAAAA
+5	FAAAAA
+6	GAAAAA
+7	HAAAAA
+8	IAAAAA
+9	JAAAAA
 
 query TT rowsort
 SELECT onek.unique1, onek.stringu1 FROM onek
    WHERE onek.unique1 > 980
    ORDER BY stringu1 using <;
 ----
+981	TLAAAA
+982	ULAAAA
+983	VLAAAA
+984	WLAAAA
+985	XLAAAA
+986	YLAAAA
+987	ZLAAAA
 988	AMAAAA
 989	BMAAAA
 990	CMAAAA
@@ -60,62 +67,55 @@ SELECT onek.unique1, onek.stringu1 FROM onek
 997	JMAAAA
 998	KMAAAA
 999	LMAAAA
-981	TLAAAA
-982	ULAAAA
-983	VLAAAA
-984	WLAAAA
-985	XLAAAA
-986	YLAAAA
-987	ZLAAAA
 
 query TT rowsort
 SELECT onek.unique1, onek.string4 FROM onek
    WHERE onek.unique1 > 980
    ORDER BY string4 using <, unique1 using >;
 ----
-999	AAAAxx
-995	AAAAxx
-983	AAAAxx
-982	AAAAxx
 981	AAAAxx
-998	HHHHxx
-997	HHHHxx
-993	HHHHxx
-990	HHHHxx
-986	HHHHxx
-996	OOOOxx
-991	OOOOxx
-988	OOOOxx
-987	OOOOxx
-985	OOOOxx
-994	VVVVxx
-992	VVVVxx
-989	VVVVxx
+982	AAAAxx
+983	AAAAxx
 984	VVVVxx
+985	OOOOxx
+986	HHHHxx
+987	OOOOxx
+988	OOOOxx
+989	VVVVxx
+990	HHHHxx
+991	OOOOxx
+992	VVVVxx
+993	HHHHxx
+994	VVVVxx
+995	AAAAxx
+996	OOOOxx
+997	HHHHxx
+998	HHHHxx
+999	AAAAxx
 
 query TT rowsort
 SELECT onek.unique1, onek.string4 FROM onek
    WHERE onek.unique1 > 980
    ORDER BY string4 using >, unique1 using <;
 ----
-984	VVVVxx
-989	VVVVxx
-992	VVVVxx
-994	VVVVxx
-985	OOOOxx
-987	OOOOxx
-988	OOOOxx
-991	OOOOxx
-996	OOOOxx
-986	HHHHxx
-990	HHHHxx
-993	HHHHxx
-997	HHHHxx
-998	HHHHxx
 981	AAAAxx
 982	AAAAxx
 983	AAAAxx
+984	VVVVxx
+985	OOOOxx
+986	HHHHxx
+987	OOOOxx
+988	OOOOxx
+989	VVVVxx
+990	HHHHxx
+991	OOOOxx
+992	VVVVxx
+993	HHHHxx
+994	VVVVxx
 995	AAAAxx
+996	OOOOxx
+997	HHHHxx
+998	HHHHxx
 999	AAAAxx
 
 query TT rowsort
@@ -123,26 +123,26 @@ SELECT onek.unique1, onek.string4 FROM onek
    WHERE onek.unique1 < 20
    ORDER BY unique1 using >, string4 using <;
 ----
-19	OOOOxx
-18	VVVVxx
-17	HHHHxx
-16	OOOOxx
-15	VVVVxx
-14	AAAAxx
-13	OOOOxx
-12	AAAAxx
-11	OOOOxx
-10	AAAAxx
-9	HHHHxx
-8	HHHHxx
-7	VVVVxx
-6	OOOOxx
-5	HHHHxx
-4	HHHHxx
-3	VVVVxx
-2	OOOOxx
-1	OOOOxx
 0	OOOOxx
+1	OOOOxx
+10	AAAAxx
+11	OOOOxx
+12	AAAAxx
+13	OOOOxx
+14	AAAAxx
+15	VVVVxx
+16	OOOOxx
+17	HHHHxx
+18	VVVVxx
+19	OOOOxx
+2	OOOOxx
+3	VVVVxx
+4	HHHHxx
+5	HHHHxx
+6	OOOOxx
+7	VVVVxx
+8	HHHHxx
+9	HHHHxx
 
 query TT rowsort
 SELECT onek.unique1, onek.string4 FROM onek
@@ -151,14 +151,6 @@ SELECT onek.unique1, onek.string4 FROM onek
 ----
 0	OOOOxx
 1	OOOOxx
-2	OOOOxx
-3	VVVVxx
-4	HHHHxx
-5	HHHHxx
-6	OOOOxx
-7	VVVVxx
-8	HHHHxx
-9	HHHHxx
 10	AAAAxx
 11	OOOOxx
 12	AAAAxx
@@ -169,6 +161,14 @@ SELECT onek.unique1, onek.string4 FROM onek
 17	HHHHxx
 18	VVVVxx
 19	OOOOxx
+2	OOOOxx
+3	VVVVxx
+4	HHHHxx
+5	HHHHxx
+6	OOOOxx
+7	VVVVxx
+8	HHHHxx
+9	HHHHxx
 
 statement ok
 SET enable_seqscan TO off;
@@ -179,34 +179,45 @@ SET enable_bitmapscan TO off;
 statement ok
 SET enable_sort TO off;
 
-statement ok
+query TTTTTTTTTTTTTTTT rowsort
 SELECT onek2.* FROM onek2 WHERE onek2.unique1 < 10;
+----
+0	998	0	0	0	0	0	0	0	0	0	0	1	AAAAAA	KMBAAA	OOOOxx
+1	214	1	1	1	1	1	1	1	1	1	2	3	BAAAAA	GIAAAA	OOOOxx
+2	326	0	2	2	2	2	2	2	2	2	4	5	CAAAAA	OMAAAA	OOOOxx
+3	431	1	3	3	3	3	3	3	3	3	6	7	DAAAAA	PQAAAA	VVVVxx
+4	833	0	0	4	4	4	4	4	4	4	8	9	EAAAAA	BGBAAA	HHHHxx
+5	541	1	1	5	5	5	5	5	5	5	10	11	FAAAAA	VUAAAA	HHHHxx
+6	978	0	2	6	6	6	6	6	6	6	12	13	GAAAAA	QLBAAA	OOOOxx
+7	647	1	3	7	7	7	7	7	7	7	14	15	HAAAAA	XYAAAA	VVVVxx
+8	653	0	0	8	8	8	8	8	8	8	16	17	IAAAAA	DZAAAA	HHHHxx
+9	49	1	1	9	9	9	9	9	9	9	18	19	JAAAAA	XBAAAA	HHHHxx
 
 query TT rowsort
 SELECT onek2.unique1, onek2.stringu1 FROM onek2
     WHERE onek2.unique1 < 20
     ORDER BY unique1 using >;
 ----
-19	TAAAAA
-18	SAAAAA
-17	RAAAAA
-16	QAAAAA
-15	PAAAAA
-14	OAAAAA
-13	NAAAAA
-12	MAAAAA
-11	LAAAAA
-10	KAAAAA
-9	JAAAAA
-8	IAAAAA
-7	HAAAAA
-6	GAAAAA
-5	FAAAAA
-4	EAAAAA
-3	DAAAAA
-2	CAAAAA
-1	BAAAAA
 0	AAAAAA
+1	BAAAAA
+10	KAAAAA
+11	LAAAAA
+12	MAAAAA
+13	NAAAAA
+14	OAAAAA
+15	PAAAAA
+16	QAAAAA
+17	RAAAAA
+18	SAAAAA
+19	TAAAAA
+2	CAAAAA
+3	DAAAAA
+4	EAAAAA
+5	FAAAAA
+6	GAAAAA
+7	HAAAAA
+8	IAAAAA
+9	JAAAAA
 
 query TT rowsort
 SELECT onek2.unique1, onek2.stringu1 FROM onek2
@@ -241,70 +252,129 @@ RESET enable_bitmapscan;
 statement ok
 RESET enable_sort;
 
-statement ok
+query TT rowsort
 SELECT p.name, p.age FROM person* p;
+----
+alex	30
+belinda	38
+bertha	88
+bill	20
+carina	58
+carmen	78
+chris	78
+cim	30
+denise	24
+diane	18
+edna	18
+esther	98
+fanny	8
+fred	28
+gina	18
+jane	58
+jean	28
+jeff	23
+jenifer	38
+joan	18
+joe	20
+juanita	58
+julie	68
+karen	48
+koko	88
+larry	60
+leah	68
+linda	19
+lita	25
+liza	38
+louise	98
+martie	88
+mary	8
+melissa	28
+mike	40
+nan	28
+pamela	48
+pat	18
+paula	68
+rean	48
+sally	34
+sam	30
+sandra	19
+sandy	38
+sarah	88
+sharon	25
+sharon	78
+sue	50
+sumi	38
+susan	78
+teresa	38
+trisha	88
+trudy	88
+uma	78
+velma	68
+wendy	78
+zena	98
+zola	58
 
 query TT rowsort
 SELECT p.name, p.age FROM person* p ORDER BY age using >, name;
 ----
-esther	98
-louise	98
-zena	98
+alex	30
+belinda	38
 bertha	88
-koko	88
-martie	88
-sarah	88
-trisha	88
-trudy	88
+bill	20
+carina	58
 carmen	78
 chris	78
-sharon	78
-susan	78
-uma	78
-wendy	78
-julie	68
-leah	68
-paula	68
-velma	68
-larry	60
-carina	58
-jane	58
-juanita	58
-zola	58
-sue	50
-karen	48
-pamela	48
-rean	48
-mike	40
-belinda	38
-jenifer	38
-liza	38
-sandy	38
-sumi	38
-teresa	38
-sally	34
-alex	30
 cim	30
-sam	30
-fred	28
-jean	28
-melissa	28
-nan	28
-lita	25
-sharon	25
 denise	24
-jeff	23
-bill	20
-joe	20
-linda	19
-sandra	19
 diane	18
 edna	18
-gina	18
-joan	18
-pat	18
+esther	98
 fanny	8
+fred	28
+gina	18
+jane	58
+jean	28
+jeff	23
+jenifer	38
+joan	18
+joe	20
+juanita	58
+julie	68
+karen	48
+koko	88
+larry	60
+leah	68
+linda	19
+lita	25
+liza	38
+louise	98
+martie	88
 mary	8
+melissa	28
+mike	40
+nan	28
+pamela	48
+pat	18
+paula	68
+rean	48
+sally	34
+sam	30
+sandra	19
+sandy	38
+sarah	88
+sharon	25
+sharon	78
+sue	50
+sumi	38
+susan	78
+teresa	38
+trisha	88
+trudy	88
+uma	78
+velma	68
+wendy	78
+zena	98
+zola	58
 
 query T rowsort
 select foo from (select 1 offset 0) as foo;
@@ -371,8 +441,14 @@ CREATE TEMP TABLE foo (f1 int);
 statement ok
 INSERT INTO foo VALUES (42),(3),(10),(7),(null),(null),(1);
 
-statement ok
+query T rowsort
 SELECT * FROM foo ORDER BY f1;
+----
+1
+10
+3
+42
+7
 
 statement ok
 SELECT * FROM foo ORDER BY f1 ASC;	-- same thing
@@ -384,11 +460,11 @@ SELECT * FROM foo ORDER BY f1 DESC;
 query T rowsort
 SELECT * FROM foo ORDER BY f1 DESC NULLS LAST;
 ----
-42
-10
-7
-3
 1
+10
+3
+42
+7
 
 statement ok
 CREATE INDEX fooi ON foo (f1);
@@ -396,8 +472,14 @@ CREATE INDEX fooi ON foo (f1);
 statement ok
 SET enable_sort = false;
 
-statement ok
+query T rowsort
 SELECT * FROM foo ORDER BY f1;
+----
+1
+10
+3
+42
+7
 
 statement ok
 SELECT * FROM foo ORDER BY f1 NULLS FIRST;
@@ -408,11 +490,11 @@ SELECT * FROM foo ORDER BY f1 DESC;
 query T rowsort
 SELECT * FROM foo ORDER BY f1 DESC NULLS LAST;
 ----
-42
-10
-7
-3
 1
+10
+3
+42
+7
 
 statement ok
 DROP INDEX fooi;
@@ -420,8 +502,14 @@ DROP INDEX fooi;
 statement ok
 CREATE INDEX fooi ON foo (f1 DESC);
 
-statement ok
+query T rowsort
 SELECT * FROM foo ORDER BY f1;
+----
+1
+10
+3
+42
+7
 
 statement ok
 SELECT * FROM foo ORDER BY f1 NULLS FIRST;
@@ -432,11 +520,11 @@ SELECT * FROM foo ORDER BY f1 DESC;
 query T rowsort
 SELECT * FROM foo ORDER BY f1 DESC NULLS LAST;
 ----
-42
-10
-7
-3
 1
+10
+3
+42
+7
 
 statement ok
 DROP INDEX fooi;
@@ -444,8 +532,14 @@ DROP INDEX fooi;
 statement ok
 CREATE INDEX fooi ON foo (f1 DESC NULLS LAST);
 
-statement ok
+query T rowsort
 SELECT * FROM foo ORDER BY f1;
+----
+1
+10
+3
+42
+7
 
 statement ok
 SELECT * FROM foo ORDER BY f1 NULLS FIRST;
@@ -456,11 +550,11 @@ SELECT * FROM foo ORDER BY f1 DESC;
 query T rowsort
 SELECT * FROM foo ORDER BY f1 DESC NULLS LAST;
 ----
-42
-10
-7
-3
 1
+10
+3
+42
+7
 
 statement ok
 explain (costs off)
@@ -497,10 +591,8 @@ statement ok
 explain (costs off)
 select unique2 from onek2 where unique2 = 11 and stringu1 < 'B';
 
-query T rowsort
+statement ok
 select unique2 from onek2 where unique2 = 11 and stringu1 < 'B';
-----
-11
 
 statement ok
 explain (costs off)
@@ -527,10 +619,8 @@ statement ok
 explain (costs off)
 select unique2 from onek2 where unique2 = 11 and stringu1 < 'B';
 
-query T rowsort
+statement ok
 select unique2 from onek2 where unique2 = 11 and stringu1 < 'B';
-----
-11
 
 statement ok
 RESET enable_indexscan;
@@ -544,8 +634,8 @@ query TT rowsort
 select unique1, unique2 from onek2
   where (unique2 = 11 or unique1 = 0) and stringu1 < 'B';
 ----
-494	11
 0	998
+494	11
 
 statement ok
 explain (costs off)
@@ -556,8 +646,8 @@ query TT rowsort
 select unique1, unique2 from onek2
   where (unique2 = 11 and stringu1 < 'B') or unique1 = 0;
 ----
-494	11
 0	998
+494	11
 
 query T rowsort
 SELECT 1 AS x ORDER BY x;
@@ -575,17 +665,20 @@ select sillysrf(-1) order by 1;
 ----
 -1
 1
-2
 10
+2
 
-statement ok
+query T rowsort
 select * from (values (2),(null),(1)) v(k) where k = k order by k;
+----
+1
+2
 
 query T rowsort
 select * from (values (2),(null),(1)) v(k) where k = k;
 ----
-2
 1
+2
 
 statement ok
 create table list_parted_tbl (a int,b int) partition by list (a);

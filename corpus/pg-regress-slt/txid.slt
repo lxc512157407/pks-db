@@ -55,12 +55,6 @@ select  txid_snapshot_xmin(snap),
 	txid_snapshot_xip(snap)
 from snapshot_test order by nr;
 ----
-12	20	13
-12	20	15
-12	20	18
-100001	100009	100005
-100001	100009	100007
-100001	100009	100008
 100	150	101
 100	150	102
 100	150	103
@@ -92,6 +86,12 @@ from snapshot_test order by nr;
 100	150	129
 100	150	130
 100	150	131
+100001	100009	100005
+100001	100009	100007
+100001	100009	100008
+12	20	13
+12	20	15
+12	20	18
 
 query TT rowsort
 select id, txid_visible_in_snapshot(id, snap)
@@ -115,16 +115,6 @@ select id, txid_visible_in_snapshot(id, snap)
 from snapshot_test, generate_series(90, 160) id
 where nr = 4;
 ----
-90	t
-91	t
-92	t
-93	t
-94	t
-95	t
-96	t
-97	t
-98	t
-99	t
 100	t
 101	f
 102	f
@@ -186,6 +176,16 @@ where nr = 4;
 158	f
 159	f
 160	f
+90	t
+91	t
+92	t
+93	t
+94	t
+95	t
+96	t
+97	t
+98	t
+99	t
 
 query T rowsort
 select txid_current() >= txid_snapshot_xmin(txid_current_snapshot());

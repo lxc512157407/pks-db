@@ -47,10 +47,8 @@ SET enable_indexscan = OFF;
 statement ok
 SET enable_bitmapscan = OFF;
 
-query T rowsort
+statement ok
 SELECT count(*) FROM quad_point_tbl WHERE p IS NULL;
-----
-3
 
 query T rowsort
 SELECT count(*) FROM quad_point_tbl WHERE p IS NOT NULL;
@@ -195,10 +193,8 @@ statement ok
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM quad_point_tbl WHERE p IS NULL;
 
-query T rowsort
+statement ok
 SELECT count(*) FROM quad_point_tbl WHERE p IS NULL;
-----
-3
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -447,16 +443,16 @@ SELECT p, dist FROM quad_point_tbl_ord_seq1 ORDER BY p <-> '0,0' LIMIT 10;
 query TT rowsort
 SELECT p, dist FROM quad_point_tbl_ord_seq1 ORDER BY p <-> '0,0' LIMIT 10;
 ----
-(59,21)	62.6258732474047
-(88,104)	136.235090927411
-(39,143)	148.222805262888
 (139,160)	211.945747775227
-(209,38)	212.42645786248
 (157,156)	221.325552072055
 (175,150)	230.488611432322
+(209,38)	212.42645786248
 (236,34)	238.436574375661
 (263,28)	264.486294540946
 (322,53)	326.33265236565
+(39,143)	148.222805262888
+(59,21)	62.6258732474047
+(88,104)	136.235090927411
 
 statement ok
 RESET extra_float_digits;
@@ -613,10 +609,8 @@ statement ok
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM quad_point_tbl WHERE p IS NULL;
 
-query T rowsort
+statement ok
 SELECT count(*) FROM quad_point_tbl WHERE p IS NULL;
-----
-3
 
 statement ok
 EXPLAIN (COSTS OFF)

@@ -176,37 +176,37 @@ SELECT proname, proisstrict FROM pg_proc
 query T rowsort
 SELECT pg_get_functiondef('functest_A_1'::regproc);
 ----
-CREATE OR REPLACE FUNCTION temp_func_test.functest_a_1(text, date)+
-RETURNS boolean                                                  +
-LANGUAGE sql                                                     +
 AS $function$SELECT $1 = 'abcd' AND $2 > '2001-01-01'$function$   +
+CREATE OR REPLACE FUNCTION temp_func_test.functest_a_1(text, date)+
+LANGUAGE sql                                                     +
+RETURNS boolean                                                  +
 
 query T rowsort
 SELECT pg_get_functiondef('functest_B_3'::regproc);
 ----
-CREATE OR REPLACE FUNCTION temp_func_test.functest_b_3(integer)+
-RETURNS boolean                                               +
-LANGUAGE sql                                                  +
-STABLE                                                        +
 AS $function$SELECT $1 = 0$function$                           +
+CREATE OR REPLACE FUNCTION temp_func_test.functest_b_3(integer)+
+LANGUAGE sql                                                  +
+RETURNS boolean                                               +
+STABLE                                                        +
 
 query T rowsort
 SELECT pg_get_functiondef('functest_C_3'::regproc);
 ----
-CREATE OR REPLACE FUNCTION temp_func_test.functest_c_3(integer)+
-RETURNS boolean                                               +
-LANGUAGE sql                                                  +
-SECURITY DEFINER                                              +
 AS $function$SELECT $1 < 0$function$                           +
+CREATE OR REPLACE FUNCTION temp_func_test.functest_c_3(integer)+
+LANGUAGE sql                                                  +
+RETURNS boolean                                               +
+SECURITY DEFINER                                              +
 
 query T rowsort
 SELECT pg_get_functiondef('functest_F_2'::regproc);
 ----
-CREATE OR REPLACE FUNCTION temp_func_test.functest_f_2(integer)+
-RETURNS boolean                                               +
-LANGUAGE sql                                                  +
-STRICT                                                        +
 AS $function$SELECT $1 = 50$function$                          +
+CREATE OR REPLACE FUNCTION temp_func_test.functest_f_2(integer)+
+LANGUAGE sql                                                  +
+RETURNS boolean                                               +
+STRICT                                                        +
 
 statement ok
 LANGUAGE SQL
@@ -260,8 +260,10 @@ LANGUAGE SQL
 BEGIN ATOMIC
     select case when x % 2 = 0 then true else false end;
 
-statement ok
+query T rowsort
 SELECT functest_S_1('abcd', '2020-01-01');
+----
+t
 
 query T rowsort
 SELECT functest_S_2(ARRAY['1', '2', '3']);
@@ -287,80 +289,80 @@ query T rowsort
 SELECT pg_get_functiondef('functest_S_1'::regproc);
 ----
 CREATE OR REPLACE FUNCTION temp_func_test.functest_s_1(a text, b date)+
-RETURNS boolean                                                      +
 LANGUAGE sql                                                         +
 RETURN ((a = 'abcd'::text) AND (b > '01-01-2001'::date))              +
+RETURNS boolean                                                      +
 
 query T rowsort
 SELECT pg_get_functiondef('functest_S_2'::regproc);
 ----
 CREATE OR REPLACE FUNCTION temp_func_test.functest_s_2(a text[])+
-RETURNS integer                                                +
 LANGUAGE sql                                                   +
 RETURN ((a)[1])::integer                                        +
+RETURNS integer                                                +
 
 query T rowsort
 SELECT pg_get_functiondef('functest_S_3'::regproc);
 ----
 CREATE OR REPLACE FUNCTION temp_func_test.functest_s_3()+
-RETURNS boolean                                        +
 LANGUAGE sql                                           +
 RETURN false                                            +
+RETURNS boolean                                        +
 
 query T rowsort
 SELECT pg_get_functiondef('functest_S_3a'::regproc);
 ----
-CREATE OR REPLACE FUNCTION temp_func_test.functest_s_3a()+
-RETURNS boolean                                         +
-LANGUAGE sql                                            +
 BEGIN ATOMIC                                             +
-RETURN false;                                           +
+CREATE OR REPLACE FUNCTION temp_func_test.functest_s_3a()+
 END                                                      +
+LANGUAGE sql                                            +
+RETURN false;                                           +
+RETURNS boolean                                         +
 
 query T rowsort
 SELECT pg_get_functiondef('functest_S_10'::regproc);
 ----
-CREATE OR REPLACE FUNCTION temp_func_test.functest_s_10(a text, b date)+
-RETURNS boolean                                                       +
-LANGUAGE sql                                                          +
 BEGIN ATOMIC                                                           +
-SELECT ((a = 'abcd'::text) AND (b > '01-01-2001'::date));             +
+CREATE OR REPLACE FUNCTION temp_func_test.functest_s_10(a text, b date)+
 END                                                                    +
+LANGUAGE sql                                                          +
+RETURNS boolean                                                       +
+SELECT ((a = 'abcd'::text) AND (b > '01-01-2001'::date));             +
 
 query T rowsort
 SELECT pg_get_functiondef('functest_S_13'::regproc);
 ----
-CREATE OR REPLACE FUNCTION temp_func_test.functest_s_13()+
-RETURNS boolean                                         +
-LANGUAGE sql                                            +
 BEGIN ATOMIC                                             +
+CREATE OR REPLACE FUNCTION temp_func_test.functest_s_13()+
+END                                                      +
+LANGUAGE sql                                            +
+RETURNS boolean                                         +
 SELECT 1;                                               +
 SELECT false;                                           +
-END                                                      +
 
 query T rowsort
 SELECT pg_get_functiondef('functest_S_15'::regproc);
 ----
-CREATE OR REPLACE FUNCTION temp_func_test.functest_s_15(x integer)+
-RETURNS boolean                                                  +
-LANGUAGE sql                                                     +
 BEGIN ATOMIC                                                      +
-SELECT                                                           +
 CASE                                                     +
-WHEN ((x % 2) = 0) THEN true                         +
+CREATE OR REPLACE FUNCTION temp_func_test.functest_s_15(x integer)+
 ELSE false                                           +
-END AS "case";                                           +
 END                                                               +
+END AS "case";                                           +
+LANGUAGE sql                                                     +
+RETURNS boolean                                                  +
+SELECT                                                           +
+WHEN ((x % 2) = 0) THEN true                         +
 
 query T rowsort
 SELECT pg_get_functiondef('functest_S_16'::regproc);
 ----
-CREATE OR REPLACE FUNCTION temp_func_test.functest_s_16(a integer, b integer)+
-RETURNS void                                                                +
-LANGUAGE sql                                                                +
 BEGIN ATOMIC                                                                 +
-INSERT INTO functest1 (i)  SELECT (functest_s_16.a + functest_s_16.b);      +
+CREATE OR REPLACE FUNCTION temp_func_test.functest_s_16(a integer, b integer)+
 END                                                                          +
+INSERT INTO functest1 (i)  SELECT (functest_s_16.a + functest_s_16.b);      +
+LANGUAGE sql                                                                +
+RETURNS void                                                                +
 
 statement ok
 DROP TABLE functest1 CASCADE;
@@ -377,8 +379,10 @@ CREATE VIEW functestv3 AS SELECT * FROM functest3;
 statement ok
 RETURN (SELECT count(*) FROM functestv3);
 
-statement ok
+query T rowsort
 SELECT functest_S_14();
+----
+2
 
 statement ok
 DROP TABLE functest3 CASCADE;
@@ -398,11 +402,19 @@ RETURNS int
     LANGUAGE SQL
     AS 'SELECT $1';
 
-statement ok
+query TTTT rowsort
 SELECT routine_name, ordinal_position, parameter_name, parameter_default
     FROM information_schema.parameters JOIN information_schema.routines USING (specific_schema, specific_name)
     WHERE routine_schema = 'temp_func_test' AND routine_name ~ '^functest_is_'
     ORDER BY 1, 2;
+----
+functest_is_1	1	a	
+functest_is_1	2	b	1
+functest_is_1	3	c	'foo'::text
+functest_is_2	1	a	
+functest_is_2	2	b	1
+functest_is_3	1	a	1
+functest_is_3	2	b	
 
 statement ok
 CREATE SEQUENCE functest1;
@@ -486,8 +498,12 @@ AS '
 statement ok
 ';
 
-statement ok
+query T rowsort
 SELECT * FROM functest_sri1();
+----
+1
+2
+3
 
 statement ok
 EXPLAIN (verbose, costs off) SELECT * FROM functest_sri1();
@@ -498,8 +514,12 @@ STABLE
 BEGIN ATOMIC
     SELECT * FROM functest3;
 
-statement ok
+query T rowsort
 SELECT * FROM functest_sri2();
+----
+1
+2
+3
 
 statement ok
 EXPLAIN (verbose, costs off) SELECT * FROM functest_sri2();

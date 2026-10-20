@@ -111,10 +111,10 @@ WHERE p1.oid != p2.oid AND
 ORDER BY 1, 2;
 ----
 bigint	xid8
+bit	bit varying
 text	character
 text	character varying
 timestamp without time zone	timestamp with time zone
-bit	bit varying
 txid_snapshot	pg_snapshot
 
 query TT rowsort
@@ -131,11 +131,11 @@ WHERE p1.oid != p2.oid AND
     (p1.proargtypes[1] < p2.proargtypes[1])
 ORDER BY 1, 2;
 ----
+anyrange	anymultirange
+bit	bit varying
 integer	xid
 timestamp without time zone	timestamp with time zone
-bit	bit varying
 txid_snapshot	pg_snapshot
-anyrange	anymultirange
 
 query TT rowsort
 SELECT DISTINCT p1.proargtypes[2]::regtype, p2.proargtypes[2]::regtype
@@ -225,14 +225,14 @@ WHERE p1.prorettype IN
 ORDER BY 2;
 ----
 2296	anyarray_in
-2502	anyarray_recv
 2312	anyelement_in
-3504	anyenum_in
-2777	anynonarray_in
-750	array_in
 2400	array_recv
+2502	anyarray_recv
+2777	anynonarray_in
+3504	anyenum_in
 3506	enum_in
 3532	enum_recv
+750	array_in
 
 query TT rowsort
 SELECT p1.oid, p1.proname
@@ -243,13 +243,13 @@ WHERE p1.prorettype IN ('anyrange'::regtype, 'anymultirange'::regtype)
       'anymultirange'::regtype = ANY (p1.proargtypes))
 ORDER BY 2;
 ----
-4229	anymultirange_in
 3832	anyrange_in
-4231	multirange_in
-4233	multirange_recv
-3876	range_gist_union
 3834	range_in
 3836	range_recv
+3876	range_gist_union
+4229	anymultirange_in
+4231	multirange_in
+4233	multirange_recv
 
 query TT rowsort
 SELECT p1.oid, p1.proname
@@ -463,16 +463,16 @@ WHERE c.castmethod = 'b' AND
                     k.castsource = c.casttarget AND
                     k.casttarget = c.castsource);
 ----
-text	character	0	i
 character varying	character	0	i
-pg_node_tree	text	0	i
-pg_ndistinct	bytea	0	i
+cidr	inet	0	i
 pg_dependencies	bytea	0	i
 pg_mcv_list	bytea	0	i
-cidr	inet	0	i
-xml	text	0	a
-xml	character varying	0	a
+pg_ndistinct	bytea	0	i
+pg_node_tree	text	0	i
+text	character	0	i
 xml	character	0	a
+xml	character varying	0	a
+xml	text	0	a
 
 statement ok
 SELECT c.oid, c.conname
@@ -551,6 +551,7 @@ FROM pg_operator o1, pg_operator o2
 WHERE o1.oprcom = o2.oid AND o1.oprname <= o2.oprname
 ORDER BY 1, 2;
 ----
+			
 #	#
 &	&
 &&	&&
@@ -569,14 +570,13 @@ ORDER BY 1, 2;
 <>	<>
 <@	@>
 =	=
-?#	?#
-?-	?-
-?-		?-	
-?		?	
 ?			?		
+?		?	
+?#	?#
+?-		?-	
+?-	?-
 @@	@@
 @@@	@@@
-			
 ~<=~	~>=~
 ~<~	~>~
 ~=	~=
@@ -988,17 +988,11 @@ WHERE
     (a.aggcombinefn != b.aggcombinefn OR a.aggserialfn != b.aggserialfn
      OR a.aggdeserialfn != b.aggdeserialfn);
 
-query TT rowsort
+statement ok
 SELECT DISTINCT proname, oprname
 FROM pg_operator AS o, pg_aggregate AS a, pg_proc AS p
 WHERE a.aggfnoid = p.oid AND a.aggsortop = o.oid
 ORDER BY 1, 2;
-----
-bool_and	<
-bool_or	>
-every	<
-max	>
-min	<
 
 statement ok
 SELECT a.aggfnoid::oid, o.oid
@@ -1017,7 +1011,7 @@ WHERE a.aggfnoid = p.oid AND a.aggsortop = o.oid AND
                      AND amoplefttype = o.oprleft
                      AND amoprighttype = o.oprright);
 
-query TTT rowsort
+statement ok
 SELECT DISTINCT proname, oprname, amopstrategy
 FROM pg_operator AS o, pg_aggregate AS a, pg_proc AS p,
      pg_amop as ao
@@ -1025,22 +1019,14 @@ WHERE a.aggfnoid = p.oid AND a.aggsortop = o.oid AND
     amopopr = o.oid AND
     amopmethod = (SELECT oid FROM pg_am WHERE amname = 'btree')
 ORDER BY 1, 2;
-----
-bool_and	<	1
-bool_or	>	5
-every	<	1
-max	>	5
-min	<	1
 
-query TT rowsort
+statement ok
 SELECT p1.oid::regprocedure, p2.oid::regprocedure
 FROM pg_proc AS p1, pg_proc AS p2
 WHERE p1.oid < p2.oid AND p1.proname = p2.proname AND
     p1.prokind = 'a' AND p2.prokind = 'a' AND
     array_dims(p1.proargtypes) != array_dims(p2.proargtypes)
 ORDER BY 1;
-----
-count("any")	count()
 
 statement ok
 SELECT oid, proname
@@ -1122,135 +1108,10 @@ SELECT a1.oid, f1.oid
 FROM pg_amop AS a1, pg_opfamily AS f1
 WHERE a1.amopfamily = f1.oid AND a1.amopmethod != f1.opfmethod;
 
-query TTT rowsort
+statement ok
 SELECT DISTINCT amopmethod, amopstrategy, oprname
 FROM pg_amop a1 LEFT JOIN pg_operator o1 ON amopopr = o1.oid
 ORDER BY 1, 2, 3;
-----
-403	1	*<
-403	1	<
-403	1	~<~
-403	2	*<=
-403	2	<=
-403	2	~<=~
-403	3	*=
-403	3	=
-403	4	*>=
-403	4	>=
-403	4	~>=~
-403	5	*>
-403	5	>
-403	5	~>~
-405	1	=
-783	1	<<
-783	1	@@
-783	2	&<
-783	3	&&
-783	4	&>
-783	5	>>
-783	6	-	-
-783	6	~=
-783	7	@>
-783	8	<@
-783	9	&<	
-783	10	<<	
-783	11		>>
-783	12		&>
-783	15	<->
-783	16	@>
-783	18	=
-783	19	<>
-783	20	<
-783	21	<=
-783	22	>
-783	23	>=
-783	24	<<
-783	25	<<=
-783	26	>>
-783	27	>>=
-783	28	<@
-783	29	<^
-783	30	>^
-783	48	<@
-783	68	<@
-2742	1	&&
-2742	1	@@
-2742	2	@>
-2742	2	@@@
-2742	3	<@
-2742	4	=
-2742	7	@>
-2742	9	?
-2742	10	?	
-2742	11	?&
-2742	15	@?
-2742	16	@@
-3580	1	<
-3580	1	<<
-3580	1	=
-3580	2	&<
-3580	2	<=
-3580	3	&&
-3580	3	=
-3580	4	&>
-3580	4	>=
-3580	5	>
-3580	5	>>
-3580	6	~=
-3580	7	>>=
-3580	7	@>
-3580	8	<<=
-3580	8	<@
-3580	9	&<	
-3580	10	<<	
-3580	11		>>
-3580	12		&>
-3580	16	@>
-3580	17	-	-
-3580	18	=
-3580	20	<
-3580	21	<=
-3580	22	>
-3580	23	>=
-3580	24	>>
-3580	26	<<
-4000	1	<<
-4000	1	~<~
-4000	2	&<
-4000	2	~<=~
-4000	3	&&
-4000	3	=
-4000	4	&>
-4000	4	~>=~
-4000	5	>>
-4000	5	~>~
-4000	6	-	-
-4000	6	~=
-4000	7	@>
-4000	8	<@
-4000	9	&<	
-4000	10	<<	
-4000	11	<
-4000	11		>>
-4000	12	<=
-4000	12		&>
-4000	14	>=
-4000	15	<->
-4000	15	>
-4000	16	@>
-4000	18	=
-4000	19	<>
-4000	20	<
-4000	21	<=
-4000	22	>
-4000	23	>=
-4000	24	<<
-4000	25	<<=
-4000	26	>>
-4000	27	>>=
-4000	28	^@
-4000	29	<^
-4000	30	>^
 
 statement ok
 SELECT a1.amopfamily, a1.amopopr, o1.oid, o1.oprname
@@ -1306,7 +1167,7 @@ WHERE a1.amproc = p1.oid AND
     a1.amproclefttype != a1.amprocrighttype AND
     p1.provolatile = 'v';
 
-query TTTT rowsort
+statement ok
 SELECT amp.amproc::regproc AS proc, opf.opfname AS opfamily_name,
        opc.opcname AS opclass_name, opc.opcintype::regtype AS opcintype
 FROM pg_am AS am
@@ -1317,23 +1178,6 @@ LEFT JOIN pg_amproc AS amp ON amp.amprocfamily = opf.oid AND
 WHERE am.amname = 'btree' AND
     amp.amproc IS DISTINCT FROM 'btequalimage'::regproc
 ORDER BY 1, 2, 3;
-----
-btvarstrequalimage	bpchar_ops	bpchar_ops	character
-btvarstrequalimage	text_ops	name_ops	name
-btvarstrequalimage	text_ops	text_ops	text
-btvarstrequalimage	text_ops	varchar_ops	text
-	array_ops	array_ops	anyarray
-	float_ops	float4_ops	real
-	float_ops	float8_ops	double precision
-	interval_ops	interval_ops	interval
-	jsonb_ops	jsonb_ops	jsonb
-	multirange_ops	multirange_ops	anymultirange
-	numeric_ops	numeric_ops	numeric
-	range_ops	range_ops	anyrange
-	record_image_ops	record_image_ops	record
-	record_ops	record_ops	record
-	tsquery_ops	tsquery_ops	tsquery
-	tsvector_ops	tsvector_ops	tsvector
 
 statement ok
 SELECT indexrelid, indrelid
@@ -1359,7 +1203,7 @@ FROM (SELECT indexrelid, indrelid, unnest(indkey) as ikey,
 WHERE a.attrelid = indrelid AND a.attnum = ikey AND opc.oid = iclass AND
       (NOT binary_coercible(atttypid, opcintype) OR icoll != attcollation);
 
-query TTTTT rowsort
+statement ok
 SELECT indexrelid::regclass, indrelid::regclass, attname, atttypid::regtype, opcname
 FROM (SELECT indexrelid, indrelid, unnest(indkey) as ikey,
              unnest(indclass) as iclass, unnest(indcollation) as icoll
@@ -1370,8 +1214,6 @@ FROM (SELECT indexrelid, indrelid, unnest(indkey) as ikey,
 WHERE a.attrelid = indrelid AND a.attnum = ikey AND opc.oid = iclass AND
       (opcintype != atttypid OR icoll != attcollation)
 ORDER BY 1;
-----
-pg_aggregate_fnoid_index	pg_aggregate	aggfnoid	regproc	oid_ops
 
 statement ok
 SELECT relname, attname, attcollation

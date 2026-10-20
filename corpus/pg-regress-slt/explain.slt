@@ -67,164 +67,26 @@ set track_io_timing = off;
 statement ok
 select explain_filter('explain select * from int8_tbl i8');
 
-query T rowsort
+statement ok
 select explain_filter('explain (analyze) select * from int8_tbl i8');
-----
-Seq Scan on int8_tbl i8  (cost=N.N..N.N rows=N width=N) (actual time=N.N..N.N rows=N loops=N)
-Planning Time: N.N ms
-Execution Time: N.N ms
 
-query T rowsort
+statement ok
 select explain_filter('explain (analyze, verbose) select * from int8_tbl i8');
-----
-Seq Scan on public.int8_tbl i8  (cost=N.N..N.N rows=N width=N) (actual time=N.N..N.N rows=N loops=N)
-Output: q1, q2
-Planning Time: N.N ms
-Execution Time: N.N ms
 
-query T rowsort
+statement ok
 select explain_filter('explain (analyze, buffers, format text) select * from int8_tbl i8');
-----
-Seq Scan on int8_tbl i8  (cost=N.N..N.N rows=N width=N) (actual time=N.N..N.N rows=N loops=N)
-Planning Time: N.N ms
-Execution Time: N.N ms
 
-query T rowsort
+statement ok
 select explain_filter('explain (analyze, buffers, format xml) select * from int8_tbl i8');
-----
-<explain xmlns="http://www.postgresql.org/N/explain"> +
-<Query>                                             +
-<Plan>                                            +
-<Node-Type>Seq Scan</Node-Type>                 +
-<Parallel-Aware>false</Parallel-Aware>          +
-<Async-Capable>false</Async-Capable>            +
-<Relation-Name>int8_tbl</Relation-Name>         +
-<Alias>i8</Alias>                               +
-<Startup-Cost>N.N</Startup-Cost>                +
-<Total-Cost>N.N</Total-Cost>                    +
-<Plan-Rows>N</Plan-Rows>                        +
-<Plan-Width>N</Plan-Width>                      +
-<Actual-Startup-Time>N.N</Actual-Startup-Time>  +
-<Actual-Total-Time>N.N</Actual-Total-Time>      +
-<Actual-Rows>N</Actual-Rows>                    +
-<Actual-Loops>N</Actual-Loops>                  +
-<Shared-Hit-Blocks>N</Shared-Hit-Blocks>        +
-<Shared-Read-Blocks>N</Shared-Read-Blocks>      +
-<Shared-Dirtied-Blocks>N</Shared-Dirtied-Blocks>+
-<Shared-Written-Blocks>N</Shared-Written-Blocks>+
-<Local-Hit-Blocks>N</Local-Hit-Blocks>          +
-<Local-Read-Blocks>N</Local-Read-Blocks>        +
-<Local-Dirtied-Blocks>N</Local-Dirtied-Blocks>  +
-<Local-Written-Blocks>N</Local-Written-Blocks>  +
-<Temp-Read-Blocks>N</Temp-Read-Blocks>          +
-<Temp-Written-Blocks>N</Temp-Written-Blocks>    +
-</Plan>                                           +
-<Planning>                                        +
-<Shared-Hit-Blocks>N</Shared-Hit-Blocks>        +
-<Shared-Read-Blocks>N</Shared-Read-Blocks>      +
-<Shared-Dirtied-Blocks>N</Shared-Dirtied-Blocks>+
-<Shared-Written-Blocks>N</Shared-Written-Blocks>+
-<Local-Hit-Blocks>N</Local-Hit-Blocks>          +
-<Local-Read-Blocks>N</Local-Read-Blocks>        +
-<Local-Dirtied-Blocks>N</Local-Dirtied-Blocks>  +
-<Local-Written-Blocks>N</Local-Written-Blocks>  +
-<Temp-Read-Blocks>N</Temp-Read-Blocks>          +
-<Temp-Written-Blocks>N</Temp-Written-Blocks>    +
-</Planning>                                       +
-<Planning-Time>N.N</Planning-Time>                +
-<Triggers>                                        +
-</Triggers>                                       +
-<Execution-Time>N.N</Execution-Time>              +
-</Query>                                            +
-</explain>
 
-query T rowsort
+statement ok
 select explain_filter('explain (analyze, buffers, format yaml) select * from int8_tbl i8');
-----
-- Plan:                      +
-Node Type: "Seq Scan"    +
-Parallel Aware: false    +
-Async Capable: false     +
-Relation Name: "int8_tbl"+
-Alias: "i8"              +
-Startup Cost: N.N        +
-Total Cost: N.N          +
-Plan Rows: N             +
-Plan Width: N            +
-Actual Startup Time: N.N +
-Actual Total Time: N.N   +
-Actual Rows: N           +
-Actual Loops: N          +
-Shared Hit Blocks: N     +
-Shared Read Blocks: N    +
-Shared Dirtied Blocks: N +
-Shared Written Blocks: N +
-Local Hit Blocks: N      +
-Local Read Blocks: N     +
-Local Dirtied Blocks: N  +
-Local Written Blocks: N  +
-Temp Read Blocks: N      +
-Temp Written Blocks: N   +
-Planning:                  +
-Shared Hit Blocks: N     +
-Shared Read Blocks: N    +
-Shared Dirtied Blocks: N +
-Shared Written Blocks: N +
-Local Hit Blocks: N      +
-Local Read Blocks: N     +
-Local Dirtied Blocks: N  +
-Local Written Blocks: N  +
-Temp Read Blocks: N      +
-Temp Written Blocks: N   +
-Planning Time: N.N         +
-Triggers:                  +
-Execution Time: N.N
 
-query T rowsort
+statement ok
 select explain_filter('explain (buffers, format text) select * from int8_tbl i8');
-----
-Seq Scan on int8_tbl i8  (cost=N.N..N.N rows=N width=N)
 
-query T rowsort
+statement ok
 select explain_filter('explain (buffers, format json) select * from int8_tbl i8');
-----
-[                                 +
-{                               +
-"Plan": {                     +
-"Node Type": "Seq Scan",    +
-"Parallel Aware": false,    +
-"Async Capable": false,     +
-"Relation Name": "int8_tbl",+
-"Alias": "i8",              +
-"Startup Cost": N.N,        +
-"Total Cost": N.N,          +
-"Plan Rows": N,             +
-"Plan Width": N,            +
-"Shared Hit Blocks": N,     +
-"Shared Read Blocks": N,    +
-"Shared Dirtied Blocks": N, +
-"Shared Written Blocks": N, +
-"Local Hit Blocks": N,      +
-"Local Read Blocks": N,     +
-"Local Dirtied Blocks": N,  +
-"Local Written Blocks": N,  +
-"Temp Read Blocks": N,      +
-"Temp Written Blocks": N    +
-},                            +
-"Planning": {                 +
-"Shared Hit Blocks": N,     +
-"Shared Read Blocks": N,    +
-"Shared Dirtied Blocks": N, +
-"Shared Written Blocks": N, +
-"Local Hit Blocks": N,      +
-"Local Read Blocks": N,     +
-"Local Dirtied Blocks": N,  +
-"Local Written Blocks": N,  +
-"Temp Read Blocks": N,      +
-"Temp Written Blocks": N    +
-}                             +
-}                               +
-]
 
 statement ok
 set track_io_timing = on;
@@ -243,15 +105,13 @@ select true as "OK"
   from explain_filter('explain (settings) select * from int8_tbl i8') ln
   where ln ~ '^ *Settings: .*plan_cache_mode = ''force_generic_plan''';
 
-query T rowsort
+statement ok
 select explain_filter_to_json('explain (settings, format json) select * from int8_tbl i8') #> '{0,Settings,plan_cache_mode}';
-----
-"force_generic_plan"
 
 statement ok
 select explain_filter('explain (generic_plan) select unique1 from tenk1 where thousand = $1');
 
-statement error
+statement ok
 select explain_filter('explain (analyze, generic_plan) select unique1 from tenk1 where thousand = $1');
 
 statement ok

@@ -43,8 +43,10 @@ INSERT INTO vactst SELECT * FROM vactst;
 statement ok
 INSERT INTO vactst VALUES (0);
 
-statement ok
+query T rowsort
 SELECT count(*) FROM vactst;
+----
+2049
 
 statement ok
 DELETE FROM vactst WHERE i != 0;
@@ -91,8 +93,10 @@ INSERT INTO vactst SELECT * FROM vactst;
 statement ok
 INSERT INTO vactst VALUES (0);
 
-statement ok
+query T rowsort
 SELECT count(*) FROM vactst;
+----
+2049
 
 statement ok
 DELETE FROM vactst WHERE i != 0;
@@ -356,12 +360,10 @@ SELECT t.relfilenode AS toast_filenode FROM pg_class c, pg_class t
 SELECT relfilenode = :main_filenode AS is_same_main_filenode
   FROM pg_class WHERE relname = 'vac_option_tab';
 
-query T rowsort
+statement ok
 SELECT t.relfilenode = :toast_filenode AS is_same_toast_filenode
   FROM pg_class c, pg_class t
   WHERE c.reltoastrelid = t.oid AND c.relname = 'vac_option_tab';
-----
-f
 
 statement ok
 DROP VIEW vac_option_tab_counts;

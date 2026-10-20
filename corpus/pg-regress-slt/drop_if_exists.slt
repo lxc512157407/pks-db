@@ -10,7 +10,7 @@ DROP TABLE IF EXISTS test_exists;
 statement ok
 CREATE TABLE test_exists (a int, b text);
 
-statement ok
+statement error
 DROP VIEW test_view_exists;
 
 statement ok
@@ -22,7 +22,7 @@ CREATE VIEW test_view_exists AS select * from test_exists;
 statement ok
 DROP VIEW IF EXISTS test_view_exists;
 
-statement ok
+statement error
 DROP VIEW test_view_exists;
 
 statement error
@@ -85,7 +85,7 @@ DROP USER regress_test_u2;
 statement ok
 DROP USER IF EXISTS regress_test_u1, regress_test_u2;
 
-statement ok
+statement error
 DROP USER regress_test_u1;
 
 statement error
@@ -94,7 +94,7 @@ DROP ROLE regress_test_r2;
 statement ok
 DROP ROLE IF EXISTS regress_test_r1, regress_test_r2;
 
-statement ok
+statement error
 DROP ROLE regress_test_r1;
 
 statement error
@@ -103,7 +103,7 @@ DROP GROUP regress_test_g2;
 statement ok
 DROP GROUP IF EXISTS regress_test_g1, regress_test_g2;
 
-statement ok
+statement error
 DROP GROUP regress_test_g1;
 
 statement ok
@@ -119,13 +119,13 @@ CREATE CONVERSION test_conversion_exists
 statement ok
 DROP CONVERSION test_conversion_exists;
 
-statement ok
+statement error
 DROP TEXT SEARCH PARSER test_tsparser_exists;
 
 statement ok
 DROP TEXT SEARCH PARSER IF EXISTS test_tsparser_exists;
 
-statement ok
+statement error
 DROP TEXT SEARCH DICTIONARY test_tsdict_exists;
 
 statement ok
@@ -138,16 +138,16 @@ CREATE TEXT SEARCH DICTIONARY test_tsdict_exists (
         AffFile=ispell_sample
 );
 
-statement ok
+statement error
 DROP TEXT SEARCH DICTIONARY test_tsdict_exists;
 
-statement ok
+statement error
 DROP TEXT SEARCH TEMPLATE test_tstemplate_exists;
 
 statement ok
 DROP TEXT SEARCH TEMPLATE IF EXISTS test_tstemplate_exists;
 
-statement ok
+statement error
 DROP TEXT SEARCH CONFIGURATION test_tsconfig_exists;
 
 statement ok
@@ -156,7 +156,7 @@ DROP TEXT SEARCH CONFIGURATION IF EXISTS test_tsconfig_exists;
 statement ok
 CREATE TEXT SEARCH CONFIGURATION test_tsconfig_exists (COPY=english);
 
-statement ok
+statement error
 DROP TEXT SEARCH CONFIGURATION test_tsconfig_exists;
 
 statement ok
@@ -168,13 +168,13 @@ DROP TRIGGER test_trigger_exists ON test_exists;
 statement ok
 DROP TRIGGER IF EXISTS test_trigger_exists ON test_exists;
 
-statement ok
+statement error
 DROP TRIGGER test_trigger_exists ON no_such_table;
 
 statement ok
 DROP TRIGGER IF EXISTS test_trigger_exists ON no_such_table;
 
-statement ok
+statement error
 DROP TRIGGER test_trigger_exists ON no_such_schema.no_such_table;
 
 statement ok
@@ -192,13 +192,13 @@ statement ok
 DO INSTEAD
     INSERT INTO test_exists VALUES (NEW.a, NEW.b || NEW.a::text);
 
-statement ok
+statement error
 DROP FOREIGN DATA WRAPPER test_fdw_exists;
 
 statement ok
 DROP FOREIGN DATA WRAPPER IF EXISTS test_fdw_exists;
 
-statement ok
+statement error
 DROP SERVER test_server_exists;
 
 statement ok
@@ -252,10 +252,10 @@ DROP TRIGGER IF EXISTS foo ON no_such_schema.bar;
 statement ok
 DROP VIEW IF EXISTS no_such_schema.foo;
 
-statement ok
+statement error
 DROP ROUTINE IF EXISTS test_ambiguous_procname;
 
-statement ok
+statement error
 drop database test_database_exists (force);
 
 statement error

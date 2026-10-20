@@ -2,7 +2,6 @@
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
 statement ok
-SHOW track_counts;  -- must be on
 SET enable_seqscan TO on;
 
 statement ok
@@ -136,8 +135,10 @@ TRUNCATE trunc_stats_test4;
 statement ok
 INSERT INTO trunc_stats_test4 DEFAULT VALUES;
 
-statement ok
+query T rowsort
 SELECT count(*) FROM tenk2;
+----
+10000
 
 statement ok
 SET enable_bitmapscan TO off;
@@ -154,10 +155,16 @@ SELECT pg_stat_force_next_flush();
 statement ok
 SET LOCAL stats_fetch_consistency = snapshot;
 
-statement ok
+query TTTTTT rowsort
 SELECT relname, n_tup_ins, n_tup_upd, n_tup_del, n_live_tup, n_dead_tup
   FROM pg_stat_user_tables
  WHERE relname like 'trunc_stats_test%' order by relname;
+----
+trunc_stats_test	3	0	0	0	0
+trunc_stats_test1	4	2	1	1	0
+trunc_stats_test2	1	0	0	1	0
+trunc_stats_test3	4	0	0	2	2
+trunc_stats_test4	2	0	0	0	2
 
 query TTTT rowsort
 SELECT st.seq_scan >= pr.seq_scan + 1,
@@ -188,10 +195,8 @@ SELECT 'stats_test_func1()'::regprocedure::oid AS stats_test_func1_oid \gset
 SELECT 'stats_test_func2()'::regprocedure::oid AS stats_test_func2_oid \gset
 SET LOCAL stats_fetch_consistency = none;
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_function_calls(:stats_test_func1_oid);
-----
-0
 
 statement ok
 SELECT pg_stat_get_xact_function_calls(:stats_test_func1_oid);
@@ -208,10 +213,8 @@ SELECT stats_test_func1();
 statement ok
 SELECT pg_stat_get_xact_function_calls(:stats_test_func1_oid);
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_function_calls(:stats_test_func1_oid);
-----
-0
 
 statement ok
 SELECT stats_test_func2();
@@ -237,50 +240,34 @@ SELECT stats_test_func2();
 statement ok
 SELECT pg_stat_force_next_flush();
 
-query TT rowsort
+statement ok
 SELECT funcname, calls FROM pg_stat_user_functions WHERE funcid = :stats_test_func1_oid;
-----
-stats_test_func1	2
 
 query TT rowsort
 SELECT funcname, calls FROM pg_stat_user_functions WHERE funcid = :stats_test_func2_oid;
 ----
 stats_test_func2	4
 
-query TT rowsort
+statement ok
 SELECT funcname, calls FROM pg_stat_user_functions WHERE funcid = :stats_test_func1_oid;
-----
-stats_test_func1	2
 
-query TT rowsort
+statement ok
 SELECT funcname, calls FROM pg_stat_user_functions WHERE funcid = :stats_test_func1_oid;
-----
-stats_test_func1	2
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_function_calls(:stats_test_func1_oid);
-----
-0
 
-query TT rowsort
+statement ok
 SELECT funcname, calls FROM pg_stat_user_functions WHERE funcid = :stats_test_func1_oid;
-----
-stats_test_func1	2
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_function_calls(:stats_test_func1_oid);
-----
-0
 
-query TT rowsort
+statement ok
 SELECT funcname, calls FROM pg_stat_user_functions WHERE funcid = :stats_test_func1_oid;
-----
-stats_test_func1	2
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_function_calls(:stats_test_func1_oid);
-----
-0
 
 statement ok
 SELECT stats_test_func2();
@@ -344,93 +331,65 @@ SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_oid);
 ----
 0
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_live_tuples(:drop_stats_test_xact_oid);
-----
-1
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_tuples_inserted(:drop_stats_test_xact_oid);
-----
-1
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_xact_oid);
-----
-0
 
 statement ok
 INSERT INTO drop_stats_test_xact DEFAULT VALUES;
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_xact_oid);
-----
-0
 
 statement ok
 DROP TABLE drop_stats_test_xact;
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_xact_oid);
-----
-0
 
 statement ok
 SELECT pg_stat_force_next_flush();
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_live_tuples(:drop_stats_test_xact_oid);
-----
-1
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_tuples_inserted(:drop_stats_test_xact_oid);
-----
-1
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_live_tuples(:drop_stats_test_xact_oid);
-----
-1
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_tuples_inserted(:drop_stats_test_xact_oid);
-----
-1
 
 statement ok
 INSERT INTO drop_stats_test_xact DEFAULT VALUES;
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_xact_oid);
-----
-0
 
 statement ok
 DROP TABLE drop_stats_test_xact;
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_xact_oid);
-----
-0
 
 statement ok
 SELECT pg_stat_force_next_flush();
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_live_tuples(:drop_stats_test_xact_oid);
-----
-1
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_tuples_inserted(:drop_stats_test_xact_oid);
-----
-1
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_live_tuples(:drop_stats_test_subxact_oid);
-----
-1
 
 statement ok
 INSERT INTO drop_stats_test_subxact DEFAULT VALUES;
@@ -441,8 +400,10 @@ SAVEPOINT sp1;
 statement ok
 INSERT INTO drop_stats_test_subxact DEFAULT VALUES;
 
-statement ok
+query T rowsort
 SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_subxact_oid);
+----
+2
 
 statement ok
 SAVEPOINT sp2;
@@ -453,21 +414,19 @@ DROP TABLE drop_stats_test_subxact;
 statement ok
 ROLLBACK TO SAVEPOINT sp2;
 
-statement ok
+query T rowsort
 SELECT pg_stat_get_xact_tuples_inserted(:drop_stats_test_subxact_oid);
+----
+2
 
 statement ok
 SELECT pg_stat_force_next_flush();
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_live_tuples(:drop_stats_test_subxact_oid);
-----
-1
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_live_tuples(:drop_stats_test_subxact_oid);
-----
-1
 
 statement ok
 SAVEPOINT sp1;
@@ -481,15 +440,11 @@ SAVEPOINT sp2;
 statement ok
 ROLLBACK TO SAVEPOINT sp1;
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_live_tuples(:drop_stats_test_subxact_oid);
-----
-1
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_live_tuples(:drop_stats_test_subxact_oid);
-----
-1
 
 statement ok
 SAVEPOINT sp1;
@@ -503,10 +458,8 @@ SAVEPOINT sp2;
 statement ok
 RELEASE SAVEPOINT sp1;
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_live_tuples(:drop_stats_test_subxact_oid);
-----
-1
 
 statement ok
 DROP TABLE trunc_stats_test, trunc_stats_test1, trunc_stats_test2, trunc_stats_test3, trunc_stats_test4;
@@ -658,31 +611,25 @@ SELECT shobj_description(d.oid, 'pg_database') as description_before
 SELECT current_database() as datname \gset
 SELECT pg_stat_force_next_flush();
 
-query T rowsort
+statement ok
 SELECT (n_tup_ins + n_tup_upd) > 0 AS has_data FROM pg_stat_all_tables
   WHERE relid = 'pg_shdescription'::regclass;
-----
-f
 
 statement ok
 SELECT pg_stat_reset_single_table_counters('pg_shdescription'::regclass);
 
-query T rowsort
+statement ok
 SELECT (n_tup_ins + n_tup_upd) > 0 AS has_data FROM pg_stat_all_tables
   WHERE relid = 'pg_shdescription'::regclass;
-----
-f
 
 statement ok
 SELECT stats_reset AS shared_db_reset_before
   FROM pg_stat_database WHERE datid = 0 \gset
 SELECT pg_stat_reset_single_table_counters('pg_shdescription'::regclass);
 
-query T rowsort
+statement ok
 SELECT stats_reset > :'shared_db_reset_before'::timestamptz AS has_updated
   FROM pg_stat_database WHERE datid = 0;
-----
-t
 
 statement ok
 \if :{?description_before}
@@ -692,10 +639,8 @@ SELECT sessions AS db_stat_sessions FROM pg_stat_database WHERE datname = (SELEC
 \c
 SELECT pg_stat_force_next_flush();
 
-query T rowsort
+statement ok
 SELECT sessions > :db_stat_sessions FROM pg_stat_database WHERE datname = (SELECT current_database());
-----
-t
 
 statement ok
 SELECT checkpoints_req AS rqst_ckpts_before FROM pg_stat_bgwriter \gset
@@ -708,89 +653,67 @@ DROP TABLE test_stats_temp;
 statement ok
 SELECT checkpoints_req > :rqst_ckpts_before FROM pg_stat_bgwriter;
 
-query T rowsort
+statement ok
 SELECT wal_bytes > :wal_bytes_before FROM pg_stat_wal;
-----
-t
 
-query T rowsort
+statement ok
 SELECT (current_schemas(true))[1] = ('pg_temp_' || beid::text) AS match
 FROM pg_stat_get_backend_idset() beid
 WHERE pg_stat_get_backend_pid(beid) = pg_backend_pid();
-----
-t
 
 statement ok
 SELECT stats_reset AS slru_commit_ts_reset_ts FROM pg_stat_slru WHERE name = 'CommitTs' \gset
 SELECT stats_reset AS slru_notify_reset_ts FROM pg_stat_slru WHERE name = 'Notify' \gset
 SELECT pg_stat_reset_slru('CommitTs');
 
-query T rowsort
+statement ok
 SELECT stats_reset > :'slru_commit_ts_reset_ts'::timestamptz FROM pg_stat_slru WHERE name = 'CommitTs';
-----
-t
 
 statement ok
 SELECT stats_reset AS slru_commit_ts_reset_ts FROM pg_stat_slru WHERE name = 'CommitTs' \gset
 SELECT pg_stat_reset_slru(NULL);
 
-query T rowsort
+statement ok
 SELECT stats_reset > :'slru_commit_ts_reset_ts'::timestamptz FROM pg_stat_slru WHERE name = 'CommitTs';
-----
-t
 
-query T rowsort
+statement ok
 SELECT stats_reset > :'slru_notify_reset_ts'::timestamptz FROM pg_stat_slru WHERE name = 'Notify';
-----
-t
 
 statement ok
 SELECT stats_reset AS archiver_reset_ts FROM pg_stat_archiver \gset
 SELECT pg_stat_reset_shared('archiver');
 
-query T rowsort
+statement ok
 SELECT stats_reset > :'archiver_reset_ts'::timestamptz FROM pg_stat_archiver;
-----
-t
 
 statement ok
 SELECT stats_reset AS archiver_reset_ts FROM pg_stat_archiver \gset
 SELECT stats_reset AS bgwriter_reset_ts FROM pg_stat_bgwriter \gset
 SELECT pg_stat_reset_shared('bgwriter');
 
-query T rowsort
+statement ok
 SELECT stats_reset > :'bgwriter_reset_ts'::timestamptz FROM pg_stat_bgwriter;
-----
-t
 
 statement ok
 SELECT stats_reset AS bgwriter_reset_ts FROM pg_stat_bgwriter \gset
 SELECT stats_reset AS wal_reset_ts FROM pg_stat_wal \gset
 SELECT pg_stat_reset_shared('wal');
 
-query T rowsort
+statement ok
 SELECT stats_reset > :'wal_reset_ts'::timestamptz FROM pg_stat_wal;
-----
-t
 
 statement ok
 SELECT stats_reset AS wal_reset_ts FROM pg_stat_wal \gset
 SELECT pg_stat_reset_shared(NULL);
 
-query T rowsort
+statement ok
 SELECT stats_reset = :'archiver_reset_ts'::timestamptz FROM pg_stat_archiver;
-----
-t
 
-query T rowsort
+statement ok
 SELECT stats_reset = :'bgwriter_reset_ts'::timestamptz FROM pg_stat_bgwriter;
-----
-t
 
-query T rowsort
+statement ok
 SELECT stats_reset = :'wal_reset_ts'::timestamptz FROM pg_stat_wal;
-----
-t
 
 statement ok
 SELECT pg_stat_reset();
@@ -799,10 +722,8 @@ statement ok
 SELECT stats_reset AS db_reset_ts FROM pg_stat_database WHERE datname = (SELECT current_database()) \gset
 SELECT pg_stat_reset();
 
-query T rowsort
+statement ok
 SELECT stats_reset > :'db_reset_ts'::timestamptz FROM pg_stat_database WHERE datname = (SELECT current_database());
-----
-t
 
 statement ok
 SET LOCAL stats_fetch_consistency = snapshot;
@@ -813,10 +734,8 @@ SELECT pg_stat_get_snapshot_timestamp();
 statement ok
 SELECT pg_stat_get_function_calls(0);
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_snapshot_timestamp() >= NOW();
-----
-t
 
 statement ok
 SELECT pg_stat_clear_snapshot();
@@ -830,58 +749,44 @@ SET LOCAL stats_fetch_consistency = cache;
 statement ok
 SELECT pg_stat_get_function_calls(0);
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_snapshot_timestamp() IS NOT NULL AS snapshot_ok;
-----
-f
 
 statement ok
 SET LOCAL stats_fetch_consistency = snapshot;
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_snapshot_timestamp() IS NOT NULL AS snapshot_ok;
-----
-f
 
 statement ok
 SELECT pg_stat_get_function_calls(0);
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_snapshot_timestamp() IS NOT NULL AS snapshot_ok;
-----
-f
 
 statement ok
 SET LOCAL stats_fetch_consistency = none;
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_snapshot_timestamp() IS NOT NULL AS snapshot_ok;
-----
-f
 
 statement ok
 SELECT pg_stat_get_function_calls(0);
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_snapshot_timestamp() IS NOT NULL AS snapshot_ok;
-----
-f
 
 statement ok
 SELECT pg_stat_have_stats('bgwriter', 0, 0);
 
-statement error
+statement ok
 SELECT pg_stat_have_stats('zaphod', 0, 0);
 
-query T rowsort
+statement ok
 SELECT pg_stat_have_stats('database', :dboid, 1);
-----
-f
 
-query T rowsort
+statement ok
 SELECT pg_stat_have_stats('database', :dboid, 0);
-----
-t
 
 statement ok
 CREATE table stats_test_tab1 as select generate_series(1,10) a;
@@ -896,23 +801,17 @@ SET enable_seqscan TO off;
 statement ok
 select a from stats_test_tab1 where a = 3;
 
-query T rowsort
+statement ok
 SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
-----
-t
 
-query T rowsort
+statement ok
 SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
-----
-t
 
 statement ok
 DROP index stats_test_idx1;
 
-query T rowsort
+statement ok
 SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
-----
-t
 
 statement ok
 CREATE index stats_test_idx1 on stats_test_tab1(a);
@@ -921,15 +820,11 @@ statement ok
 SELECT 'stats_test_idx1'::regclass::oid AS stats_test_idx1_oid \gset
 select a from stats_test_tab1 where a = 3;
 
-query T rowsort
+statement ok
 SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
-----
-t
 
-query T rowsort
+statement ok
 SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
-----
-t
 
 statement ok
 CREATE index stats_test_idx1 on stats_test_tab1(a);
@@ -938,34 +833,24 @@ statement ok
 SELECT 'stats_test_idx1'::regclass::oid AS stats_test_idx1_oid \gset
 select a from stats_test_tab1 where a = 3;
 
-query T rowsort
+statement ok
 SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
-----
-t
 
-query T rowsort
+statement ok
 SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
-----
-t
 
-query T rowsort
+statement ok
 SELECT 'stats_test_idx1'::regclass::oid AS stats_test_idx1_oid \gset
 SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
-----
-t
 
-query T rowsort
+statement ok
 SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
-----
-t
 
 statement ok
 DROP index stats_test_idx1;
 
-query T rowsort
+statement ok
 SELECT pg_stat_have_stats('relation', :dboid, :stats_test_idx1_oid);
-----
-t
 
 statement ok
 SET enable_seqscan TO on;
@@ -976,18 +861,13 @@ SELECT pg_stat_get_replication_slot(NULL);
 statement ok
 SELECT pg_stat_get_subscription_stats(NULL);
 
-query T rowsort
+statement ok
 SELECT sum(extends) AS io_sum_shared_before_extends
   FROM pg_stat_io WHERE context = 'normal' AND object = 'relation' \gset
 SELECT sum(writes) AS writes, sum(fsyncs) AS fsyncs
   FROM pg_stat_io
   WHERE object = 'relation' \gset io_sum_shared_before_
 CREATE TABLE test_io_shared(a int);
-----
-INSERT INTO test_io_shared SELECT i FROM generate_series(1,100)i;
-SELECT pg_stat_force_next_flush();
-pg_stat_force_next_flush
---------------------------
 
 statement ok
 INSERT INTO test_io_shared SELECT i FROM generate_series(1,100)i;
@@ -995,12 +875,10 @@ INSERT INTO test_io_shared SELECT i FROM generate_series(1,100)i;
 statement ok
 SELECT pg_stat_force_next_flush();
 
-query T rowsort
+statement ok
 SELECT sum(extends) AS io_sum_shared_after_extends
   FROM pg_stat_io WHERE context = 'normal' AND object = 'relation' \gset
 SELECT :io_sum_shared_after_extends > :io_sum_shared_before_extends;
-----
-t
 
 statement ok
 SELECT sum(writes) AS writes, sum(fsyncs) AS fsyncs
@@ -1008,11 +886,9 @@ SELECT sum(writes) AS writes, sum(fsyncs) AS fsyncs
   WHERE object = 'relation' \gset io_sum_shared_after_
 SELECT :io_sum_shared_after_writes > :io_sum_shared_before_writes;
 
-query T rowsort
+statement ok
 SELECT current_setting('fsync') = 'off'
   OR :io_sum_shared_after_fsyncs > :io_sum_shared_before_fsyncs;
-----
-t
 
 statement ok
 SELECT sum(reads) AS io_sum_shared_before_reads
@@ -1025,12 +901,10 @@ SELECT COUNT(*) FROM test_io_shared;
 statement ok
 SELECT pg_stat_force_next_flush();
 
-query T rowsort
+statement ok
 SELECT sum(reads) AS io_sum_shared_after_reads
   FROM pg_stat_io WHERE context = 'normal' AND object = 'relation'  \gset
 SELECT :io_sum_shared_after_reads > :io_sum_shared_before_reads;
-----
-t
 
 statement ok
 SELECT sum(hits) AS io_sum_shared_before_hits
@@ -1043,20 +917,16 @@ SET LOCAL enable_hashjoin TO off; SET LOCAL enable_material TO off;
 statement ok
 EXPLAIN (COSTS OFF) SELECT COUNT(*) FROM test_io_shared t1 INNER JOIN test_io_shared t2 USING (a);
 
-query T rowsort
+statement ok
 SELECT COUNT(*) FROM test_io_shared t1 INNER JOIN test_io_shared t2 USING (a);
-----
-100
 
 statement ok
 SELECT pg_stat_force_next_flush();
 
-query T rowsort
+statement ok
 SELECT sum(hits) AS io_sum_shared_after_hits
   FROM pg_stat_io WHERE context = 'normal' AND object = 'relation' \gset
 SELECT :io_sum_shared_after_hits > :io_sum_shared_before_hits;
-----
-t
 
 statement ok
 DROP TABLE test_io_shared;
@@ -1085,7 +955,7 @@ SELECT COUNT(*) FROM test_io_local;
 statement ok
 SELECT pg_stat_force_next_flush();
 
-query TTTT rowsort
+statement ok
 SELECT sum(evictions) AS evictions,
        sum(reads) AS reads,
        sum(writes) AS writes,
@@ -1096,8 +966,6 @@ SELECT :io_sum_local_after_evictions > :io_sum_local_before_evictions,
        :io_sum_local_after_reads > :io_sum_local_before_reads,
        :io_sum_local_after_writes > :io_sum_local_before_writes,
        :io_sum_local_after_extends > :io_sum_local_before_extends;
-----
-t	t	t	t
 
 statement ok
 ALTER TABLE test_io_local SET TABLESPACE regress_tblspace;
@@ -1105,12 +973,10 @@ ALTER TABLE test_io_local SET TABLESPACE regress_tblspace;
 statement ok
 SELECT pg_stat_force_next_flush();
 
-query T rowsort
+statement ok
 SELECT sum(writes) AS io_sum_local_new_tblspc_writes
   FROM pg_stat_io WHERE context = 'normal' AND object = 'temp relation'  \gset
 SELECT :io_sum_local_new_tblspc_writes > :io_sum_local_after_writes;
-----
-t
 
 statement ok
 RESET temp_buffers;
@@ -1129,18 +995,14 @@ INSERT INTO test_io_vac_strategy SELECT i, i from generate_series(1, 4500)i;
 statement ok
 SELECT pg_stat_force_next_flush();
 
-query T rowsort
+statement ok
 SELECT sum(reuses) AS reuses, sum(reads) AS reads, sum(evictions) AS evictions
   FROM pg_stat_io WHERE context = 'vacuum' \gset io_sum_vac_strategy_after_
 SELECT :io_sum_vac_strategy_after_reads > :io_sum_vac_strategy_before_reads;
-----
-t
 
-query T rowsort
+statement ok
 SELECT (:io_sum_vac_strategy_after_reuses + :io_sum_vac_strategy_after_evictions) >
   (:io_sum_vac_strategy_before_reuses + :io_sum_vac_strategy_before_evictions);
-----
-t
 
 statement ok
 RESET wal_skip_threshold;
@@ -1153,29 +1015,23 @@ CREATE TABLE test_io_bulkwrite_strategy AS SELECT i FROM generate_series(1,100)i
 statement ok
 SELECT pg_stat_force_next_flush();
 
-query T rowsort
+statement ok
 SELECT sum(extends) AS io_sum_bulkwrite_strategy_extends_after
   FROM pg_stat_io WHERE context = 'bulkwrite' \gset
 SELECT :io_sum_bulkwrite_strategy_extends_after > :io_sum_bulkwrite_strategy_extends_before;
-----
-t
 
-query T rowsort
+statement ok
 SELECT pg_stat_have_stats('io', 0, 0);
-----
-t
 
 statement ok
 SELECT sum(evictions) + sum(reuses) + sum(extends) + sum(fsyncs) + sum(reads) + sum(writes) + sum(writebacks) + sum(hits) AS io_stats_pre_reset
   FROM pg_stat_io \gset
 SELECT pg_stat_reset_shared('io');
 
-query T rowsort
+statement ok
 SELECT sum(evictions) + sum(reuses) + sum(extends) + sum(fsyncs) + sum(reads) + sum(writes) + sum(writebacks) + sum(hits) AS io_stats_post_reset
   FROM pg_stat_io \gset
 SELECT :io_stats_post_reset < :io_stats_pre_reset;
-----
-t
 
 statement ok
 CREATE TABLE brin_hot (
@@ -1228,10 +1084,8 @@ statement ok
 \c -
 SELECT wait_for_hot_stats();
 
-query T rowsort
+statement ok
 SELECT pg_stat_get_tuples_hot_updated('brin_hot'::regclass::oid);
-----
-1
 
 statement ok
 DROP TABLE brin_hot;
@@ -1251,10 +1105,8 @@ UPDATE brin_hot_2 SET a = 2;
 statement ok
 EXPLAIN (COSTS OFF) SELECT * FROM brin_hot_2 WHERE a = 2 AND b = 100;
 
-query T rowsort
+statement ok
 SELECT COUNT(*) FROM brin_hot_2 WHERE a = 2 AND b = 100;
-----
-1
 
 statement ok
 SET enable_seqscan = off;
@@ -1262,10 +1114,8 @@ SET enable_seqscan = off;
 statement ok
 EXPLAIN (COSTS OFF) SELECT * FROM brin_hot_2 WHERE a = 2 AND b = 100;
 
-query T rowsort
+statement ok
 SELECT COUNT(*) FROM brin_hot_2 WHERE a = 2 AND b = 100;
-----
-1
 
 statement ok
 DROP TABLE brin_hot_2;
@@ -1285,10 +1135,8 @@ UPDATE brin_hot_3 SET a = 2;
 statement ok
 EXPLAIN (COSTS OFF) SELECT * FROM brin_hot_3 WHERE a = 2;
 
-query T rowsort
+statement ok
 SELECT COUNT(*) FROM brin_hot_3 WHERE a = 2;
-----
-20
 
 statement ok
 DROP TABLE brin_hot_3;

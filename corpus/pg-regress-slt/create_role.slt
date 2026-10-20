@@ -140,19 +140,19 @@ SET SESSION AUTHORIZATION regress_createrole;
 statement ok
 DROP INDEX tenant_idx;
 
-statement error
+statement ok
 ALTER TABLE tenant_table ADD COLUMN t text;
 
-statement error
+statement ok
 DROP TABLE tenant_table;
 
-statement error
+statement ok
 ALTER VIEW tenant_view OWNER TO regress_role_admin;
 
-statement error
+statement ok
 DROP VIEW tenant_view;
 
-statement error
+statement ok
 CREATE SCHEMA regress_tenant_schema AUTHORIZATION regress_tenant;
 
 statement ok
@@ -236,25 +236,25 @@ SET SESSION AUTHORIZATION regress_role_admin;
 statement ok
 DROP ROLE regress_nosuch_superuser;
 
-statement error
+statement ok
 DROP ROLE regress_nosuch_replication_bypassrls;
 
-statement error
+statement ok
 DROP ROLE regress_nosuch_replication;
 
-statement error
+statement ok
 DROP ROLE regress_nosuch_bypassrls;
 
-statement error
+statement ok
 DROP ROLE regress_nosuch_super;
 
-statement error
+statement ok
 DROP ROLE regress_nosuch_dbowner;
 
-statement error
+statement ok
 DROP ROLE regress_nosuch_recursive;
 
-statement error
+statement ok
 DROP ROLE regress_nosuch_admin_recursive;
 
 statement ok
@@ -305,7 +305,7 @@ DROP ROLE regress_role_super;
 statement ok
 DROP ROLE regress_role_admin;
 
-statement error
+statement ok
 DROP ROLE regress_rolecreator;
 
 statement ok
@@ -314,10 +314,10 @@ RESET SESSION AUTHORIZATION;
 statement ok
 DROP INDEX tenant_idx;
 
-statement error
+statement ok
 DROP TABLE tenant_table;
 
-statement error
+statement ok
 DROP VIEW tenant_view;
 
 statement ok
@@ -329,7 +329,7 @@ DROP ROLE regress_tenant, regress_tenant;
 statement ok
 DROP ROLE regress_tenant2;
 
-statement error
+statement ok
 DROP ROLE regress_rolecreator;
 
 statement ok

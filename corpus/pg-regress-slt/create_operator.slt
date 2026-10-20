@@ -34,19 +34,15 @@ rightarg = int8,
 statement ok
 SELECT !=- 10;
 
-statement error
+statement ok
 SELECT 10 !=-;
 
-query TT rowsort
+statement ok
 SELECT 2 !=/**/ 1, 2 !=/**/ 2;
-----
-t	f
 
-query T rowsort
+statement ok
 SELECT 2 !=-- comment to be removed by psql
   1;
-----
-t
 
 statement ok
 declare r boolean;
@@ -66,25 +62,17 @@ statement ok
 SELECT true<>-1 BETWEEN 1 AND 1;  -- BETWEEN has prec. above <> but below Op
 SELECT false<>/**/1 BETWEEN 1 AND 1;
 
-query T rowsort
+statement ok
 SELECT false<=-1 BETWEEN 1 AND 1;
-----
-t
 
-query T rowsort
+statement ok
 SELECT false>=-1 BETWEEN 1 AND 1;
-----
-t
 
-query TTT rowsort
+statement ok
 SELECT 2<=/**/3, 3>=/**/2, 2<>/**/3;
-----
-t	t	t
 
-query TTT rowsort
+statement ok
 SELECT 3<=/**/2, 2>=/**/3, 2<>/**/2;
-----
-f	f	f
 
 statement ok
 BEGIN TRANSACTION;

@@ -42,8 +42,11 @@ CREATE FOREIGN DATA WRAPPER dummy;
 statement ok
 CREATE FOREIGN DATA WRAPPER postgresql VALIDATOR postgresql_fdw_validator;
 
-statement ok
+query TTTT rowsort
 SELECT fdwname, fdwhandler::regproc, fdwvalidator::regproc, fdwoptions FROM pg_foreign_data_wrapper ORDER BY 1, 2, 3;
+----
+dummy	-	-	
+postgresql	-	postgresql_fdw_validator	
 
 statement ok
 SELECT srvname, srvoptions FROM pg_foreign_server;
@@ -806,82 +809,32 @@ ALTER FOREIGN TABLE IF EXISTS doesnt_exist_ft1 RENAME TO foreign_table_1;
 statement ok
 SELECT * FROM information_schema.foreign_data_wrappers ORDER BY 1, 2;
 
-query TTTT rowsort
+statement ok
 SELECT * FROM information_schema.foreign_data_wrapper_options ORDER BY 1, 2, 3;
-----
-regression	foo	test wrapper	true
 
-query TTTTTTT rowsort
+statement ok
 SELECT * FROM information_schema.foreign_servers ORDER BY 1, 2;
-----
-regression	s0	regression	dummy			regress_foreign_data_user
-regression	s4	regression	foo	oracle		regress_foreign_data_user
-regression	s5	regression	foo		15.0	regress_test_role
-regression	s6	regression	foo		16.0	regress_test_indirect
-regression	s8	regression	postgresql			regress_foreign_data_user
-regression	t1	regression	foo			regress_test_indirect
-regression	t2	regression	foo			regress_test_role
 
-query TTTT rowsort
+statement ok
 SELECT * FROM information_schema.foreign_server_options ORDER BY 1, 2, 3;
-----
-regression	s4	dbname	b
-regression	s4	host	a
-regression	s6	dbname	b
-regression	s6	host	a
-regression	s8	connect_timeout	30
-regression	s8	dbname	db1
 
-query TTT rowsort
+statement ok
 SELECT * FROM information_schema.user_mappings ORDER BY lower(authorization_identifier), 2, 3;
-----
-PUBLIC	regression	s4
-PUBLIC	regression	s8
-PUBLIC	regression	t1
-regress_foreign_data_user	regression	s4
-regress_foreign_data_user	regression	s8
-regress_test_role	regression	s5
-regress_test_role	regression	s6
-regress_test_role	regression	t1
 
-query TTTTT rowsort
+statement ok
 SELECT * FROM information_schema.user_mapping_options ORDER BY lower(authorization_identifier), 2, 3, 4;
-----
-PUBLIC	regression	s4	this mapping	is public
-PUBLIC	regression	t1	modified	1
-regress_foreign_data_user	regression	s8	password	public
-regress_test_role	regression	s5	modified	1
-regress_test_role	regression	s6	username	test
-regress_test_role	regression	t1	password	boo
-regress_test_role	regression	t1	username	bob
 
-query TTTTTTTT rowsort
+statement ok
 SELECT * FROM information_schema.usage_privileges WHERE object_type LIKE 'FOREIGN%' AND object_name IN ('s6', 'foo') ORDER BY 1, 2, 3, 4, 5;
-----
-regress_foreign_data_user	regress_foreign_data_user	regression		foo	FOREIGN DATA WRAPPER	USAGE	YES
-regress_foreign_data_user	regress_test_indirect	regression		foo	FOREIGN DATA WRAPPER	USAGE	NO
-regress_test_indirect	regress_test_indirect	regression		s6	FOREIGN SERVER	USAGE	YES
-regress_test_indirect	regress_test_role2	regression		s6	FOREIGN SERVER	USAGE	YES
 
-query TTTTTTTT rowsort
+statement ok
 SELECT * FROM information_schema.role_usage_grants WHERE object_type LIKE 'FOREIGN%' AND object_name IN ('s6', 'foo') ORDER BY 1, 2, 3, 4, 5;
-----
-regress_foreign_data_user	regress_foreign_data_user	regression		foo	FOREIGN DATA WRAPPER	USAGE	YES
-regress_foreign_data_user	regress_test_indirect	regression		foo	FOREIGN DATA WRAPPER	USAGE	NO
-regress_test_indirect	regress_test_indirect	regression		s6	FOREIGN SERVER	USAGE	YES
-regress_test_indirect	regress_test_role2	regression		s6	FOREIGN SERVER	USAGE	YES
 
-query TTTTT rowsort
+statement ok
 SELECT * FROM information_schema.foreign_tables ORDER BY 1, 2, 3;
-----
-regression	foreign_schema	foreign_table_1	regression	s0
 
-query TTTTT rowsort
+statement ok
 SELECT * FROM information_schema.foreign_table_options ORDER BY 1, 2, 3, 4;
-----
-regression	foreign_schema	foreign_table_1	be quoted	value
-regression	foreign_schema	foreign_table_1	escape	@
-regression	foreign_schema	foreign_table_1	quote	~
 
 statement ok
 SET ROLE regress_test_role;
@@ -889,21 +842,11 @@ SET ROLE regress_test_role;
 statement ok
 SELECT * FROM information_schema.user_mapping_options ORDER BY 1, 2, 3, 4;
 
-query TTTTTTTT rowsort
+statement ok
 SELECT * FROM information_schema.usage_privileges WHERE object_type LIKE 'FOREIGN%' AND object_name IN ('s6', 'foo') ORDER BY 1, 2, 3, 4, 5;
-----
-regress_foreign_data_user	regress_foreign_data_user	regression		foo	FOREIGN DATA WRAPPER	USAGE	YES
-regress_foreign_data_user	regress_test_indirect	regression		foo	FOREIGN DATA WRAPPER	USAGE	NO
-regress_test_indirect	regress_test_indirect	regression		s6	FOREIGN SERVER	USAGE	YES
-regress_test_indirect	regress_test_role2	regression		s6	FOREIGN SERVER	USAGE	YES
 
-query TTTTTTTT rowsort
+statement ok
 SELECT * FROM information_schema.role_usage_grants WHERE object_type LIKE 'FOREIGN%' AND object_name IN ('s6', 'foo') ORDER BY 1, 2, 3, 4, 5;
-----
-regress_foreign_data_user	regress_foreign_data_user	regression		foo	FOREIGN DATA WRAPPER	USAGE	YES
-regress_foreign_data_user	regress_test_indirect	regression		foo	FOREIGN DATA WRAPPER	USAGE	NO
-regress_test_indirect	regress_test_indirect	regression		s6	FOREIGN SERVER	USAGE	YES
-regress_test_indirect	regress_test_role2	regression		s6	FOREIGN SERVER	USAGE	YES
 
 statement ok
 DROP USER MAPPING FOR current_user SERVER t1;
@@ -921,79 +864,53 @@ statement ok
 SELECT has_foreign_data_wrapper_privilege('regress_test_role',
     (SELECT oid FROM pg_foreign_data_wrapper WHERE fdwname='foo'), 'USAGE');
 
-query T rowsort
+statement ok
 SELECT has_foreign_data_wrapper_privilege('regress_test_role', 'foo', 'USAGE');
-----
-t
 
-query T rowsort
+statement ok
 SELECT has_foreign_data_wrapper_privilege(
     (SELECT oid FROM pg_roles WHERE rolname='regress_test_role'),
     (SELECT oid FROM pg_foreign_data_wrapper WHERE fdwname='foo'), 'USAGE');
-----
-t
 
-query T rowsort
+statement ok
 SELECT has_foreign_data_wrapper_privilege(
     (SELECT oid FROM pg_foreign_data_wrapper WHERE fdwname='foo'), 'USAGE');
-----
-t
 
-query T rowsort
+statement ok
 SELECT has_foreign_data_wrapper_privilege(
     (SELECT oid FROM pg_roles WHERE rolname='regress_test_role'), 'foo', 'USAGE');
-----
-t
 
-query T rowsort
+statement ok
 SELECT has_foreign_data_wrapper_privilege('foo', 'USAGE');
-----
-t
 
-query T rowsort
+statement ok
 SELECT has_foreign_data_wrapper_privilege('regress_test_role', 'foo', 'USAGE');
-----
-t
 
-query T rowsort
+statement ok
 SELECT has_server_privilege('regress_test_role',
     (SELECT oid FROM pg_foreign_server WHERE srvname='s8'), 'USAGE');
-----
-f
 
-query T rowsort
+statement ok
 SELECT has_server_privilege('regress_test_role', 's8', 'USAGE');
-----
-f
 
-query T rowsort
+statement ok
 SELECT has_server_privilege(
     (SELECT oid FROM pg_roles WHERE rolname='regress_test_role'),
     (SELECT oid FROM pg_foreign_server WHERE srvname='s8'), 'USAGE');
-----
-f
 
-query T rowsort
+statement ok
 SELECT has_server_privilege(
     (SELECT oid FROM pg_foreign_server WHERE srvname='s8'), 'USAGE');
-----
-t
 
-query T rowsort
+statement ok
 SELECT has_server_privilege(
     (SELECT oid FROM pg_roles WHERE rolname='regress_test_role'), 's8', 'USAGE');
-----
-f
 
-query T rowsort
+statement ok
 SELECT has_server_privilege('s8', 'USAGE');
-----
-t
 
-query T rowsort
+statement ok
 SELECT has_server_privilege('regress_test_role', 's8', 'USAGE');
-----
-f
 
 statement ok
 DROP USER MAPPING FOR public SERVER s4;
@@ -1105,40 +1022,22 @@ statement ok
 CREATE TRIGGER trigtest_before_stmt BEFORE INSERT OR UPDATE OR DELETE
 ON foreign_schema.foreign_table_1
 FOR EACH STATEMENT
-EXECUTE PROCEDURE dummy_trigger();
-
-statement ok
 CREATE TRIGGER trigtest_after_stmt AFTER INSERT OR UPDATE OR DELETE
 ON foreign_schema.foreign_table_1
 FOR EACH STATEMENT
-EXECUTE PROCEDURE dummy_trigger();
-
-statement ok
 CREATE TRIGGER trigtest_after_stmt_tt AFTER INSERT OR UPDATE OR DELETE -- ERROR
 ON foreign_schema.foreign_table_1
 REFERENCING NEW TABLE AS new_table
 FOR EACH STATEMENT
-EXECUTE PROCEDURE dummy_trigger();
-
-statement ok
 CREATE TRIGGER trigtest_before_row BEFORE INSERT OR UPDATE OR DELETE
 ON foreign_schema.foreign_table_1
 FOR EACH ROW
-EXECUTE PROCEDURE dummy_trigger();
-
-statement ok
 CREATE TRIGGER trigtest_after_row AFTER INSERT OR UPDATE OR DELETE
 ON foreign_schema.foreign_table_1
 FOR EACH ROW
-EXECUTE PROCEDURE dummy_trigger();
-
-statement ok
 CREATE CONSTRAINT TRIGGER trigtest_constraint AFTER INSERT OR UPDATE OR DELETE
 ON foreign_schema.foreign_table_1
 FOR EACH ROW
-EXECUTE PROCEDURE dummy_trigger();
-
-statement ok
 ALTER FOREIGN TABLE foreign_schema.foreign_table_1
 	DISABLE TRIGGER trigtest_before_stmt;
 

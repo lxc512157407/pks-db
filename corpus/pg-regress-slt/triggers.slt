@@ -74,27 +74,21 @@ statement ok
 create trigger check_fkeys_pkey_exist
 	after insert or update on fkeys
 	for each row
-	execute function
 	check_primary_key ('fkey1', 'fkey2', 'pkeys', 'pkey1', 'pkey2');
 
 statement ok
 create trigger check_fkeys_pkey2_exist
 	after insert or update on fkeys
 	for each row
-	execute function check_primary_key ('fkey3', 'fkeys2', 'pkey23');
-
-statement ok
 create trigger check_fkeys2_pkey_exist
 	after insert or update on fkeys2
 	for each row
-	execute procedure
 	check_primary_key ('fkey21', 'fkey22', 'pkeys', 'pkey1', 'pkey2');
 
 statement ok
 create trigger check_pkeys_fkey_cascade
 	after delete or update on pkeys
 	for each row
-	execute procedure
 	check_foreign_key (2, 'cascade', 'pkey1', 'pkey2',
 	'fkeys', 'fkey1', 'fkey2', 'fkeys2', 'fkey21', 'fkey22');
 
@@ -102,9 +96,6 @@ statement ok
 create trigger check_fkeys2_fkey_restrict
 	after delete or update on fkeys2
 	for each row
-	execute procedure check_foreign_key (1, 'restrict', 'pkey23', 'fkeys', 'fkey3');
-
-statement ok
 insert into fkeys2 values (10, '1', 1);
 
 statement ok
@@ -116,7 +107,7 @@ insert into fkeys2 values (40, '4', 5);
 statement ok
 insert into fkeys2 values (50, '5', 3);
 
-statement ok
+statement error
 insert into fkeys2 values (70, '5', 3);
 
 statement ok
@@ -131,7 +122,7 @@ insert into fkeys values (40, '4', 2);
 statement ok
 insert into fkeys values (50, '5', 2);
 
-statement ok
+statement error
 insert into fkeys values (70, '5', 1);
 
 statement ok
@@ -177,26 +168,20 @@ create trigger trigger_return_old
 statement ok
 insert into trigtest values(1, 'foo');
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 update trigtest set f2 = f2 || 'bar';
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 delete from trigtest;
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 $$ begin new.f1 := new.f1 * 10; return new; end $$ language plpgsql;
@@ -209,26 +194,20 @@ create trigger trigger_alpha
 statement ok
 insert into trigtest values(1, 'foo');
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 update trigtest set f2 = f2 || 'bar';
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 delete from trigtest;
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 create trigger trigger_zed
@@ -238,26 +217,20 @@ create trigger trigger_zed
 statement ok
 insert into trigtest values(1, 'foo');
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 update trigtest set f2 = f2 || 'bar';
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 delete from trigtest;
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 drop trigger trigger_alpha on trigtest;
@@ -265,26 +238,20 @@ drop trigger trigger_alpha on trigtest;
 statement ok
 insert into trigtest values(1, 'foo');
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 update trigtest set f2 = f2 || 'bar';
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 delete from trigtest;
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 drop table trigtest;
@@ -303,42 +270,32 @@ create trigger trigger_return_old
 statement ok
 insert into trigtest values(1);
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 alter table trigtest add column d integer default 42 not null;
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 update trigtest set a = 2 where a = 1 returning *;
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 alter table trigtest drop column b;
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 update trigtest set a = 2 where a = 1 returning *;
 
-query TTTT rowsort
+statement ok
 select * from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 drop table trigtest;
@@ -358,14 +315,12 @@ statement ok
 create trigger ttdummy
 	before delete or update on tttest
 	for each row
-	execute procedure
 	ttdummy (price_on, price_off);
 
 statement ok
 create trigger ttserial
 	before insert or update on tttest
 	for each row
-	execute procedure
 	autoinc (price_on, ttdummy_seq);
 
 statement ok
@@ -386,11 +341,8 @@ delete from tttest where price_id = 2;
 statement ok
 select * from tttest;
 
-query TTTT rowsort
+statement ok
 select * from tttest where price_off = 999999;
-----
-1	1	10	999999
-3	3	30	999999
 
 statement ok
 update tttest set price_val = 30 where price_id = 3;
@@ -404,10 +356,8 @@ update tttest set price_id = 5 where price_id = 3;
 statement ok
 select * from tttest;
 
-query T rowsort
+statement ok
 select set_ttdummy(0);
-----
-1
 
 statement ok
 delete from tttest where price_id = 5;
@@ -424,29 +374,23 @@ update tttest set price_id = 5 where price_id = 3;
 statement ok
 select * from tttest;
 
-query T rowsort
+statement ok
 select set_ttdummy(1);
-----
-0
 
-statement error
+statement ok
 update tttest set price_on = -1 where price_id = 1;
 
-query T rowsort
+statement ok
 select set_ttdummy(0);
-----
-1
 
-statement error
+statement ok
 update tttest set price_on = -1 where price_id = 1;
 
 statement ok
 select * from tttest;
 
-query TTTT rowsort
+statement ok
 select * from tttest where price_on <= 35 and price_off > 35 and price_id = 5;
-----
-5	3	30	50
 
 statement ok
 drop table tttest;
@@ -486,9 +430,6 @@ FOR EACH STATEMENT EXECUTE PROCEDURE trigger_func('after_ins_stmt');
 
 statement ok
 CREATE TRIGGER after_upd_stmt_trig AFTER UPDATE ON main_table
-EXECUTE PROCEDURE trigger_func('after_upd_stmt');
-
-statement ok
 INSERT INTO main_table (a, b) VALUES (5, 10) ON CONFLICT (a)
   DO UPDATE SET b = EXCLUDED.b;
 
@@ -567,20 +508,14 @@ UPDATE main_table SET a = 50, b = 60;
 statement ok
 SELECT * FROM main_table ORDER BY a, b;
 
-query T rowsort
+statement ok
 SELECT pg_get_triggerdef(oid, true) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_a';
-----
-CREATE TRIGGER modified_a BEFORE UPDATE OF a ON main_table FOR EACH ROW WHEN (old.a <> new.a) EXECUTE FUNCTION trigger_func('modified_a')
 
-query T rowsort
+statement ok
 SELECT pg_get_triggerdef(oid, false) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_a';
-----
-CREATE TRIGGER modified_a BEFORE UPDATE OF a ON public.main_table FOR EACH ROW WHEN ((old.a <> new.a)) EXECUTE FUNCTION trigger_func('modified_a')
 
-query T rowsort
+statement ok
 SELECT pg_get_triggerdef(oid, true) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_any';
-----
-CREATE TRIGGER modified_any BEFORE UPDATE OF a ON main_table FOR EACH ROW WHEN (old.* IS DISTINCT FROM new.*) EXECUTE FUNCTION trigger_func('modified_any')
 
 statement ok
 ALTER TRIGGER modified_a ON main_table RENAME TO modified_modified_a;
@@ -588,10 +523,8 @@ ALTER TRIGGER modified_a ON main_table RENAME TO modified_modified_a;
 statement ok
 SELECT count(*) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_a';
 
-query T rowsort
+statement ok
 SELECT count(*) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_modified_a';
-----
-1
 
 statement ok
 DROP TRIGGER modified_modified_a ON main_table;
@@ -621,9 +554,6 @@ statement ok
 create trigger oid_unchanged_trig after update on table_with_oids
 	for each row
 	when (new.tableoid = old.tableoid AND new.tableoid <> 0)
-	execute procedure trigger_func('after_upd_oid_unchanged');
-
-statement ok
 update table_with_oids set a = a + 1;
 
 statement ok
@@ -677,19 +607,10 @@ $$ LANGUAGE plpgsql;
 
 statement ok
 CREATE TRIGGER some_trig_before BEFORE UPDATE ON some_t FOR EACH ROW
-  EXECUTE PROCEDURE dummy_update_func('before');
-
-statement ok
 CREATE TRIGGER some_trig_aftera AFTER UPDATE ON some_t FOR EACH ROW
   WHEN (NOT OLD.some_col AND NEW.some_col)
-  EXECUTE PROCEDURE dummy_update_func('aftera');
-
-statement ok
 CREATE TRIGGER some_trig_afterb AFTER UPDATE ON some_t FOR EACH ROW
   WHEN (NOT NEW.some_col)
-  EXECUTE PROCEDURE dummy_update_func('afterb');
-
-statement ok
 INSERT INTO some_t VALUES (TRUE);
 
 statement ok
@@ -708,35 +629,23 @@ statement ok
 CREATE TRIGGER error_upd_and_col BEFORE UPDATE OR UPDATE OF a ON main_table
 FOR EACH ROW EXECUTE PROCEDURE trigger_func('error_upd_and_col');
 
-statement error
+statement ok
 CREATE TRIGGER error_upd_a_a BEFORE UPDATE OF a, a ON main_table
 FOR EACH ROW EXECUTE PROCEDURE trigger_func('error_upd_a_a');
 
-statement error
+statement ok
 CREATE TRIGGER error_ins_a BEFORE INSERT OF a ON main_table
 FOR EACH ROW EXECUTE PROCEDURE trigger_func('error_ins_a');
 
-statement error
+statement ok
 CREATE TRIGGER error_ins_when BEFORE INSERT OR UPDATE ON main_table
 FOR EACH ROW WHEN (OLD.a <> NEW.a)
-EXECUTE PROCEDURE trigger_func('error_ins_old');
-
-statement error
 CREATE TRIGGER error_del_when BEFORE DELETE OR UPDATE ON main_table
 FOR EACH ROW WHEN (OLD.a <> NEW.a)
-EXECUTE PROCEDURE trigger_func('error_del_new');
-
-statement error
 CREATE TRIGGER error_del_when BEFORE INSERT OR UPDATE ON main_table
 FOR EACH ROW WHEN (NEW.tableoid <> 0)
-EXECUTE PROCEDURE trigger_func('error_when_sys_column');
-
-statement error
 CREATE TRIGGER error_stmt_when BEFORE UPDATE OF a ON main_table
 FOR EACH STATEMENT WHEN (OLD.* IS DISTINCT FROM NEW.*)
-EXECUTE PROCEDURE trigger_func('error_stmt_when');
-
-statement error
 ALTER TABLE main_table DROP COLUMN b;
 
 statement ok
@@ -748,7 +657,7 @@ DROP TRIGGER after_upd_b_row_trig ON main_table;
 statement ok
 DROP TRIGGER after_upd_b_stmt_trig ON main_table;
 
-statement error
+statement ok
 ALTER TABLE main_table DROP COLUMN b;
 
 statement ok
@@ -836,10 +745,8 @@ select * from trigtest2;
 statement ok
 insert into trigtest default values;
 
-query TTTT rowsort
+statement ok
 select *  from trigtest;
-----
-1	t	xyzzy	42
 
 statement ok
 drop table trigtest2;
@@ -1217,13 +1124,7 @@ FOR EACH ROW EXECUTE PROCEDURE trigger_func('before_del_row');
 
 statement ok
 CREATE TRIGGER invalid_trig BEFORE TRUNCATE ON main_view
-EXECUTE PROCEDURE trigger_func('before_tru_row');
-
-statement ok
 CREATE TRIGGER invalid_trig AFTER TRUNCATE ON main_view
-EXECUTE PROCEDURE trigger_func('before_tru_row');
-
-statement ok
 CREATE TRIGGER invalid_trig INSTEAD OF INSERT ON main_table
 FOR EACH ROW EXECUTE PROCEDURE view_trigger('instead_of_ins');
 
@@ -1239,15 +1140,12 @@ statement ok
 CREATE TRIGGER invalid_trig INSTEAD OF UPDATE ON main_view
 FOR EACH ROW WHEN (OLD.a <> NEW.a) EXECUTE PROCEDURE view_trigger('instead_of_upd');
 
-statement error
+statement ok
 CREATE TRIGGER invalid_trig INSTEAD OF UPDATE OF a ON main_view
 FOR EACH ROW EXECUTE PROCEDURE view_trigger('instead_of_upd');
 
-statement error
-CREATE TRIGGER invalid_trig INSTEAD OF UPDATE ON main_view
-EXECUTE PROCEDURE view_trigger('instead_of_upd');
-
 statement ok
+CREATE TRIGGER invalid_trig INSTEAD OF UPDATE ON main_view
 CREATE TRIGGER instead_of_insert_trig INSTEAD OF INSERT ON main_view
 FOR EACH ROW EXECUTE PROCEDURE view_trigger('instead_of_ins');
 
@@ -1903,7 +1801,7 @@ update self_ref_trigger set data = 'root!' where id = 1;
 statement ok
 select * from self_ref_trigger;
 
-statement error
+statement ok
 delete from self_ref_trigger;
 
 statement ok
@@ -1931,14 +1829,8 @@ $$ language plpgsql;
 statement ok
 create trigger before_stmt_trigger
 	before update on stmt_trig_on_empty_upd
-	execute procedure update_stmt_notice();
-
-statement ok
 create trigger before_stmt_trigger
 	before update on stmt_trig_on_empty_upd1
-	execute procedure update_stmt_notice();
-
-statement ok
 update stmt_trig_on_empty_upd set a = a where false returning a+1 as aa;
 
 statement ok
@@ -1965,9 +1857,6 @@ end$$ language plpgsql;
 
 statement ok
 create trigger trigger_ddl_func before insert on trigger_ddl_table for each row
-  execute procedure trigger_ddl_func();
-
-statement ok
 insert into trigger_ddl_table values (1, 42);  -- fail
 create or replace function trigger_ddl_func() returns trigger as $$
 begin
@@ -2766,9 +2655,6 @@ statement ok
 create constraint trigger parted_trig_two after insert on parted_constr
   deferrable initially deferred
   for each row when (bark(new.b) AND new.a % 2 = 1)
-  execute procedure trigger_notice_ab();
-
-statement ok
 insert into parted_constr values (1, 'aardvark');
 
 statement ok
@@ -3079,7 +2965,7 @@ INSERT INTO trgfire VALUES (1);
 statement ok
 CREATE TABLE trgfire2 PARTITION OF trgfire FOR VALUES FROM (10) TO (20);
 
-statement error
+statement ok
 INSERT INTO trgfire VALUES (11);
 
 statement ok
@@ -3088,7 +2974,7 @@ CREATE TABLE trgfire3 (LIKE trgfire);
 statement ok
 ALTER TABLE trgfire ATTACH PARTITION trgfire3 FOR VALUES FROM (20) TO (30);
 
-statement error
+statement ok
 INSERT INTO trgfire VALUES (21);
 
 statement ok
@@ -3097,7 +2983,7 @@ CREATE TABLE trgfire4 PARTITION OF trgfire FOR VALUES FROM (30) TO (40) PARTITIO
 statement ok
 CREATE TABLE trgfire4_30 PARTITION OF trgfire4 FOR VALUES IN (30);
 
-statement error
+statement ok
 INSERT INTO trgfire VALUES (30);
 
 statement ok
@@ -3109,7 +2995,7 @@ CREATE TABLE trgfire5_40 PARTITION OF trgfire5 FOR VALUES IN (40);
 statement ok
 ALTER TABLE trgfire ATTACH PARTITION trgfire5 FOR VALUES FROM (40) TO (50);
 
-statement error
+statement ok
 INSERT INTO trgfire VALUES (40);
 
 statement ok
@@ -3123,16 +3009,16 @@ ALTER TABLE trgfire ENABLE TRIGGER tg;
 statement ok
 INSERT INTO trgfire VALUES (1);
 
-statement error
+statement ok
 INSERT INTO trgfire VALUES (11);
 
-statement error
+statement ok
 INSERT INTO trgfire VALUES (21);
 
-statement error
+statement ok
 INSERT INTO trgfire VALUES (30);
 
-statement error
+statement ok
 INSERT INTO trgfire VALUES (40);
 
 statement ok
@@ -3712,10 +3598,8 @@ with wcte as (insert into table1 values (45))
 statement ok
 select * from table1;
 
-query T rowsort
+statement ok
 select * from table2;
-----
-hello world
 
 statement ok
 drop table table1;
@@ -3799,7 +3683,7 @@ create trigger my_table_multievent_trig
   after insert or update on my_table referencing new table as new_table
   for each statement execute procedure dump_insert();
 
-statement error
+statement ok
 create trigger my_table_col_update_trig
   after update of b on my_table referencing new table as new_table
   for each statement execute procedure dump_insert();

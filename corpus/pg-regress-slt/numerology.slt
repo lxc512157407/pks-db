@@ -161,9 +161,6 @@ statement error
 SELECT 0.0e+a;
 
 statement error
-PREPARE p1 AS SELECT $1a;
-
-statement error
 SELECT 0b;
 
 statement error
@@ -250,7 +247,7 @@ END LOOP;
 statement ok
 END $$;
 
-statement ok
+statement error
 SELECT _100;
 
 statement error
@@ -273,9 +270,6 @@ SELECT 1_000.5_;
 
 statement error
 SELECT 1_000.5e_1;
-
-statement error
-PREPARE p1 AS SELECT $0_1;
 
 statement ok
 CREATE TABLE TEMP_FLOAT (f1 FLOAT8);

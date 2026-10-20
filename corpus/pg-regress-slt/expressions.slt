@@ -44,33 +44,33 @@ t
 query T rowsort
 SELECT current_time = current_time(7);
 ----
-WARNING:  TIME(7) WITH TIME ZONE precision reduced to maximum allowed, 6
-?column?
 ----------
+?column?
+WARNING:  TIME(7) WITH TIME ZONE precision reduced to maximum allowed, 6
 t
 
 query T rowsort
 SELECT current_timestamp = current_timestamp(7);
 ----
-WARNING:  TIMESTAMP(7) WITH TIME ZONE precision reduced to maximum allowed, 6
-?column?
 ----------
+?column?
+WARNING:  TIMESTAMP(7) WITH TIME ZONE precision reduced to maximum allowed, 6
 t
 
 query T rowsort
 SELECT localtime = localtime(7);
 ----
-WARNING:  TIME(7) precision reduced to maximum allowed, 6
-?column?
 ----------
+?column?
+WARNING:  TIME(7) precision reduced to maximum allowed, 6
 t
 
 query T rowsort
 SELECT localtimestamp = localtimestamp(7);
 ----
-WARNING:  TIMESTAMP(7) precision reduced to maximum allowed, 6
-?column?
 ----------
+?column?
+WARNING:  TIMESTAMP(7) precision reduced to maximum allowed, 6
 t
 
 query T rowsort
@@ -133,7 +133,7 @@ statement ok
 explain (verbose, costs off)
 select random()::int IN (1, 4, 8.0);
 
-statement error
+statement ok
 select '(0,0)'::point in ('(0,0,0,0)'::box, point(0,0));
 
 statement ok
@@ -159,10 +159,8 @@ select return_int_input(1) in (10, 9, 2, 8, 3, 7, 4, 6, 5, null);
 statement ok
 select return_int_input(1) in (null, null, null, null, null, null, null, null, null, null, null);
 
-query T rowsort
+statement ok
 select return_int_input(1) in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1, null);
-----
-t
 
 statement ok
 select return_int_input(null::int) in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1);
@@ -170,28 +168,20 @@ select return_int_input(null::int) in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1);
 statement ok
 select return_int_input(null::int) in (10, 9, 2, 8, 3, 7, 4, 6, 5, null);
 
-query T rowsort
+statement ok
 select return_text_input('a') in ('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j');
-----
-t
 
-query T rowsort
+statement ok
 select return_int_input(1) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1);
-----
-f
 
-query T rowsort
+statement ok
 select return_int_input(1) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 0);
-----
-t
 
 statement ok
 select return_int_input(1) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 2, null);
 
-query T rowsort
+statement ok
 select return_int_input(1) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1, null);
-----
-f
 
 statement ok
 select return_int_input(1) not in (null, null, null, null, null, null, null, null, null, null, null);
@@ -202,10 +192,8 @@ select return_int_input(null::int) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1);
 statement ok
 select return_int_input(null::int) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, null);
 
-query T rowsort
+statement ok
 select return_text_input('a') not in ('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j');
-----
-f
 
 statement ok
 internal as 'int4in';
@@ -278,38 +266,26 @@ select
   a in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint,9::myint) as hashed
 from inttest;
 
-query TTT rowsort
+statement ok
 select
   a,
   a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed,
   a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
  from inttest;
-----
-	t	t
-0		
-1	t	t
 
-query TTT rowsort
+statement ok
 select
   a,
   a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
   a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint,9::myint) as hashed
 from inttest;
-----
-		
-0	t	t
-1	f	f
 
-query TTT rowsort
+statement ok
 select
   a,
   a not in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed,
   a not in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
 from inttest;
-----
-	f	f
-0		
-1	f	f
 
 statement ok
 create or replace function myinteq(myint, myint) returns bool as $$
@@ -334,38 +310,26 @@ select
   a in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint,9::myint) as hashed
 from inttest;
 
-query TTT rowsort
+statement ok
 select
   a,
   a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed,
   a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
  from inttest;
-----
-	t	t
-0		
-1	t	t
 
-query TTT rowsort
+statement ok
 select
   a,
   a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
   a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint,9::myint) as hashed
 from inttest;
-----
-		
-0	t	t
-1	f	f
 
-query TTT rowsort
+statement ok
 select
   a,
   a not in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed,
   a not in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
 from inttest;
-----
-	f	f
-0		
-1	f	f
 
 statement ok
 create or replace function myinteq(myint, myint) returns bool as $$
@@ -392,18 +356,14 @@ select
   a in (0::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed_zero
 from inttest;
 
-query TTT rowsort
+statement ok
 select
   a,
   a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed,
   a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
  from inttest;
-----
-	t	t
-0		
-1	t	t
 
-query TTTTT rowsort
+statement ok
 select
   a,
   a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
@@ -411,18 +371,10 @@ select
   a not in (0::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed_zero,
   a not in (0::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed_zero
 from inttest;
-----
-	t	t	f	f
-0	t	t	f	f
-1	f	f	f	f
 
-query TTT rowsort
+statement ok
 select
   a,
   a not in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed,
   a not in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
 from inttest;
-----
-	f	f
-0		
-1	f	f

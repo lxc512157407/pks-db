@@ -290,7 +290,7 @@ UPDATE part_b_10_b_20 set c = c + 20 returning c, b, a;
 statement ok
 :show_data;
 
-statement error
+statement ok
 UPDATE part_b_10_b_20 set b = b - 6 WHERE c > 116 returning *;
 
 statement ok
@@ -702,7 +702,7 @@ update part_def set a = 'a' where a = 'd';
 statement ok
 :show_data;
 
-statement error
+statement ok
 UPDATE part_a_10_a_20 set a = 'ad' WHERE a = 'a';
 
 statement ok

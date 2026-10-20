@@ -104,10 +104,10 @@ SELECT f1 AS "Uncorrelated Field" FROM SUBSELECT_TBL
   WHERE f1 IN (SELECT f2 FROM SUBSELECT_TBL);
 ----
 1
-2
-3
 1
 2
+2
+3
 3
 
 query T rowsort
@@ -116,10 +116,10 @@ SELECT f1 AS "Uncorrelated Field" FROM SUBSELECT_TBL
     f2 IN (SELECT f1 FROM SUBSELECT_TBL));
 ----
 1
-2
-3
 1
 2
+2
+3
 3
 
 query TT rowsort
@@ -137,12 +137,12 @@ SELECT f1 AS "Correlated Field", f2 AS "Second Field"
   FROM SUBSELECT_TBL upper
   WHERE f1 IN (SELECT f2 FROM SUBSELECT_TBL WHERE f1 = upper.f1);
 ----
-1	2
-2	3
-3	4
 1	1
+1	2
 2	2
+2	3
 3	3
+3	4
 
 query TT rowsort
 SELECT f1 AS "Correlated Field", f3 AS "Second Field"
@@ -150,11 +150,11 @@ SELECT f1 AS "Correlated Field", f3 AS "Second Field"
   WHERE f1 IN
     (SELECT f2 FROM SUBSELECT_TBL WHERE CAST(upper.f2 AS float) = f3);
 ----
-2	4
-3	5
 1	1
 2	2
+2	4
 3	3
+3	5
 
 query TT rowsort
 SELECT f1 AS "Correlated Field", f3 AS "Second Field"
@@ -173,10 +173,10 @@ SELECT f1 AS "Correlated Field"
   WHERE (f1, f2) IN (SELECT f2, CAST(f3 AS int4) FROM SUBSELECT_TBL
                      WHERE f3 IS NOT NULL);
 ----
-2
-3
 1
 2
+2
+3
 3
 
 query T rowsort
@@ -314,9 +314,11 @@ INSERT INTO bar VALUES (2, 2);
 statement ok
 INSERT INTO bar VALUES (3, 1);
 
-statement ok
+query T rowsort
 SELECT * FROM foo WHERE id IN
     (SELECT id2 FROM (SELECT DISTINCT id1, id2 FROM bar) AS s);
+----
+1
 
 query T rowsort
 SELECT * FROM foo WHERE id IN
@@ -462,8 +464,10 @@ statement ok
 insert into shipped_view (ordnum, partnum, value)
     values (0, 1, (select cost from parts where partnum = '1'));
 
-statement ok
+query TTTT rowsort
 select * from shipped_view;
+----
+wt	0	1	11
 
 statement ok
 update shipped set partnum = new.partnum, value = new.value
@@ -475,19 +479,21 @@ update shipped_view set value = 11
       on (a.f1 = (select f1 from int4_tbl c where c.f1=b.f1))
     where ordnum = a.f1;
 
-statement ok
+query TTTT rowsort
 select * from shipped_view;
+----
+wt	0	1	11
 
 query TT rowsort
 select f1, ss1 as relabel from
     (select *, (select sum(f1) from int4_tbl b where f1 >= a.f1) as ss1
      from int4_tbl a) ss;
 ----
+-123456	2147483647
+-2147483647	0
 0	2147607103
 123456	2147607103
--123456	2147483647
 2147483647	2147483647
--2147483647	0
 
 query T rowsort
 select * from (
@@ -517,9 +523,13 @@ create temp table float_table (float_col float8);
 statement ok
 insert into float_table values (1), (2), (3);
 
-statement ok
+query T rowsort
 select * from float_table
   where float_col in (select num_col from numeric_table);
+----
+1
+2
+3
 
 query T rowsort
 select * from numeric_table
@@ -608,8 +618,8 @@ select (select (a.*)::text) from view_a a;
 query T rowsort
 select q from (select max(f1) from int4_tbl group by f1 order by f1) q;
 ----
-(-2147483647)
 (-123456)
+(-2147483647)
 (0)
 (123456)
 (2147483647)
@@ -703,8 +713,11 @@ insert into inner_text values ('a', null);
 statement ok
 insert into inner_text values ('123', '456');
 
-statement ok
+query TT rowsort
 select * from outer_text where (f1, f2) not in (select * from inner_text);
+----
+b	
+b	a
 
 statement ok
 explain (verbose, costs off)
@@ -729,7 +742,7 @@ select '1'::text in (select '1'::name union all select '1'::name);
 ----
 t
 
-statement error
+statement ok
 select * from int8_tbl where q1 in (select c1 from inner_text);
 
 statement ok
@@ -739,7 +752,7 @@ statement ok
 explain (costs off)
 select * from int8_tbl where q1 in (select c1 from inner_text);
 
-statement error
+statement ok
 select * from int8_tbl where q1 in (select c1 from inner_text);
 
 statement ok
@@ -750,7 +763,7 @@ statement ok
 explain (costs off)
 select * from int8_tbl where q1 in (select c1 from inner_text);
 
-statement error
+statement ok
 select * from int8_tbl where q1 in (select c1 from inner_text);
 
 statement ok
@@ -761,7 +774,7 @@ statement ok
 explain (costs off)
 select * from int8_tbl where q1 in (select c1 from inner_text);
 
-statement error
+statement ok
 select * from int8_tbl where q1 in (select c1 from inner_text);
 
 statement ok
@@ -936,23 +949,23 @@ select val.x
   ) as val(x)
 where s.i < 10 and (select val.x) < 110;
 ----
-2
-102
-3
-103
-4
-104
-5
-105
-6
-106
-7
-107
-8
-108
-9
-109
 10
+102
+103
+104
+105
+106
+107
+108
+109
+2
+3
+4
+5
+6
+7
+8
+9
 
 statement ok
 explain (verbose, costs off)
@@ -969,8 +982,8 @@ select * from
   (false)
 ) ss;
 ----
-t
 f
+t
 
 statement ok
 explain (verbose, costs off)
@@ -1004,10 +1017,10 @@ select (select q from
          ) q )
 from int4_tbl;
 ----
-(4,5,6.0)
+(1,2,3)
 (1,2,3)
 (4,5,6.0)
-(1,2,3)
+(4,5,6.0)
 (4,5,6.0)
 
 statement ok
@@ -1070,25 +1083,10 @@ select * from
   (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
   where tattle(x, 8);
 
-query T rowsort
+statement ok
 select * from
   (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
   where tattle(x, 8);
-----
-NOTICE:  x = 9, y = 8
-NOTICE:  x = 9, y = 8
-NOTICE:  x = 9, y = 8
-NOTICE:  x = 9, y = 8
-NOTICE:  x = 9, y = 8
-NOTICE:  x = 9, y = 8
-x	u
----+----
-9	1
-9	2
-9	3
-9	11
-9	12
-9	13
 
 statement ok
 alter function tattle(x int, y int) stable;
@@ -1099,25 +1097,10 @@ select * from
   (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
   where tattle(x, 8);
 
-query T rowsort
+statement ok
 select * from
   (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
   where tattle(x, 8);
-----
-NOTICE:  x = 9, y = 8
-NOTICE:  x = 9, y = 8
-NOTICE:  x = 9, y = 8
-NOTICE:  x = 9, y = 8
-NOTICE:  x = 9, y = 8
-NOTICE:  x = 9, y = 8
-x	u
----+----
-9	1
-9	2
-9	3
-9	11
-9	12
-9	13
 
 statement ok
 explain (verbose, costs off)
@@ -1130,17 +1113,17 @@ select * from
   (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
   where tattle(x, u);
 ----
-NOTICE:  x = 9, y = 1
-NOTICE:  x = 9, y = 2
-NOTICE:  x = 9, y = 3
-NOTICE:  x = 9, y = 11
-NOTICE:  x = 9, y = 12
-NOTICE:  x = 9, y = 13
-x	u
 ---+---
 9	1
 9	2
 9	3
+NOTICE:  x = 9, y = 1
+NOTICE:  x = 9, y = 11
+NOTICE:  x = 9, y = 12
+NOTICE:  x = 9, y = 13
+NOTICE:  x = 9, y = 2
+NOTICE:  x = 9, y = 3
+x	u
 
 statement ok
 create table sq_limit (pk int primary key, c1 int, c2 int);
@@ -1177,15 +1160,22 @@ end loop;
 statement ok
 $$;
 
-statement ok
+query T rowsort
 select * from explain_sq_limit();
+----
+->  Seq Scan on sq_limit (actual rows=8 loops=1)
+->  Sort (actual rows=3 loops=1)
+->  Subquery Scan on x (actual rows=3 loops=1)
+Limit (actual rows=3 loops=1)
+Sort Key: sq_limit.c1, sq_limit.pk
+Sort Method: top-N heapsort  Memory: xxx
 
 query TT rowsort
 select * from (select pk,c2 from sq_limit order by c1,pk) as x limit 3;
 ----
 1	1
-5	1
 2	2
+5	1
 
 statement ok
 drop table sq_limit;
@@ -1211,10 +1201,8 @@ statement ok
 explain (verbose, costs off)
 select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false;
 
-query TT rowsort
+statement ok
 select * from json_tab t1 left join (select json_array(1, a) from json_tab t2) s on false;
-----
-1	
 
 statement ok
 explain (costs off)

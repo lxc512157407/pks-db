@@ -275,8 +275,10 @@ statement error
 SELECT v as value, hash_record_extended(v, 0)::bit(32) as extended0
 FROM   (VALUES (row(1, 'aaa')::hash_test_t2)) x(v);
 
-statement ok
+query T rowsort
 SELECT hashfloat4('0'::float4) = hashfloat4('-0'::float4) AS t;
+----
+t
 
 query T rowsort
 SELECT hashfloat4('NaN'::float4) = hashfloat4(-'NaN'::float4) AS t;

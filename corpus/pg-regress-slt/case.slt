@@ -154,10 +154,10 @@ SELECT
   END AS "Category"
   FROM CASE_TBL;
 ----
+big
+big
 one
 two
-big
-big
 
 query TT rowsort
 SELECT * FROM CASE_TBL WHERE COALESCE(f,i) = 4;
@@ -171,30 +171,30 @@ query T rowsort
 SELECT COALESCE(a.f, b.i, b.j)
   FROM CASE_TBL a, CASE2_TBL b;
 ----
-10.1
-20.2
 -30.3
-1
-10.1
-20.2
 -30.3
-2
-10.1
-20.2
 -30.3
-3
-10.1
-20.2
 -30.3
-2
-10.1
-20.2
 -30.3
-1
-10.1
-20.2
 -30.3
 -6
+1
+1
+10.1
+10.1
+10.1
+10.1
+10.1
+10.1
+2
+2
+20.2
+20.2
+20.2
+20.2
+20.2
+20.2
+3
 
 query TTTT rowsort
 SELECT *
@@ -210,29 +210,29 @@ SELECT NULLIF(a.i,b.i) AS "NULLIF(a.i,b.i)",
   FROM CASE_TBL a, CASE2_TBL b;
 ----
 	1
-2	1
-3	1
-4	1
-1	2
-	2
-3	2
-4	2
-1	3
-2	3
-	3
-4	3
-1	2
-	2
-3	2
-4	2
 	1
-2	1
-3	1
-4	1
+	2
+	2
+	3
 1	
+1	2
+1	2
+1	3
 2	
+2	1
+2	1
+2	3
 3	
+3	1
+3	1
+3	2
+3	2
 4	
+4	1
+4	1
+4	2
+4	2
+4	3
 
 query TTTT rowsort
 SELECT *
@@ -283,7 +283,7 @@ SELECT * FROM CASE_TBL;
 statement ok
 'begin return $1; end' language plpgsql volatile;
 
-statement ok
+query T rowsort
 SELECT CASE
   (CASE vol('bar')
     WHEN 'foo' THEN 'it was foo!'
@@ -293,6 +293,8 @@ SELECT CASE
   WHEN 'it was foo!' THEN 'foo recognized'
   WHEN 'it was bar!' THEN 'bar recognized'
   ELSE 'unrecognized' END;
+----
+bar recognized
 
 statement ok
 'begin return $1::foodomain; end' language plpgsql volatile;
@@ -303,8 +305,10 @@ statement ok
 statement ok
 leftarg = foodomain, rightarg = foodomain);
 
-statement ok
+query T rowsort
 SELECT CASE volfoo('bar') WHEN 'foo'::foodomain THEN 'is foo' ELSE 'is not foo' END;
+----
+is not foo
 
 statement ok
 'declare x arrdomain;

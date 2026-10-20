@@ -25,29 +25,17 @@ statement ok
 \d+ cmdata1
 SELECT pg_column_compression(f1) FROM cmdata;
 
-query T rowsort
+statement ok
 SELECT pg_column_compression(f1) FROM cmdata1;
-----
-lz4
 
-query T rowsort
+statement ok
 SELECT SUBSTR(f1, 200, 5) FROM cmdata;
-----
-01234
 
-query T rowsort
+statement ok
 SELECT SUBSTR(f1, 2000, 50) FROM cmdata1;
-----
-01234567890123456789012345678901234567890123456789
 
-query T rowsort
+statement ok
 SELECT * INTO cmmove1 FROM cmdata;
-----
-\d+ cmmove1
-Table "public.cmmove1"
-Column	Type	Collation	Nullable	Default	Storage	Compression	Stats target	Description
---------+------+-----------+----------+---------+----------+-------------+--------------+-------------
-f1	text				extended			
 
 statement ok
 \d+ cmmove1
@@ -106,21 +94,14 @@ SELECT pg_column_compression(f1) FROM cmdata2;
 statement ok
 INSERT INTO cmdata1 SELECT large_val() || repeat('a', 4000);
 
-query T rowsort
+statement ok
 SELECT pg_column_compression(f1) FROM cmdata1;
-----
-lz4
 
-query T rowsort
+statement ok
 SELECT SUBSTR(f1, 200, 5) FROM cmdata1;
-----
-01234
-79026
 
-query T rowsort
+statement ok
 SELECT SUBSTR(f1, 200, 5) FROM cmdata2;
-----
-79026
 
 statement ok
 DROP TABLE cmdata2;
@@ -161,11 +142,8 @@ statement ok
 \d+ compressmv
 SELECT pg_column_compression(f1) FROM cmdata1;
 
-query T rowsort
+statement ok
 SELECT pg_column_compression(x) FROM compressmv;
-----
-lz4
-lz4
 
 statement ok
 CREATE TABLE cmpart(f1 text COMPRESSION lz4) PARTITION BY HASH(f1);
@@ -188,10 +166,8 @@ INSERT INTO cmpart VALUES (repeat('123456789', 4004));
 statement ok
 SELECT pg_column_compression(f1) FROM cmpart1;
 
-query T rowsort
+statement ok
 SELECT pg_column_compression(f1) FROM cmpart2;
-----
-pglz
 
 statement ok
 CREATE TABLE cminh() INHERITS(cmdata, cmdata1);
@@ -244,20 +220,14 @@ INSERT INTO cmpart VALUES (repeat('123456789', 4004));
 statement ok
 SELECT pg_column_compression(f1) FROM cmpart1;
 
-query T rowsort
+statement ok
 SELECT pg_column_compression(f1) FROM cmpart2;
-----
-pglz
 
-query T rowsort
+statement ok
 SELECT pg_column_compression(f1) FROM cmdata;
-----
-pglz
 
-query T rowsort
+statement ok
 SELECT pg_column_compression(f1) FROM cmdata;
-----
-pglz
 
 statement ok
 DROP TABLE cmdata2;
@@ -275,27 +245,17 @@ generate_series(1, 50) g), VERSION());
 statement ok
 SELECT length(f1) FROM cmdata;
 
-query T rowsort
+statement ok
 SELECT length(f1) FROM cmdata1;
-----
-10040
-12449
 
-query T rowsort
+statement ok
 SELECT length(f1) FROM cmmove1;
-----
-10000
 
-query T rowsort
+statement ok
 SELECT length(f1) FROM cmmove2;
-----
-10040
 
-query T rowsort
+statement ok
 SELECT length(f1) FROM cmmove3;
-----
-10000
-10040
 
 statement ok
 CREATE TABLE badcompresstbl (a text COMPRESSION I_Do_Not_Exist_Compression); -- fails

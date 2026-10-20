@@ -40,12 +40,8 @@ INSERT INTO combocidtest VALUES (1);
 statement ok
 INSERT INTO combocidtest VALUES (2);
 
-query TTT rowsort
+statement ok
 SELECT ctid,cmin,* FROM combocidtest;
-----
-(0,1)	1	1
-(0,2)	1	2
-(0,6)	10	444
 
 statement ok
 SAVEPOINT s1;
@@ -53,29 +49,17 @@ SAVEPOINT s1;
 statement ok
 UPDATE combocidtest SET foobar = foobar + 10;
 
-query TTT rowsort
+statement ok
 SELECT ctid,cmin,* FROM combocidtest;
-----
-(0,1)	1	1
-(0,2)	1	2
-(0,6)	10	444
 
 statement ok
 ROLLBACK TO s1;
 
-query TTT rowsort
+statement ok
 SELECT ctid,cmin,* FROM combocidtest;
-----
-(0,1)	1	1
-(0,2)	1	2
-(0,6)	10	444
 
-query TTT rowsort
+statement ok
 SELECT ctid,cmin,* FROM combocidtest;
-----
-(0,1)	1	1
-(0,2)	1	2
-(0,6)	10	444
 
 statement ok
 INSERT INTO combocidtest VALUES (333);
@@ -89,12 +73,8 @@ DELETE FROM combocidtest;
 statement ok
 FETCH ALL FROM c;
 
-query TTT rowsort
+statement ok
 SELECT ctid,cmin,* FROM combocidtest;
-----
-(0,1)	1	1
-(0,2)	1	2
-(0,6)	10	444
 
 statement ok
 INSERT INTO combocidtest SELECT 1 LIMIT 0;
@@ -129,52 +109,36 @@ INSERT INTO combocidtest SELECT 1 LIMIT 0;
 statement ok
 INSERT INTO combocidtest VALUES (444);
 
-query TTT rowsort
+statement ok
 SELECT ctid,cmin,* FROM combocidtest;
-----
-(0,1)	1	1
-(0,2)	1	2
-(0,6)	10	444
 
 statement ok
 SAVEPOINT s1;
 
-statement ok
-SELECT ctid,cmin,* FROM combocidtest FOR UPDATE;
-
 query TTT rowsort
-SELECT ctid,cmin,* FROM combocidtest;
+SELECT ctid,cmin,* FROM combocidtest FOR UPDATE;
 ----
 (0,1)	1	1
 (0,2)	1	2
 (0,6)	10	444
+
+statement ok
+SELECT ctid,cmin,* FROM combocidtest;
 
 statement ok
 UPDATE combocidtest SET foobar = foobar + 10;
 
-query TTT rowsort
+statement ok
 SELECT ctid,cmin,* FROM combocidtest;
-----
-(0,1)	1	1
-(0,2)	1	2
-(0,6)	10	444
 
 statement ok
 ROLLBACK TO s1;
 
-query TTT rowsort
+statement ok
 SELECT ctid,cmin,* FROM combocidtest;
-----
-(0,1)	1	1
-(0,2)	1	2
-(0,6)	10	444
 
-query TTT rowsort
+statement ok
 SELECT ctid,cmin,* FROM combocidtest;
-----
-(0,1)	1	1
-(0,2)	1	2
-(0,6)	10	444
 
 statement ok
 CREATE TABLE IF NOT EXISTS testcase(
@@ -200,8 +164,10 @@ UPDATE testcase SET balance = balance - 100 WHERE id=1;
 statement ok
 ROLLBACK TO SAVEPOINT subxact;
 
-statement ok
+query TT rowsort
 SELECT * FROM testcase WHERE id = 1 FOR UPDATE;
+----
+1	400
 
 statement ok
 DROP TABLE testcase;

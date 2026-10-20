@@ -20,24 +20,24 @@ select prop,
  order by ord;
 ----
 asc			t
+backward_scan		t	
+bitmap_scan		t	
+bogus			
+can_exclude	t		
+can_include	t		
+can_multi_col	t		
+can_order	t		
+can_unique	t		
+clusterable		t	
 desc			f
+distance_orderable			f
+index_scan		t	
 nulls_first			f
 nulls_last			t
 orderable			t
-distance_orderable			f
 returnable			t
 search_array			t
 search_nulls			t
-clusterable		t	
-index_scan		t	
-bitmap_scan		t	
-backward_scan		t	
-can_order	t		
-can_unique	t		
-can_multi_col	t		
-can_exclude	t		
-can_include	t		
-bogus			
 
 query TTTT rowsort
 select prop,
@@ -58,24 +58,24 @@ select prop,
  order by ord;
 ----
 asc			f
+backward_scan		f	
+bitmap_scan		t	
+bogus			
+can_exclude	t		
+can_include	t		
+can_multi_col	t		
+can_order	f		
+can_unique	f		
+clusterable		t	
 desc			f
+distance_orderable			t
+index_scan		t	
 nulls_first			f
 nulls_last			f
 orderable			f
-distance_orderable			t
 returnable			f
 search_array			f
 search_nulls			t
-clusterable		t	
-index_scan		t	
-bitmap_scan		t	
-backward_scan		f	
-can_order	f		
-can_unique	f		
-can_multi_col	t		
-can_exclude	t		
-can_include	t		
-bogus			
 
 query TTTTTTTT rowsort
 select prop,
@@ -94,15 +94,15 @@ select prop,
  order by ord;
 ----
 asc	t	f	f	f	f	f	f
+bogus							
 desc	f	f	f	f	f	f	f
+distance_orderable	f	f	t	f	t	f	f
 nulls_first	f	f	f	f	f	f	f
 nulls_last	t	f	f	f	f	f	f
 orderable	t	f	f	f	f	f	f
-distance_orderable	f	f	t	f	t	f	f
 returnable	t	f	f	t	t	f	f
 search_array	t	f	f	f	f	f	f
 search_nulls	t	f	t	t	t	f	t
-bogus							
 
 query TTTTTTT rowsort
 select prop,
@@ -118,11 +118,11 @@ select prop,
          with ordinality as u(prop,ord)
  order by ord;
 ----
+backward_scan	t	t	f	f	f	f
+bitmap_scan	t	t	t	t	t	t
+bogus						
 clusterable	t	f	t	f	f	f
 index_scan	t	t	t	t	f	f
-bitmap_scan	t	t	t	t	t	t
-backward_scan	t	t	f	f	f	f
-bogus						
 
 query TTT rowsort
 select amname, prop, pg_indexam_has_property(a.oid, prop) as p
@@ -133,42 +133,42 @@ select amname, prop, pg_indexam_has_property(a.oid, prop) as p
  where amtype = 'i'
  order by amname, ord;
 ----
-brin	can_order	f
-brin	can_unique	f
-brin	can_multi_col	t
+brin	bogus	
 brin	can_exclude	f
 brin	can_include	f
-brin	bogus	
-btree	can_order	t
-btree	can_unique	t
-btree	can_multi_col	t
+brin	can_multi_col	t
+brin	can_order	f
+brin	can_unique	f
+btree	bogus	
 btree	can_exclude	t
 btree	can_include	t
-btree	bogus	
-gin	can_order	f
-gin	can_unique	f
-gin	can_multi_col	t
+btree	can_multi_col	t
+btree	can_order	t
+btree	can_unique	t
+gin	bogus	
 gin	can_exclude	f
 gin	can_include	f
-gin	bogus	
-gist	can_order	f
-gist	can_unique	f
-gist	can_multi_col	t
+gin	can_multi_col	t
+gin	can_order	f
+gin	can_unique	f
+gist	bogus	
 gist	can_exclude	t
 gist	can_include	t
-gist	bogus	
-hash	can_order	f
-hash	can_unique	f
-hash	can_multi_col	f
+gist	can_multi_col	t
+gist	can_order	f
+gist	can_unique	f
+hash	bogus	
 hash	can_exclude	t
 hash	can_include	f
-hash	bogus	
-spgist	can_order	f
-spgist	can_unique	f
-spgist	can_multi_col	f
+hash	can_multi_col	f
+hash	can_order	f
+hash	can_unique	f
+spgist	bogus	
 spgist	can_exclude	t
 spgist	can_include	t
-spgist	bogus	
+spgist	can_multi_col	f
+spgist	can_order	f
+spgist	can_unique	f
 
 statement ok
 CREATE TEMP TABLE foo (f1 int, f2 int, f3 int, f4 int);
@@ -176,7 +176,7 @@ CREATE TEMP TABLE foo (f1 int, f2 int, f3 int, f4 int);
 statement ok
 CREATE INDEX fooindex ON foo (f1 desc, f2 asc, f3 nulls first, f4 nulls last);
 
-statement ok
+query TTT rowsort
 select col, prop, pg_index_column_has_property(o, col, prop)
   from (values ('fooindex'::regclass)) v1(o),
        (values (1,'orderable'),(2,'asc'),(3,'desc'),
@@ -184,6 +184,31 @@ select col, prop, pg_index_column_has_property(o, col, prop)
                (6, 'bogus')) v2(idx,prop),
        generate_series(1,4) col
  order by col, idx;
+----
+1	asc	f
+1	bogus	
+1	desc	t
+1	nulls_first	t
+1	nulls_last	f
+1	orderable	t
+2	asc	t
+2	bogus	
+2	desc	f
+2	nulls_first	f
+2	nulls_last	t
+2	orderable	t
+3	asc	t
+3	bogus	
+3	desc	f
+3	nulls_first	t
+3	nulls_last	f
+3	orderable	t
+4	asc	t
+4	bogus	
+4	desc	f
+4	nulls_first	f
+4	nulls_last	t
+4	orderable	t
 
 statement ok
 CREATE INDEX foocover ON foo (f1) INCLUDE (f2,f3);

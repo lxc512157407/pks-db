@@ -17,9 +17,11 @@ CREATE TEMP TABLE past_inh_db_child () INHERITS (past_inh_db_parent);
 statement ok
 CREATE INDEX ON past_inh_db_parent ((1));
 
-statement ok
+query TT rowsort
 SELECT reltuples, relhassubclass
   FROM pg_class WHERE oid = 'past_inh_db_parent'::regclass;
+----
+0	f
 
 statement ok
 DROP TABLE past_inh_db_child;
@@ -27,9 +29,11 @@ DROP TABLE past_inh_db_child;
 statement ok
 RESET client_min_messages;
 
-statement ok
+query TT rowsort
 SELECT reltuples, relhassubclass
   FROM pg_class WHERE oid = 'past_inh_db_parent'::regclass;
+----
+0	f
 
 statement ok
 DROP TABLE past_inh_db_parent, past_inh_db_other;

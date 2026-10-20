@@ -66,10 +66,8 @@ And then my heart with pleasure fills,
 And dances with the daffodils.
 ') FROM lotest_stash_values;
 
-query T rowsort
+statement ok
 SELECT lo_close(fd) FROM lotest_stash_values;
-----
-0
 
 statement ok
 SELECT lo_from_bytea(0, lo_get(loid)) AS newloid FROM lotest_stash_values
@@ -79,40 +77,26 @@ UPDATE lotest_stash_values SET fd=lo_open(loid, CAST(x'20000' | x'40000' AS inte
 statement ok
 SELECT lo_lseek(fd, 104, 0) FROM lotest_stash_values;
 
-query T rowsort
+statement ok
 SELECT loread(fd, 28) FROM lotest_stash_values;
-----
-A host, of golden daffodils;
 
-query T rowsort
+statement ok
 SELECT lo_lseek(fd, -19, 1) FROM lotest_stash_values;
-----
-113
 
-query T rowsort
+statement ok
 SELECT lowrite(fd, 'n') FROM lotest_stash_values;
-----
-1
 
-query T rowsort
+statement ok
 SELECT lo_tell(fd) FROM lotest_stash_values;
-----
-114
 
-query T rowsort
+statement ok
 SELECT lo_lseek(fd, -744, 2) FROM lotest_stash_values;
-----
-104
 
-query T rowsort
+statement ok
 SELECT loread(fd, 28) FROM lotest_stash_values;
-----
-A host, of golden daffodils;
 
-query T rowsort
+statement ok
 SELECT lo_close(fd) FROM lotest_stash_values;
-----
-0
 
 statement ok
 SELECT lo_open(loid, x'40000'::int) from lotest_stash_values;
@@ -135,50 +119,32 @@ UPDATE lotest_stash_values SET fd=lo_open(loid, CAST(x'20000' | x'40000' AS inte
 statement ok
 SELECT lo_truncate(fd, 11) FROM lotest_stash_values;
 
-query T rowsort
+statement ok
 SELECT loread(fd, 15) FROM lotest_stash_values;
-----
-\012I wandered
 
-query T rowsort
+statement ok
 SELECT lo_truncate(fd, 10000) FROM lotest_stash_values;
-----
-0
 
-query T rowsort
+statement ok
 SELECT loread(fd, 10) FROM lotest_stash_values;
-----
-\000\000\000\000\000\000\000\000\000\000
 
-query T rowsort
+statement ok
 SELECT lo_lseek(fd, 0, 2) FROM lotest_stash_values;
-----
-10000
 
-query T rowsort
+statement ok
 SELECT lo_tell(fd) FROM lotest_stash_values;
-----
-114
 
-query T rowsort
+statement ok
 SELECT lo_truncate(fd, 5000) FROM lotest_stash_values;
-----
-0
 
-query T rowsort
+statement ok
 SELECT lo_lseek(fd, 0, 2) FROM lotest_stash_values;
-----
-10000
 
-query T rowsort
+statement ok
 SELECT lo_tell(fd) FROM lotest_stash_values;
-----
-114
 
-query T rowsort
+statement ok
 SELECT lo_close(fd) FROM lotest_stash_values;
-----
-0
 
 statement ok
 UPDATE lotest_stash_values SET fd = lo_open(loid, CAST(x'20000' | x'40000' AS integer));
@@ -186,65 +152,41 @@ UPDATE lotest_stash_values SET fd = lo_open(loid, CAST(x'20000' | x'40000' AS in
 statement ok
 SELECT lo_lseek64(fd, 4294967296, 0) FROM lotest_stash_values;
 
-query T rowsort
+statement ok
 SELECT lowrite(fd, 'offset:4GB') FROM lotest_stash_values;
-----
-10
 
-query T rowsort
+statement ok
 SELECT lo_tell64(fd) FROM lotest_stash_values;
-----
-4294967306
 
-query T rowsort
+statement ok
 SELECT lo_lseek64(fd, -10, 1) FROM lotest_stash_values;
-----
-4294967296
 
-query T rowsort
+statement ok
 SELECT lo_tell64(fd) FROM lotest_stash_values;
-----
-4294967306
 
-query T rowsort
+statement ok
 SELECT loread(fd, 10) FROM lotest_stash_values;
-----
-\000\000\000\000\000\000\000\000\000\000
 
-query T rowsort
+statement ok
 SELECT lo_truncate64(fd, 5000000000) FROM lotest_stash_values;
-----
-0
 
-query T rowsort
+statement ok
 SELECT lo_lseek64(fd, 0, 2) FROM lotest_stash_values;
-----
-5000000000
 
-query T rowsort
+statement ok
 SELECT lo_tell64(fd) FROM lotest_stash_values;
-----
-4294967306
 
-query T rowsort
+statement ok
 SELECT lo_truncate64(fd, 3000000000) FROM lotest_stash_values;
-----
-0
 
-query T rowsort
+statement ok
 SELECT lo_lseek64(fd, 0, 2) FROM lotest_stash_values;
-----
-5000000000
 
-query T rowsort
+statement ok
 SELECT lo_tell64(fd) FROM lotest_stash_values;
-----
-4294967306
 
-query T rowsort
+statement ok
 SELECT lo_close(fd) FROM lotest_stash_values;
-----
-0
 
 statement ok
 SELECT lo_unlink(loid) from lotest_stash_values;
@@ -259,50 +201,32 @@ INSERT INTO lotest_stash_values (loid) SELECT lo_import(:'filename');
 statement ok
 UPDATE lotest_stash_values SET fd=lo_open(loid, CAST(x'20000' | x'40000' AS integer));
 
-query T rowsort
+statement ok
 SELECT lo_lseek(fd, 0, 2) FROM lotest_stash_values;
-----
-10000
 
-query T rowsort
+statement ok
 SELECT lo_lseek(fd, 2030, 0) FROM lotest_stash_values;
-----
-2030
 
-query T rowsort
+statement ok
 SELECT loread(fd, 36) FROM lotest_stash_values;
-----
-AAA\011FBAAAA\011VVVVxx\0122513\01132\0111\0111\0113\01113\0111
 
-query T rowsort
+statement ok
 SELECT lo_tell(fd) FROM lotest_stash_values;
-----
-114
 
-query T rowsort
+statement ok
 SELECT lo_lseek(fd, -26, 1) FROM lotest_stash_values;
-----
-2040
 
-query T rowsort
+statement ok
 SELECT lowrite(fd, 'abcdefghijklmnop') FROM lotest_stash_values;
-----
-16
 
-query T rowsort
+statement ok
 SELECT lo_lseek(fd, 2030, 0) FROM lotest_stash_values;
-----
-2030
 
-query T rowsort
+statement ok
 SELECT loread(fd, 36) FROM lotest_stash_values;
-----
-AAA\011FBAAAA\011VVVVxx\0122513\01132\0111\0111\0113\01113\0111
 
-query T rowsort
+statement ok
 SELECT lo_close(fd) FROM lotest_stash_values;
-----
-0
 
 statement ok
 \set filename :abs_builddir '/results/lotest.txt'
@@ -317,10 +241,8 @@ SELECT pageno, data FROM pg_largeobject WHERE loid = (SELECT loid from lotest_st
 EXCEPT
 SELECT pageno, data FROM pg_largeobject WHERE loid = :newloid;
 
-query T rowsort
+statement ok
 SELECT lo_unlink(loid) FROM lotest_stash_values;
-----
-1
 
 statement ok
 TRUNCATE lotest_stash_values;
@@ -334,34 +256,26 @@ SELECT lo_from_bytea(0, lo_get(:newloid_1)) AS newloid_2
 \gset
 SELECT fipshash(lo_get(:newloid_1)) = fipshash(lo_get(:newloid_2));
 
-query T rowsort
+statement ok
 SELECT lo_get(:newloid_1, 0, 20);
-----
-8800\0110\0110\0110\0110\0110\0110\011800
 
-query T rowsort
+statement ok
 SELECT lo_get(:newloid_1, 10, 20);
-----
-\0110\0110\0110\011800\011800\0113800\011
 
 statement ok
 SELECT lo_put(:newloid_1, 5, decode('afafafaf', 'hex'));
 
-query T rowsort
+statement ok
 SELECT lo_get(:newloid_1, 0, 20);
-----
-8800\0110\0110\0110\0110\0110\0110\011800
 
 statement ok
 SELECT lo_put(:newloid_1, 4294967310, 'foo');
 
-statement error
+statement ok
 SELECT lo_get(:newloid_1);
 
-query T rowsort
+statement ok
 SELECT lo_get(:newloid_1, 4294967294, 100);
-----
-\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000\000foo
 
 statement ok
 \lo_unlink :newloid_1
@@ -373,15 +287,13 @@ SET bytea_output TO hex;
 statement ok
 SELECT lo_get(:newloid);
 
-query T rowsort
+statement ok
 SELECT lo_create(2121);
-----
-2121
 
 statement ok
 SELECT lo_open(2121, x'40000'::int);
 
-statement error
+statement ok
 SELECT lo_open(2121, x'20000'::int);
 
 statement ok

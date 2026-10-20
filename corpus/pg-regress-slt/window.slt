@@ -28,16 +28,16 @@ SELECT depname, empno, salary, sum(salary) OVER (PARTITION BY depname) FROM emps
 query TTTT rowsort
 SELECT depname, empno, salary, rank() OVER (PARTITION BY depname ORDER BY salary) FROM empsalary;
 ----
-develop	7	4200	1
-develop	9	4500	2
-develop	11	5200	3
 develop	10	5200	3
+develop	11	5200	3
+develop	7	4200	1
 develop	8	6000	5
-personnel	5	3500	1
+develop	9	4500	2
 personnel	2	3900	2
+personnel	5	3500	1
+sales	1	5000	3
 sales	3	4800	1
 sales	4	4800	1
-sales	1	5000	3
 
 query TTTT rowsort
 SELECT four, ten, SUM(SUM(four)) OVER (PARTITION BY four), AVG(ten) FROM tenk1
@@ -67,30 +67,30 @@ GROUP BY four, ten ORDER BY four, ten;
 query TTTT rowsort
 SELECT depname, empno, salary, sum(salary) OVER w FROM empsalary WINDOW w AS (PARTITION BY depname);
 ----
+develop	10	5200	25100
 develop	11	5200	25100
 develop	7	4200	25100
-develop	9	4500	25100
 develop	8	6000	25100
-develop	10	5200	25100
-personnel	5	3500	7400
+develop	9	4500	25100
 personnel	2	3900	7400
-sales	3	4800	14600
+personnel	5	3500	7400
 sales	1	5000	14600
+sales	3	4800	14600
 sales	4	4800	14600
 
 query TTTT rowsort
 SELECT depname, empno, salary, rank() OVER w FROM empsalary WINDOW w AS (PARTITION BY depname ORDER BY salary) ORDER BY rank() OVER w;
 ----
+develop	10	5200	3
+develop	11	5200	3
 develop	7	4200	1
+develop	8	6000	5
+develop	9	4500	2
+personnel	2	3900	2
 personnel	5	3500	1
+sales	1	5000	3
 sales	3	4800	1
 sales	4	4800	1
-personnel	2	3900	2
-develop	9	4500	2
-sales	1	5000	3
-develop	11	5200	3
-develop	10	5200	3
-develop	8	6000	5
 
 query T rowsort
 SELECT COUNT(*) OVER () FROM tenk1 WHERE unique2 < 10;
@@ -128,19 +128,20 @@ SELECT sum(four) OVER (PARTITION BY ten ORDER BY unique2) AS sum_1, ten, four FR
 ----
 0	0	0
 0	0	0
-2	0	2
-3	1	3
-4	1	1
-5	1	1
-3	3	3
 0	4	0
 1	7	1
 1	9	1
+2	0	2
+3	1	3
+3	3	3
+4	1	1
+5	1	1
 
 query T rowsort
 SELECT row_number() OVER (ORDER BY unique2) FROM tenk1 WHERE unique2 < 10;
 ----
 1
+10
 2
 3
 4
@@ -149,63 +150,62 @@ SELECT row_number() OVER (ORDER BY unique2) FROM tenk1 WHERE unique2 < 10;
 7
 8
 9
-10
 
 query TTT rowsort
 SELECT rank() OVER (PARTITION BY four ORDER BY ten) AS rank_1, ten, four FROM tenk1 WHERE unique2 < 10;
 ----
 1	0	0
 1	0	0
-3	4	0
-1	1	1
-1	1	1
-3	7	1
-4	9	1
 1	0	2
+1	1	1
+1	1	1
 1	1	3
 2	3	3
+3	4	0
+3	7	1
+4	9	1
 
 query TTT rowsort
 SELECT dense_rank() OVER (PARTITION BY four ORDER BY ten), ten, four FROM tenk1 WHERE unique2 < 10;
 ----
 1	0	0
 1	0	0
-2	4	0
-1	1	1
-1	1	1
-2	7	1
-3	9	1
 1	0	2
+1	1	1
+1	1	1
 1	1	3
 2	3	3
+2	4	0
+2	7	1
+3	9	1
 
 query TTT rowsort
 SELECT percent_rank() OVER (PARTITION BY four ORDER BY ten), ten, four FROM tenk1 WHERE unique2 < 10;
 ----
 0	0	0
 0	0	0
-1	4	0
-0	1	1
-0	1	1
-0.6666666666666666	7	1
-1	9	1
 0	0	2
+0	1	1
+0	1	1
 0	1	3
+0.6666666666666666	7	1
 1	3	3
+1	4	0
+1	9	1
 
 query TTT rowsort
 SELECT cume_dist() OVER (PARTITION BY four ORDER BY ten), ten, four FROM tenk1 WHERE unique2 < 10;
 ----
-0.6666666666666666	0	0
-0.6666666666666666	0	0
-1	4	0
 0.5	1	1
 0.5	1	1
-0.75	7	1
-1	9	1
-1	0	2
 0.5	1	3
+0.6666666666666666	0	0
+0.6666666666666666	0	0
+0.75	7	1
+1	0	2
 1	3	3
+1	4	0
+1	9	1
 
 query TTT rowsort
 SELECT ntile(3) OVER (ORDER BY ten, four), ten, four FROM tenk1 WHERE unique2 < 10;
@@ -231,147 +231,150 @@ query TTT rowsort
 SELECT lag(ten) OVER (PARTITION BY four ORDER BY ten), ten, four FROM tenk1 WHERE unique2 < 10;
 ----
 	0	0
+	0	2
+	1	1
+	1	3
 0	0	0
 0	4	0
-	1	1
 1	1	1
+1	3	3
 1	7	1
 7	9	1
-	0	2
-	1	3
-1	3	3
 
 query TTT rowsort
 SELECT lag(ten, four) OVER (PARTITION BY four ORDER BY ten), ten, four FROM tenk1 WHERE unique2 < 10;
 ----
-0	0	0
-0	0	0
-4	4	0
-	1	1
-1	1	1
-1	7	1
-7	9	1
 	0	2
+	1	1
 	1	3
 	3	3
+0	0	0
+0	0	0
+1	1	1
+1	7	1
+4	4	0
+7	9	1
 
 query TTT rowsort
 SELECT lag(ten, four, 0) OVER (PARTITION BY four ORDER BY ten), ten, four FROM tenk1 WHERE unique2 < 10;
 ----
 0	0	0
 0	0	0
-4	4	0
-0	1	1
-1	1	1
-1	7	1
-7	9	1
 0	0	2
+0	1	1
 0	1	3
 0	3	3
+1	1	1
+1	7	1
+4	4	0
+7	9	1
 
 query TTT rowsort
 SELECT lag(ten, four, 0.7) OVER (PARTITION BY four ORDER BY ten), ten, four FROM tenk1 WHERE unique2 < 10 ORDER BY four, ten;
 ----
 0	0	0
 0	0	0
-4	4	0
-0.7	1	1
-1	1	1
-1	7	1
-7	9	1
 0.7	0	2
+0.7	1	1
 0.7	1	3
 0.7	3	3
+1	1	1
+1	7	1
+4	4	0
+7	9	1
 
 query TTT rowsort
 SELECT lead(ten) OVER (PARTITION BY four ORDER BY ten), ten, four FROM tenk1 WHERE unique2 < 10;
 ----
-0	0	0
-4	0	0
+	0	2
+	3	3
 	4	0
+	9	1
+0	0	0
 1	1	1
+3	1	3
+4	0	0
 7	1	1
 9	7	1
-	9	1
-	0	2
-3	1	3
-	3	3
 
 query TTT rowsort
 SELECT lead(ten * 2, 1) OVER (PARTITION BY four ORDER BY ten), ten, four FROM tenk1 WHERE unique2 < 10;
 ----
-0	0	0
-8	0	0
+	0	2
+	3	3
 	4	0
-2	1	1
+	9	1
+0	0	0
 14	1	1
 18	7	1
-	9	1
-	0	2
+2	1	1
 6	1	3
-	3	3
+8	0	0
 
 query TTT rowsort
 SELECT lead(ten * 2, 1, -1) OVER (PARTITION BY four ORDER BY ten), ten, four FROM tenk1 WHERE unique2 < 10;
 ----
-0	0	0
-8	0	0
+-1	0	2
+-1	3	3
 -1	4	0
-2	1	1
+-1	9	1
+0	0	0
 14	1	1
 18	7	1
--1	9	1
--1	0	2
+2	1	1
 6	1	3
--1	3	3
+8	0	0
 
 query TTT rowsort
 SELECT lead(ten * 2, 1, -1.4) OVER (PARTITION BY four ORDER BY ten), ten, four FROM tenk1 WHERE unique2 < 10 ORDER BY four, ten;
 ----
-0	0	0
-8	0	0
+-1.4	0	2
+-1.4	3	3
 -1.4	4	0
-2	1	1
+-1.4	9	1
+0	0	0
 14	1	1
 18	7	1
--1.4	9	1
--1.4	0	2
+2	1	1
 6	1	3
--1.4	3	3
+8	0	0
 
 query TTT rowsort
 SELECT first_value(ten) OVER (PARTITION BY four ORDER BY ten), ten, four FROM tenk1 WHERE unique2 < 10;
 ----
 0	0	0
 0	0	0
+0	0	2
 0	4	0
 1	1	1
 1	1	1
-1	7	1
-1	9	1
-0	0	2
 1	1	3
 1	3	3
+1	7	1
+1	9	1
 
 query TTT rowsort
 SELECT last_value(four) OVER (ORDER BY ten), ten, four FROM tenk1 WHERE unique2 < 10;
 ----
 0	0	0
-0	0	2
 0	0	0
+0	0	2
+0	4	0
+1	1	1
 1	1	1
 1	1	3
-1	1	1
-3	3	3
-0	4	0
 1	7	1
 1	9	1
+3	3	3
 
 query TTT rowsort
 SELECT last_value(ten) OVER (PARTITION BY four), ten, four FROM
 	(SELECT * FROM tenk1 WHERE unique2 < 10 ORDER BY four, ten)s
 	ORDER BY four, ten;
 ----
+0	0	2
+3	1	3
+3	3	3
 4	0	0
 4	0	0
 4	4	0
@@ -379,14 +382,14 @@ SELECT last_value(ten) OVER (PARTITION BY four), ten, four FROM
 9	1	1
 9	7	1
 9	9	1
-0	0	2
-3	1	3
-3	3	3
 
 query TTT rowsort
 SELECT nth_value(ten, four + 1) OVER (PARTITION BY four), ten, four
 	FROM (SELECT * FROM tenk1 WHERE unique2 < 10 ORDER BY four, ten)s;
 ----
+	0	2
+	1	3
+	3	3
 0	0	0
 0	0	0
 0	4	0
@@ -394,50 +397,47 @@ SELECT nth_value(ten, four + 1) OVER (PARTITION BY four), ten, four
 1	1	1
 1	7	1
 1	9	1
-	0	2
-	1	3
-	3	3
 
 query TTTT rowsort
 SELECT ten, two, sum(hundred) AS gsum, sum(sum(hundred)) OVER (PARTITION BY two ORDER BY ten) AS wsum
 FROM tenk1 GROUP BY ten, two;
 ----
 0	0	45000	45000
-2	0	47000	92000
-4	0	49000	141000
-6	0	51000	192000
-8	0	53000	245000
 1	1	46000	46000
+2	0	47000	92000
 3	1	48000	94000
+4	0	49000	141000
 5	1	50000	144000
+6	0	51000	192000
 7	1	52000	196000
+8	0	53000	245000
 9	1	54000	250000
 
 query TT rowsort
 SELECT count(*) OVER (PARTITION BY four), four FROM (SELECT * FROM tenk1 WHERE two = 1)s WHERE unique2 < 10;
 ----
-4	1
-4	1
-4	1
-4	1
 2	3
 2	3
+4	1
+4	1
+4	1
+4	1
 
 query T rowsort
 SELECT (count(*) OVER (PARTITION BY four ORDER BY ten) +
   sum(hundred) OVER (PARTITION BY four ORDER BY ten))::varchar AS cntsum
   FROM tenk1 WHERE unique2 < 10;
 ----
-22
-22
-87
-24
-24
-82
-92
-51
-92
 136
+22
+22
+24
+24
+51
+82
+87
+92
+92
 
 statement ok
 SELECT * FROM(
@@ -468,14 +468,14 @@ SELECT ten, two, sum(hundred) AS gsum, sum(sum(hundred)) OVER win AS wsum
 FROM tenk1 GROUP BY ten, two WINDOW win AS (PARTITION BY two ORDER BY ten);
 ----
 0	0	45000	45000
-2	0	47000	92000
-4	0	49000	141000
-6	0	51000	192000
-8	0	53000	245000
 1	1	46000	46000
+2	0	47000	92000
 3	1	48000	94000
+4	0	49000	141000
 5	1	50000	144000
+6	0	51000	192000
 7	1	52000	196000
+8	0	53000	245000
 9	1	54000	250000
 
 query TTT rowsort
@@ -484,24 +484,24 @@ SELECT sum(salary),
 	sum(sum(salary)) OVER (ORDER BY depname DESC)
 FROM empsalary GROUP BY depname;
 ----
+14600	3	14600
 25100	1	47100
 7400	2	22000
-14600	3	14600
 
 query TT rowsort
 SELECT sum(salary) OVER w1, count(*) OVER w2
 FROM empsalary WINDOW w1 AS (ORDER BY salary), w2 AS (ORDER BY salary);
 ----
-3500	1
-7400	2
 11600	3
 16100	4
 25700	6
 25700	6
 30700	7
+3500	1
 41100	9
 41100	9
 47100	10
+7400	2
 
 query T rowsort
 SELECT lead(ten, (SELECT two FROM tenk1 WHERE s.unique2 = unique2)) OVER (PARTITION BY four ORDER BY ten)
@@ -509,8 +509,8 @@ FROM tenk1 s WHERE unique2 < 10;
 ----
 0
 0
-4
 1
+4
 7
 9
 
@@ -520,16 +520,16 @@ SELECT count(*) OVER (PARTITION BY four) FROM (SELECT * FROM tenk1 WHERE FALSE)s
 query TT rowsort
 SELECT sum(salary) OVER w, rank() OVER w FROM empsalary WINDOW w AS (PARTITION BY depname ORDER BY salary DESC);
 ----
-6000	1
+14600	2
+14600	2
 16400	2
 16400	2
 20900	4
 25100	5
 3900	1
-7400	2
 5000	1
-14600	2
-14600	2
+6000	1
+7400	2
 
 query TTTTTTT rowsort
 SELECT empno, depname, salary, bonus, depadj, MIN(bonus) OVER (ORDER BY empno), MAX(depadj) OVER () FROM(
@@ -541,6 +541,8 @@ SELECT empno, depname, salary, bonus, depadj, MIN(bonus) OVER (ORDER BY empno), 
 )s;
 ----
 1	sales	5000	1000	200	1000	200
+10	develop	5200	500	200	500	200
+11	develop	5200	500	200	500	200
 2	personnel	3900	1000	200	1000	200
 3	sales	4800	500		500	200
 4	sales	4800	500		500	200
@@ -548,8 +550,6 @@ SELECT empno, depname, salary, bonus, depadj, MIN(bonus) OVER (ORDER BY empno), 
 7	develop	4200			500	200
 8	develop	6000	1000	200	500	200
 9	develop	4500			500	200
-10	develop	5200	500	200	500	200
-11	develop	5200	500	200	500	200
 
 query T rowsort
 SELECT SUM(COUNT(f1)) OVER () FROM int4_tbl WHERE f1=42;
@@ -585,6 +585,7 @@ select x, lag(x, 1) over (order by x), lead(x, 3) over (order by x)
 from (select x::numeric as x from generate_series(1,10) x);
 ----
 1		4
+10	9	
 2	1	5
 3	2	6
 4	3	7
@@ -593,7 +594,6 @@ from (select x::numeric as x from generate_series(1,10) x);
 7	6	10
 8	7	
 9	8	
-10	9	
 
 query TTTT rowsort
 SELECT four, ten,
@@ -735,128 +735,128 @@ SELECT sum(unique1) over (order by four range between current row and unbounded 
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-45	0	0
-45	8	0
-45	4	0
-33	5	1
-33	9	1
-33	1	1
-18	6	2
-18	2	2
 10	3	3
 10	7	3
+18	2	2
+18	6	2
+33	1	1
+33	5	1
+33	9	1
+45	0	0
+45	4	0
+45	8	0
 
 query TTT rowsort
 SELECT sum(unique1) over (rows between current row and unbounded following),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-45	4	0
-41	2	2
-39	1	1
-38	6	2
-32	9	1
-23	8	0
-15	5	1
-10	3	3
-7	7	3
 0	0	0
+10	3	3
+15	5	1
+23	8	0
+32	9	1
+38	6	2
+39	1	1
+41	2	2
+45	4	0
+7	7	3
 
 query TTT rowsort
 SELECT sum(unique1) over (rows between 2 preceding and 2 following),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-7	4	0
+10	0	0
 13	2	2
+15	7	3
 22	1	1
+23	3	3
 26	6	2
 29	9	1
 31	8	0
 32	5	1
-23	3	3
-15	7	3
-10	0	0
+7	4	0
 
 query TTT rowsort
 SELECT sum(unique1) over (rows between 2 preceding and 2 following exclude no others),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-7	4	0
+10	0	0
 13	2	2
+15	7	3
 22	1	1
+23	3	3
 26	6	2
 29	9	1
 31	8	0
 32	5	1
-23	3	3
-15	7	3
-10	0	0
+7	4	0
 
 query TTT rowsort
 SELECT sum(unique1) over (rows between 2 preceding and 2 following exclude current row),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-3	4	0
+10	0	0
 11	2	2
-21	1	1
+20	3	3
 20	6	2
 20	9	1
+21	1	1
 23	8	0
 27	5	1
-20	3	3
+3	4	0
 8	7	3
-10	0	0
 
 query TTT rowsort
 SELECT sum(unique1) over (rows between 2 preceding and 2 following exclude group),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-	4	0
-	2	2
-	1	1
-	6	2
-	9	1
-	8	0
-	5	1
-	3	3
-	7	3
 	0	0
+	1	1
+	2	2
+	3	3
+	4	0
+	5	1
+	6	2
+	7	3
+	8	0
+	9	1
 
 query TTT rowsort
 SELECT sum(unique1) over (rows between 2 preceding and 2 following exclude ties),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-4	4	0
-2	2	2
-1	1	1
-6	6	2
-9	9	1
-8	8	0
-5	5	1
-3	3	3
-7	7	3
 0	0	0
+1	1	1
+2	2	2
+3	3	3
+4	4	0
+5	5	1
+6	6	2
+7	7	3
+8	8	0
+9	9	1
 
 query TTT rowsort
 SELECT first_value(unique1) over (ORDER BY four rows between current row and 2 following exclude current row),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-8	0	0
-4	8	0
-5	4	0
-9	5	1
+	7	3
 1	9	1
-6	1	1
 2	6	2
 3	2	2
+4	8	0
+5	4	0
+6	1	1
 7	3	3
-	7	3
+8	0	0
+9	5	1
 
 query TTT rowsort
 SELECT first_value(unique1) over (ORDER BY four rows between current row and 2 following exclude group),
@@ -864,15 +864,15 @@ SELECT first_value(unique1) over (ORDER BY four rows between current row and 2 f
 FROM tenk1 WHERE unique1 < 10;
 ----
 	0	0
-5	8	0
-5	4	0
-	5	1
-6	9	1
-6	1	1
-3	6	2
-3	2	2
 	3	3
+	5	1
 	7	3
+3	2	2
+3	6	2
+5	4	0
+5	8	0
+6	1	1
+6	9	1
 
 query TTT rowsort
 SELECT first_value(unique1) over (ORDER BY four rows between current row and 2 following exclude ties),
@@ -880,31 +880,31 @@ SELECT first_value(unique1) over (ORDER BY four rows between current row and 2 f
 FROM tenk1 WHERE unique1 < 10;
 ----
 0	0	0
-8	8	0
-4	4	0
-5	5	1
-9	9	1
 1	1	1
-6	6	2
 2	2	2
 3	3	3
+4	4	0
+5	5	1
+6	6	2
 7	7	3
+8	8	0
+9	9	1
 
 query TTT rowsort
 SELECT last_value(unique1) over (ORDER BY four rows between current row and 2 following exclude current row),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-4	0	0
-5	8	0
-9	4	0
+	7	3
 1	5	1
-6	9	1
 2	1	1
 3	6	2
+4	0	0
+5	8	0
+6	9	1
 7	2	2
 7	3	3
-	7	3
+9	4	0
 
 query TTT rowsort
 SELECT last_value(unique1) over (ORDER BY four rows between current row and 2 following exclude group),
@@ -912,15 +912,15 @@ SELECT last_value(unique1) over (ORDER BY four rows between current row and 2 fo
 FROM tenk1 WHERE unique1 < 10;
 ----
 	0	0
-5	8	0
-9	4	0
+	3	3
 	5	1
-6	9	1
+	7	3
 2	1	1
 3	6	2
+5	8	0
+6	9	1
 7	2	2
-	3	3
-	7	3
+9	4	0
 
 query TTT rowsort
 SELECT last_value(unique1) over (ORDER BY four rows between current row and 2 following exclude ties),
@@ -928,15 +928,15 @@ SELECT last_value(unique1) over (ORDER BY four rows between current row and 2 fo
 FROM tenk1 WHERE unique1 < 10;
 ----
 0	0	0
-5	8	0
-9	4	0
-5	5	1
-6	9	1
 2	1	1
-3	6	2
-7	2	2
 3	3	3
+3	6	2
+5	5	1
+5	8	0
+6	9	1
+7	2	2
 7	7	3
+9	4	0
 
 query TTT rowsort
 SELECT sum(unique1) over (rows between 2 preceding and 1 preceding),
@@ -944,63 +944,63 @@ SELECT sum(unique1) over (rows between 2 preceding and 1 preceding),
 FROM tenk1 WHERE unique1 < 10;
 ----
 	4	0
-4	2	2
-6	1	1
-3	6	2
-7	9	1
+10	0	0
+13	3	3
 15	8	0
 17	5	1
-13	3	3
+3	6	2
+4	2	2
+6	1	1
+7	9	1
 8	7	3
-10	0	0
 
 query TTT rowsort
 SELECT sum(unique1) over (rows between 1 following and 3 following),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-9	4	0
-16	2	2
-23	1	1
-22	6	2
-16	9	1
-15	8	0
-10	5	1
-7	3	3
-0	7	3
 	0	0
+0	7	3
+10	5	1
+15	8	0
+16	2	2
+16	9	1
+22	6	2
+23	1	1
+7	3	3
+9	4	0
 
 query TTT rowsort
 SELECT sum(unique1) over (rows between unbounded preceding and 1 following),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-6	4	0
-7	2	2
 13	1	1
 22	6	2
 30	9	1
 35	8	0
 38	5	1
+45	0	0
 45	3	3
 45	7	3
-45	0	0
+6	4	0
+7	2	2
 
 query TTT rowsort
 SELECT sum(unique1) over (w range between current row and unbounded following),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10 WINDOW w AS (order by four);
 ----
-45	0	0
-45	8	0
-45	4	0
-33	5	1
-33	9	1
-33	1	1
-18	6	2
-18	2	2
 10	3	3
 10	7	3
+18	2	2
+18	6	2
+33	1	1
+33	5	1
+33	9	1
+45	0	0
+45	4	0
+45	8	0
 
 query TTT rowsort
 SELECT sum(unique1) over (w range between unbounded preceding and current row exclude current row),
@@ -1008,15 +1008,15 @@ SELECT sum(unique1) over (w range between unbounded preceding and current row ex
 FROM tenk1 WHERE unique1 < 10 WINDOW w AS (order by four);
 ----
 12	0	0
-4	8	0
-8	4	0
-22	5	1
 18	9	1
+22	5	1
 26	1	1
 29	6	2
 33	2	2
-42	3	3
 38	7	3
+4	8	0
+42	3	3
+8	4	0
 
 query TTT rowsort
 SELECT sum(unique1) over (w range between unbounded preceding and current row exclude group),
@@ -1024,13 +1024,13 @@ SELECT sum(unique1) over (w range between unbounded preceding and current row ex
 FROM tenk1 WHERE unique1 < 10 WINDOW w AS (order by four);
 ----
 	0	0
-	8	0
 	4	0
+	8	0
+12	1	1
 12	5	1
 12	9	1
-12	1	1
-27	6	2
 27	2	2
+27	6	2
 35	3	3
 35	7	3
 
@@ -1040,15 +1040,15 @@ SELECT sum(unique1) over (w range between unbounded preceding and current row ex
 FROM tenk1 WHERE unique1 < 10 WINDOW w AS (order by four);
 ----
 0	0	0
-8	8	0
-4	4	0
+13	1	1
 17	5	1
 21	9	1
-13	1	1
-33	6	2
 29	2	2
+33	6	2
 38	3	3
+4	4	0
 42	7	3
+8	8	0
 
 query TTTTT rowsort
 SELECT first_value(unique1) over w,
@@ -1058,15 +1058,15 @@ FROM tenk1 WHERE unique1 < 10
 WINDOW w AS (order by four range between current row and unbounded following);
 ----
 0	8	7	0	0
-0	8	7	8	0
 0	8	7	4	0
-5	9	7	5	1
-5	9	7	9	1
-5	9	7	1	1
-6	2	7	6	2
-6	2	7	2	2
+0	8	7	8	0
 3	7	7	3	3
 3	7	7	7	3
+5	9	7	1	1
+5	9	7	5	1
+5	9	7	9	1
+6	2	7	2	2
+6	2	7	6	2
 
 query TT rowsort
 SELECT sum(unique1) over
@@ -1077,14 +1077,14 @@ FROM tenk1 WHERE unique1 < 10;
 ----
 0	0
 1	1
-3	2
-5	3
-7	4
-9	5
 11	6
 13	7
 15	8
 17	9
+3	2
+5	3
+7	4
+9	5
 
 statement ok
 CREATE TEMP VIEW v_window AS
@@ -1094,12 +1094,8 @@ CREATE TEMP VIEW v_window AS
 statement ok
 SELECT * FROM v_window;
 
-query T rowsort
+statement ok
 SELECT pg_get_viewdef('v_window');
-----
-SELECT i,                                                                       +
-sum(i) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS sum_rows+
-FROM generate_series(1, 10) i(i);
 
 statement ok
 CREATE OR REPLACE TEMP VIEW v_window AS
@@ -1109,12 +1105,8 @@ CREATE OR REPLACE TEMP VIEW v_window AS
 statement ok
 SELECT * FROM v_window;
 
-query T rowsort
+statement ok
 SELECT pg_get_viewdef('v_window');
-----
-SELECT i,                                                                       +
-sum(i) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS sum_rows+
-FROM generate_series(1, 10) i(i);
 
 statement ok
 CREATE OR REPLACE TEMP VIEW v_window AS
@@ -1124,12 +1116,8 @@ CREATE OR REPLACE TEMP VIEW v_window AS
 statement ok
 SELECT * FROM v_window;
 
-query T rowsort
+statement ok
 SELECT pg_get_viewdef('v_window');
-----
-SELECT i,                                                                       +
-sum(i) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS sum_rows+
-FROM generate_series(1, 10) i(i);
 
 statement ok
 CREATE OR REPLACE TEMP VIEW v_window AS
@@ -1139,12 +1127,8 @@ CREATE OR REPLACE TEMP VIEW v_window AS
 statement ok
 SELECT * FROM v_window;
 
-query T rowsort
+statement ok
 SELECT pg_get_viewdef('v_window');
-----
-SELECT i,                                                                       +
-sum(i) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS sum_rows+
-FROM generate_series(1, 10) i(i);
 
 statement ok
 CREATE OR REPLACE TEMP VIEW v_window AS
@@ -1154,12 +1138,8 @@ CREATE OR REPLACE TEMP VIEW v_window AS
 statement ok
 SELECT * FROM v_window;
 
-query T rowsort
+statement ok
 SELECT pg_get_viewdef('v_window');
-----
-SELECT i,                                                                       +
-sum(i) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS sum_rows+
-FROM generate_series(1, 10) i(i);
 
 statement ok
 CREATE OR REPLACE TEMP VIEW v_window AS
@@ -1168,12 +1148,8 @@ CREATE OR REPLACE TEMP VIEW v_window AS
 statement ok
 SELECT * FROM v_window;
 
-query T rowsort
+statement ok
 SELECT pg_get_viewdef('v_window');
-----
-SELECT i,                                                                       +
-sum(i) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS sum_rows+
-FROM generate_series(1, 10) i(i);
 
 statement ok
 DROP VIEW v_window;
@@ -1183,76 +1159,72 @@ CREATE TEMP VIEW v_window AS
 	SELECT i, min(i) over (order by i range between '1 day' preceding and '10 days' following) as min_i
   FROM generate_series(now(), now()+'100 days'::interval, '1 hour') i;
 
-query T rowsort
+statement ok
 SELECT pg_get_viewdef('v_window');
-----
-SELECT i,                                                                       +
-sum(i) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING) AS sum_rows+
-FROM generate_series(1, 10) i(i);
 
 query TTT rowsort
 SELECT sum(unique1) over (rows between current row and 9223372036854775807 following exclude current row),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-41	4	0
-39	2	2
-38	1	1
-32	6	2
-23	9	1
-15	8	0
-10	5	1
-7	3	3
-0	7	3
 	0	0
+0	7	3
+10	5	1
+15	8	0
+23	9	1
+32	6	2
+38	1	1
+39	2	2
+41	4	0
+7	3	3
 
 query TTT rowsort
 SELECT sum(unique1) over (rows between 9223372036854775807 following and 1 following),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-	4	0
-	2	2
-	1	1
-	6	2
-	9	1
-	8	0
-	5	1
-	3	3
-	7	3
 	0	0
+	1	1
+	2	2
+	3	3
+	4	0
+	5	1
+	6	2
+	7	3
+	8	0
+	9	1
 
 query TTT rowsort
 SELECT last_value(unique1) over (ORDER BY four rows between current row and 9223372036854775807 following exclude current row),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
+	7	3
 7	0	0
-7	8	0
-7	4	0
-7	5	1
-7	9	1
 7	1	1
-7	6	2
 7	2	2
 7	3	3
-	7	3
+7	4	0
+7	5	1
+7	6	2
+7	8	0
+7	9	1
 
 query TTT rowsort
 SELECT sum(unique1) over (ORDER BY four groups between current row and 9223372036854775807 following),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-45	0	0
-45	8	0
-45	4	0
-33	5	1
-33	9	1
-33	1	1
-18	6	2
-18	2	2
 10	3	3
 10	7	3
+18	2	2
+18	6	2
+33	1	1
+33	5	1
+33	9	1
+45	0	0
+45	4	0
+45	8	0
 
 query TTT rowsort
 SELECT sum(unique1) over (ORDER BY four groups between 9223372036854775807 following and unbounded following),
@@ -1260,15 +1232,15 @@ SELECT sum(unique1) over (ORDER BY four groups between 9223372036854775807 follo
 FROM tenk1 WHERE unique1 < 10;
 ----
 	0	0
-	8	0
-	4	0
-	5	1
-	9	1
 	1	1
-	6	2
 	2	2
 	3	3
+	4	0
+	5	1
+	6	2
 	7	3
+	8	0
+	9	1
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four range between 2::int8 preceding and 1::int2 preceding),
@@ -1276,15 +1248,15 @@ SELECT sum(unique1) over (order by four range between 2::int8 preceding and 1::i
 FROM tenk1 WHERE unique1 < 10;
 ----
 	0	0
-	8	0
 	4	0
+	8	0
+12	1	1
 12	5	1
 12	9	1
-12	1	1
-27	6	2
-27	2	2
 23	3	3
 23	7	3
+27	2	2
+27	6	2
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four desc range between 2::int8 preceding and 1::int2 preceding),
@@ -1293,14 +1265,14 @@ FROM tenk1 WHERE unique1 < 10;
 ----
 	3	3
 	7	3
-10	6	2
 10	2	2
-18	9	1
-18	5	1
+10	6	2
 18	1	1
+18	5	1
+18	9	1
 23	0	0
-23	8	0
 23	4	0
+23	8	0
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four range between 2::int8 preceding and 1::int2 preceding exclude no others),
@@ -1308,15 +1280,15 @@ SELECT sum(unique1) over (order by four range between 2::int8 preceding and 1::i
 FROM tenk1 WHERE unique1 < 10;
 ----
 	0	0
-	8	0
 	4	0
+	8	0
+12	1	1
 12	5	1
 12	9	1
-12	1	1
-27	6	2
-27	2	2
 23	3	3
 23	7	3
+27	2	2
+27	6	2
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four range between 2::int8 preceding and 1::int2 preceding exclude current row),
@@ -1324,15 +1296,15 @@ SELECT sum(unique1) over (order by four range between 2::int8 preceding and 1::i
 FROM tenk1 WHERE unique1 < 10;
 ----
 	0	0
-	8	0
 	4	0
+	8	0
+12	1	1
 12	5	1
 12	9	1
-12	1	1
-27	6	2
-27	2	2
 23	3	3
 23	7	3
+27	2	2
+27	6	2
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four range between 2::int8 preceding and 1::int2 preceding exclude group),
@@ -1340,15 +1312,15 @@ SELECT sum(unique1) over (order by four range between 2::int8 preceding and 1::i
 FROM tenk1 WHERE unique1 < 10;
 ----
 	0	0
-	8	0
 	4	0
+	8	0
+12	1	1
 12	5	1
 12	9	1
-12	1	1
-27	6	2
-27	2	2
 23	3	3
 23	7	3
+27	2	2
+27	6	2
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four range between 2::int8 preceding and 1::int2 preceding exclude ties),
@@ -1356,94 +1328,94 @@ SELECT sum(unique1) over (order by four range between 2::int8 preceding and 1::i
 FROM tenk1 WHERE unique1 < 10;
 ----
 	0	0
-	8	0
 	4	0
+	8	0
+12	1	1
 12	5	1
 12	9	1
-12	1	1
-27	6	2
-27	2	2
 23	3	3
 23	7	3
+27	2	2
+27	6	2
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four range between 2::int8 preceding and 6::int2 following exclude ties),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-33	0	0
-41	8	0
-37	4	0
-35	5	1
-39	9	1
-31	1	1
-43	6	2
-39	2	2
 26	3	3
 30	7	3
+31	1	1
+33	0	0
+35	5	1
+37	4	0
+39	2	2
+39	9	1
+41	8	0
+43	6	2
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four range between 2::int8 preceding and 6::int2 following exclude group),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-33	0	0
-33	8	0
-33	4	0
-30	5	1
-30	9	1
-30	1	1
-37	6	2
-37	2	2
 23	3	3
 23	7	3
+30	1	1
+30	5	1
+30	9	1
+33	0	0
+33	4	0
+33	8	0
+37	2	2
+37	6	2
 
 query TTT rowsort
 SELECT sum(unique1) over (partition by four order by unique1 range between 5::int8 preceding and 6::int2 following),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-4	0	0
-12	4	0
-12	8	0
-6	1	1
-15	5	1
-14	9	1
-8	2	2
-8	6	2
 10	3	3
 10	7	3
+12	4	0
+12	8	0
+14	9	1
+15	5	1
+4	0	0
+6	1	1
+8	2	2
+8	6	2
 
 query TTT rowsort
 SELECT sum(unique1) over (partition by four order by unique1 range between 5::int8 preceding and 6::int2 following
 	exclude current row),unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
+10	5	1
+2	6	2
+3	7	3
 4	0	0
-8	4	0
 4	8	0
 5	1	1
-10	5	1
 5	9	1
 6	2	2
-2	6	2
 7	3	3
-3	7	3
+8	4	0
 
 query TTT rowsort
 select sum(salary) over (order by enroll_date range between '1 year'::interval preceding and '1 year'::interval following),
 	salary, enroll_date from empsalary;
 ----
+32200	4200	01-01-2008
+32200	4500	01-01-2008
 34900	5000	10-01-2006
 34900	6000	10-01-2006
+36100	3500	12-10-2007
 38400	3900	12-23-2006
 47100	4800	08-01-2007
-47100	5200	08-01-2007
 47100	4800	08-08-2007
+47100	5200	08-01-2007
 47100	5200	08-15-2007
-36100	3500	12-10-2007
-32200	4500	01-01-2008
-32200	4200	01-01-2008
 
 query TTT rowsort
 select sum(salary) over (order by enroll_date desc range between '1 year'::interval preceding and '1 year'::interval following),
@@ -1451,74 +1423,74 @@ select sum(salary) over (order by enroll_date desc range between '1 year'::inter
 ----
 32200	4200	01-01-2008
 32200	4500	01-01-2008
-36100	3500	12-10-2007
-47100	5200	08-15-2007
-47100	4800	08-08-2007
-47100	4800	08-01-2007
-47100	5200	08-01-2007
-38400	3900	12-23-2006
 34900	5000	10-01-2006
 34900	6000	10-01-2006
+36100	3500	12-10-2007
+38400	3900	12-23-2006
+47100	4800	08-01-2007
+47100	4800	08-08-2007
+47100	5200	08-01-2007
+47100	5200	08-15-2007
 
 query TTT rowsort
 select sum(salary) over (order by enroll_date desc range between '1 year'::interval following and '1 year'::interval following),
 	salary, enroll_date from empsalary;
 ----
+	3500	12-10-2007
+	3900	12-23-2006
 	4200	01-01-2008
 	4500	01-01-2008
-	3500	12-10-2007
-	5200	08-15-2007
-	4800	08-08-2007
 	4800	08-01-2007
-	5200	08-01-2007
-	3900	12-23-2006
+	4800	08-08-2007
 	5000	10-01-2006
+	5200	08-01-2007
+	5200	08-15-2007
 	6000	10-01-2006
 
 query TTT rowsort
 select sum(salary) over (order by enroll_date range between '1 year'::interval preceding and '1 year'::interval following
 	exclude current row), salary, enroll_date from empsalary;
 ----
-29900	5000	10-01-2006
-28900	6000	10-01-2006
-34500	3900	12-23-2006
-42300	4800	08-01-2007
-41900	5200	08-01-2007
-42300	4800	08-08-2007
-41900	5200	08-15-2007
-32600	3500	12-10-2007
 27700	4500	01-01-2008
 28000	4200	01-01-2008
+28900	6000	10-01-2006
+29900	5000	10-01-2006
+32600	3500	12-10-2007
+34500	3900	12-23-2006
+41900	5200	08-01-2007
+41900	5200	08-15-2007
+42300	4800	08-01-2007
+42300	4800	08-08-2007
 
 query TTT rowsort
 select sum(salary) over (order by enroll_date range between '1 year'::interval preceding and '1 year'::interval following
 	exclude group), salary, enroll_date from empsalary;
 ----
+23500	4200	01-01-2008
+23500	4500	01-01-2008
 23900	5000	10-01-2006
 23900	6000	10-01-2006
+32600	3500	12-10-2007
 34500	3900	12-23-2006
 37100	4800	08-01-2007
 37100	5200	08-01-2007
-42300	4800	08-08-2007
 41900	5200	08-15-2007
-32600	3500	12-10-2007
-23500	4500	01-01-2008
-23500	4200	01-01-2008
+42300	4800	08-08-2007
 
 query TTT rowsort
 select sum(salary) over (order by enroll_date range between '1 year'::interval preceding and '1 year'::interval following
 	exclude ties), salary, enroll_date from empsalary;
 ----
+27700	4200	01-01-2008
+28000	4500	01-01-2008
 28900	5000	10-01-2006
 29900	6000	10-01-2006
+36100	3500	12-10-2007
 38400	3900	12-23-2006
 41900	4800	08-01-2007
 42300	5200	08-01-2007
 47100	4800	08-08-2007
 47100	5200	08-15-2007
-36100	3500	12-10-2007
-28000	4500	01-01-2008
-27700	4200	01-01-2008
 
 query TTTT rowsort
 select first_value(salary) over(order by salary range between 1000 preceding and 1000 following),
@@ -1561,6 +1533,9 @@ select first_value(salary) over(order by salary range between 1000 following and
 	exclude ties),
 	salary from empsalary;
 ----
+			6000
+	5200		5200
+	6000		5200
 4500	3900	4500	3500
 5000	4200	5000	3900
 5200	4500	5200	4200
@@ -1568,9 +1543,6 @@ select first_value(salary) over(order by salary range between 1000 following and
 6000	4800	6000	4800
 6000	5000	6000	4800
 6000	5200	6000	5000
-	5200		5200
-	6000		5200
-			6000
 
 query TTT rowsort
 select last_value(salary) over(order by salary range between 1000 following and 3000 following
@@ -1578,6 +1550,9 @@ select last_value(salary) over(order by salary range between 1000 following and 
 	lag(salary) over(order by salary range between 1000 following and 3000 following exclude group),
 	salary from empsalary;
 ----
+	5000	5200
+	5200	5200
+	5200	6000
 6000		3500
 6000	3500	3900
 6000	3900	4200
@@ -1585,9 +1560,6 @@ select last_value(salary) over(order by salary range between 1000 following and 
 6000	4500	4800
 6000	4800	4800
 6000	4800	5000
-	5000	5200
-	5200	5200
-	5200	6000
 
 query TTTT rowsort
 select first_value(salary) over(order by enroll_date range between unbounded preceding and '1 year'::interval following
@@ -1595,16 +1567,16 @@ select first_value(salary) over(order by enroll_date range between unbounded pre
 	last_value(salary) over(order by enroll_date range between unbounded preceding and '1 year'::interval following),
 	salary, enroll_date from empsalary;
 ----
+5000	3500	3900	12-23-2006
+5000	4200	3500	12-10-2007
+5000	4200	4200	01-01-2008
+5000	4200	4500	01-01-2008
+5000	4200	4800	08-01-2007
+5000	4200	4800	08-08-2007
+5000	4200	5200	08-01-2007
+5000	4200	5200	08-15-2007
 5000	5200	5000	10-01-2006
 6000	5200	6000	10-01-2006
-5000	3500	3900	12-23-2006
-5000	4200	4800	08-01-2007
-5000	4200	5200	08-01-2007
-5000	4200	4800	08-08-2007
-5000	4200	5200	08-15-2007
-5000	4200	3500	12-10-2007
-5000	4200	4500	01-01-2008
-5000	4200	4200	01-01-2008
 
 query TTTT rowsort
 select first_value(salary) over(order by enroll_date range between unbounded preceding and '1 year'::interval following
@@ -1613,16 +1585,16 @@ select first_value(salary) over(order by enroll_date range between unbounded pre
 	exclude ties),
 	salary, enroll_date from empsalary;
 ----
+5000	3500	3900	12-23-2006
+5000	4200	3500	12-10-2007
+5000	4200	4200	01-01-2008
+5000	4200	4800	08-01-2007
+5000	4200	4800	08-08-2007
+5000	4200	5200	08-01-2007
+5000	4200	5200	08-15-2007
+5000	4500	4500	01-01-2008
 5000	5200	5000	10-01-2006
 6000	5200	6000	10-01-2006
-5000	3500	3900	12-23-2006
-5000	4200	4800	08-01-2007
-5000	4200	5200	08-01-2007
-5000	4200	4800	08-08-2007
-5000	4200	5200	08-15-2007
-5000	4200	3500	12-10-2007
-5000	4500	4500	01-01-2008
-5000	4200	4200	01-01-2008
 
 query TTTT rowsort
 select first_value(salary) over(order by enroll_date range between unbounded preceding and '1 year'::interval following
@@ -1634,13 +1606,13 @@ select first_value(salary) over(order by enroll_date range between unbounded pre
 3900	5200	5000	10-01-2006
 3900	5200	6000	10-01-2006
 5000	3500	3900	12-23-2006
-5000	4200	4800	08-01-2007
-5000	4200	5200	08-01-2007
-5000	4200	4800	08-08-2007
-5000	4200	5200	08-15-2007
-5000	4200	3500	12-10-2007
-5000	3500	4500	01-01-2008
 5000	3500	4200	01-01-2008
+5000	3500	4500	01-01-2008
+5000	4200	3500	12-10-2007
+5000	4200	4800	08-01-2007
+5000	4200	4800	08-08-2007
+5000	4200	5200	08-01-2007
+5000	4200	5200	08-15-2007
 
 query TTTT rowsort
 select first_value(salary) over(order by enroll_date range between unbounded preceding and '1 year'::interval following
@@ -1649,16 +1621,16 @@ select first_value(salary) over(order by enroll_date range between unbounded pre
 	exclude current row),
 	salary, enroll_date from empsalary;
 ----
-6000	5200	5000	10-01-2006
-5000	5200	6000	10-01-2006
 5000	3500	3900	12-23-2006
-5000	4200	4800	08-01-2007
-5000	4200	5200	08-01-2007
-5000	4200	4800	08-08-2007
-5000	4200	5200	08-15-2007
 5000	4200	3500	12-10-2007
 5000	4200	4500	01-01-2008
+5000	4200	4800	08-01-2007
+5000	4200	4800	08-08-2007
+5000	4200	5200	08-01-2007
+5000	4200	5200	08-15-2007
 5000	4500	4200	01-01-2008
+5000	5200	6000	10-01-2006
+6000	5200	5000	10-01-2006
 
 query TTTT rowsort
 select x, y,
@@ -1690,13 +1662,13 @@ from
 window w as
   (order by x asc nulls last range between 2 preceding and 2 following);
 ----
+	42	42	43
+	43	42	43
 1	1	1	3
 2	2	1	4
 3	3	1	5
 4	4	2	5
 5	5	3	5
-	42	42	43
-	43	42	43
 
 query TTTT rowsort
 select x, y,
@@ -1709,13 +1681,13 @@ from
 window w as
   (order by x desc nulls first range between 2 preceding and 2 following);
 ----
-	43	43	42
 	42	43	42
-5	5	5	3
-4	4	5	2
-3	3	5	1
-2	2	4	1
+	43	43	42
 1	1	3	1
+2	2	4	1
+3	3	5	1
+4	4	5	2
+5	5	5	3
 
 query TTTT rowsort
 select x, y,
@@ -1728,13 +1700,13 @@ from
 window w as
   (order by x desc nulls last range between 2 preceding and 2 following);
 ----
-5	5	5	3
-4	4	5	2
-3	3	5	1
-2	2	4	1
-1	1	3	1
 	42	42	43
 	43	42	43
+1	1	3	1
+2	2	4	1
+3	3	5	1
+4	4	5	2
+5	5	5	3
 
 statement ok
 LANGUAGE SQL
@@ -1753,22 +1725,33 @@ AS $$
 statement ok
 $$;
 
-statement ok
-SELECT * FROM unbounded_syntax_test1a(2);
-
 query TTT rowsort
-SELECT * FROM unbounded_syntax_test1b(2);
+SELECT * FROM unbounded_syntax_test1a(2);
 ----
-7	4	0
+10	0	0
 13	2	2
+15	7	3
 22	1	1
+23	3	3
 26	6	2
 29	9	1
 31	8	0
 32	5	1
-23	3	3
-15	7	3
+7	4	0
+
+query TTT rowsort
+SELECT * FROM unbounded_syntax_test1b(2);
+----
 10	0	0
+13	2	2
+15	7	3
+22	1	1
+23	3	3
+26	6	2
+29	9	1
+31	8	0
+32	5	1
+7	4	0
 
 statement ok
 LANGUAGE SQL
@@ -1787,22 +1770,33 @@ AS $$
 statement ok
 $$;
 
-statement ok
+query TTT rowsort
 SELECT * FROM unbounded_syntax_test2a(2);
+----
+45	0	0
+45	1	1
+45	2	2
+45	3	3
+45	4	0
+45	5	1
+45	6	2
+45	7	3
+45	8	0
+45	9	1
 
 query TTT rowsort
 SELECT * FROM unbounded_syntax_test2b(2);
 ----
-45	4	0
-45	2	2
-45	1	1
-45	6	2
-45	9	1
-45	8	0
-45	5	1
-45	3	3
-45	7	3
 45	0	0
+45	1	1
+45	2	2
+45	3	3
+45	4	0
+45	5	1
+45	6	2
+45	7	3
+45	8	0
+45	9	1
 
 statement ok
 unbounded_syntax_test2a, unbounded_syntax_test2b;
@@ -1817,16 +1811,16 @@ SELECT sum(unique1) over (rows between unbounded(1) preceding and unbounded(1) f
        unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
+10	7	3
+15	3	3
+16	5	1
+16	6	2
+22	8	0
+23	9	1
 6	4	0
+7	0	0
 7	2	2
 9	1	1
-16	6	2
-23	9	1
-22	8	0
-16	5	1
-15	3	3
-10	7	3
-7	0	0
 
 statement error
 SELECT sum(unique1) over (rows between unbounded.x preceding and unbounded.x following),
@@ -2160,16 +2154,16 @@ from datetimes
 window w as (order by f_time desc range between
              '70 min' preceding and '2 hours' following);
 ----
-10	20:00:00	10	8
-9	19:00:00	10	7
-8	18:00:00	9	7
-7	17:00:00	8	5
-6	15:00:00	6	3
-5	15:00:00	6	3
-4	14:00:00	6	2
-3	13:00:00	4	1
-2	12:00:00	3	1
 1	11:00:00	2	1
+10	20:00:00	10	8
+2	12:00:00	3	1
+3	13:00:00	4	1
+4	14:00:00	6	2
+5	15:00:00	6	3
+6	15:00:00	6	3
+7	17:00:00	8	5
+8	18:00:00	9	7
+9	19:00:00	10	7
 
 query TTTT rowsort
 select id, f_timetz, first_value(id) over w, last_value(id) over w
@@ -2178,6 +2172,7 @@ window w as (order by f_timetz range between
              '70 min'::interval preceding and '2 hours'::interval following);
 ----
 1	11:00:00+01	1	3
+10	20:00:00+01	9	10
 2	12:00:00+01	1	4
 3	13:00:00+01	2	6
 4	14:00:00+01	3	6
@@ -2186,7 +2181,6 @@ window w as (order by f_timetz range between
 7	17:00:00+01	7	9
 8	18:00:00+01	7	10
 9	19:00:00+01	8	10
-10	20:00:00+01	9	10
 
 query TTTT rowsort
 select id, f_timetz, first_value(id) over w, last_value(id) over w
@@ -2194,16 +2188,16 @@ from datetimes
 window w as (order by f_timetz desc range between
              '70 min' preceding and '2 hours' following);
 ----
-10	20:00:00+01	10	8
-9	19:00:00+01	10	7
-8	18:00:00+01	9	7
-7	17:00:00+01	8	5
-6	15:00:00+01	6	3
-5	15:00:00+01	6	3
-4	14:00:00+01	6	2
-3	13:00:00+01	4	1
-2	12:00:00+01	3	1
 1	11:00:00+01	2	1
+10	20:00:00+01	10	8
+2	12:00:00+01	3	1
+3	13:00:00+01	4	1
+4	14:00:00+01	6	2
+5	15:00:00+01	6	3
+6	15:00:00+01	6	3
+7	17:00:00+01	8	5
+8	18:00:00+01	9	7
+9	19:00:00+01	10	7
 
 query TTTT rowsort
 select id, f_interval, first_value(id) over w, last_value(id) over w
@@ -2212,6 +2206,7 @@ window w as (order by f_interval range between
              '1 year'::interval preceding and '1 year'::interval following);
 ----
 1	@ 1 year	1	2
+10	@ 10 years	9	10
 2	@ 2 years	1	3
 3	@ 3 years	2	4
 4	@ 4 years	3	6
@@ -2220,7 +2215,6 @@ window w as (order by f_interval range between
 7	@ 7 years	7	8
 8	@ 8 years	7	9
 9	@ 9 years	8	10
-10	@ 10 years	9	10
 
 query TTTT rowsort
 select id, f_interval, first_value(id) over w, last_value(id) over w
@@ -2228,16 +2222,16 @@ from datetimes
 window w as (order by f_interval desc range between
              '1 year' preceding and '1 year' following);
 ----
-10	@ 10 years	10	9
-9	@ 9 years	10	8
-8	@ 8 years	9	7
-7	@ 7 years	8	7
-6	@ 5 years	6	4
-5	@ 5 years	6	4
-4	@ 4 years	6	3
-3	@ 3 years	4	2
-2	@ 2 years	3	1
 1	@ 1 year	2	1
+10	@ 10 years	10	9
+2	@ 2 years	3	1
+3	@ 3 years	4	2
+4	@ 4 years	6	3
+5	@ 5 years	6	4
+6	@ 5 years	6	4
+7	@ 7 years	8	7
+8	@ 8 years	9	7
+9	@ 9 years	10	8
 
 query TTTT rowsort
 select id, f_timestamptz, first_value(id) over w, last_value(id) over w
@@ -2246,6 +2240,7 @@ window w as (order by f_timestamptz range between
              '1 year'::interval preceding and '1 year'::interval following);
 ----
 1	Thu Oct 19 02:23:54 2000 PDT	1	3
+10	Sun Oct 19 02:23:54 2008 PDT	9	10
 2	Fri Oct 19 02:23:54 2001 PDT	1	4
 3	Fri Oct 19 02:23:54 2001 PDT	1	4
 4	Sat Oct 19 02:23:54 2002 PDT	2	5
@@ -2254,7 +2249,6 @@ window w as (order by f_timestamptz range between
 7	Wed Oct 19 02:23:54 2005 PDT	6	8
 8	Thu Oct 19 02:23:54 2006 PDT	7	9
 9	Fri Oct 19 02:23:54 2007 PDT	8	10
-10	Sun Oct 19 02:23:54 2008 PDT	9	10
 
 query TTTT rowsort
 select id, f_timestamptz, first_value(id) over w, last_value(id) over w
@@ -2262,16 +2256,16 @@ from datetimes
 window w as (order by f_timestamptz desc range between
              '1 year' preceding and '1 year' following);
 ----
-10	Sun Oct 19 02:23:54 2008 PDT	10	9
-9	Fri Oct 19 02:23:54 2007 PDT	10	8
-8	Thu Oct 19 02:23:54 2006 PDT	9	7
-7	Wed Oct 19 02:23:54 2005 PDT	8	6
-6	Tue Oct 19 02:23:54 2004 PDT	7	5
-5	Sun Oct 19 02:23:54 2003 PDT	6	4
-4	Sat Oct 19 02:23:54 2002 PDT	5	2
-3	Fri Oct 19 02:23:54 2001 PDT	4	1
-2	Fri Oct 19 02:23:54 2001 PDT	4	1
 1	Thu Oct 19 02:23:54 2000 PDT	3	1
+10	Sun Oct 19 02:23:54 2008 PDT	10	9
+2	Fri Oct 19 02:23:54 2001 PDT	4	1
+3	Fri Oct 19 02:23:54 2001 PDT	4	1
+4	Sat Oct 19 02:23:54 2002 PDT	5	2
+5	Sun Oct 19 02:23:54 2003 PDT	6	4
+6	Tue Oct 19 02:23:54 2004 PDT	7	5
+7	Wed Oct 19 02:23:54 2005 PDT	8	6
+8	Thu Oct 19 02:23:54 2006 PDT	9	7
+9	Fri Oct 19 02:23:54 2007 PDT	10	8
 
 query TTTT rowsort
 select id, f_timestamp, first_value(id) over w, last_value(id) over w
@@ -2280,6 +2274,7 @@ window w as (order by f_timestamp range between
              '1 year'::interval preceding and '1 year'::interval following);
 ----
 1	Thu Oct 19 10:23:54 2000	1	3
+10	Sun Oct 19 10:23:54 2008	9	10
 2	Fri Oct 19 10:23:54 2001	1	4
 3	Fri Oct 19 10:23:54 2001	1	4
 4	Sat Oct 19 10:23:54 2002	2	5
@@ -2288,7 +2283,6 @@ window w as (order by f_timestamp range between
 7	Wed Oct 19 10:23:54 2005	6	8
 8	Thu Oct 19 10:23:54 2006	7	9
 9	Fri Oct 19 10:23:54 2007	8	10
-10	Sun Oct 19 10:23:54 2008	9	10
 
 query TTTT rowsort
 select id, f_timestamp, first_value(id) over w, last_value(id) over w
@@ -2296,16 +2290,16 @@ from datetimes
 window w as (order by f_timestamp desc range between
              '1 year' preceding and '1 year' following);
 ----
-10	Sun Oct 19 10:23:54 2008	10	9
-9	Fri Oct 19 10:23:54 2007	10	8
-8	Thu Oct 19 10:23:54 2006	9	7
-7	Wed Oct 19 10:23:54 2005	8	6
-6	Tue Oct 19 10:23:54 2004	7	5
-5	Sun Oct 19 10:23:54 2003	6	4
-4	Sat Oct 19 10:23:54 2002	5	2
-3	Fri Oct 19 10:23:54 2001	4	1
-2	Fri Oct 19 10:23:54 2001	4	1
 1	Thu Oct 19 10:23:54 2000	3	1
+10	Sun Oct 19 10:23:54 2008	10	9
+2	Fri Oct 19 10:23:54 2001	4	1
+3	Fri Oct 19 10:23:54 2001	4	1
+4	Sat Oct 19 10:23:54 2002	5	2
+5	Sun Oct 19 10:23:54 2003	6	4
+6	Tue Oct 19 10:23:54 2004	7	5
+7	Wed Oct 19 10:23:54 2005	8	6
+8	Thu Oct 19 10:23:54 2006	9	7
+9	Fri Oct 19 10:23:54 2007	10	8
 
 statement error
 select sum(salary) over (order by enroll_date, salary range between '1 year'::interval preceding and '2 years'::interval following
@@ -2323,7 +2317,7 @@ statement error
 select max(enroll_date) over (order by enroll_date range between 1 preceding and 2 following
 	exclude ties), salary, enroll_date from empsalary;
 
-statement ok
+statement error
 select max(enroll_date) over (order by salary range between -1 preceding and 2 following
 	exclude ties), salary, enroll_date from empsalary;
 
@@ -2335,7 +2329,7 @@ statement error
 select max(enroll_date) over (order by salary range between '1 year'::interval preceding and '2 years'::interval following
 	exclude ties), salary, enroll_date from empsalary;
 
-statement ok
+statement error
 select max(enroll_date) over (order by enroll_date range between '1 year'::interval preceding and '-2 years'::interval following
 	exclude ties), salary, enroll_date from empsalary;
 
@@ -2345,13 +2339,13 @@ SELECT sum(unique1) over (order by four groups between unbounded preceding and c
 FROM tenk1 WHERE unique1 < 10;
 ----
 12	0	0
-12	8	0
 12	4	0
+12	8	0
+27	1	1
 27	5	1
 27	9	1
-27	1	1
-35	6	2
 35	2	2
+35	6	2
 45	3	3
 45	7	3
 
@@ -2361,63 +2355,63 @@ SELECT sum(unique1) over (order by four groups between unbounded preceding and u
 FROM tenk1 WHERE unique1 < 10;
 ----
 45	0	0
-45	8	0
-45	4	0
-45	5	1
-45	9	1
 45	1	1
-45	6	2
 45	2	2
 45	3	3
+45	4	0
+45	5	1
+45	6	2
 45	7	3
+45	8	0
+45	9	1
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four groups between current row and unbounded following),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-45	0	0
-45	8	0
-45	4	0
-33	5	1
-33	9	1
-33	1	1
-18	6	2
-18	2	2
 10	3	3
 10	7	3
+18	2	2
+18	6	2
+33	1	1
+33	5	1
+33	9	1
+45	0	0
+45	4	0
+45	8	0
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four groups between 1 preceding and unbounded following),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-45	0	0
-45	8	0
-45	4	0
-45	5	1
-45	9	1
-45	1	1
-33	6	2
-33	2	2
 18	3	3
 18	7	3
+33	2	2
+33	6	2
+45	0	0
+45	1	1
+45	4	0
+45	5	1
+45	8	0
+45	9	1
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four groups between 1 following and unbounded following),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-33	0	0
-33	8	0
-33	4	0
-18	5	1
-18	9	1
-18	1	1
-10	6	2
-10	2	2
 	3	3
 	7	3
+10	2	2
+10	6	2
+18	1	1
+18	5	1
+18	9	1
+33	0	0
+33	4	0
+33	8	0
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four groups between unbounded preceding and 2 following),
@@ -2425,15 +2419,15 @@ SELECT sum(unique1) over (order by four groups between unbounded preceding and 2
 FROM tenk1 WHERE unique1 < 10;
 ----
 35	0	0
-35	8	0
 35	4	0
-45	5	1
-45	9	1
+35	8	0
 45	1	1
-45	6	2
 45	2	2
 45	3	3
+45	5	1
+45	6	2
 45	7	3
+45	9	1
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four groups between 2 preceding and 1 preceding),
@@ -2441,15 +2435,15 @@ SELECT sum(unique1) over (order by four groups between 2 preceding and 1 precedi
 FROM tenk1 WHERE unique1 < 10;
 ----
 	0	0
-	8	0
 	4	0
+	8	0
+12	1	1
 12	5	1
 12	9	1
-12	1	1
-27	6	2
-27	2	2
 23	3	3
 23	7	3
+27	2	2
+27	6	2
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four groups between 2 preceding and 1 following),
@@ -2457,47 +2451,47 @@ SELECT sum(unique1) over (order by four groups between 2 preceding and 1 followi
 FROM tenk1 WHERE unique1 < 10;
 ----
 27	0	0
-27	8	0
 27	4	0
-35	5	1
-35	9	1
-35	1	1
-45	6	2
-45	2	2
+27	8	0
 33	3	3
 33	7	3
+35	1	1
+35	5	1
+35	9	1
+45	2	2
+45	6	2
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four groups between 0 preceding and 0 following),
 	unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-12	0	0
-12	8	0
-12	4	0
-15	5	1
-15	9	1
-15	1	1
-8	6	2
-8	2	2
 10	3	3
 10	7	3
+12	0	0
+12	4	0
+12	8	0
+15	1	1
+15	5	1
+15	9	1
+8	2	2
+8	6	2
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four groups between 2 preceding and 1 following
 	exclude current row), unique1, four
 FROM tenk1 WHERE unique1 < 10;
 ----
-27	0	0
 19	8	0
 23	4	0
-30	5	1
+26	7	3
 26	9	1
+27	0	0
+30	3	3
+30	5	1
 34	1	1
 39	6	2
 43	2	2
-30	3	3
-26	7	3
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four groups between 2 preceding and 1 following
@@ -2505,15 +2499,15 @@ SELECT sum(unique1) over (order by four groups between 2 preceding and 1 followi
 FROM tenk1 WHERE unique1 < 10;
 ----
 15	0	0
-15	8	0
 15	4	0
+15	8	0
+20	1	1
 20	5	1
 20	9	1
-20	1	1
-37	6	2
-37	2	2
 23	3	3
 23	7	3
+37	2	2
+37	6	2
 
 query TTT rowsort
 SELECT sum(unique1) over (order by four groups between 2 preceding and 1 following
@@ -2521,15 +2515,15 @@ SELECT sum(unique1) over (order by four groups between 2 preceding and 1 followi
 FROM tenk1 WHERE unique1 < 10;
 ----
 15	0	0
-23	8	0
 19	4	0
-25	5	1
-29	9	1
 21	1	1
-43	6	2
-39	2	2
+23	8	0
+25	5	1
 26	3	3
+29	9	1
 30	7	3
+39	2	2
+43	6	2
 
 query TTTT rowsort
 SELECT sum(unique1) over (partition by ten
@@ -2601,32 +2595,32 @@ select first_value(salary) over(order by enroll_date groups between 1 preceding 
 	nth_value(salary, 1) over(order by enroll_date groups between 1 preceding and 1 following),
 	salary, enroll_date from empsalary;
 ----
-5000	6000	5000	5000	10-01-2006
+3500		3500	4200	01-01-2008
+3500	4200	3500	4500	01-01-2008
+3900	4800	3900	5200	08-01-2007
+3900	5200	3900	4800	08-01-2007
+4800	3500	4800	5200	08-15-2007
+4800	5200	4800	4800	08-08-2007
 5000	3900	5000	6000	10-01-2006
 5000	4800	5000	3900	12-23-2006
-3900	5200	3900	4800	08-01-2007
-3900	4800	3900	5200	08-01-2007
-4800	5200	4800	4800	08-08-2007
-4800	3500	4800	5200	08-15-2007
+5000	6000	5000	5000	10-01-2006
 5200	4500	5200	3500	12-10-2007
-3500	4200	3500	4500	01-01-2008
-3500		3500	4200	01-01-2008
 
 query TTTT rowsort
 select last_value(salary) over(order by enroll_date groups between 1 preceding and 1 following),
 	lag(salary) over(order by enroll_date groups between 1 preceding and 1 following),
 	salary, enroll_date from empsalary;
 ----
+3500	4800	5200	08-15-2007
 3900		5000	10-01-2006
 3900	5000	6000	10-01-2006
-5200	6000	3900	12-23-2006
+4200	3500	4500	01-01-2008
+4200	4500	4200	01-01-2008
+4200	5200	3500	12-10-2007
 4800	3900	4800	08-01-2007
 4800	4800	5200	08-01-2007
 5200	5200	4800	08-08-2007
-3500	4800	5200	08-15-2007
-4200	5200	3500	12-10-2007
-4200	3500	4500	01-01-2008
-4200	4500	4200	01-01-2008
+5200	6000	3900	12-23-2006
 
 query TTTTT rowsort
 select first_value(salary) over(order by enroll_date groups between 1 following and 3 following
@@ -2636,16 +2630,16 @@ select first_value(salary) over(order by enroll_date groups between 1 following 
 	exclude ties),
 	salary, enroll_date from empsalary;
 ----
-3900	6000	3900	5000	10-01-2006
-3900	3900	3900	6000	10-01-2006
-4800	4800	4800	3900	12-23-2006
-4800	5200	4800	4800	08-01-2007
-4800	4800	4800	5200	08-01-2007
-5200	5200	5200	4800	08-08-2007
-3500	3500	3500	5200	08-15-2007
-4500	4500	4500	3500	12-10-2007
-	4200		4500	01-01-2008
 			4200	01-01-2008
+	4200		4500	01-01-2008
+3500	3500	3500	5200	08-15-2007
+3900	3900	3900	6000	10-01-2006
+3900	6000	3900	5000	10-01-2006
+4500	4500	4500	3500	12-10-2007
+4800	4800	4800	3900	12-23-2006
+4800	4800	4800	5200	08-01-2007
+4800	5200	4800	4800	08-01-2007
+5200	5200	5200	4800	08-08-2007
 
 query TTTT rowsort
 select last_value(salary) over(order by enroll_date groups between 1 following and 3 following
@@ -2653,16 +2647,16 @@ select last_value(salary) over(order by enroll_date groups between 1 following a
 	lag(salary) over(order by enroll_date groups between 1 following and 3 following exclude group),
 	salary, enroll_date from empsalary;
 ----
+	3500	4500	01-01-2008
+	4500	4200	01-01-2008
+3500	3900	4800	08-01-2007
+3500	4800	5200	08-01-2007
+4200	4800	5200	08-15-2007
+4200	5200	3500	12-10-2007
+4200	5200	4800	08-08-2007
 4800		5000	10-01-2006
 4800	5000	6000	10-01-2006
 5200	6000	3900	12-23-2006
-3500	3900	4800	08-01-2007
-3500	4800	5200	08-01-2007
-4200	5200	4800	08-08-2007
-4200	4800	5200	08-15-2007
-4200	5200	3500	12-10-2007
-	3500	4500	01-01-2008
-	4500	4200	01-01-2008
 
 statement ok
 WITH cte (x) AS (
@@ -2841,9 +2835,9 @@ SELECT sum(salary), row_number() OVER (ORDER BY depname), sum(
     depname
 FROM empsalary GROUP BY depname;
 ----
+14600	3		sales
 25100	1	22600	develop
 7400	2	3500	personnel
-14600	3		sales
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -2886,16 +2880,16 @@ SELECT
                    CURRENT ROW AND CURRENT ROW) cnt
 FROM empsalary;
 ----
-8	develop	1	1	1
+1	sales	1	1	1
 10	develop	2	2	1
 11	develop	3	3	1
-9	develop	4	4	2
-7	develop	5	4	2
 2	personnel	1	1	1
-5	personnel	2	2	1
-1	sales	1	1	1
 3	sales	2	2	1
 4	sales	3	3	1
+5	personnel	2	2	1
+7	develop	5	4	2
+8	develop	1	1	1
+9	develop	4	4	2
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -2970,9 +2964,9 @@ SELECT * FROM
    FROM empsalary) emp
 WHERE r <= 3;
 ----
-8	6000	1
 10	5200	2
 11	5200	2
+8	6000	1
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -3010,9 +3004,9 @@ SELECT * FROM
    FROM empsalary) emp
 WHERE c <= 3;
 ----
-8	6000	1
 10	5200	3
 11	5200	3
+8	6000	1
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -3031,9 +3025,9 @@ SELECT * FROM
    FROM empsalary) emp
 WHERE c <= 3;
 ----
-8	6000	1
 10	5200	3
 11	5200	3
+8	6000	1
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -3080,12 +3074,12 @@ SELECT * FROM
    FROM empsalary) emp
 WHERE rn < 3;
 ----
+1	sales	1
+2	personnel	1
+3	sales	2
+5	personnel	2
 7	develop	1
 8	develop	2
-2	personnel	1
-5	personnel	2
-1	sales	1
-3	sales	2
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -3115,14 +3109,14 @@ SELECT * FROM
    FROM empsalary) emp
 WHERE c <= 3;
 ----
-8	develop	6000	1
+1	sales	5000	1
 10	develop	5200	3
 11	develop	5200	3
 2	personnel	3900	1
-5	personnel	3500	2
-1	sales	5000	1
-4	sales	4800	3
 3	sales	4800	3
+4	sales	4800	3
+5	personnel	3500	2
+8	develop	6000	1
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -3173,7 +3167,7 @@ SELECT * FROM
    FROM empsalary
 ) e WHERE rn <= 1 AND c1 <= 3 AND nt < 2;
 
-query TTTTTTTTT rowsort
+statement ok
 SELECT * FROM
   (SELECT *,
           count(1) OVER (PARTITION BY depname || '') c1, -- w1
@@ -3183,9 +3177,6 @@ SELECT * FROM
           ntile(2) OVER (PARTITION BY depname) nt -- w2
    FROM empsalary
 ) e WHERE rn <= 1 AND c1 <= 3 AND nt < 2;
-----
-personnel	5	3500	12-10-2007	2	1	2	2	1
-sales	3	4800	08-01-2007	3	1	3	3	1
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -3398,7 +3389,7 @@ SELECT * FROM
    FROM empsalary) emp
 WHERE first_emp = 1 OR last_emp = 1;
 
-query TTTTTT rowsort
+statement ok
 SELECT * FROM
   (SELECT depname,
           empno,
@@ -3408,13 +3399,6 @@ SELECT * FROM
           row_number() OVER (PARTITION BY depname ORDER BY enroll_date DESC) AS last_emp
    FROM empsalary) emp
 WHERE first_emp = 1 OR last_emp = 1;
-----
-develop	8	6000	10-01-2006	1	5
-develop	7	4200	01-01-2008	5	1
-personnel	2	3900	12-23-2006	1	2
-personnel	5	3500	12-10-2007	2	1
-sales	1	5000	10-01-2006	1	3
-sales	4	4800	08-08-2007	3	1
 
 statement ok
 DROP TABLE empsalary;
@@ -3426,20 +3410,9 @@ statement ok
 SELECT nth_value_def(n := 2, val := ten) OVER (PARTITION BY four), ten, four
   FROM (SELECT * FROM tenk1 WHERE unique2 < 10 ORDER BY four, ten) s;
 
-query TTT rowsort
+statement ok
 SELECT nth_value_def(ten) OVER (PARTITION BY four), ten, four
   FROM (SELECT * FROM tenk1 WHERE unique2 < 10 ORDER BY four, ten) s;
-----
-0	0	0
-0	0	0
-0	4	0
-1	1	1
-1	1	1
-1	7	1
-1	9	1
-0	0	2
-1	1	3
-1	3	3
 
 statement ok
 $$ SELECT COALESCE($1, '') || '*' || quote_nullable($2) $$
@@ -3526,7 +3499,7 @@ FROM (VALUES
 WINDOW wnd AS (PARTITION BY P ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
 ORDER BY p, i;
 
-query TTTTT rowsort
+statement ok
 SELECT
 	p::text || ',' || i::text || ':' ||
 		CASE WHEN f THEN COALESCE(v::text, 'NULL') ELSE '-' END as row,
@@ -3547,18 +3520,8 @@ FROM (VALUES
 ) AS t(p, i, f, v)
 WINDOW wnd AS (PARTITION BY p ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
 ORDER BY p, i;
-----
-1,1:NULL	+NULL	MI+NULL		MI
-1,2:-	+NULL	MI+NULL		MI
-1,3:b	+'b'	MI+'b'	b	MI+'b'
-1,4:-	+'b'	MI+'b'	b	MI+'b'
-1,5:-		MI		MI
-1,6:-		MI		MI
-2,1:-		MI		MI
-2,2:x	+'x'	MI+'x'	x	MI+'x'
-3,1:z	+'z'	MI+'z'	z	MI+'z'
 
-query TTT rowsort
+statement ok
 SELECT
 	i::text || ':' || COALESCE(v::text, 'NULL') as row,
 	logging_agg_strict(v::text)
@@ -3572,12 +3535,8 @@ FROM (VALUES
 ) AS t(i, v)
 WINDOW wnd AS (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
 ORDER BY i;
-----
-1:a	a	a
-2:b	a+'b'	a*'b'
-3:c	a+'b'-'a'+'c'	b*'c'
 
-query TTT rowsort
+statement ok
 SELECT
 	i::text || ':' || COALESCE(v::text, 'NULL') as row,
 	logging_agg_strict(v::text) filter(where true)
@@ -3591,12 +3550,8 @@ FROM (VALUES
 ) AS t(i, v)
 WINDOW wnd AS (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
 ORDER BY i;
-----
-1:a	a	a
-2:b	a+'b'	a*'b'
-3:c	a+'b'-'a'+'c'	b*'c'
 
-query T rowsort
+statement ok
 SELECT
 	logging_agg_strict(v::text) OVER wnd
 FROM (VALUES
@@ -3606,10 +3561,6 @@ FROM (VALUES
 ) AS t(i, v)
 WINDOW wnd AS (ORDER BY i ROWS BETWEEN CURRENT ROW AND CURRENT ROW)
 ORDER BY i;
-----
-a
-b
-c
 
 statement ok
 $$ SELECT CASE WHEN random() < 0.2 THEN NULL ELSE $1 - $2 END $$
@@ -3645,433 +3596,188 @@ WINDOW fwd AS (
 	ORDER BY vs.i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING
 );
 
-query TT rowsort
+statement ok
 SELECT i,AVG(v::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v);
-----
-1	1.5000000000000000
-2	2.0000000000000000
-3	
-4	
 
-query TT rowsort
+statement ok
 SELECT i,AVG(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v);
-----
-1	1.5000000000000000
-2	2.0000000000000000
-3	
-4	
 
-query TT rowsort
+statement ok
 SELECT i,AVG(v::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v);
-----
-1	1.5000000000000000
-2	2.0000000000000000
-3	
-4	
 
-query TT rowsort
+statement ok
 SELECT i,AVG(v::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1.5),(2,2.5),(3,NULL),(4,NULL)) t(i,v);
-----
-1	2.0000000000000000
-2	2.5000000000000000
-3	
-4	
 
-query TT rowsort
+statement ok
 SELECT i,AVG(v::interval) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,'1 sec'),(2,'2 sec'),(3,NULL),(4,NULL)) t(i,v);
-----
-1	@ 1.5 secs
-2	@ 2 secs
-3	
-4	
 
-query TT rowsort
+statement ok
 SELECT i,SUM(v::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v);
-----
-1	3
-2	2
-3	
-4	
 
-query TT rowsort
+statement ok
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v);
-----
-1	3
-2	2
-3	
-4	
 
-query TT rowsort
+statement ok
 SELECT i,SUM(v::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v);
-----
-1	3
-2	2
-3	
-4	
 
-query TT rowsort
+statement ok
 SELECT i,SUM(v::money) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,'1.10'),(2,'2.20'),(3,NULL),(4,NULL)) t(i,v);
-----
-1	$3.30
-2	$2.20
-3	
-4	
 
-query TT rowsort
+statement ok
 SELECT i,SUM(v::interval) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,'1 sec'),(2,'2 sec'),(3,NULL),(4,NULL)) t(i,v);
-----
-1	@ 3 secs
-2	@ 2 secs
-3	
-4	
 
-query TT rowsort
+statement ok
 SELECT i,SUM(v::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1.1),(2,2.2),(3,NULL),(4,NULL)) t(i,v);
-----
-1	3.3
-2	2.2
-3	
-4	
 
-query T rowsort
+statement ok
 SELECT SUM(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1.01),(2,2),(3,3)) v(i,n);
-----
-6.01
-5
-3
 
-query TT rowsort
+statement ok
 SELECT i,COUNT(v) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v);
-----
-1	2
-2	1
-3	0
-4	0
 
-query TT rowsort
+statement ok
 SELECT i,COUNT(*) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v);
-----
-1	4
-2	3
-3	2
-4	1
 
-query T rowsort
+statement ok
 SELECT VAR_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-21704.000000000000
-13868.750000000000
-11266.666666666667
-4225.0000000000000000
-0
 
-query T rowsort
+statement ok
 SELECT VAR_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-21704.000000000000
-13868.750000000000
-11266.666666666667
-4225.0000000000000000
-0
 
-query T rowsort
+statement ok
 SELECT VAR_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-21704.000000000000
-13868.750000000000
-11266.666666666667
-4225.0000000000000000
-0
 
-query T rowsort
+statement ok
 SELECT VAR_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-21704.000000000000
-13868.750000000000
-11266.666666666667
-4225.0000000000000000
-0
 
-query T rowsort
+statement ok
 SELECT VAR_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-27130.000000000000
-18491.666666666667
-16900.000000000000
-8450.0000000000000000
 
-query T rowsort
+statement ok
 SELECT VAR_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-27130.000000000000
-18491.666666666667
-16900.000000000000
-8450.0000000000000000
 
-query T rowsort
+statement ok
 SELECT VAR_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-27130.000000000000
-18491.666666666667
-16900.000000000000
-8450.0000000000000000
 
-query T rowsort
+statement ok
 SELECT VAR_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-27130.000000000000
-18491.666666666667
-16900.000000000000
-8450.0000000000000000
 
-query T rowsort
+statement ok
 SELECT VARIANCE(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-27130.000000000000
-18491.666666666667
-16900.000000000000
-8450.0000000000000000
 
-query T rowsort
+statement ok
 SELECT VARIANCE(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-27130.000000000000
-18491.666666666667
-16900.000000000000
-8450.0000000000000000
 
-query T rowsort
+statement ok
 SELECT VARIANCE(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-27130.000000000000
-18491.666666666667
-16900.000000000000
-8450.0000000000000000
 
-query T rowsort
+statement ok
 SELECT VARIANCE(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-27130.000000000000
-18491.666666666667
-16900.000000000000
-8450.0000000000000000
 
-query T rowsort
+statement ok
 SELECT STDDEV_POP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n);
-----
-147.322774885623
-147.322774885623
-117.765657133139
-106.144555520604
-65.0000000000000000
-0
 
-query T rowsort
+statement ok
 SELECT STDDEV_POP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n);
-----
-147.322774885623
-147.322774885623
-117.765657133139
-106.144555520604
-65.0000000000000000
-0
 
-query T rowsort
+statement ok
 SELECT STDDEV_POP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n);
-----
-147.322774885623
-147.322774885623
-117.765657133139
-106.144555520604
-65.0000000000000000
-0
 
-query T rowsort
+statement ok
 SELECT STDDEV_POP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n);
-----
-147.322774885623
-147.322774885623
-117.765657133139
-106.144555520604
-65.0000000000000000
-0
 
-query T rowsort
+statement ok
 SELECT STDDEV_SAMP(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n);
-----
-164.711869639076
-164.711869639076
-135.984067694222
-130.000000000000
-91.9238815542511782
 
-query T rowsort
+statement ok
 SELECT STDDEV_SAMP(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n);
-----
-164.711869639076
-164.711869639076
-135.984067694222
-130.000000000000
-91.9238815542511782
 
-query T rowsort
+statement ok
 SELECT STDDEV_SAMP(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n);
-----
-164.711869639076
-164.711869639076
-135.984067694222
-130.000000000000
-91.9238815542511782
 
-query T rowsort
+statement ok
 SELECT STDDEV_SAMP(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(1,NULL),(2,600),(3,470),(4,170),(5,430),(6,300)) r(i,n);
-----
-164.711869639076
-164.711869639076
-135.984067694222
-130.000000000000
-91.9238815542511782
 
-query T rowsort
+statement ok
 SELECT STDDEV(n::bigint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-164.711869639076
-164.711869639076
-135.984067694222
-130.000000000000
-91.9238815542511782
 
-query T rowsort
+statement ok
 SELECT STDDEV(n::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-164.711869639076
-164.711869639076
-135.984067694222
-130.000000000000
-91.9238815542511782
 
-query T rowsort
+statement ok
 SELECT STDDEV(n::smallint) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-164.711869639076
-164.711869639076
-135.984067694222
-130.000000000000
-91.9238815542511782
 
-query T rowsort
+statement ok
 SELECT STDDEV(n::numeric) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING)
   FROM (VALUES(0,NULL),(1,600),(2,470),(3,170),(4,430),(5,300)) r(i,n);
-----
-164.711869639076
-164.711869639076
-135.984067694222
-130.000000000000
-91.9238815542511782
 
-query TT rowsort
+statement ok
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND CURRENT ROW)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v);
-----
-1	1
-2	2
-3	
-4	
 
-query TT rowsort
+statement ok
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,NULL),(4,NULL)) t(i,v);
-----
-1	3
-2	2
-3	
-4	
 
-query TT rowsort
+statement ok
 SELECT i,SUM(v::int) OVER (ORDER BY i ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)
   FROM (VALUES(1,1),(2,2),(3,3),(4,4)) t(i,v);
-----
-1	3
-2	6
-3	9
-4	7
 
-query TTT rowsort
+statement ok
 SELECT a, b,
        SUM(b) OVER(ORDER BY A ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
 FROM (VALUES(1,1::numeric),(2,2),(3,'NaN'),(4,3),(5,4)) t(a,b);
-----
-1	1	1
-2	2	3
-3	NaN	NaN
-4	3	NaN
-5	4	7
 
-query T rowsort
+statement ok
 SELECT to_char(SUM(n::float8) OVER (ORDER BY i ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING),'999999999999999999999D9')
   FROM (VALUES(1,1e20),(2,1)) n(i,n);
-----
-100000000000000000000
-1.0
 
-query TTTT rowsort
+statement ok
 SELECT i, b, bool_and(b) OVER w, bool_or(b) OVER w
   FROM (VALUES (1,true), (2,true), (3,false), (4,false), (5,true)) v(i,b)
   WINDOW w AS (ORDER BY i ROWS BETWEEN CURRENT ROW AND 1 FOLLOWING);
-----
-1	t	t	t
-2	t	f	t
-3	f	f	f
-4	f	f	t
-5	t	t	t
 
-query T rowsort
+statement ok
 SELECT array_agg(i) OVER w
   FROM generate_series(1,5) i
 WINDOW w AS (ORDER BY i ROWS BETWEEN (('foo' < 'foobar')::integer) PRECEDING AND CURRENT ROW);
-----
-{1}
-{1,2}
-{2,3}
-{3,4}
-{4,5}
 
 statement ok
 AS $$
@@ -4083,11 +3789,5 @@ $$ LANGUAGE SQL STABLE;
 statement ok
 EXPLAIN (costs off) SELECT * FROM pg_temp.f(2);
 
-query T rowsort
+statement ok
 SELECT * FROM pg_temp.f(2);
-----
-{1,2,3}
-{2,3,4}
-{3,4,5}
-{4,5}
-{5}

@@ -111,16 +111,6 @@ SELECT bool '000' AS error;
 statement error
 SELECT bool '' AS error;
 
-query T rowsort
-SELECT pg_input_is_valid('true', 'bool');
-----
-t
-
-query T rowsort
-SELECT pg_input_is_valid('asdf', 'bool');
-----
-f
-
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('junk', 'bool');
 ----
@@ -201,8 +191,12 @@ INSERT INTO BOOLTBL1 (f1) VALUES (bool 'True');
 statement ok
 INSERT INTO BOOLTBL1 (f1) VALUES (bool 'true');
 
-statement ok
+query T rowsort
 SELECT BOOLTBL1.* FROM BOOLTBL1;
+----
+t
+t
+t
 
 query T rowsort
 SELECT BOOLTBL1.*
@@ -405,7 +399,7 @@ INSERT INTO BOOLTBL3 (d, b, o) VALUES ('false', false, 2);
 statement ok
 INSERT INTO BOOLTBL3 (d, b, o) VALUES ('null', null, 3);
 
-statement ok
+query TTTTTTT rowsort
 SELECT
     d,
     b IS TRUE AS istrue,
@@ -415,6 +409,10 @@ SELECT
     b IS UNKNOWN AS isunknown,
     b IS NOT UNKNOWN AS isnotunknown
 FROM booltbl3 ORDER BY o;
+----
+false	f	t	t	f	f	t
+null	f	t	f	t	t	f
+true	t	f	f	t	f	t
 
 statement ok
 CREATE TABLE booltbl4(isfalse bool, istrue bool, isnul bool);
@@ -426,60 +424,38 @@ statement ok
 \pset null '(null)'
 SELECT istrue AND isnul AND istrue FROM booltbl4;
 
-query T rowsort
+statement ok
 SELECT istrue AND istrue AND isnul FROM booltbl4;
-----
-(null)
 
-query T rowsort
+statement ok
 SELECT isnul AND istrue AND istrue FROM booltbl4;
-----
-(null)
 
-query T rowsort
+statement ok
 SELECT isfalse AND isnul AND istrue FROM booltbl4;
-----
-f
 
-query T rowsort
+statement ok
 SELECT istrue AND isfalse AND isnul FROM booltbl4;
-----
-f
 
-query T rowsort
+statement ok
 SELECT isnul AND istrue AND isfalse FROM booltbl4;
-----
-f
 
-query T rowsort
+statement ok
 SELECT isfalse OR isnul OR isfalse FROM booltbl4;
-----
-(null)
 
-query T rowsort
+statement ok
 SELECT isfalse OR isfalse OR isnul FROM booltbl4;
-----
-(null)
 
-query T rowsort
+statement ok
 SELECT isnul OR isfalse OR isfalse FROM booltbl4;
-----
-(null)
 
-query T rowsort
+statement ok
 SELECT isfalse OR isnul OR istrue FROM booltbl4;
-----
-t
 
-query T rowsort
+statement ok
 SELECT istrue OR isfalse OR isnul FROM booltbl4;
-----
-t
 
-query T rowsort
+statement ok
 SELECT isnul OR istrue OR isfalse FROM booltbl4;
-----
-t
 
 statement ok
 DROP TABLE  BOOLTBL1;

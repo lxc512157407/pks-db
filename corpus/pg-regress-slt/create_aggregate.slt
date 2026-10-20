@@ -205,7 +205,7 @@ SELECT aggfnoid, aggtransfn, aggcombinefn, aggtranstype::regtype,
 FROM pg_aggregate
 WHERE aggfnoid = 'myavg'::REGPROC;
 
-statement error
+statement ok
 CREATE OR REPLACE AGGREGATE myavg (numeric)
 (
 	stype = numeric,

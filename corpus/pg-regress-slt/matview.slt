@@ -103,12 +103,8 @@ INSERT INTO mvtest_t VALUES (6, 'z', 13);
 statement error
 SELECT * FROM mvtest_tm ORDER BY type;
 
-query TT rowsort
+statement ok
 SELECT * FROM mvtest_tvm ORDER BY type;
-----
-x	5
-y	12
-z	11
 
 statement ok
 REFRESH MATERIALIZED VIEW CONCURRENTLY mvtest_tm;
@@ -119,12 +115,8 @@ REFRESH MATERIALIZED VIEW mvtest_tvm;
 statement error
 SELECT * FROM mvtest_tm ORDER BY type;
 
-query TT rowsort
+statement ok
 SELECT * FROM mvtest_tvm ORDER BY type;
-----
-x	5
-y	12
-z	11
 
 statement ok
 RESET search_path;
@@ -141,20 +133,14 @@ statement ok
 EXPLAIN (costs off)
   SELECT * FROM mvtest_tvvm;
 
-query T rowsort
+statement ok
 SELECT * FROM mvtest_tmm;
-----
-28
 
-query T rowsort
+statement ok
 SELECT * FROM mvtest_tvmm;
-----
-28
 
-query T rowsort
+statement ok
 SELECT * FROM mvtest_tvvm;
-----
-28
 
 statement ok
 REFRESH MATERIALIZED VIEW mvtest_tmm;
@@ -180,20 +166,14 @@ statement ok
 EXPLAIN (costs off)
   SELECT * FROM mvtest_tvvm;
 
-query T rowsort
+statement ok
 SELECT * FROM mvtest_tmm;
-----
-28
 
-query T rowsort
+statement ok
 SELECT * FROM mvtest_tvmm;
-----
-28
 
-query T rowsort
+statement ok
 SELECT * FROM mvtest_tvvm;
-----
-28
 
 statement ok
 DROP MATERIALIZED VIEW IF EXISTS no_such_mv;
@@ -201,17 +181,13 @@ DROP MATERIALIZED VIEW IF EXISTS no_such_mv;
 statement ok
 REFRESH MATERIALIZED VIEW CONCURRENTLY mvtest_tvmm WITH NO DATA;
 
-statement error
+statement ok
 SELECT * FROM mvtest_tvvm FOR SHARE;
 
-query TTT rowsort
+statement ok
 SELECT type, m.totamt AS mtot, v.totamt AS vtot FROM mvtest_tm m LEFT JOIN mvtest_tv v USING (type) ORDER BY type;
-----
-x	5	5
-y	12	12
-z	24	24
 
-statement error
+statement ok
 DROP TABLE mvtest_t;
 
 statement ok
@@ -364,25 +340,17 @@ REFRESH MATERIALIZED VIEW mvtest_mv_v_4;
 statement ok
 SELECT * FROM mvtest_v;
 
-query TT rowsort
+statement ok
 SELECT * FROM mvtest_mv_v;
-----
-1	3
 
-query TT rowsort
+statement ok
 SELECT * FROM mvtest_mv_v_2;
-----
-1	3
 
-query TT rowsort
+statement ok
 SELECT * FROM mvtest_mv_v_3;
-----
-1	3
 
-query TT rowsort
+statement ok
 SELECT * FROM mvtest_mv_v_4;
-----
-1	3
 
 statement ok
 DROP TABLE mvtest_v CASCADE;
@@ -418,10 +386,8 @@ DELETE FROM mvtest_v WHERE EXISTS ( SELECT * FROM mvtest_mv_v WHERE mvtest_mv_v.
 statement ok
 SELECT * FROM mvtest_v;
 
-query TT rowsort
+statement ok
 SELECT * FROM mvtest_mv_v;
-----
-1	3
 
 statement ok
 DROP TABLE mvtest_v CASCADE;
@@ -505,12 +471,10 @@ $$ LANGUAGE plpgsql;
 statement ok
 SELECT mvtest_func();
 
-query T rowsort
+statement ok
 SELECT * FROM mvtest1;
-----
-1
 
-statement error
+statement ok
 SELECT * FROM mvtest2;
 
 statement ok

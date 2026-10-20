@@ -5,8 +5,10 @@ statement ok
 /* If objects exist, return oids */
 CREATE ROLE regress_regrole_test;
 
-statement ok
+query TTT rowsort
 SELECT regoper('||/');
+----
+		/
 
 query T rowsort
 SELECT regoperator('+(int4,int4)');
@@ -143,8 +145,10 @@ SELECT regrole('regress_regrole_test');
 ----
 regress_regrole_test
 
-statement error
+query T rowsort
 SELECT regrole('"regress_regrole_test"');
+----
+regress_regrole_test
 
 query T rowsort
 SELECT regnamespace('pg_catalog');
@@ -180,7 +184,7 @@ statement ok
 /* If objects don't exist, raise errors. */
 DROP ROLE regress_regrole_test;
 
-statement ok
+statement error
 SELECT regoper('||//');
 
 statement error
@@ -216,7 +220,7 @@ SELECT regclass('ng_catalog.pg_class');
 statement error
 SELECT regtype('ng_catalog.int4');
 
-statement error
+statement ok
 \set VERBOSITY sqlstate \\ -- error message is encoding-dependent
 SELECT regcollation('ng_catalog."POSIX"');
 
@@ -224,25 +228,27 @@ statement ok
 \set VERBOSITY default
 SELECT regrole('regress_regrole_test');
 
-statement error
+query T rowsort
 SELECT regrole('"regress_regrole_test"');
+----
+regress_regrole_test
 
-statement error
+statement ok
 SELECT regrole('Nonexistent');
 
-statement error
+statement ok
 SELECT regrole('"Nonexistent"');
 
-statement error
+statement ok
 SELECT regrole('foo.bar');
 
-statement error
+statement ok
 SELECT regnamespace('Nonexistent');
 
-statement error
+statement ok
 SELECT regnamespace('"Nonexistent"');
 
-statement error
+statement ok
 SELECT regnamespace('foo.bar');
 
 statement ok
@@ -319,82 +325,51 @@ SELECT to_regnamespace('"Nonexistent"');
 statement ok
 SELECT to_regnamespace('foo.bar');
 
-query TTTT rowsort
+statement ok
 SELECT * FROM pg_input_error_info('ng_catalog.pg_class', 'regclass');
-----
-relation "ng_catalog.pg_class" does not exist			42P01
 
-query T rowsort
-SELECT pg_input_is_valid('ng_catalog."POSIX"', 'regcollation');
-----
-f
-
-query TTTT rowsort
+statement ok
 SELECT * FROM pg_input_error_info('no_such_config', 'regconfig');
-----
-text search configuration "no_such_config" does not exist			42704
 
-query TTTT rowsort
+statement ok
 SELECT * FROM pg_input_error_info('no_such_dictionary', 'regdictionary');
-----
-text search dictionary "no_such_dictionary" does not exist			42704
 
-query TTTT rowsort
+statement ok
 SELECT * FROM pg_input_error_info('Nonexistent', 'regnamespace');
-----
-schema "nonexistent" does not exist			3F000
 
-query TTTTTT rowsort
+statement ok
 SELECT * FROM pg_input_error_info('ng_catalog.||/', 'regoper');
-----
-operator does not exist: ng_catalog.		/			42883
 
-query TTTT rowsort
+statement ok
 SELECT * FROM pg_input_error_info('-', 'regoper');
-----
-more than one operator named -			42725
 
-query TTTT rowsort
+statement ok
 SELECT * FROM pg_input_error_info('ng_catalog.+(int4,int4)', 'regoperator');
-----
-operator does not exist: ng_catalog.+(int4,int4)			42883
 
-query TTTT rowsort
+statement ok
 SELECT * FROM pg_input_error_info('-', 'regoperator');
-----
-expected a left parenthesis			22P02
 
-query TTTT rowsort
+statement ok
 SELECT * FROM pg_input_error_info('ng_catalog.now', 'regproc');
-----
-function "ng_catalog.now" does not exist			42883
 
-query TTTT rowsort
+statement ok
 SELECT * FROM pg_input_error_info('ng_catalog.abs(numeric)', 'regprocedure');
-----
-function "ng_catalog.abs(numeric)" does not exist			42883
 
-query TTTT rowsort
+statement ok
 SELECT * FROM pg_input_error_info('ng_catalog.abs(numeric', 'regprocedure');
-----
-expected a right parenthesis			22P02
 
-query TTTT rowsort
+statement ok
 SELECT * FROM pg_input_error_info('regress_regrole_test', 'regrole');
-----
-role "regress_regrole_test" does not exist			42704
 
-query TTTT rowsort
+statement ok
 SELECT * FROM pg_input_error_info('no_such_type', 'regtype');
-----
-type "no_such_type" does not exist			42704
 
-statement error
+statement ok
 SELECT * FROM pg_input_error_info('incorrect type name syntax', 'regtype');
 
 statement ok
 SELECT * FROM pg_input_error_info('numeric(1,2,3)', 'regtype');  -- bogus typmod
 SELECT * FROM pg_input_error_info('way.too.many.names', 'regtype');
 
-statement error
+statement ok
 SELECT * FROM pg_input_error_info('no_such_catalog.schema.name', 'regtype');

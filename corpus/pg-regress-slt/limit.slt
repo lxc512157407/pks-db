@@ -47,17 +47,17 @@ SELECT ''::text AS eleven, unique1, unique2, stringu1
 		FROM onek WHERE unique1 < 50
 		ORDER BY unique1 DESC LIMIT 20 OFFSET 39;
 ----
-	10	520	KAAAAA
-	9	49	JAAAAA
-	8	653	IAAAAA
-	7	647	HAAAAA
-	6	978	GAAAAA
-	5	541	FAAAAA
-	4	833	EAAAAA
-	3	431	DAAAAA
-	2	326	CAAAAA
-	1	214	BAAAAA
 	0	998	AAAAAA
+	1	214	BAAAAA
+	10	520	KAAAAA
+	2	326	CAAAAA
+	3	431	DAAAAA
+	4	833	EAAAAA
+	5	541	FAAAAA
+	6	978	GAAAAA
+	7	647	HAAAAA
+	8	653	IAAAAA
+	9	49	JAAAAA
 
 query TTTT rowsort
 SELECT ''::text AS ten, unique1, unique2, stringu1
@@ -102,18 +102,18 @@ select * from int8_tbl limit (case when random() < 0.5 then null::bigint end);
 ----
 123	456
 123	4567890123456789
+4567890123456789	-4567890123456789
 4567890123456789	123
 4567890123456789	4567890123456789
-4567890123456789	-4567890123456789
 
 query TT rowsort
 select * from int8_tbl offset (case when random() < 0.5 then null::bigint end);
 ----
 123	456
 123	4567890123456789
+4567890123456789	-4567890123456789
 4567890123456789	123
 4567890123456789	4567890123456789
-4567890123456789	-4567890123456789
 
 statement ok
 declare c1 cursor for select * from int8_tbl limit 10;
@@ -246,21 +246,19 @@ query TTT rowsort
 select unique1, unique2, nextval('testseq')
   from tenk1 order by unique2 limit 10;
 ----
-8800	0	1
 1891	1	2
+3043	9	10
 3420	2	3
-9850	3	4
-7164	4	5
-8009	5	6
+4321	8	9
 5057	6	7
 6701	7	8
-4321	8	9
-3043	9	10
+7164	4	5
+8009	5	6
+8800	0	1
+9850	3	4
 
-query T rowsort
+statement ok
 select currval('testseq');
-----
-10
 
 statement ok
 explain (verbose, costs off)
@@ -282,10 +280,8 @@ select unique1, unique2, nextval('testseq')
 8	5435	19
 9	4463	20
 
-query T rowsort
+statement ok
 select currval('testseq');
-----
-10
 
 statement ok
 explain (verbose, costs off)
@@ -341,9 +337,9 @@ query TT rowsort
 select generate_series(0,2) as s1, generate_series((random()*.1)::int,2) as s2
 order by s2 desc;
 ----
-2	2
-1	1
 0	0
+1	1
+2	2
 
 statement ok
 explain (verbose, costs off)

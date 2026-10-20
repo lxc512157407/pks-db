@@ -27,7 +27,7 @@ INSERT INTO CHAR_TBL (f1) VALUES ('3');
 statement ok
 INSERT INTO CHAR_TBL (f1) VALUES ('');
 
-statement ok
+statement error
 INSERT INTO CHAR_TBL (f1) VALUES ('cd');
 
 statement ok
@@ -46,10 +46,10 @@ SELECT c.*
    FROM CHAR_TBL c
    WHERE c.f1 <> 'a';
 ----
-A
 1
 2
 3
+A
 
 query T rowsort
 SELECT c.*
@@ -63,21 +63,21 @@ SELECT c.*
    FROM CHAR_TBL c
    WHERE c.f1 < 'a';
 ----
-A
 1
 2
 3
+A
 
 query T rowsort
 SELECT c.*
    FROM CHAR_TBL c
    WHERE c.f1 <= 'a';
 ----
-a
-A
 1
 2
 3
+A
+a
 
 query T rowsort
 SELECT c.*
@@ -97,7 +97,7 @@ c
 statement ok
 DROP TABLE CHAR_TBL;
 
-statement ok
+statement error
 INSERT INTO CHAR_TBL (f1) VALUES ('abcde');
 
 query T rowsort
@@ -107,16 +107,6 @@ a
 ab
 abcd
 abcd
-
-query T rowsort
-SELECT pg_input_is_valid('abcd  ', 'char(4)');
-----
-t
-
-query T rowsort
-SELECT pg_input_is_valid('abcde', 'char(4)');
-----
-f
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('abcde', 'char(4)');

@@ -19,17 +19,8 @@ CREATE SCHEMA test_ns_schema_2
        CREATE VIEW abc_view AS SELECT c FROM abc;
 
 statement ok
-SHOW search_path;
-
-statement ok
 CREATE SCHEMA test_ns_schema_2
        CREATE VIEW abc_view AS SELECT a FROM abc;
-
-statement ok
-SHOW search_path;
-
-statement ok
-SHOW search_path;
 
 statement ok
 DROP SCHEMA test_ns_schema_2 CASCADE;

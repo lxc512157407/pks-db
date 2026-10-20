@@ -7,8 +7,12 @@ CREATE TABLE tidscan(id integer);
 statement ok
 INSERT INTO tidscan VALUES (1), (2), (3);
 
-statement ok
+query TT rowsort
 SELECT ctid, * FROM tidscan;
+----
+(0,1)	1
+(0,2)	2
+(0,3)	3
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -117,28 +121,28 @@ statement ok
 FETCH NEXT FROM c; -- skip one row
 FETCH NEXT FROM c;
 
-statement error
+statement ok
 EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
 UPDATE tidscan SET id = -id WHERE CURRENT OF c RETURNING *;
 
 statement ok
 FETCH NEXT FROM c;
 
-statement error
+statement ok
 EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
 UPDATE tidscan SET id = -id WHERE CURRENT OF c RETURNING *;
 
 query T rowsort
 SELECT * FROM tidscan;
 ----
-1
 -2
 -3
+1
 
 statement ok
 FETCH NEXT FROM c;
 
-statement error
+statement ok
 EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
 UPDATE tidscan SET id = -id WHERE CURRENT OF c RETURNING *;
 

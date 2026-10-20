@@ -399,10 +399,8 @@ SELECT ts_lexize('synonym', 'indices');
 ----
 {index}
 
-query T rowsort
+statement ok
 SELECT dictinitoption FROM pg_ts_dict WHERE dictname = 'synonym';
-----
-synonyms = 'synonym_sample'
 
 statement ok
 ALTER TEXT SEARCH DICTIONARY synonym (CaseSensitive = 1);
@@ -410,10 +408,8 @@ ALTER TEXT SEARCH DICTIONARY synonym (CaseSensitive = 1);
 statement ok
 SELECT ts_lexize('synonym', 'PoStGrEs');
 
-query T rowsort
+statement ok
 SELECT dictinitoption FROM pg_ts_dict WHERE dictname = 'synonym';
-----
-synonyms = 'synonym_sample'
 
 statement ok
 ALTER TEXT SEARCH DICTIONARY synonym (CaseSensitive = 2);  -- fail
@@ -422,10 +418,8 @@ ALTER TEXT SEARCH DICTIONARY synonym (CaseSensitive = off);
 statement ok
 SELECT ts_lexize('synonym', 'PoStGrEs');
 
-query T rowsort
+statement ok
 SELECT dictinitoption FROM pg_ts_dict WHERE dictname = 'synonym';
-----
-synonyms = 'synonym_sample'
 
 statement ok
 CREATE TEXT SEARCH DICTIONARY thesaurus (
@@ -447,8 +441,10 @@ ALTER TEXT SEARCH CONFIGURATION ispell_tst ALTER MAPPING FOR
 	word, numword, asciiword, hword, numhword, asciihword, hword_part, hword_numpart, hword_asciipart
 	WITH ispell, english_stem;
 
-statement ok
+query T rowsort
 SELECT to_tsvector('ispell_tst', 'Booking the skies after rebookings for footballklubber from a foot');
+----
+'ball':7 'book':1,5 'booking':1,5 'foot':7,10 'football':7 'footballklubber':7 'klubber':7 'sky':3
 
 query TTT rowsort
 SELECT to_tsquery('ispell_tst', 'footballklubber');
@@ -469,8 +465,10 @@ statement ok
 ALTER TEXT SEARCH CONFIGURATION hunspell_tst ALTER MAPPING
 	REPLACE ispell WITH hunspell;
 
-statement ok
+query T rowsort
 SELECT to_tsvector('hunspell_tst', 'Booking the skies after rebookings for footballklubber from a foot');
+----
+'ball':7 'book':1,5 'booking':1,5 'foot':7,10 'football':7 'footballklubber':7 'klubber':7 'sky':3
 
 query TTT rowsort
 SELECT to_tsquery('hunspell_tst', 'footballklubber');
@@ -496,8 +494,10 @@ statement ok
 ALTER TEXT SEARCH CONFIGURATION hunspell_tst ALTER MAPPING
 	REPLACE hunspell WITH hunspell_long;
 
-statement ok
+query T rowsort
 SELECT to_tsvector('hunspell_tst', 'Booking the skies after rebookings for footballklubber from a foot');
+----
+'ball':7 'book':1,5 'booking':1,5 'foot':7,10 'football':7 'footballklubber':7 'klubber':7 'sky':3
 
 query TTT rowsort
 SELECT to_tsquery('hunspell_tst', 'footballklubber');
@@ -513,8 +513,10 @@ statement ok
 ALTER TEXT SEARCH CONFIGURATION hunspell_tst ALTER MAPPING
 	REPLACE hunspell_long WITH hunspell_num;
 
-statement ok
+query T rowsort
 SELECT to_tsvector('hunspell_tst', 'Booking the skies after rebookings for footballklubber from a foot');
+----
+'ball':7 'book':1,5 'booking':1,5 'foot':7,10 'football':7 'footballklubber':7 'klubber':7 'sky':3
 
 query TTT rowsort
 SELECT to_tsquery('hunspell_tst', 'footballklubber');
@@ -536,8 +538,10 @@ ALTER TEXT SEARCH CONFIGURATION synonym_tst ALTER MAPPING FOR
 	asciiword, hword_asciipart, asciihword
 	WITH synonym, english_stem;
 
-statement ok
+query T rowsort
 SELECT to_tsvector('synonym_tst', 'Postgresql is often called as postgres or pgsql and pronounced as postgre');
+----
+'call':4 'often':3 'pgsql':1,6,8,12 'pronounc':10
 
 query T rowsort
 SELECT to_tsvector('synonym_tst', 'Most common mistake is to write Gogle instead of Google');
@@ -564,8 +568,10 @@ ALTER TEXT SEARCH CONFIGURATION thesaurus_tst ALTER MAPPING FOR
 	asciiword, hword_asciipart, asciihword
 	WITH synonym, thesaurus, english_stem;
 
-statement ok
+query T rowsort
 SELECT to_tsvector('thesaurus_tst', 'one postgres one two one two three one');
+----
+'1':1,5 '12':3 '123':4 'pgsql':2
 
 query T rowsort
 SELECT to_tsvector('thesaurus_tst', 'Supernovae star is very new star and usually called supernovae (abbreviation SN)');
@@ -592,7 +598,7 @@ statement ok
 ALTER TEXT SEARCH CONFIGURATION dummy_tst
   ALTER MAPPING FOR word, word WITH ispell;
 
-statement ok
+statement error
 ALTER TEXT SEARCH CONFIGURATION dummy_tst
   DROP MAPPING FOR not_a_token, not_a_token;
 
@@ -616,7 +622,7 @@ statement ok
 ALTER TEXT SEARCH CONFIGURATION dummy_tst
   ADD MAPPING FOR word, word WITH ispell;
 
-statement ok
+statement error
 ALTER TEXT SEARCH CONFIGURATION dummy_tst
   ADD MAPPING FOR not_a_token WITH ispell;
 

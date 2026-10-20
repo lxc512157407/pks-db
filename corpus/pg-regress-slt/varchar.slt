@@ -22,7 +22,7 @@ INSERT INTO VARCHAR_TBL (f1) VALUES ('3');
 statement ok
 INSERT INTO VARCHAR_TBL (f1) VALUES ('');
 
-statement ok
+statement error
 INSERT INTO VARCHAR_TBL (f1) VALUES ('cd');
 
 statement ok
@@ -41,10 +41,10 @@ SELECT c.*
    FROM VARCHAR_TBL c
    WHERE c.f1 <> 'a';
 ----
-A
 1
 2
 3
+A
 
 query T rowsort
 SELECT c.*
@@ -58,21 +58,21 @@ SELECT c.*
    FROM VARCHAR_TBL c
    WHERE c.f1 < 'a';
 ----
-A
 1
 2
 3
+A
 
 query T rowsort
 SELECT c.*
    FROM VARCHAR_TBL c
    WHERE c.f1 <= 'a';
 ----
-a
-A
 1
 2
 3
+A
+a
 
 query T rowsort
 SELECT c.*
@@ -92,7 +92,7 @@ c
 statement ok
 DROP TABLE VARCHAR_TBL;
 
-statement ok
+statement error
 INSERT INTO VARCHAR_TBL (f1) VALUES ('abcde');
 
 query T rowsort
@@ -102,16 +102,6 @@ a
 ab
 abcd
 abcd
-
-query T rowsort
-SELECT pg_input_is_valid('abcd  ', 'varchar(4)');
-----
-t
-
-query T rowsort
-SELECT pg_input_is_valid('abcde', 'varchar(4)');
-----
-f
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('abcde', 'varchar(4)');

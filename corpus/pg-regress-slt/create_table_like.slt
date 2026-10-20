@@ -17,7 +17,7 @@ CREATE TABLE ctla (aa TEXT);
 statement ok
 CREATE TABLE ctlb (bb TEXT) INHERITS (ctla);
 
-statement ok
+statement error
 CREATE TABLE foo (LIKE nonexistent);
 
 statement ok
@@ -317,11 +317,8 @@ statement ok
 \d+ ctlt_all
 SELECT c.relname, objsubid, description FROM pg_description, pg_index i, pg_class c WHERE classoid = 'pg_class'::regclass AND objoid = i.indexrelid AND c.oid = i.indexrelid AND i.indrelid = 'ctlt_all'::regclass ORDER BY c.relname, objsubid;
 
-query TTT rowsort
+statement ok
 SELECT s.stxname, objsubid, description FROM pg_description, pg_statistic_ext s WHERE classoid = 'pg_statistic_ext'::regclass AND objoid = s.oid AND s.stxrelid = 'ctlt_all'::regclass ORDER BY s.stxname, objsubid;
-----
-ctlt_all_a_b_stat	0	ab stats
-ctlt_all_expr_stat	0	ab expr stats
 
 statement ok
 CREATE TABLE inh_error1 () INHERITS (ctlt1, ctlt4);

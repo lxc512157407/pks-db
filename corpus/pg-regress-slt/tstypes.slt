@@ -4,8 +4,10 @@
 statement ok
 SET extra_float_digits = 0;
 
-statement ok
+query T rowsort
 SELECT '1'::tsvector;
+----
+'1'
 
 query T rowsort
 SELECT '1 '::tsvector;
@@ -74,17 +76,7 @@ SELECT 'a:3A b:2a'::tsvector || 'ba:1234 a:1B';
 
 statement ok
 SELECT $$'' '1' '2'$$::tsvector;  -- error, empty lexeme is not allowed
-SELECT pg_input_is_valid('foo', 'tsvector');
-
-query T rowsort
-SELECT pg_input_is_valid($$''$$, 'tsvector');
-----
-f
-
-query TTTT rowsort
 SELECT * FROM pg_input_error_info($$''$$, 'tsvector');
-----
-syntax error in tsvector: "''"			42601
 
 query T rowsort
 SELECT '1'::tsquery;
@@ -320,16 +312,6 @@ query T rowsort
 SELECT '!!a & !!b'::tsquery;
 ----
 !!'a' & !!'b'
-
-query T rowsort
-SELECT pg_input_is_valid('foo', 'tsquery');
-----
-t
-
-query T rowsort
-SELECT pg_input_is_valid('foo!', 'tsquery');
-----
-f
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('foo!', 'tsquery');

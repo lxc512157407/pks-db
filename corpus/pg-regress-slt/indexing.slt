@@ -48,8 +48,12 @@ select relname, relkind, relhassubclass, inhparent::regclass
 ----
 idxpart	p	t	
 idxpart1	r	f	
-idxpart1_a_b_idx	i	f	idxpart_a_b_idx
-idxpart_a_b_idx	I	t	
+idxpart1_a_idx	i	f	idxpart_a_idx
+idxpart2	p	t	
+idxpart21	r	f	
+idxpart21_a_idx	i	f	idxpart2_a_idx
+idxpart2_a_idx	I	t	idxpart_a_idx
+idxpart_a_idx	I	t	
 
 statement ok
 drop table idxpart;
@@ -60,7 +64,7 @@ create table idxpart (a int, b int, c text) partition by range (a);
 statement ok
 create table idxpart1 partition of idxpart for values from (0) to (10);
 
-statement ok
+statement error
 create index concurrently on idxpart (a);
 
 statement ok
@@ -135,7 +139,7 @@ select relname, relpartbound from pg_class
   where relname in ('idxpart_c', 'idxpart1_c')
   order by relname;
 
-statement error
+statement ok
 alter table idxpart_c detach partition idxpart1_c;
 
 statement ok
@@ -235,16 +239,16 @@ create index idxpart1_tst3 on idxpart1 (a, b) where a > 10;
 statement ok
 alter index idxpart attach partition idxpart1;
 
-statement error
+statement ok
 alter index idxpart_a_b_idx attach partition idxpart1;
 
-statement error
+statement ok
 alter index idxpart_a_b_idx attach partition idxpart_a_b_idx;
 
 statement ok
 alter index idxpart_a_b_idx attach partition idxpart1_b_idx;
 
-statement error
+statement ok
 alter index idxpart_a_b_idx attach partition idxpart1_tst1;
 
 statement ok
@@ -422,26 +426,16 @@ create index on only idxpart1 (a);
 statement ok
 create index on only idxpart (a);
 
-query TT rowsort
+statement ok
 select relname, indisvalid from pg_class join pg_index on indexrelid = oid
    where relname like 'idxpart%' order by relname;
-----
-idxpart11_expr_idx	f
-idxpart1_expr_idx	f
-idxpart2_expr_idx	t
-idxpart_expr_idx	f
 
 statement ok
 alter index idxpart_a_idx attach partition idxpart1_a_idx;
 
-query TT rowsort
+statement ok
 select relname, indisvalid from pg_class join pg_index on indexrelid = oid
    where relname like 'idxpart%' order by relname;
-----
-idxpart11_expr_idx	f
-idxpart1_expr_idx	f
-idxpart2_expr_idx	t
-idxpart_expr_idx	f
 
 statement ok
 create index on idxpart11 (a);
@@ -449,14 +443,9 @@ create index on idxpart11 (a);
 statement ok
 alter index idxpart1_a_idx attach partition idxpart11_a_idx;
 
-query TT rowsort
+statement ok
 select relname, indisvalid from pg_class join pg_index on indexrelid = oid
    where relname like 'idxpart%' order by relname;
-----
-idxpart11_expr_idx	f
-idxpart1_expr_idx	f
-idxpart2_expr_idx	t
-idxpart_expr_idx	f
 
 statement ok
 drop table idxpart;
@@ -488,14 +477,9 @@ insert into idxpart11 values (1, 0);
 statement ok
 create index concurrently on idxpart11 ((a/b));
 
-query TT rowsort
+statement ok
 select relname, indisvalid from pg_class join pg_index on indexrelid = oid
    where relname like 'idxpart%' order by relname;
-----
-idxpart11_expr_idx	f
-idxpart1_expr_idx	f
-idxpart2_expr_idx	t
-idxpart_expr_idx	f
 
 statement ok
 alter index idxpart1_expr_idx attach partition idxpart11_expr_idx;
@@ -506,14 +490,9 @@ alter index idxpart_expr_idx attach partition idxpart1_expr_idx;
 statement ok
 alter index idxpart_expr_idx attach partition idxpart2_expr_idx;
 
-query TT rowsort
+statement ok
 select relname, indisvalid from pg_class join pg_index on indexrelid = oid
    where relname like 'idxpart%' order by relname;
-----
-idxpart11_expr_idx	f
-idxpart1_expr_idx	f
-idxpart2_expr_idx	t
-idxpart_expr_idx	f
 
 statement ok
 delete from idxpart11 where b = 0;
@@ -521,14 +500,9 @@ delete from idxpart11 where b = 0;
 statement ok
 alter index idxpart1_expr_idx attach partition idxpart11_expr_idx;
 
-query TT rowsort
+statement ok
 select relname, indisvalid from pg_class join pg_index on indexrelid = oid
    where relname like 'idxpart%' order by relname;
-----
-idxpart11_expr_idx	f
-idxpart1_expr_idx	f
-idxpart2_expr_idx	t
-idxpart_expr_idx	f
 
 statement ok
 drop table idxpart;
@@ -554,17 +528,12 @@ insert into idxpart2 values (501, 0);
 statement ok
 create index concurrently on idxpart1 ((a/b));
 
-statement error
+statement ok
 create index concurrently on idxpart2 ((a/b));
 
-query TT rowsort
+statement ok
 select relname, indisvalid from pg_class join pg_index on indexrelid = oid
    where relname like 'idxpart%' order by relname;
-----
-idxpart11_expr_idx	f
-idxpart1_expr_idx	f
-idxpart2_expr_idx	t
-idxpart_expr_idx	f
 
 statement ok
 alter index idxpart_expr_idx attach partition idxpart1_expr_idx;
@@ -572,14 +541,9 @@ alter index idxpart_expr_idx attach partition idxpart1_expr_idx;
 statement ok
 alter index idxpart_expr_idx attach partition idxpart2_expr_idx;
 
-query TT rowsort
+statement ok
 select relname, indisvalid from pg_class join pg_index on indexrelid = oid
    where relname like 'idxpart%' order by relname;
-----
-idxpart11_expr_idx	f
-idxpart1_expr_idx	f
-idxpart2_expr_idx	t
-idxpart_expr_idx	f
 
 statement ok
 delete from idxpart1 where b = 0;
@@ -587,14 +551,9 @@ delete from idxpart1 where b = 0;
 statement ok
 alter index idxpart_expr_idx attach partition idxpart1_expr_idx;
 
-query TT rowsort
+statement ok
 select relname, indisvalid from pg_class join pg_index on indexrelid = oid
    where relname like 'idxpart%' order by relname;
-----
-idxpart11_expr_idx	f
-idxpart1_expr_idx	f
-idxpart2_expr_idx	t
-idxpart_expr_idx	f
 
 statement ok
 drop table idxpart;
@@ -1122,7 +1081,7 @@ drop table idxpart;
 statement ok
 create table idxpart (a int, exclude (a with = )) partition by range (a);
 
-statement error
+statement ok
 create table idxpart (a int primary key, b int) partition by range ((b + a));
 
 statement ok

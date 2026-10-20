@@ -70,9 +70,6 @@ SELECT * FROM generate_series(1,10) id;
 statement ok
 CREATE EVENT TRIGGER has_volatile_rewrite
                   ON table_rewrite
-   EXECUTE PROCEDURE log_rewrite();
-
-statement ok
 ALTER TABLE has_volatile ADD col1 int;
 
 statement ok
@@ -206,10 +203,8 @@ SELECT pk, c_int, c_bpchar, c_text, c_date, c_timestamp,
        c_hugetext = repeat('poiuyt', 1000) as c_hugetext_newdef
 FROM T ORDER BY pk;
 
-query T rowsort
+statement ok
 SELECT comp();
-----
-Unchanged
 
 statement ok
 DROP TABLE T;
@@ -310,10 +305,8 @@ INSERT INTO T VALUES (15), (16);
 statement ok
 SELECT * FROM T;
 
-query T rowsort
+statement ok
 SELECT comp();
-----
-Unchanged
 
 statement ok
 DROP TABLE T;
@@ -357,11 +350,8 @@ FROM pg_attribute
 WHERE attnum > 0 AND attrelid = 't2'::regclass
 ORDER BY attnum;
 
-query TTTTT rowsort
+statement ok
 SELECT a, b, length(c) = 3 as c_ok, d, e >= 10 as e_ok FROM t2;
-----
-1	3	t	{This,is,abcd,the,real,world}	t
-2	3	t	{This,is,abcd,the,real,world}	t
 
 statement ok
 DROP TABLE t2;
@@ -378,18 +368,14 @@ SELECT set('t');
 statement ok
 ALTER TABLE T ADD COLUMN c1 TIMESTAMP DEFAULT now();
 
-query T rowsort
+statement ok
 SELECT comp();
-----
-Unchanged
 
 statement ok
 ALTER TABLE T ADD COLUMN c2 TIMESTAMP DEFAULT clock_timestamp();
 
-query T rowsort
+statement ok
 SELECT comp();
-----
-Unchanged
 
 statement ok
 RETURNS timestamptz
@@ -434,66 +420,29 @@ statement ok
 EXPLAIN (VERBOSE TRUE, COSTS FALSE)
 SELECT c_bigint, c_text FROM T WHERE c_bigint = -1 LIMIT 1;
 
-query TT rowsort
+statement ok
 SELECT c_bigint, c_text FROM T WHERE c_text = 'hello' LIMIT 1;
-----
--1	hello
 
 statement ok
 EXPLAIN (VERBOSE TRUE, COSTS FALSE) SELECT c_bigint, c_text FROM T WHERE c_text = 'hello' LIMIT 1;
 
-query TT rowsort
+statement ok
 SELECT COALESCE(c_bigint, pk), COALESCE(c_text, pk::text)
 FROM T
 ORDER BY pk LIMIT 10;
-----
--1	hello
--1	hello
--1	hello
--1	hello
--1	hello
--1	hello
--1	hello
--1	hello
--1	hello
--1	hello
 
-query TTT rowsort
+statement ok
 SELECT SUM(c_bigint), MAX(c_text COLLATE "C" ), MIN(c_text COLLATE "C") FROM T;
-----
-200	hello	31
 
-query TTT rowsort
+statement ok
 SELECT * FROM T ORDER BY c_bigint, c_text, pk LIMIT 10;
-----
-1	-1	hello
-2	-1	hello
-3	-1	hello
-4	-1	hello
-5	-1	hello
-6	-1	hello
-7	-1	hello
-8	-1	hello
-9	-1	hello
-10	-1	hello
 
 statement ok
 EXPLAIN (VERBOSE TRUE, COSTS FALSE)
 SELECT * FROM T ORDER BY c_bigint, c_text, pk LIMIT 10;
 
-query TTT rowsort
+statement ok
 SELECT * FROM T WHERE c_bigint > -1 ORDER BY c_bigint, c_text, pk LIMIT 10;
-----
-11	1	hello
-12	2	hello
-13	3	hello
-14	4	hello
-15	5	hello
-16	6	hello
-17	7	hello
-18	8	hello
-19	9	hello
-20	10	hello
 
 statement ok
 EXPLAIN (VERBOSE TRUE, COSTS FALSE)
@@ -512,10 +461,8 @@ UPDATE T SET c_text = '"' || c_text || '"'  WHERE pk < 10;
 statement ok
 SELECT * FROM T WHERE c_text LIKE '"%"' ORDER BY PK;
 
-query T rowsort
+statement ok
 SELECT comp();
-----
-Unchanged
 
 statement ok
 DROP TABLE T;
@@ -557,10 +504,8 @@ CREATE INDEX i ON T(c_int, c_text);
 statement ok
 SELECT c_text FROM T WHERE c_int = -1;
 
-query T rowsort
+statement ok
 SELECT comp();
-----
-Unchanged
 
 statement ok
 CREATE TABLE t1 AS

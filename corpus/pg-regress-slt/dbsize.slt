@@ -24,16 +24,16 @@ SELECT size, pg_size_pretty(size), pg_size_pretty(-1 * size) FROM
             (1000000000000000.5::numeric)) x(size);
 ----
 10	10 bytes	-10 bytes
-1000	1000 bytes	-1000 bytes
-1000000	977 kB	-977 kB
-1000000000	954 MB	-954 MB
-1000000000000	931 GB	-931 GB
-1000000000000000	909 TB	-909 TB
 10.5	10.5 bytes	-10.5 bytes
+1000	1000 bytes	-1000 bytes
 1000.5	1000.5 bytes	-1000.5 bytes
+1000000	977 kB	-977 kB
 1000000.5	977 kB	-977 kB
+1000000000	954 MB	-954 MB
 1000000000.5	954 MB	-954 MB
+1000000000000	931 GB	-931 GB
 1000000000000.5	931 GB	-931 GB
+1000000000000000	909 TB	-909 TB
 1000000000000000.5	909 TB	-909 TB
 
 query TTT rowsort
@@ -89,15 +89,15 @@ SELECT size, pg_size_bytes(size) FROM
             ('1TB'), ('3000 TB'), ('1e6 MB'), ('99 PB')) x(size);
 ----
 1	1
-123bytes	123
-256 B	256
-1kB	1024
-1MB	1048576
 1 GB	1073741824
 1.5 GB	1610612736
+123bytes	123
+1MB	1048576
 1TB	1099511627776
-3000 TB	3298534883328000
 1e6 MB	1048576000000
+1kB	1024
+256 B	256
+3000 TB	3298534883328000
 99 PB	111464090777419776
 
 query TT rowsort
@@ -106,14 +106,14 @@ SELECT size, pg_size_bytes(size) FROM
             ('1tb'), ('3000 tb'), ('1e6 mb'), ('99 pb')) x(size);
 ----
 1	1
-123bYteS	123
-1kb	1024
-1mb	1048576
 1 Gb	1073741824
 1.5 gB	1610612736
+123bYteS	123
+1e6 mb	1048576000000
+1kb	1024
+1mb	1048576
 1tb	1099511627776
 3000 tb	3298534883328000
-1e6 mb	1048576000000
 99 pb	111464090777419776
 
 query TT rowsort
@@ -122,14 +122,14 @@ SELECT size, pg_size_bytes(size) FROM
             ('-1tb'), ('-3000 TB'), ('-10e-1 MB'), ('-99 PB')) x(size);
 ----
 -1	-1
+-1 Gb	-1073741824
+-1.5 gB	-1610612736
+-10e-1 MB	-1048576
 -123bytes	-123
 -1kb	-1024
 -1mb	-1048576
--1 Gb	-1073741824
--1.5 gB	-1610612736
 -1tb	-1099511627776
 -3000 TB	-3298534883328000
--10e-1 MB	-1048576
 -99 PB	-111464090777419776
 
 query TT rowsort
@@ -137,14 +137,14 @@ SELECT size, pg_size_bytes(size) FROM
      (VALUES ('-1.'), ('-1.kb'), ('-1. kb'), ('-0. gb'),
              ('-.1'), ('-.1kb'), ('-.1 kb'), ('-.0 gb')) x(size);
 ----
--1.	-1
--1.kb	-1024
--1. kb	-1024
--0. gb	0
--.1	0
--.1kb	-102
--.1 kb	-102
 -.0 gb	0
+-.1	0
+-.1 kb	-102
+-.1kb	-102
+-0. gb	0
+-1.	-1
+-1. kb	-1024
+-1.kb	-1024
 
 statement error
 SELECT pg_size_bytes('1 AB');

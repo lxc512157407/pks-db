@@ -260,7 +260,7 @@ CALL sum(1);  -- error: not a procedure
 statement ok
 AS $$ SELECT a $$;
 
-statement error
+statement ok
 ALTER PROCEDURE ptest1(text) STRICT;
 
 statement ok

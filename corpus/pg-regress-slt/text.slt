@@ -20,8 +20,10 @@ hi de ho neighbor
 statement error
 select length(42);
 
-statement ok
+query T rowsort
 select 'four: '::text || 2+2;
+----
+four: 4
 
 query T rowsort
 select 'four: ' || 2+2;
@@ -75,11 +77,11 @@ edcba
 query TTT rowsort
 select i, left('ahoj', i), right('ahoj', i) from generate_series(-5, 5) t(i) order by i;
 ----
--5		
--4		
--3	a	j
--2	ah	oj
 -1	aho	hoj
+-2	ah	oj
+-3	a	j
+-4		
+-5		
 0		
 1	a	j
 2	ah	oj
@@ -168,8 +170,10 @@ select format('Hello %s');
 statement error
 select format('Hello %x', 20);
 
-statement ok
+query T rowsort
 select format('INSERT INTO %I VALUES(%L,%L)', 'mytab', 10, 'Hello');
+----
+INSERT INTO mytab VALUES('10','Hello')
 
 query T rowsort
 select format('%s%s%s','Hello', NULL,'World');
@@ -214,11 +218,13 @@ select format('%*0$s', 'Hello');
 statement error
 select format('%1$', 1);
 
-statement ok
+statement error
 select format('%1$1', 1);
 
-statement ok
+query T rowsort
 select format('Hello %s %1$s %s', 'World', 'Hello again');
+----
+Hello World World Hello again
 
 query T rowsort
 select format('Hello %s %s, %2$s %2$s', 'World', 'Hello again');

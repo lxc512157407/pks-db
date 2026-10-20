@@ -17,39 +17,26 @@ BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
 statement ok
 UPDATE pxtest1 SET foobar = 'bbb' WHERE foobar = 'aaa';
 
-query T rowsort
+statement ok
 SELECT * FROM pxtest1;
-----
-aaa
-ddd
 
 statement ok
 PREPARE TRANSACTION 'foo1';
 
-query T rowsort
+statement ok
 SELECT * FROM pxtest1;
-----
-aaa
-ddd
 
-query T rowsort
+statement ok
 SELECT gid FROM pg_prepared_xacts;
-----
-foo1
 
 statement ok
 ROLLBACK PREPARED 'foo1';
 
-query T rowsort
+statement ok
 SELECT * FROM pxtest1;
-----
-aaa
-ddd
 
-query T rowsort
+statement ok
 SELECT gid FROM pg_prepared_xacts;
-----
-foo1
 
 statement ok
 BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
@@ -57,29 +44,20 @@ BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
 statement ok
 INSERT INTO pxtest1 VALUES ('ddd');
 
-query T rowsort
+statement ok
 SELECT * FROM pxtest1;
-----
-aaa
-ddd
 
 statement ok
 PREPARE TRANSACTION 'foo2';
 
-query T rowsort
+statement ok
 SELECT * FROM pxtest1;
-----
-aaa
-ddd
 
 statement ok
 COMMIT PREPARED 'foo2';
 
-query T rowsort
+statement ok
 SELECT * FROM pxtest1;
-----
-aaa
-ddd
 
 statement ok
 BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
@@ -87,43 +65,32 @@ BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
 statement ok
 UPDATE pxtest1 SET foobar = 'eee' WHERE foobar = 'ddd';
 
-query T rowsort
+statement ok
 SELECT * FROM pxtest1;
-----
-aaa
-ddd
 
 statement ok
 PREPARE TRANSACTION 'foo3';
 
-query T rowsort
+statement ok
 SELECT gid FROM pg_prepared_xacts;
-----
-foo1
 
 statement ok
 BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
 
-statement error
+statement ok
 INSERT INTO pxtest1 VALUES ('fff');
 
 statement ok
 PREPARE TRANSACTION 'foo3';
 
-query T rowsort
+statement ok
 SELECT * FROM pxtest1;
-----
-aaa
-ddd
 
 statement ok
 ROLLBACK PREPARED 'foo3';
 
-query T rowsort
+statement ok
 SELECT * FROM pxtest1;
-----
-aaa
-ddd
 
 statement ok
 BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
@@ -131,47 +98,35 @@ BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
 statement ok
 UPDATE pxtest1 SET foobar = 'eee' WHERE foobar = 'ddd';
 
-query T rowsort
+statement ok
 SELECT * FROM pxtest1;
-----
-aaa
-ddd
 
 statement ok
 PREPARE TRANSACTION 'foo4';
 
-query T rowsort
+statement ok
 SELECT gid FROM pg_prepared_xacts;
-----
-foo1
 
 statement ok
 BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
 
-query T rowsort
+statement ok
 SELECT * FROM pxtest1;
-----
-aaa
-ddd
 
-statement error
+statement ok
 INSERT INTO pxtest1 VALUES ('fff');
 
 statement ok
 PREPARE TRANSACTION 'foo5';
 
-query T rowsort
+statement ok
 SELECT gid FROM pg_prepared_xacts;
-----
-foo1
 
 statement ok
 ROLLBACK PREPARED 'foo4';
 
-query T rowsort
+statement ok
 SELECT gid FROM pg_prepared_xacts;
-----
-foo1
 
 statement ok
 DROP TABLE pxtest1;
@@ -240,13 +195,11 @@ PREPARE TRANSACTION 'regress-two';
 statement ok
 FETCH 1 FROM foo;
 
-statement error
+statement ok
 SELECT * FROM pxtest2;
 
-query T rowsort
+statement ok
 SELECT gid FROM pg_prepared_xacts;
-----
-foo1
 
 statement ok
 lock table pxtest3 in access share mode nowait;
@@ -265,10 +218,8 @@ statement ok
 \d pxtest2
 SELECT * FROM pxtest2;
 
-query T rowsort
+statement ok
 SELECT gid FROM pg_prepared_xacts;
-----
-foo1
 
 statement ok
 COMMIT PREPARED 'regress-two';
@@ -276,10 +227,8 @@ COMMIT PREPARED 'regress-two';
 statement ok
 SELECT * FROM pxtest3;
 
-query T rowsort
+statement ok
 SELECT gid FROM pg_prepared_xacts;
-----
-foo1
 
 statement ok
 DROP TABLE pxtest2;

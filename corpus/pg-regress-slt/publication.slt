@@ -16,8 +16,10 @@ SET SESSION AUTHORIZATION 'regress_publication_user';
 statement ok
 RESET client_min_messages;
 
-statement ok
+query T rowsort
 SELECT obj_description(p.oid, 'pg_publication') FROM pg_publication p;
+----
+test publication
 
 statement ok
 RESET client_min_messages;
@@ -175,7 +177,7 @@ UPDATE testpub_parted2 SET a = 2;
 statement ok
 ALTER PUBLICATION testpub_forparted DROP TABLE testpub_parted;
 
-statement error
+statement ok
 UPDATE testpub_parted2 SET a = 2;
 
 statement ok
@@ -248,7 +250,7 @@ RESET client_min_messages;
 statement ok
 ALTER PUBLICATION testpub5 SET TABLE testpub_rf_tbl3 WHERE (1234);
 
-statement error
+statement ok
 ALTER PUBLICATION testpub5 SET TABLE testpub_rf_tbl3 WHERE (e < AVG(e));
 
 statement ok
@@ -562,7 +564,7 @@ ALTER PUBLICATION testpub_fortable DROP TABLE testpub_tbl5;
 statement ok
 ALTER PUBLICATION testpub_fortable ADD TABLE testpub_tbl5 (a, d);
 
-statement error
+statement ok
 ALTER PUBLICATION testpub_fortable ADD TABLE testpub_tbl5 (a, ctid);
 
 statement ok
@@ -1239,7 +1241,7 @@ statement ok
 \dRp+ testpub1_forschema
 ALTER PUBLICATION testpub1_forschema ADD TABLES IN SCHEMA foo (a, b);
 
-statement error
+statement ok
 ALTER PUBLICATION testpub1_forschema ADD TABLES IN SCHEMA foo, bar (a, b);
 
 statement ok

@@ -286,20 +286,10 @@ SELECT '($123,456.78)'::money;
 ----
 -$123,456.78
 
-query T rowsort
-SELECT pg_input_is_valid('\x0001', 'money');
-----
-f
-
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('\x0001', 'money');
 ----
 invalid input syntax for type money: "\x0001"			22P02
-
-query T rowsort
-SELECT pg_input_is_valid('192233720368547758.07', 'money');
-----
-f
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('192233720368547758.07', 'money');

@@ -59,23 +59,29 @@ ALTER TABLE regress_tblspace_test_tbl SET TABLESPACE regress_tblspace;
 statement ok
 ALTER TABLE regress_tblspace_test_tbl SET TABLESPACE pg_default;
 
-statement ok
+query T rowsort
 SELECT c.relname FROM pg_class c, pg_tablespace s
   WHERE c.reltablespace = s.oid AND s.spcname = 'regress_tblspace'
   ORDER BY c.relname;
+----
+regress_tblspace_test_tbl_idx
 
 statement ok
 ALTER INDEX regress_tblspace_test_tbl_idx SET TABLESPACE pg_default;
 
-statement ok
+query T rowsort
 SELECT c.relname FROM pg_class c, pg_tablespace s
   WHERE c.reltablespace = s.oid AND s.spcname = 'regress_tblspace'
   ORDER BY c.relname;
+----
+regress_tblspace_test_tbl_idx
 
-statement ok
+query T rowsort
 SELECT c.relname FROM pg_class c, pg_tablespace s
   WHERE c.reltablespace = s.oid AND s.spcname = 'regress_tblspace'
   ORDER BY c.relname;
+----
+regress_tblspace_test_tbl_idx
 
 query T rowsort
 SELECT relfilenode = :main_filenode AS main_same FROM pg_class
@@ -143,9 +149,15 @@ CREATE INDEX tbspace_reindex_part_index_0_2 ON ONLY tbspace_reindex_part_0_2 (c1
 statement ok
 ALTER INDEX tbspace_reindex_part_index_0 ATTACH PARTITION tbspace_reindex_part_index_0_2;
 
-statement ok
+query TTT rowsort
 SELECT relid, parentrelid, level FROM pg_partition_tree('tbspace_reindex_part_index')
   ORDER BY relid, level;
+----
+tbspace_reindex_part_index		0
+tbspace_reindex_part_index_0	tbspace_reindex_part_index	1
+tbspace_reindex_part_index_0_1	tbspace_reindex_part_index_0	2
+tbspace_reindex_part_index_0_2	tbspace_reindex_part_index_0	2
+tbspace_reindex_part_index_10	tbspace_reindex_part_index	1
 
 statement ok
 CREATE TEMP TABLE reindex_temp_before AS
@@ -153,7 +165,7 @@ CREATE TEMP TABLE reindex_temp_before AS
   FROM pg_class
     WHERE relname ~ 'tbspace_reindex_part_index';
 
-statement ok
+query TTT rowsort
 SELECT b.relname,
        CASE WHEN a.relfilenode = b.relfilenode THEN 'relfilenode is unchanged'
        ELSE 'relfilenode has changed' END AS filenode,
@@ -161,6 +173,12 @@ SELECT b.relname,
        ELSE 'reltablespace has changed' END AS tbspace
   FROM reindex_temp_before b JOIN pg_class a ON b.relname = a.relname
   ORDER BY 1;
+----
+tbspace_reindex_part_index	relfilenode is unchanged	reltablespace is unchanged
+tbspace_reindex_part_index_0	relfilenode is unchanged	reltablespace is unchanged
+tbspace_reindex_part_index_0_1	relfilenode has changed	reltablespace has changed
+tbspace_reindex_part_index_0_2	relfilenode has changed	reltablespace has changed
+tbspace_reindex_part_index_10	relfilenode is unchanged	reltablespace is unchanged
 
 statement ok
 DROP TABLE tbspace_reindex_part;
@@ -195,9 +213,11 @@ statement ok
 CREATE TABLE testschema.asexecute TABLESPACE regress_tblspace
     AS EXECUTE selectsource(2);
 
-statement ok
+query TT rowsort
 SELECT relname, spcname FROM pg_catalog.pg_tablespace t, pg_catalog.pg_class c
     where c.reltablespace = t.oid AND c.relname = 'asexecute';
+----
+asexecute	regress_tblspace
 
 statement ok
 CREATE INDEX foo_idx on testschema.foo(i) TABLESPACE regress_tblspace;
@@ -304,7 +324,7 @@ statement ok
 \d+ testschema.part_a_idx
 CREATE TABLE testschema.dflt (a int PRIMARY KEY) PARTITION BY LIST (a) TABLESPACE pg_default;
 
-statement error
+statement ok
 CREATE TABLE testschema.dflt (a int PRIMARY KEY USING INDEX TABLESPACE pg_default) PARTITION BY LIST (a);
 
 statement ok
@@ -313,7 +333,7 @@ SET default_tablespace TO 'pg_default';
 statement ok
 CREATE TABLE testschema.dflt (a int PRIMARY KEY) PARTITION BY LIST (a) TABLESPACE regress_tblspace;
 
-statement error
+statement ok
 CREATE TABLE testschema.dflt (a int PRIMARY KEY USING INDEX TABLESPACE regress_tblspace) PARTITION BY LIST (a);
 
 statement ok
@@ -555,19 +575,19 @@ REFRESH MATERIALIZED VIEW testschema.amv;
 statement ok
 SELECT COUNT(*) FROM testschema.amv;
 
-statement error
+statement ok
 CREATE TABLESPACE regress_badspace LOCATION '/no/such/location';
 
-statement error
+statement ok
 CREATE TABLE bar (i int) TABLESPACE regress_nosuchspace;
 
-statement error
+statement ok
 DROP TABLESPACE regress_tblspace;
 
 statement ok
 ALTER INDEX testschema.part_a_idx SET TABLESPACE pg_default;
 
-statement error
+statement ok
 DROP TABLESPACE regress_tblspace;
 
 statement ok

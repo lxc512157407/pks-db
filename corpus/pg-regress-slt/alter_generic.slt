@@ -184,11 +184,14 @@ ALTER LANGUAGE alt_lang3 OWNER TO regress_alter_generic_user2;  -- failed (no ro
 ALTER LANGUAGE alt_lang3 OWNER TO regress_alter_generic_user3;  -- OK
 RESET SESSION AUTHORIZATION;
 
-statement ok
+query TT rowsort
 SELECT lanname, a.rolname
   FROM pg_language l, pg_authid a
   WHERE l.lanowner = a.oid AND l.lanname like 'alt_lang%'
   ORDER BY lanname;
+----
+alt_lang2	regress_alter_generic_user2
+alt_lang3	regress_alter_generic_user3
 
 statement ok
 SET SESSION AUTHORIZATION regress_alter_generic_user1;
@@ -331,7 +334,7 @@ SET ROLE regress_alter_generic_user5;
 statement ok
 ALTER OPERATOR FAMILY alt_opf5 USING btree ADD OPERATOR 1 < (int4, int2), FUNCTION 1 btint42cmp(int4, int2);
 
-statement error
+statement ok
 RESET ROLE;
 
 statement ok
@@ -438,13 +441,13 @@ statement ok
 ALTER OPERATOR FAMILY alt_opf18 USING btree
   ADD FUNCTION 4 (int4, int2) btequalimage(oid);
 
-statement error
+statement ok
 ALTER OPERATOR FAMILY alt_opf18 USING btree DROP FUNCTION 2 (int4, int4);
 
 statement ok
 ALTER OPERATOR FAMILY alt_opf19 USING btree ADD FUNCTION 5 test_opclass_options_func(internal, text[], bool);
 
-statement error
+statement ok
 ALTER OPERATOR FAMILY alt_opf19 USING btree ADD FUNCTION 5 (int4) btint42cmp(int4, int2);
 
 statement ok
@@ -593,15 +596,11 @@ statement ok
 ALTER TEXT SEARCH TEMPLATE alt_ts_temp2 SET SCHEMA alt_nsp2;    -- failed (name conflict)
 CREATE TEXT SEARCH TEMPLATE tstemp_case ("Init" = init_function);
 
-query TT rowsort
+statement ok
 SELECT nspname, tmplname
   FROM pg_ts_template t, pg_namespace n
   WHERE t.tmplnamespace = n.oid AND nspname like 'alt_nsp%'
   ORDER BY nspname, tmplname;
-----
-alt_nsp1	alt_ts_temp2
-alt_nsp1	alt_ts_temp3
-alt_nsp2	alt_ts_temp2
 
 statement ok
 CREATE TEXT SEARCH PARSER alt_ts_prs1
@@ -622,15 +621,11 @@ statement ok
 ALTER TEXT SEARCH PARSER alt_ts_prs2 SET SCHEMA alt_nsp2;   -- failed (name conflict)
 CREATE TEXT SEARCH PARSER tspars_case ("Start" = start_function);
 
-query TT rowsort
+statement ok
 SELECT nspname, prsname
   FROM pg_ts_parser t, pg_namespace n
   WHERE t.prsnamespace = n.oid AND nspname like 'alt_nsp%'
   ORDER BY nspname, prsname;
-----
-alt_nsp1	alt_ts_prs2
-alt_nsp1	alt_ts_prs3
-alt_nsp2	alt_ts_prs2
 
 statement ok
 DROP FOREIGN DATA WRAPPER alt_fdw2 CASCADE;

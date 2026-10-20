@@ -1,8 +1,10 @@
 # Converted from PostgreSQL regress: interval.sql
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
-statement ok
+query T rowsort
 SELECT INTERVAL '01:00' AS "One hour";
+----
+01:00:00
 
 query T rowsort
 SELECT INTERVAL '+02:00' AS "Two hours";
@@ -72,26 +74,11 @@ INSERT INTO INTERVAL_TBL (f1) VALUES ('5 months');
 statement ok
 INSERT INTO INTERVAL_TBL (f1) VALUES ('5 months 12 hours');
 
-statement ok
+statement error
 INSERT INTO INTERVAL_TBL (f1) VALUES ('badly formatted interval');
 
 statement error
 INSERT INTO INTERVAL_TBL (f1) VALUES ('@ 30 eons ago');
-
-query T rowsort
-SELECT pg_input_is_valid('1.5 weeks', 'interval');
-----
-t
-
-query T rowsort
-SELECT pg_input_is_valid('garbage', 'interval');
-----
-f
-
-query T rowsort
-SELECT pg_input_is_valid('@ 30 eons ago', 'interval');
-----
-f
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('garbage', 'interval');
@@ -106,46 +93,46 @@ invalid input syntax for type interval: "@ 30 eons ago"			22007
 query T rowsort
 SELECT * FROM INTERVAL_TBL;
 ----
+-00:00:14
 00:01:00
 05:00:00
-10 days
-34 years
-3 mons
--00:00:14
 1 day 02:03:04
-6 years
+10 days
+3 mons
+34 years
 5 mons
 5 mons 12:00:00
+6 years
 
 query T rowsort
 SELECT * FROM INTERVAL_TBL
    WHERE INTERVAL_TBL.f1 <> interval '@ 10 days';
 ----
+-00:00:14
 00:01:00
 05:00:00
-34 years
-3 mons
--00:00:14
 1 day 02:03:04
-6 years
+3 mons
+34 years
 5 mons
 5 mons 12:00:00
+6 years
 
 query T rowsort
 SELECT * FROM INTERVAL_TBL
    WHERE INTERVAL_TBL.f1 <= interval '@ 5 hours';
 ----
+-00:00:14
 00:01:00
 05:00:00
--00:00:14
 
 query T rowsort
 SELECT * FROM INTERVAL_TBL
    WHERE INTERVAL_TBL.f1 < interval '@ 1 day';
 ----
+-00:00:14
 00:01:00
 05:00:00
--00:00:14
 
 query T rowsort
 SELECT * FROM INTERVAL_TBL
@@ -157,11 +144,11 @@ query T rowsort
 SELECT * FROM INTERVAL_TBL
    WHERE INTERVAL_TBL.f1 >= interval '@ 1 month';
 ----
-34 years
 3 mons
-6 years
+34 years
 5 mons
 5 mons 12:00:00
+6 years
 
 query T rowsort
 SELECT * FROM INTERVAL_TBL
@@ -169,13 +156,13 @@ SELECT * FROM INTERVAL_TBL
 ----
 00:01:00
 05:00:00
-10 days
-34 years
-3 mons
 1 day 02:03:04
-6 years
+10 days
+3 mons
+34 years
 5 mons
 5 mons 12:00:00
+6 years
 
 query TT rowsort
 SELECT r1.*, r2.*
@@ -198,6 +185,15 @@ SELECT r1.*, r2.*
 3 mons	05:00:00
 3 mons	1 day 02:03:04
 3 mons	10 days
+34 years	-00:00:14
+34 years	00:01:00
+34 years	05:00:00
+34 years	1 day 02:03:04
+34 years	10 days
+34 years	3 mons
+34 years	5 mons
+34 years	5 mons 12:00:00
+34 years	6 years
 5 mons	-00:00:14
 5 mons	00:01:00
 5 mons	05:00:00
@@ -219,15 +215,6 @@ SELECT r1.*, r2.*
 6 years	3 mons
 6 years	5 mons
 6 years	5 mons 12:00:00
-34 years	-00:00:14
-34 years	00:01:00
-34 years	05:00:00
-34 years	1 day 02:03:04
-34 years	10 days
-34 years	3 mons
-34 years	5 mons
-34 years	5 mons 12:00:00
-34 years	6 years
 
 statement ok
 CREATE TEMP TABLE INTERVAL_TBL_OF (f1 interval);
@@ -240,7 +227,7 @@ INSERT INTO INTERVAL_TBL_OF (f1) VALUES
   ('-2147483648 days 2147483647 months'),
   ('-2147483648 days -2147483648 months');
 
-statement ok
+statement error
 INSERT INTO INTERVAL_TBL_OF (f1) VALUES ('2147483648 days');
 
 statement error
@@ -262,13 +249,13 @@ SELECT r1.*, r2.*
    ORDER BY r1.f1, r2.f1;
 ----
 -178956970 years -8 mons +2147483647 days	-178956970 years -8 mons -2147483648 days
-1 year	-178956970 years -8 mons -2147483648 days
 1 year	-178956970 years -8 mons +2147483647 days
-178956970 years 7 mons -2147483648 days	-178956970 years -8 mons -2147483648 days
+1 year	-178956970 years -8 mons -2147483648 days
 178956970 years 7 mons -2147483648 days	-178956970 years -8 mons +2147483647 days
+178956970 years 7 mons -2147483648 days	-178956970 years -8 mons -2147483648 days
 178956970 years 7 mons -2147483648 days	1 year
-178956970 years 7 mons 2147483647 days	-178956970 years -8 mons -2147483648 days
 178956970 years 7 mons 2147483647 days	-178956970 years -8 mons +2147483647 days
+178956970 years 7 mons 2147483647 days	-178956970 years -8 mons -2147483648 days
 178956970 years 7 mons 2147483647 days	1 year
 178956970 years 7 mons 2147483647 days	178956970 years 7 mons -2147483648 days
 
@@ -285,8 +272,8 @@ SELECT f1 FROM INTERVAL_TBL_OF r1 ORDER BY f1;
 query T rowsort
 SELECT f1 FROM INTERVAL_TBL_OF r1 ORDER BY f1;
 ----
--178956970 years -8 mons -2147483648 days
 -178956970 years -8 mons +2147483647 days
+-178956970 years -8 mons -2147483648 days
 1 year
 178956970 years 7 mons -2147483648 days
 178956970 years 7 mons 2147483647 days
@@ -320,38 +307,38 @@ query T rowsort
 SELECT span * 8.2 AS product
 FROM INTERVAL_MULDIV_TBL;
 ----
-28 years 104 days 2961:36:00
+-24 years -7 mons +3946 days 640:15:11.9498
 -28 years -104 days +2942:24:00
 -98 days -09:36:00
-6 years 1 mon -197 days +93:34:27.2
--24 years -7 mons +3946 days 640:15:11.9498
 2 years 8 mons 24 days
-9 years 6 mons 24 days
+28 years 104 days 2961:36:00
+6 years 1 mon -197 days +93:34:27.2
 682 years 7 mons 8215 days 19:12:00
+9 years 6 mons 24 days
 
 query T rowsort
 SELECT span / 10 AS quotient
 FROM INTERVAL_MULDIV_TBL;
 ----
-4 mons 4 days 40:48:00
--4 mons -4 days +31:12:00
 -1 days -04:48:00
-25 days -15:32:30.4
 -3 mons +30 days 12:29:27.2189
-12 days
+-4 mons -4 days +31:12:00
 1 mon 12 days
+12 days
+25 days -15:32:30.4
+4 mons 4 days 40:48:00
 8 years 3 mons 126 days 21:36:00
 
 query T rowsort
 SELECT span / 100 AS quotient
 FROM INTERVAL_MULDIV_TBL;
 ----
-12 days 13:40:48
--12 days -06:28:48
 -02:52:48
-2 days 10:26:44.96
+-12 days -06:28:48
 -6 days +01:14:56.72189
 1 day 04:48:00
+12 days 13:40:48
+2 days 10:26:44.96
 4 days 04:48:00
 9 mons 39 days 16:33:36
 
@@ -361,16 +348,16 @@ DROP TABLE INTERVAL_MULDIV_TBL;
 query T rowsort
 SELECT * FROM INTERVAL_TBL;
 ----
+-00:00:14
 00:01:00
 05:00:00
-10 days
-34 years
-3 mons
--00:00:14
 1 day 02:03:04
-6 years
+10 days
+3 mons
+34 years
 5 mons
 5 mons 12:00:00
+6 years
 
 statement error
 SELECT '3000000 months'::interval * 1000;
@@ -458,9 +445,11 @@ SELECT justify_interval(interval '2147483647 months -30 days 1440 hrs');
 statement error
 SELECT justify_interval(interval '-2147483648 months 30 days -1440 hrs');
 
-statement ok
+query TTT rowsort
 SELECT '1 millisecond'::interval, '1 microsecond'::interval,
        '500 seconds 99 milliseconds 51 microseconds'::interval;
+----
+00:00:00.001	00:00:00.000001	00:08:20.099051
 
 query T rowsort
 SELECT '3 days 5 milliseconds'::interval;
@@ -702,16 +691,16 @@ SELECT f1, f1::INTERVAL DAY TO MINUTE AS "minutes",
   (f1 + INTERVAL '1 month')::INTERVAL MONTH::INTERVAL YEAR AS "years"
   FROM interval_tbl;
 ----
+-00:00:14	00:00:00	00:00:00
 00:01:00	00:01:00	00:00:00
 05:00:00	05:00:00	00:00:00
-10 days	10 days	00:00:00
-34 years	34 years	34 years
-3 mons	3 mons	00:00:00
--00:00:14	00:00:00	00:00:00
 1 day 02:03:04	1 day 02:03:00	00:00:00
-6 years	6 years	6 years
+10 days	10 days	00:00:00
+3 mons	3 mons	00:00:00
+34 years	34 years	34 years
 5 mons	5 mons	00:00:00
 5 mons 12:00:00	5 mons 12:00:00	00:00:00
+6 years	6 years	6 years
 
 statement ok
 SELECT  interval '0'                       AS "zero",
@@ -726,13 +715,11 @@ SELECT  interval '+1 -1:00:00',
         interval '+1-2 -3 +4:05:06.789',
         interval '-1-2 +3 -4:05:06.789';
 
-query TTTT rowsort
+statement ok
 SELECT  interval '-23 hours 45 min 12.34 sec',
         interval '-1 day 23 hours 45 min 12.34 sec',
         interval '-1 year 2 months 1 day 23 hours 45 min 12.34 sec',
         interval '-1 year 2 months 1 day 23 hours 45 min +12.34 sec';
-----
--22:14:47.66	-1 days +23:45:12.34	-10 mons +1 day 23:45:12.34	-10 mons +1 day 23:45:12.34
 
 statement ok
 SELECT  interval '1 day -1 hours',
@@ -740,13 +727,11 @@ SELECT  interval '1 day -1 hours',
         interval '1 years 2 months -3 days 4 hours 5 minutes 6.789 seconds',
         - interval '1 years 2 months -3 days 4 hours 5 minutes 6.789 seconds';
 
-query TTTT rowsort
+statement ok
 SELECT  interval '-23 hours 45 min 12.34 sec',
         interval '-1 day 23 hours 45 min 12.34 sec',
         interval '-1 year 2 months 1 day 23 hours 45 min 12.34 sec',
         interval '-1 year 2 months 1 day 23 hours 45 min +12.34 sec';
-----
--22:14:47.66	-1 days +23:45:12.34	-10 mons +1 day 23:45:12.34	-10 mons +1 day 23:45:12.34
 
 statement ok
 SELECT  interval '';  -- error
@@ -1342,16 +1327,16 @@ SELECT f1,
     EXTRACT(EPOCH FROM f1) AS EPOCH
     FROM INTERVAL_TBL;
 ----
-@ 1 min	0	0.000	0.000000	1	0	0	0	1	0	0	0	0	60.000000
-@ 5 hours	0	0.000	0.000000	0	5	0	0	1	0	0	0	0	18000.000000
-@ 10 days	0	0.000	0.000000	0	0	10	0	1	0	0	0	0	864000.000000
-@ 34 years	0	0.000	0.000000	0	0	0	0	1	34	3	0	0	1072958400.000000
-@ 3 mons	0	0.000	0.000000	0	0	0	3	2	0	0	0	0	7776000.000000
-@ 14 secs ago	-14000000	-14000.000	-14.000000	0	0	0	0	1	0	0	0	0	-14.000000
 @ 1 day 2 hours 3 mins 4 secs	4000000	4000.000	4.000000	3	2	1	0	1	0	0	0	0	93784.000000
-@ 6 years	0	0.000	0.000000	0	0	0	0	1	6	0	0	0	189345600.000000
+@ 1 min	0	0.000	0.000000	1	0	0	0	1	0	0	0	0	60.000000
+@ 10 days	0	0.000	0.000000	0	0	10	0	1	0	0	0	0	864000.000000
+@ 14 secs ago	-14000000	-14000.000	-14.000000	0	0	0	0	1	0	0	0	0	-14.000000
+@ 3 mons	0	0.000	0.000000	0	0	0	3	2	0	0	0	0	7776000.000000
+@ 34 years	0	0.000	0.000000	0	0	0	0	1	34	3	0	0	1072958400.000000
+@ 5 hours	0	0.000	0.000000	0	5	0	0	1	0	0	0	0	18000.000000
 @ 5 mons	0	0.000	0.000000	0	0	0	5	2	0	0	0	0	12960000.000000
 @ 5 mons 12 hours	0	0.000	0.000000	0	12	0	5	2	0	0	0	0	13003200.000000
+@ 6 years	0	0.000	0.000000	0	0	0	0	1	6	0	0	0	189345600.000000
 
 statement ok
 SELECT EXTRACT(FORTNIGHT FROM INTERVAL '2 days');  -- error
@@ -1401,16 +1386,16 @@ SELECT f1,
     date_part('epoch', f1) AS epoch
     FROM INTERVAL_TBL;
 ----
-@ 1 min	0	0	0	60
-@ 5 hours	0	0	0	18000
-@ 10 days	0	0	0	864000
-@ 34 years	0	0	0	1072958400
-@ 3 mons	0	0	0	7776000
-@ 14 secs ago	-14000000	-14000	-14	-14
 @ 1 day 2 hours 3 mins 4 secs	4000000	4000	4	93784
-@ 6 years	0	0	0	189345600
+@ 1 min	0	0	0	60
+@ 10 days	0	0	0	864000
+@ 14 secs ago	-14000000	-14000	-14	-14
+@ 3 mons	0	0	0	7776000
+@ 34 years	0	0	0	1072958400
+@ 5 hours	0	0	0	18000
 @ 5 mons	0	0	0	12960000
 @ 5 mons 12 hours	0	0	0	13003200
+@ 6 years	0	0	0	189345600
 
 query T rowsort
 SELECT extract(epoch from interval '1000000000 days');

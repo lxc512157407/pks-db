@@ -1,8 +1,10 @@
 # Converted from PostgreSQL regress: regex.sql
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
-statement ok
+query T rowsort
 select 'bbbbb' ~ '^([bc])\1*$' as t;
+----
+t
 
 query T rowsort
 select 'ccc' ~ '^([bc])\1*$' as t;
@@ -340,8 +342,8 @@ t
 query T rowsort
 select regexp_matches('Programmer', '(\w)(.*?\1)', 'g');
 ----
-{r,ogr}
 {m,m}
+{r,ogr}
 
 query T rowsort
 select regexp_matches('foo/bar/baz',
@@ -466,5 +468,5 @@ statement ok
 select 'xyz' ~ 'x(\w)(?=\1)';  -- no backrefs in LACONs
 select 'xyz' ~ 'x(\w)(?=(\1))';
 
-statement ok
+statement error
 select 'a' ~ '\x7fffffff';  -- invalid chr code

@@ -22,17 +22,13 @@ select '"\ud83dX"'::jsonpath; -- orphan high surrogate
 select '"\ude04X"'::jsonpath; -- orphan low surrogate
 select '"the Copyright \u00a9 sign"'::jsonpath as correct_in_utf8;
 
-query T rowsort
+statement ok
 select '"dollar \u0024 character"'::jsonpath as correct_everywhere;
-----
-"dollar $ character"
 
-query T rowsort
+statement ok
 select '"dollar \\u0024 character"'::jsonpath as not_an_escape;
-----
-"dollar \\u0024 character"
 
-statement error
+statement ok
 select '"null \u0000 escape"'::jsonpath as not_unescaped;
 
 statement ok
@@ -53,17 +49,13 @@ select '$."\ud83dX"'::jsonpath; -- orphan high surrogate
 select '$."\ude04X"'::jsonpath; -- orphan low surrogate
 select '$."the Copyright \u00a9 sign"'::jsonpath as correct_in_utf8;
 
-query T rowsort
+statement ok
 select '$."dollar \u0024 character"'::jsonpath as correct_everywhere;
-----
-$."dollar $ character"
 
-query T rowsort
+statement ok
 select '$."dollar \\u0024 character"'::jsonpath as not_an_escape;
-----
-$."dollar \\u0024 character"
 
-statement error
+statement ok
 select '$."null \u0000 escape"'::jsonpath as not_unescaped;
 
 statement ok

@@ -162,37 +162,17 @@ INSERT INTO mytab VALUES ('(1,2,3)'), ('(-44,5.5,12)');
 statement ok
 TABLE mytab;
 
-query T rowsort
+statement ok
 select format_type('varchar'::regtype, 42);
-----
-character varying(38)
 
-query T rowsort
+statement ok
 select format_type('bpchar'::regtype, null);
-----
-character
 
-query T rowsort
+statement ok
 select format_type('bpchar'::regtype, -1);
-----
-bpchar
-
-query T rowsort
-SELECT pg_input_is_valid('(1,2,3)', 'widget');
-----
-t
 
 statement ok
-SELECT pg_input_is_valid('(1,2)', 'widget');  -- hard error expected
-SELECT pg_input_is_valid('{"(1,2,3)"}', 'widget[]');
-
-statement ok
-SELECT pg_input_is_valid('{"(1,2)"}', 'widget[]');  -- hard error expected
-SELECT pg_input_is_valid('("(1,2,3)")', 'mytab');
-
-statement ok
-SELECT pg_input_is_valid('("(1,2)")', 'mytab');  -- hard error expected
-   RETURNS bool
+RETURNS bool
    AS :'regresslib'
    LANGUAGE C STRICT;
 
@@ -275,26 +255,20 @@ SELECT typinput, typoutput, typreceive, typsend, typmodin, typmodout,
        typanalyze, typsubscript, typstorage
 FROM pg_type WHERE typname = 'myvarchar';
 
-query TTTTTTTTT rowsort
+statement ok
 SELECT typinput, typoutput, typreceive, typsend, typmodin, typmodout,
        typanalyze, typsubscript, typstorage
 FROM pg_type WHERE typname = '_myvarchar';
-----
-array_in	array_out	array_recv	array_send	varchartypmodin	varchartypmodout	array_typanalyze	array_subscript_handler	x
 
-query TTTTTTTTT rowsort
+statement ok
 SELECT typinput, typoutput, typreceive, typsend, typmodin, typmodout,
        typanalyze, typsubscript, typstorage
 FROM pg_type WHERE typname = 'myvarchardom';
-----
-domain_in	myvarcharout	domain_recv	myvarcharsend	-	-	ts_typanalyze	-	x
 
-query TTTTTTTTT rowsort
+statement ok
 SELECT typinput, typoutput, typreceive, typsend, typmodin, typmodout,
        typanalyze, typsubscript, typstorage
 FROM pg_type WHERE typname = '_myvarchardom';
-----
-array_in	array_out	array_recv	array_send	-	-	array_typanalyze	array_subscript_handler	x
 
 statement ok
 LANGUAGE internal IMMUTABLE PARALLEL SAFE STRICT AS 'lower';

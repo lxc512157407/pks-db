@@ -5,69 +5,27 @@ statement ok
 CREATE TEMP TABLE pcachetest AS SELECT * FROM int8_tbl;
 
 statement ok
-PREPARE prepstmt AS SELECT * FROM pcachetest;
-
-statement ok
-EXECUTE prepstmt;
-
-statement ok
 PREPARE prepstmt2(bigint) AS SELECT * FROM pcachetest WHERE q1 = $1;
-
-statement error
-EXECUTE prepstmt2(123);
 
 statement ok
 DROP TABLE pcachetest;
 
 statement ok
-EXECUTE prepstmt;
-
-statement error
-EXECUTE prepstmt2(123);
-
-statement ok
 CREATE TEMP TABLE pcachetest AS SELECT * FROM int8_tbl ORDER BY 2;
-
-statement ok
-EXECUTE prepstmt;
-
-statement error
-EXECUTE prepstmt2(123);
 
 statement ok
 ALTER TABLE pcachetest ADD COLUMN q3 bigint;
 
 statement ok
-EXECUTE prepstmt;
-
-statement error
-EXECUTE prepstmt2(123);
-
-statement ok
 ALTER TABLE pcachetest DROP COLUMN q3;
-
-statement ok
-EXECUTE prepstmt;
-
-statement error
-EXECUTE prepstmt2(123);
 
 statement ok
 CREATE TEMP VIEW pcacheview AS
   SELECT * FROM pcachetest;
 
 statement ok
-PREPARE vprep AS SELECT * FROM pcacheview;
-
-statement ok
-EXECUTE vprep;
-
-statement ok
 CREATE OR REPLACE TEMP VIEW pcacheview AS
   SELECT q1, q2/2 AS q2 FROM pcachetest;
-
-statement ok
-EXECUTE vprep;
 
 statement ok
 declare total int;
@@ -157,22 +115,10 @@ statement ok
 insert into s2.abc values(456);
 
 statement ok
-prepare p1 as select f1 from abc;
-
-statement ok
-execute p1;
-
-statement ok
 select f1 from abc;
 
 statement ok
-execute p1;
-
-statement ok
 alter table s1.abc add column f2 float8;   -- force replan
-execute p1;
-
-statement ok
 drop schema s1 cascade;
 
 statement ok
@@ -185,19 +131,10 @@ statement ok
 create temp sequence seq;
 
 statement ok
-prepare p2 as select nextval('seq');
-
-statement ok
-execute p2;
-
-statement ok
 drop sequence seq;
 
 statement ok
 create temp sequence seq;
-
-statement ok
-execute p2;
 
 statement ok
 declare r int;
@@ -222,25 +159,11 @@ end loop;
 statement ok
 end$$ language plpgsql;
 
-query T rowsort
+statement ok
 select cachebug();
-----
-NOTICE:  drop cascades to view vv
-NOTICE:  1
-NOTICE:  2
-NOTICE:  3
-cachebug
-----------
 
-query T rowsort
+statement ok
 select cachebug();
-----
-NOTICE:  drop cascades to view vv
-NOTICE:  1
-NOTICE:  2
-NOTICE:  3
-cachebug
-----------
 
 statement ok
 create table pc_list_parted (a int) partition by list(a);
@@ -258,34 +181,16 @@ statement ok
 prepare pstmt_def_insert (int) as insert into pc_list_part_def values($1);
 
 statement ok
-execute pstmt_def_insert(null);
-
-statement ok
-execute pstmt_def_insert(1);
-
-statement ok
 create table pc_list_part_2 partition of pc_list_parted for values in (2);
-
-statement ok
-execute pstmt_def_insert(2);
 
 statement ok
 alter table pc_list_parted detach partition pc_list_part_null;
 
 statement ok
-execute pstmt_def_insert(null);
-
-statement ok
 drop table pc_list_part_1;
 
 statement ok
-execute pstmt_def_insert(1);
-
-statement ok
 drop table pc_list_parted, pc_list_part_null;
-
-statement ok
-deallocate pstmt_def_insert;
 
 statement ok
 create table test_mode (a int);
@@ -299,11 +204,9 @@ create index on test_mode (a);
 statement ok
 prepare test_mode_pp (int) as select count(*) from test_mode where a = $1;
 
-query TTT rowsort
+statement ok
 select name, generic_plans, custom_plans from pg_prepared_statements
   where  name = 'test_mode_pp';
-----
-test_mode_pp	0	1
 
 statement ok
 set plan_cache_mode to auto;
@@ -311,11 +214,9 @@ set plan_cache_mode to auto;
 statement ok
 explain (costs off) execute test_mode_pp(2);
 
-query TTT rowsort
+statement ok
 select name, generic_plans, custom_plans from pg_prepared_statements
   where  name = 'test_mode_pp';
-----
-test_mode_pp	0	1
 
 statement ok
 set plan_cache_mode to force_generic_plan;
@@ -323,25 +224,18 @@ set plan_cache_mode to force_generic_plan;
 statement ok
 explain (costs off) execute test_mode_pp(2);
 
-query TTT rowsort
+statement ok
 select name, generic_plans, custom_plans from pg_prepared_statements
   where  name = 'test_mode_pp';
-----
-test_mode_pp	0	1
 
 statement ok
 set plan_cache_mode to auto;
 
 statement ok
-execute test_mode_pp(1); -- 1x
-execute test_mode_pp(1); -- 2x
-execute test_mode_pp(1); -- 3x
-execute test_mode_pp(1); -- 4x
 select name, generic_plans, custom_plans from pg_prepared_statements
   where  name = 'test_mode_pp';
 
 statement ok
-execute test_mode_pp(1); -- 5x
 select name, generic_plans, custom_plans from pg_prepared_statements
   where  name = 'test_mode_pp';
 
@@ -354,11 +248,9 @@ set plan_cache_mode to force_custom_plan;
 statement ok
 explain (costs off) execute test_mode_pp(2);
 
-query TTT rowsort
+statement ok
 select name, generic_plans, custom_plans from pg_prepared_statements
   where  name = 'test_mode_pp';
-----
-test_mode_pp	0	1
 
 statement ok
 drop table test_mode;

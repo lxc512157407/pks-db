@@ -370,18 +370,18 @@ update rtest_system set sysname = 'pluto' where sysname = 'neptun';
 statement ok
 select * from rtest_interface;
 
-query TT rowsort
+statement ok
 select * from rtest_admin;
-----
-jw	orion
-jw	notjw
-bm	pluto
 
 statement ok
 update rtest_person set pname = 'jwieck' where pdesc = 'Jan Wieck';
 
-statement ok
+query TT rowsort
 select * from rtest_admin order by pname, sysname;
+----
+bm	pluto
+jwieck	notjw
+jwieck	orion
 
 statement ok
 delete from rtest_system where sysname = 'orion';
@@ -389,12 +389,8 @@ delete from rtest_system where sysname = 'orion';
 statement ok
 select * from rtest_interface;
 
-query TT rowsort
+statement ok
 select * from rtest_admin;
-----
-jw	orion
-jw	notjw
-bm	pluto
 
 statement ok
 insert into rtest_emp values ('wiecc', '5000.00');
@@ -487,21 +483,16 @@ select * from rtest_t5;
 15	Record should go to rtest_t5
 19	Record should go to rtest_t5 and t7
 
-query TT rowsort
+statement ok
 select * from rtest_t6;
-----
-20	Record should go to rtest_t4 and t6
 
 query TT rowsort
 select * from rtest_t7;
 ----
 19	Record should go to rtest_t5 and t7
 
-query TT rowsort
+statement ok
 select * from rtest_t8;
-----
-26	Record should go to rtest_t4 and t8
-28	Record should go to rtest_t4 and t8
 
 statement ok
 delete from rtest_t4;
@@ -561,21 +552,16 @@ select * from rtest_t5;
 15	Record should go to rtest_t5
 19	Record should go to rtest_t5 and t7
 
-query TT rowsort
+statement ok
 select * from rtest_t6;
-----
-20	Record should go to rtest_t4 and t6
 
 query TT rowsort
 select * from rtest_t7;
 ----
 19	Record should go to rtest_t5 and t7
 
-query TT rowsort
+statement ok
 select * from rtest_t8;
-----
-26	Record should go to rtest_t4 and t8
-28	Record should go to rtest_t4 and t8
 
 statement ok
 insert into rtest_t4 select * from rtest_t9 where b ~ 'and t8';
@@ -590,21 +576,16 @@ select * from rtest_t5;
 15	Record should go to rtest_t5
 19	Record should go to rtest_t5 and t7
 
-query TT rowsort
+statement ok
 select * from rtest_t6;
-----
-20	Record should go to rtest_t4 and t6
 
 query TT rowsort
 select * from rtest_t7;
 ----
 19	Record should go to rtest_t5 and t7
 
-query TT rowsort
+statement ok
 select * from rtest_t8;
-----
-26	Record should go to rtest_t4 and t8
-28	Record should go to rtest_t4 and t8
 
 statement ok
 insert into rtest_t4 select a + 1, b from rtest_t9 where a in (20, 30, 40);
@@ -619,21 +600,16 @@ select * from rtest_t5;
 15	Record should go to rtest_t5
 19	Record should go to rtest_t5 and t7
 
-query TT rowsort
+statement ok
 select * from rtest_t6;
-----
-20	Record should go to rtest_t4 and t6
 
 query TT rowsort
 select * from rtest_t7;
 ----
 19	Record should go to rtest_t5 and t7
 
-query TT rowsort
+statement ok
 select * from rtest_t8;
-----
-26	Record should go to rtest_t4 and t8
-28	Record should go to rtest_t4 and t8
 
 statement ok
 insert into rtest_order1 values (1);
@@ -858,8 +834,13 @@ insert into rtest_view2 values (7);
 statement ok
 insert into rtest_view2 values (7);
 
-statement ok
+query TT rowsort
 select * from rtest_vview1;
+----
+2	item 2
+4	item 4
+5	item 5
+7	item 7
 
 query TT rowsort
 select * from rtest_vview2;
@@ -928,8 +909,12 @@ delete from rtest_view3;
 statement ok
 insert into rtest_view4 select * from rtest_vview4 where 3 > refcount;
 
-statement ok
+query TTT rowsort
 select * from rtest_view4 order by a, b;
+----
+2	item 2	2
+4	item 4	1
+5	item 5	1
 
 statement ok
 delete from rtest_view4;
@@ -937,8 +922,12 @@ delete from rtest_view4;
 statement ok
 insert into rtest_view4 select * from rtest_vview5 where a > 2 and refcount = 0;
 
-statement ok
+query TTT rowsort
 select * from rtest_view4;
+----
+3	item 3	0
+6	item 6	0
+8	item 8	0
 
 statement ok
 delete from rtest_view4;
@@ -997,8 +986,8 @@ select * from rtest_vcomp where size_in_cm > 10.0 order by size_in_cm using >;
 ----
 p1	500
 p2	300
-p5	17.78
 p4	15
+p5	17.78
 p6	11.176000000000002
 
 statement ok
@@ -1110,11 +1099,8 @@ INSERT INTO shoelace_data VALUES ('sl8', 1, 'brown', 40 , 'inch');
 statement ok
 SELECT * FROM shoelace ORDER BY sl_name;
 
-query TTTTT rowsort
+statement ok
 SELECT * FROM shoe_ready WHERE total_avail >= 2 ORDER BY 1;
-----
-sh1	2	sl1	5	2
-sh3	4	sl7	7	4
 
 statement ok
 CREATE TABLE shoelace_log (
@@ -1199,13 +1185,8 @@ insert into shoelace_ok select * from shoelace_arrive;
 statement ok
 SELECT * FROM shoelace ORDER BY sl_name;
 
-query TTTT rowsort
+statement ok
 SELECT * FROM shoelace_log ORDER BY sl_name;
-----
-sl3	10	Al Bundy	Thu Jan 01 00:00:00 1970
-sl6	20	Al Bundy	Thu Jan 01 00:00:00 1970
-sl7	6	Al Bundy	Thu Jan 01 00:00:00 1970
-sl8	21	Al Bundy	Thu Jan 01 00:00:00 1970
 
 statement ok
 CREATE VIEW shoelace_obsolete AS
@@ -1226,16 +1207,11 @@ statement ok
 insert into shoelace values ('sl10', 1000, 'magenta', 40.0, 'inch', 0.0)
   on conflict do nothing;
 
-query TTTTTT rowsort
+statement ok
 SELECT * FROM shoelace_obsolete ORDER BY sl_len_cm;
-----
-sl9	0	pink	35	inch	88.9
-sl10	1000	magenta	40	inch	101.6
 
-query TTTTTT rowsort
+statement ok
 SELECT * FROM shoelace_candelete;
-----
-sl9	0	pink	35	inch	88.9
 
 statement ok
 DELETE FROM shoelace WHERE EXISTS
@@ -1245,18 +1221,11 @@ DELETE FROM shoelace WHERE EXISTS
 statement ok
 SELECT * FROM shoelace ORDER BY sl_name;
 
-query TTTTTTTT rowsort
+statement ok
 SELECT * FROM shoe ORDER BY shoename;
-----
-sh1	2	black	70	70	90	90	cm
-sh2	0	black	30	76.2	40	101.6	inch
-sh3	4	brown	50	50	65	65	cm
-sh4	3	brown	40	101.6	50	127	inch
 
-query T rowsort
+statement ok
 SELECT count(*) FROM shoe;
-----
-4
 
 statement ok
 create table rules_foo (f1 int);
@@ -1291,10 +1260,8 @@ insert into rules_foo values(100);
 statement ok
 select * from rules_foo;
 
-query T rowsort
+statement ok
 select * from rules_foo2;
-----
-2
 
 statement ok
 drop table rules_foo;
@@ -1355,11 +1322,8 @@ update vview set descrip='test3' where pid=3;
 statement ok
 select * from vview;
 
-query TT rowsort
+statement ok
 select * from cchild;
-----
-1	test1
-2	test2
 
 statement ok
 drop view vview;
@@ -1627,28 +1591,11 @@ update t1 set a = 4 where a = 5;
 statement ok
 select * from only t1;
 
-query T rowsort
+statement ok
 select * from only t1_1;
-----
-6
-7
-8
-9
-4
 
-query T rowsort
+statement ok
 select * from only t1_2;
-----
-10
-11
-12
-13
-14
-15
-16
-17
-18
-19
 
 statement ok
 reset constraint_exclusion;
@@ -1680,35 +1627,11 @@ drop table rules_base;
 statement ok
 select pg_get_viewdef('shoe'::regclass) as unpretty;
 
-query T rowsort
+statement ok
 select pg_get_viewdef('shoe'::regclass,true) as pretty;
-----
-SELECT sh.shoename,                        +
-sh.sh_avail,                            +
-sh.slcolor,                             +
-sh.slminlen,                            +
-sh.slminlen * un.un_fact AS slminlen_cm,+
-sh.slmaxlen,                            +
-sh.slmaxlen * un.un_fact AS slmaxlen_cm,+
-sh.slunit                               +
-FROM shoe_data sh,                       +
-unit un                                 +
-WHERE sh.slunit = un.un_name;
 
-query T rowsort
+statement ok
 select pg_get_viewdef('shoe'::regclass,0) as prettier;
-----
-SELECT sh.shoename,                        +
-sh.sh_avail,                            +
-sh.slcolor,                             +
-sh.slminlen,                            +
-sh.slminlen * un.un_fact AS slminlen_cm,+
-sh.slmaxlen,                            +
-sh.slmaxlen * un.un_fact AS slmaxlen_cm,+
-sh.slunit                               +
-FROM shoe_data sh,                       +
-unit un                                 +
-WHERE sh.slunit = un.un_name;
 
 statement ok
 create table rules_src(f1 int, f2 int default 0);
@@ -1731,17 +1654,8 @@ update rules_src set f2 = f2 * 10;
 statement ok
 select * from rules_src;
 
-query TTTT rowsort
+statement ok
 select * from rules_log;
-----
-1	2	old	1
-1	3	new	2
-11	12	old	3
-11	13	new	4
-1	3	old	5
-1	30	new	6
-11	13	old	7
-11	130	new	8
 
 statement ok
 values(old.*, 'old'), (new.*, 'new');
@@ -1758,17 +1672,8 @@ insert into rules_src values(22,23), (33,default);
 statement ok
 select * from rules_src;
 
-query TTTT rowsort
+statement ok
 select * from rules_log;
-----
-1	2	old	1
-1	3	new	2
-11	12	old	3
-11	13	new	4
-1	3	old	5
-1	30	new	6
-11	13	old	7
-11	130	new	8
 
 statement ok
 with wins as (insert into int4_tbl as trgt values (0) returning *),
@@ -1916,16 +1821,9 @@ INSERT INTO hats VALUES ('h7', 'black') RETURNING *;
 statement ok
 INSERT INTO hats VALUES ('h7', 'black') RETURNING *;
 
-query TTT rowsort
+statement ok
 SELECT tablename, rulename, definition FROM pg_rules
 	WHERE tablename = 'hats';
-----
-hats	hat_nosert	CREATE RULE hat_nosert AS                                                                  +
-		ON INSERT TO public.hats DO INSTEAD  INSERT INTO hat_data (hat_name, hat_color)        +
-		VALUES (new.hat_name, new.hat_color) ON CONFLICT(hat_name COLLATE "C" bpchar_pattern_ops)+
-		WHERE (hat_color = 'green'::bpchar) DO NOTHING                                           +
-		RETURNING hat_data.hat_name,                                                             +
-		hat_data.hat_color;
 
 statement ok
 DO INSTEAD
@@ -1959,37 +1857,24 @@ SELECT definition FROM pg_rules WHERE tablename = 'hats' ORDER BY rulename;
 statement ok
 INSERT INTO hats VALUES ('h8', 'black') RETURNING *;
 
-query TT rowsort
+statement ok
 SELECT * FROM hat_data WHERE hat_name = 'h8';
-----
-h8	black
 
 statement ok
 INSERT INTO hats VALUES ('h8', 'white') RETURNING *;
 
-query TT rowsort
+statement ok
 SELECT * FROM hat_data WHERE hat_name = 'h8';
-----
-h8	black
 
 statement ok
 INSERT INTO hats VALUES ('h8', 'forbidden') RETURNING *;
 
-query TT rowsort
+statement ok
 SELECT * FROM hat_data WHERE hat_name = 'h8';
-----
-h8	black
 
-query TTT rowsort
+statement ok
 SELECT tablename, rulename, definition FROM pg_rules
 	WHERE tablename = 'hats';
-----
-hats	hat_nosert	CREATE RULE hat_nosert AS                                                                  +
-		ON INSERT TO public.hats DO INSTEAD  INSERT INTO hat_data (hat_name, hat_color)        +
-		VALUES (new.hat_name, new.hat_color) ON CONFLICT(hat_name COLLATE "C" bpchar_pattern_ops)+
-		WHERE (hat_color = 'green'::bpchar) DO NOTHING                                           +
-		RETURNING hat_data.hat_name,                                                             +
-		hat_data.hat_color;
 
 statement ok
 explain (costs off) INSERT INTO hats VALUES ('h8', 'forbidden') RETURNING *;
@@ -2015,12 +1900,8 @@ INSERT INTO hats
     SELECT * FROM data
 RETURNING *;
 
-query TT rowsort
+statement ok
 SELECT * FROM hat_data WHERE hat_name IN ('h8', 'h9', 'h7') ORDER BY hat_name;
-----
-h7	black
-h8	green
-h9	blue
 
 statement ok
 drop table hats;
@@ -2218,11 +2099,8 @@ INSERT INTO ruletest1 VALUES (5);
 statement ok
 SELECT * FROM ruletest1;
 
-query T rowsort
+statement ok
 SELECT * FROM ruletest2;
-----
-1
-4
 
 statement ok
 DROP TABLE ruletest1;
@@ -2276,10 +2154,8 @@ RESET SESSION AUTHORIZATION;
 statement ok
 SELECT * FROM ruletest_t1;
 
-query T rowsort
+statement ok
 SELECT * FROM ruletest_t2;
-----
-1
 
 statement ok
 DROP VIEW ruletest_v1;

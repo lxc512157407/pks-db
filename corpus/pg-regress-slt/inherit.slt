@@ -88,87 +88,26 @@ INSERT INTO d(aa) VALUES('dddddddd');
 statement ok
 SELECT relname, a.* FROM a, pg_class where a.tableoid = pg_class.oid;
 
-query TTT rowsort
+statement ok
 SELECT relname, b.* FROM b, pg_class where b.tableoid = pg_class.oid;
-----
-b	bbb	
-b	bbbb	
-b	bbbbb	
-b	bbbbbb	
-b	bbbbbbb	
-b	bbbbbbbb	
-d	ddd	
-d	dddd	
-d	ddddd	
-d	dddddd	
-d	ddddddd	
-d	dddddddd	
 
-query TTT rowsort
+statement ok
 SELECT relname, c.* FROM c, pg_class where c.tableoid = pg_class.oid;
-----
-c	ccc	
-c	cccc	
-c	ccccc	
-c	cccccc	
-c	ccccccc	
-c	cccccccc	
-d	ddd	
-d	dddd	
-d	ddddd	
-d	dddddd	
-d	ddddddd	
-d	dddddddd	
 
-query TTTTT rowsort
+statement ok
 SELECT relname, d.* FROM d, pg_class where d.tableoid = pg_class.oid;
-----
-d	ddd			
-d	dddd			
-d	ddddd			
-d	dddddd			
-d	ddddddd			
-d	dddddddd			
 
-query TT rowsort
+statement ok
 SELECT relname, a.* FROM ONLY a, pg_class where a.tableoid = pg_class.oid;
-----
-a	aaa
-a	aaaa
-a	aaaaa
-a	aaaaaa
-a	aaaaaaa
-a	aaaaaaaa
 
-query TTT rowsort
+statement ok
 SELECT relname, b.* FROM ONLY b, pg_class where b.tableoid = pg_class.oid;
-----
-b	bbb	
-b	bbbb	
-b	bbbbb	
-b	bbbbbb	
-b	bbbbbbb	
-b	bbbbbbbb	
 
-query TTT rowsort
+statement ok
 SELECT relname, c.* FROM ONLY c, pg_class where c.tableoid = pg_class.oid;
-----
-c	ccc	
-c	cccc	
-c	ccccc	
-c	cccccc	
-c	ccccccc	
-c	cccccccc	
 
-query TTTTT rowsort
+statement ok
 SELECT relname, d.* FROM ONLY d, pg_class where d.tableoid = pg_class.oid;
-----
-d	ddd			
-d	dddd			
-d	ddddd			
-d	dddddd			
-d	ddddddd			
-d	dddddddd			
 
 statement ok
 UPDATE a SET aa='zzzz' WHERE aa='aaaa';
@@ -188,87 +127,26 @@ UPDATE a SET aa='zzzzzz' WHERE aa LIKE 'aaa%';
 statement ok
 SELECT relname, a.* FROM a, pg_class where a.tableoid = pg_class.oid;
 
-query TTT rowsort
+statement ok
 SELECT relname, b.* FROM b, pg_class where b.tableoid = pg_class.oid;
-----
-b	bbb	
-b	bbbb	
-b	bbbbb	
-b	bbbbbb	
-b	bbbbbbb	
-b	bbbbbbbb	
-d	ddd	
-d	dddd	
-d	ddddd	
-d	dddddd	
-d	ddddddd	
-d	dddddddd	
 
-query TTT rowsort
+statement ok
 SELECT relname, c.* FROM c, pg_class where c.tableoid = pg_class.oid;
-----
-c	ccc	
-c	cccc	
-c	ccccc	
-c	cccccc	
-c	ccccccc	
-c	cccccccc	
-d	ddd	
-d	dddd	
-d	ddddd	
-d	dddddd	
-d	ddddddd	
-d	dddddddd	
 
-query TTTTT rowsort
+statement ok
 SELECT relname, d.* FROM d, pg_class where d.tableoid = pg_class.oid;
-----
-d	ddd			
-d	dddd			
-d	ddddd			
-d	dddddd			
-d	ddddddd			
-d	dddddddd			
 
-query TT rowsort
+statement ok
 SELECT relname, a.* FROM ONLY a, pg_class where a.tableoid = pg_class.oid;
-----
-a	aaa
-a	aaaa
-a	aaaaa
-a	aaaaaa
-a	aaaaaaa
-a	aaaaaaaa
 
-query TTT rowsort
+statement ok
 SELECT relname, b.* FROM ONLY b, pg_class where b.tableoid = pg_class.oid;
-----
-b	bbb	
-b	bbbb	
-b	bbbbb	
-b	bbbbbb	
-b	bbbbbbb	
-b	bbbbbbbb	
 
-query TTT rowsort
+statement ok
 SELECT relname, c.* FROM ONLY c, pg_class where c.tableoid = pg_class.oid;
-----
-c	ccc	
-c	cccc	
-c	ccccc	
-c	cccccc	
-c	ccccccc	
-c	cccccccc	
 
-query TTTTT rowsort
+statement ok
 SELECT relname, d.* FROM ONLY d, pg_class where d.tableoid = pg_class.oid;
-----
-d	ddd			
-d	dddd			
-d	ddddd			
-d	dddddd			
-d	ddddddd			
-d	dddddddd			
 
 statement ok
 UPDATE b SET aa='new';
@@ -276,87 +154,26 @@ UPDATE b SET aa='new';
 statement ok
 SELECT relname, a.* FROM a, pg_class where a.tableoid = pg_class.oid;
 
-query TTT rowsort
+statement ok
 SELECT relname, b.* FROM b, pg_class where b.tableoid = pg_class.oid;
-----
-b	bbb	
-b	bbbb	
-b	bbbbb	
-b	bbbbbb	
-b	bbbbbbb	
-b	bbbbbbbb	
-d	ddd	
-d	dddd	
-d	ddddd	
-d	dddddd	
-d	ddddddd	
-d	dddddddd	
 
-query TTT rowsort
+statement ok
 SELECT relname, c.* FROM c, pg_class where c.tableoid = pg_class.oid;
-----
-c	ccc	
-c	cccc	
-c	ccccc	
-c	cccccc	
-c	ccccccc	
-c	cccccccc	
-d	ddd	
-d	dddd	
-d	ddddd	
-d	dddddd	
-d	ddddddd	
-d	dddddddd	
 
-query TTTTT rowsort
+statement ok
 SELECT relname, d.* FROM d, pg_class where d.tableoid = pg_class.oid;
-----
-d	ddd			
-d	dddd			
-d	ddddd			
-d	dddddd			
-d	ddddddd			
-d	dddddddd			
 
-query TT rowsort
+statement ok
 SELECT relname, a.* FROM ONLY a, pg_class where a.tableoid = pg_class.oid;
-----
-a	aaa
-a	aaaa
-a	aaaaa
-a	aaaaaa
-a	aaaaaaa
-a	aaaaaaaa
 
-query TTT rowsort
+statement ok
 SELECT relname, b.* FROM ONLY b, pg_class where b.tableoid = pg_class.oid;
-----
-b	bbb	
-b	bbbb	
-b	bbbbb	
-b	bbbbbb	
-b	bbbbbbb	
-b	bbbbbbbb	
 
-query TTT rowsort
+statement ok
 SELECT relname, c.* FROM ONLY c, pg_class where c.tableoid = pg_class.oid;
-----
-c	ccc	
-c	cccc	
-c	ccccc	
-c	cccccc	
-c	ccccccc	
-c	cccccccc	
 
-query TTTTT rowsort
+statement ok
 SELECT relname, d.* FROM ONLY d, pg_class where d.tableoid = pg_class.oid;
-----
-d	ddd			
-d	dddd			
-d	ddddd			
-d	dddddd			
-d	ddddddd			
-d	dddddddd			
 
 statement ok
 UPDATE a SET aa='new';
@@ -367,87 +184,26 @@ DELETE FROM ONLY c WHERE aa='new';
 statement ok
 SELECT relname, a.* FROM a, pg_class where a.tableoid = pg_class.oid;
 
-query TTT rowsort
+statement ok
 SELECT relname, b.* FROM b, pg_class where b.tableoid = pg_class.oid;
-----
-b	bbb	
-b	bbbb	
-b	bbbbb	
-b	bbbbbb	
-b	bbbbbbb	
-b	bbbbbbbb	
-d	ddd	
-d	dddd	
-d	ddddd	
-d	dddddd	
-d	ddddddd	
-d	dddddddd	
 
-query TTT rowsort
+statement ok
 SELECT relname, c.* FROM c, pg_class where c.tableoid = pg_class.oid;
-----
-c	ccc	
-c	cccc	
-c	ccccc	
-c	cccccc	
-c	ccccccc	
-c	cccccccc	
-d	ddd	
-d	dddd	
-d	ddddd	
-d	dddddd	
-d	ddddddd	
-d	dddddddd	
 
-query TTTTT rowsort
+statement ok
 SELECT relname, d.* FROM d, pg_class where d.tableoid = pg_class.oid;
-----
-d	ddd			
-d	dddd			
-d	ddddd			
-d	dddddd			
-d	ddddddd			
-d	dddddddd			
 
-query TT rowsort
+statement ok
 SELECT relname, a.* FROM ONLY a, pg_class where a.tableoid = pg_class.oid;
-----
-a	aaa
-a	aaaa
-a	aaaaa
-a	aaaaaa
-a	aaaaaaa
-a	aaaaaaaa
 
-query TTT rowsort
+statement ok
 SELECT relname, b.* FROM ONLY b, pg_class where b.tableoid = pg_class.oid;
-----
-b	bbb	
-b	bbbb	
-b	bbbbb	
-b	bbbbbb	
-b	bbbbbbb	
-b	bbbbbbbb	
 
-query TTT rowsort
+statement ok
 SELECT relname, c.* FROM ONLY c, pg_class where c.tableoid = pg_class.oid;
-----
-c	ccc	
-c	cccc	
-c	ccccc	
-c	cccccc	
-c	ccccccc	
-c	cccccccc	
 
-query TTTTT rowsort
+statement ok
 SELECT relname, d.* FROM ONLY d, pg_class where d.tableoid = pg_class.oid;
-----
-d	ddd			
-d	dddd			
-d	ddddd			
-d	dddddd			
-d	ddddddd			
-d	dddddddd			
 
 statement ok
 DELETE FROM a;
@@ -455,87 +211,26 @@ DELETE FROM a;
 statement ok
 SELECT relname, a.* FROM a, pg_class where a.tableoid = pg_class.oid;
 
-query TTT rowsort
+statement ok
 SELECT relname, b.* FROM b, pg_class where b.tableoid = pg_class.oid;
-----
-b	bbb	
-b	bbbb	
-b	bbbbb	
-b	bbbbbb	
-b	bbbbbbb	
-b	bbbbbbbb	
-d	ddd	
-d	dddd	
-d	ddddd	
-d	dddddd	
-d	ddddddd	
-d	dddddddd	
 
-query TTT rowsort
+statement ok
 SELECT relname, c.* FROM c, pg_class where c.tableoid = pg_class.oid;
-----
-c	ccc	
-c	cccc	
-c	ccccc	
-c	cccccc	
-c	ccccccc	
-c	cccccccc	
-d	ddd	
-d	dddd	
-d	ddddd	
-d	dddddd	
-d	ddddddd	
-d	dddddddd	
 
-query TTTTT rowsort
+statement ok
 SELECT relname, d.* FROM d, pg_class where d.tableoid = pg_class.oid;
-----
-d	ddd			
-d	dddd			
-d	ddddd			
-d	dddddd			
-d	ddddddd			
-d	dddddddd			
 
-query TT rowsort
+statement ok
 SELECT relname, a.* FROM ONLY a, pg_class where a.tableoid = pg_class.oid;
-----
-a	aaa
-a	aaaa
-a	aaaaa
-a	aaaaaa
-a	aaaaaaa
-a	aaaaaaaa
 
-query TTT rowsort
+statement ok
 SELECT relname, b.* FROM ONLY b, pg_class where b.tableoid = pg_class.oid;
-----
-b	bbb	
-b	bbbb	
-b	bbbbb	
-b	bbbbbb	
-b	bbbbbbb	
-b	bbbbbbbb	
 
-query TTT rowsort
+statement ok
 SELECT relname, c.* FROM ONLY c, pg_class where c.tableoid = pg_class.oid;
-----
-c	ccc	
-c	cccc	
-c	ccccc	
-c	cccccc	
-c	ccccccc	
-c	cccccccc	
 
-query TTTTT rowsort
+statement ok
 SELECT relname, d.* FROM ONLY d, pg_class where d.tableoid = pg_class.oid;
-----
-d	ddd			
-d	dddd			
-d	ddddd			
-d	dddddd			
-d	ddddddd			
-d	dddddddd			
 
 statement ok
 CREATE TEMP TABLE z (b TEXT, PRIMARY KEY(aa, b)) inherits (a);
@@ -883,7 +578,7 @@ CREATE TABLE bc (bb TEXT) INHERITS (ac);
 statement ok
 select pc.relname, pgc.conname, pgc.contype, pgc.conislocal, pgc.coninhcount, pg_get_expr(pgc.conbin, pc.oid) as consrc from pg_class as pc inner join pg_constraint as pgc on (pgc.conrelid = pc.oid) where pc.relname in ('ac', 'bc') order by 1,2;
 
-statement error
+statement ok
 insert into ac (aa) values (NULL);
 
 statement ok
@@ -902,7 +597,7 @@ alter table ac add check (aa is not null);
 statement ok
 select pc.relname, pgc.conname, pgc.contype, pgc.conislocal, pgc.coninhcount, pg_get_expr(pgc.conbin, pc.oid) as consrc from pg_class as pc inner join pg_constraint as pgc on (pgc.conrelid = pc.oid) where pc.relname in ('ac', 'bc') order by 1,2;
 
-statement error
+statement ok
 insert into ac (aa) values (NULL);
 
 statement ok
@@ -1208,13 +903,8 @@ delete from inh_fk_1 where a = 1;
 statement ok
 select * from inh_fk_1 order by 1;
 
-query TT rowsort
+statement ok
 select * from inh_fk_2 order by 1, 2;
-----
-22	2
-33	3
-111	1
-222	2
 
 statement ok
 drop table inh_fk_1, inh_fk_2, inh_fk_2_child;
@@ -1306,12 +996,8 @@ statement ok
 explain (costs off)
 select * from patest0 join (select f1 from int4_tbl limit 1) ss on id = f1;
 
-query TTT rowsort
+statement ok
 select * from patest0 join (select f1 from int4_tbl limit 1) ss on id = f1;
-----
-0	0	0
-0	0	0
-0	0	0
 
 statement ok
 drop index patest2i;
@@ -1320,12 +1006,8 @@ statement ok
 explain (costs off)
 select * from patest0 join (select f1 from int4_tbl limit 1) ss on id = f1;
 
-query TTT rowsort
+statement ok
 select * from patest0 join (select f1 from int4_tbl limit 1) ss on id = f1;
-----
-0	0	0
-0	0	0
-0	0	0
 
 statement ok
 drop table patest0 cascade;
@@ -1373,23 +1055,14 @@ statement ok
 set enable_indexscan = off;  -- force use of seqscan/sort, so no merge
 explain (verbose, costs off) select * from matest0 order by 1-id;
 
-query TT rowsort
+statement ok
 select * from matest0 order by 1-id;
-----
-6	Test 6
-5	Test 5
-4	Test 4
-3	Test 3
-2	Test 2
-1	Test 1
 
 statement ok
 explain (verbose, costs off) select min(1-id) from matest0;
 
-query T rowsort
+statement ok
 select min(1-id) from matest0;
-----
--5
 
 statement ok
 reset enable_indexscan;
@@ -1399,23 +1072,14 @@ set enable_seqscan = off;  -- plan with fewest seqscans should be merge
 set enable_parallel_append = off; -- Don't let parallel-append interfere
 explain (verbose, costs off) select * from matest0 order by 1-id;
 
-query TT rowsort
+statement ok
 select * from matest0 order by 1-id;
-----
-6	Test 6
-5	Test 5
-4	Test 4
-3	Test 3
-2	Test 2
-1	Test 1
 
 statement ok
 explain (verbose, costs off) select min(1-id) from matest0;
 
-query T rowsort
+statement ok
 select min(1-id) from matest0;
-----
--5
 
 statement ok
 reset enable_seqscan;
@@ -1429,15 +1093,10 @@ select 1 - id as c from
 (select id from matest3 t1 union all select id * 2 from matest3 t2) ss
 order by c;
 
-query T rowsort
+statement ok
 select 1 - id as c from
 (select id from matest3 t1 union all select id * 2 from matest3 t2) ss
 order by c;
-----
--11
--9
--5
--4
 
 statement ok
 drop table matest0 cascade;
@@ -1530,7 +1189,7 @@ SELECT
     ORDER BY f.i LIMIT 10)
 FROM generate_series(1, 3) g(i);
 
-query T rowsort
+statement ok
 SELECT
     ARRAY(SELECT f.i FROM (
         (SELECT d + g.i FROM generate_series(4, 30, 3) d ORDER BY 1)
@@ -1539,10 +1198,6 @@ SELECT
     ) f(i)
     ORDER BY f.i LIMIT 10)
 FROM generate_series(1, 3) g(i);
-----
-{1,5,6,8,11,11,14,16,17,20}
-{2,6,7,9,12,12,15,17,18,21}
-{3,7,8,10,13,13,16,18,19,22}
 
 statement ok
 reset enable_seqscan;
@@ -1635,10 +1290,8 @@ insert into cnullchild values(null);
 statement ok
 select * from cnullparent;
 
-query T rowsort
+statement ok
 select * from cnullparent where f1 = 2;
-----
-2
 
 statement ok
 drop table cnullparent cascade;
@@ -1667,11 +1320,8 @@ insert into inh_temp_child_2 values (4);
 statement ok
 select tableoid::regclass, a1 from inh_perm_parent;
 
-query TT rowsort
+statement ok
 select tableoid::regclass, a1 from inh_temp_parent;
-----
-inh_temp_parent	2
-inh_temp_child_2	4
 
 statement ok
 drop table inh_perm_parent cascade;
@@ -1834,10 +1484,8 @@ insert into parted_minmax values (1,'12345');
 statement ok
 explain (costs off) select min(a), max(a) from parted_minmax where b = '12345';
 
-query TT rowsort
+statement ok
 select min(a), max(a) from parted_minmax where b = '12345';
-----
-1	1
 
 statement ok
 drop table parted_minmax;

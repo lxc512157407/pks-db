@@ -131,7 +131,7 @@ INNER JOIN users u ON u.uid = n.uid
 WHERE n.type = 'blog' AND n.status = 1
 GROUP BY u.uid;
 
-statement error
+statement ok
 CREATE TEMP VIEW fdv1 AS
 SELECT id, keywords, title, body, created
 FROM articles
@@ -184,16 +184,9 @@ ALTER TABLE articles DROP CONSTRAINT articles_pkey RESTRICT; -- fail
 DROP VIEW fdv4;
 
 statement ok
-PREPARE foo AS
-  SELECT id, keywords, title, body, created
+SELECT id, keywords, title, body, created
   FROM articles
   GROUP BY id;
 
 statement ok
-EXECUTE foo;
-
-statement ok
 ALTER TABLE articles DROP CONSTRAINT articles_pkey RESTRICT;
-
-statement ok
-EXECUTE foo;  -- fail

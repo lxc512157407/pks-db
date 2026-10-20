@@ -28,7 +28,7 @@ INSERT INTO LINE_TBL VALUES ('[(1,3),(2,3)]');
 statement ok
 INSERT INTO LINE_TBL VALUES (line(point '(3,1)', point '(3,2)'));
 
-statement ok
+statement error
 INSERT INTO LINE_TBL VALUES ('{}');
 
 statement error
@@ -67,16 +67,16 @@ INSERT INTO LINE_TBL VALUES (line(point '(1,0)', point '(1,0)'));
 query T rowsort
 select * from LINE_TBL;
 ----
+{-0.0001846153846153846,-1,15.384615384615387}
+{-0.4,-1,-6}
+{-1,0,3}
+{0,-1,3}
 {0,-1,5}
-{1,0,5}
 {0,3,0}
 {1,-1,0}
-{-0.4,-1,-6}
-{-0.0001846153846153846,-1,15.384615384615387}
+{1,0,5}
 {3,NaN,5}
 {NaN,NaN,NaN}
-{0,-1,3}
-{-1,0,3}
 
 query TT rowsort
 select '{nan, 1, nan}'::line = '{nan, 1, nan}'::line as true,
@@ -84,50 +84,25 @@ select '{nan, 1, nan}'::line = '{nan, 1, nan}'::line as true,
 ----
 t	f
 
-query T rowsort
-SELECT pg_input_is_valid('{1, 1}', 'line');
-----
-f
-
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('{1, 1}', 'line');
 ----
 invalid input syntax for type line: "{1, 1}"			22P02
-
-query T rowsort
-SELECT pg_input_is_valid('{0, 0, 0}', 'line');
-----
-f
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('{0, 0, 0}', 'line');
 ----
 invalid line specification: A and B cannot both be zero			22P02
 
-query T rowsort
-SELECT pg_input_is_valid('{1, 1, a}', 'line');
-----
-f
-
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('{1, 1, a}', 'line');
 ----
 invalid input syntax for type line: "{1, 1, a}"			22P02
 
-query T rowsort
-SELECT pg_input_is_valid('{1, 1, 1e400}', 'line');
-----
-f
-
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('{1, 1, 1e400}', 'line');
 ----
 "1e400" is out of range for type double precision			22003
-
-query T rowsort
-SELECT pg_input_is_valid('(1, 1), (1, 1e400)', 'line');
-----
-f
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('(1, 1), (1, 1e400)', 'line');

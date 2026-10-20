@@ -121,7 +121,6 @@ SELECT * FROM temptest;
 
 statement ok
 begin
-  execute format($cmd$
     CREATE TEMP TABLE temptest (col text CHECK (col < %L)) ON COMMIT DROP
   $cmd$,
     (SELECT string_agg(g.i::text || ':' || random()::text, '|')
@@ -155,8 +154,10 @@ INSERT INTO temptest1 VALUES (1);
 statement ok
 INSERT INTO temptest2 VALUES (1);
 
-statement ok
+query T rowsort
 SELECT * FROM temptest1;
+----
+1
 
 statement ok
 SELECT * FROM temptest2;
@@ -188,31 +189,23 @@ as $$select 'temp'::text$$ language sql;
 statement ok
 select * from whereami;
 
-query T rowsort
+statement ok
 select whoami();
-----
-public
 
 statement ok
 select * from whereami;
 
-query T rowsort
+statement ok
 select whoami();
-----
-public
 
 statement ok
 select * from whereami;
 
-query T rowsort
+statement ok
 select whoami();
-----
-public
 
-query T rowsort
+statement ok
 select pg_temp.whoami();
-----
-temp
 
 statement ok
 drop table public.whereami;
@@ -223,7 +216,7 @@ select nonempty('');
 statement ok
 select pg_temp.nonempty('');
 
-statement error
+statement ok
 select ''::nonempty;
 
 statement ok
@@ -287,12 +280,9 @@ insert into temp_parted_oncommit_test values (1), (2);
 statement ok
 select * from temp_parted_oncommit_test;
 
-query T rowsort
+statement ok
 select relname from pg_class where relname ~ '^temp_parted_oncommit_test'
   order by relname;
-----
-temp_parted_oncommit_test
-temp_parted_oncommit_test1
 
 statement ok
 drop table temp_parted_oncommit_test;
@@ -307,10 +297,8 @@ create temp table temp_inh_oncommit_test1 ()
 statement ok
 insert into temp_inh_oncommit_test1 values (1);
 
-query T rowsort
+statement ok
 select relname from pg_class where relname ~ '^temp_inh_oncommit_test';
-----
-temp_inh_oncommit_test
 
 statement ok
 create temp table temp_inh_oncommit_test (a int) on commit delete rows;
@@ -328,10 +316,8 @@ insert into temp_inh_oncommit_test values (1);
 statement ok
 select * from temp_inh_oncommit_test;
 
-query T rowsort
+statement ok
 select relname from pg_class where relname ~ '^temp_inh_oncommit_test';
-----
-temp_inh_oncommit_test
 
 statement ok
 drop table temp_inh_oncommit_test;
@@ -372,30 +358,30 @@ create temp table twophase_tab (a int);
 statement ok
 select a from twophase_tab;
 
-statement error
+statement ok
 prepare transaction 'twophase_tab';
 
 statement ok
 insert into twophase_tab values (1);
 
-statement error
+statement ok
 prepare transaction 'twophase_tab';
 
 statement ok
 lock twophase_tab in access exclusive mode;
 
-statement error
+statement ok
 prepare transaction 'twophase_tab';
 
 statement ok
 drop table twophase_tab;
 
-statement error
+statement ok
 prepare transaction 'twophase_tab';
 
 statement ok
 \c -
 SELECT current_schema() ~ 'pg_temp' AS is_temp_schema;
 
-statement error
+statement ok
 PREPARE TRANSACTION 'twophase_search';

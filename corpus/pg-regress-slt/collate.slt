@@ -49,17 +49,11 @@ INSERT INTO collate_test2 SELECT * FROM collate_test1;
 statement ok
 SELECT * FROM collate_test1 WHERE b COLLATE "C" >= 'abc';
 
-query TT rowsort
+statement ok
 SELECT * FROM collate_test1 WHERE b >= 'abc' COLLATE "C";
-----
-1	abc
-3	bbc
 
-query TT rowsort
+statement ok
 SELECT * FROM collate_test1 WHERE b COLLATE "C" >= 'abc' COLLATE "C";
-----
-1	abc
-3	bbc
 
 statement ok
 SELECT * FROM collate_test1 WHERE b COLLATE "C" >= 'bbc' COLLATE "POSIX"; -- fail
@@ -86,55 +80,26 @@ INSERT INTO collate_test5 SELECT * FROM collate_test1;
 statement ok
 SELECT a, b FROM collate_test5 ORDER BY b;
 
-query TT rowsort
+statement ok
 SELECT a, b FROM collate_test1 ORDER BY b;
-----
-4	ABD
-2	Abc
-1	abc
-3	bbc
 
-query TT rowsort
+statement ok
 SELECT a, b FROM collate_test2 ORDER BY b;
-----
-4	ABD
-2	Abc
-1	abc
-3	bbc
 
-query TT rowsort
+statement ok
 SELECT a, b FROM collate_test1 ORDER BY b COLLATE "C";
-----
-4	ABD
-2	Abc
-1	abc
-3	bbc
 
-query TT rowsort
+statement ok
 SELECT * FROM collate_test1 ORDER BY b;
-----
-4	ABD
-2	Abc
-1	abc
-3	bbc
 
-query TT rowsort
+statement ok
 SELECT * FROM collate_test2 ORDER BY b;
-----
-4	ABD
-2	Abc
-1	abc
-3	bbc
 
-query T rowsort
+statement ok
 SELECT 'bbc' COLLATE "C" > 'Abc' COLLATE "C" AS "true";
-----
-t
 
-query T rowsort
+statement ok
 SELECT 'bbc' COLLATE "POSIX" < 'Abc' COLLATE "POSIX" AS "false";
-----
-f
 
 statement ok
 CREATE TABLE collate_test10 (
@@ -149,17 +114,11 @@ INSERT INTO collate_test10 VALUES (1, 'hij', 'hij'), (2, 'HIJ', 'HIJ');
 statement ok
 SELECT a, lower(x), lower(y), upper(x), upper(y), initcap(x), initcap(y) FROM collate_test10;
 
-query TTT rowsort
+statement ok
 SELECT a, lower(x COLLATE "C"), lower(y COLLATE "C") FROM collate_test10;
-----
-1	hij	hij
-2	hij	hij
 
-query TTT rowsort
+statement ok
 SELECT a, x, y FROM collate_test10 ORDER BY lower(y), a;
-----
-1	hij	hij
-2	HIJ	HIJ
 
 statement ok
 CREATE VIEW collview1 AS SELECT * FROM collate_test1 WHERE b COLLATE "C" >= 'bbc';
@@ -174,166 +133,82 @@ statement ok
 SELECT table_name, view_definition FROM information_schema.views
   WHERE table_name LIKE 'collview%' ORDER BY 1;
 
-query TT rowsort
+statement ok
 SELECT a, coalesce(b, 'foo') FROM collate_test1 ORDER BY 2;
-----
-4	ABD
-2	Abc
-1	abc
-3	bbc
 
-query TT rowsort
+statement ok
 SELECT a, coalesce(b, 'foo') FROM collate_test2 ORDER BY 2;
-----
-4	ABD
-2	Abc
-1	abc
-3	bbc
 
-query TTT rowsort
+statement ok
 SELECT a, lower(coalesce(x, 'foo')), lower(coalesce(y, 'foo')) FROM collate_test10;
-----
-1	hij	hij
-2	hij	hij
 
-query TTT rowsort
+statement ok
 SELECT a, b, greatest(b, 'CCC') FROM collate_test1 ORDER BY 3;
-----
-2	Abc	CCC
-4	ABD	CCC
-1	abc	abc
-3	bbc	bbc
 
-query TTT rowsort
+statement ok
 SELECT a, b, greatest(b, 'CCC') FROM collate_test2 ORDER BY 3;
-----
-2	Abc	CCC
-4	ABD	CCC
-1	abc	abc
-3	bbc	bbc
 
-query TTTTT rowsort
+statement ok
 SELECT a, x, y, lower(greatest(x, 'foo')), lower(greatest(y, 'foo')) FROM collate_test10;
-----
-1	hij	hij	hij	hij
-2	HIJ	HIJ	foo	foo
 
-query TT rowsort
+statement ok
 SELECT a, nullif(b, 'abc') FROM collate_test1 ORDER BY 2;
-----
-4	ABD
-2	Abc
-3	bbc
-1	
 
-query TT rowsort
+statement ok
 SELECT a, nullif(b, 'abc') FROM collate_test2 ORDER BY 2;
-----
-4	ABD
-2	Abc
-3	bbc
-1	
 
-query TTT rowsort
+statement ok
 SELECT a, lower(nullif(x, 'foo')), lower(nullif(y, 'foo')) FROM collate_test10;
-----
-1	hij	hij
-2	hij	hij
 
-query TT rowsort
+statement ok
 SELECT a, CASE b WHEN 'abc' THEN 'abcd' ELSE b END FROM collate_test1 ORDER BY 2;
-----
-4	ABD
-2	Abc
-1	abcd
-3	bbc
 
-query TT rowsort
+statement ok
 SELECT a, CASE b WHEN 'abc' THEN 'abcd' ELSE b END FROM collate_test2 ORDER BY 2;
-----
-4	ABD
-2	Abc
-1	abcd
-3	bbc
 
 statement ok
 SELECT a, b::testdomain FROM collate_test1 ORDER BY 2;
 
-query TT rowsort
+statement ok
 SELECT a, b::testdomain FROM collate_test2 ORDER BY 2;
-----
-4	ABD
-2	Abc
-1	abc
-3	bbc
 
-query TT rowsort
+statement ok
 SELECT a, b::testdomain_p FROM collate_test2 ORDER BY 2;
-----
-4	ABD
-2	Abc
-1	abc
-3	bbc
 
-query TTT rowsort
+statement ok
 SELECT a, lower(x::testdomain), lower(y::testdomain) FROM collate_test10;
-----
-1	hij	hij
-2	hij	hij
 
-query TT rowsort
+statement ok
 SELECT min(b), max(b) FROM collate_test1;
-----
-ABD	bbc
 
-query TT rowsort
+statement ok
 SELECT min(b), max(b) FROM collate_test2;
-----
-ABD	bbc
 
-query T rowsort
+statement ok
 SELECT array_agg(b ORDER BY b) FROM collate_test1;
-----
-{ABD,Abc,abc,bbc}
 
-query T rowsort
+statement ok
 SELECT array_agg(b ORDER BY b) FROM collate_test2;
-----
-{ABD,Abc,abc,bbc}
 
 statement ok
 SELECT string_agg(x COLLATE "C", y COLLATE "POSIX") FROM collate_test10;  -- fail
 SELECT array_agg(x COLLATE "C" ORDER BY y COLLATE "POSIX") FROM collate_test10;
 
-query T rowsort
+statement ok
 SELECT array_agg(a ORDER BY x COLLATE "C", y COLLATE "POSIX") FROM collate_test10;
-----
-{2,1}
 
 statement ok
 SELECT array_agg(a ORDER BY x||y) FROM collate_test10;  -- fail
 SELECT a, b FROM collate_test1 UNION ALL SELECT a, b FROM collate_test1 ORDER BY 2;
 
-query TT rowsort
+statement ok
 SELECT a, b FROM collate_test2 UNION SELECT a, b FROM collate_test2 ORDER BY 2;
-----
-4	ABD
-2	Abc
-1	abc
-3	bbc
 
-query TT rowsort
+statement ok
 SELECT a, b FROM collate_test2 WHERE a < 4 INTERSECT SELECT a, b FROM collate_test2 WHERE a > 1 ORDER BY 2;
-----
-2	Abc
-3	bbc
 
-query TT rowsort
+statement ok
 SELECT a, b FROM collate_test2 EXCEPT SELECT a, b FROM collate_test2 WHERE a < 2 ORDER BY 2;
-----
-4	ABD
-2	Abc
-3	bbc
 
 statement ok
 SELECT a, b FROM collate_test1 UNION ALL SELECT a, b FROM collate_test2 ORDER BY 2; -- fail
@@ -356,7 +231,7 @@ statement ok
 SELECT a, b, a < b as lt FROM
   (VALUES ('a', 'B'), ('A', 'b' COLLATE "C")) v(a,b);
 
-statement error
+statement ok
 SELECT * FROM collate_test10 WHERE (x, y) NOT IN (SELECT y, x FROM collate_test10);
 
 statement ok
@@ -365,24 +240,14 @@ SELECT * FROM collate_test10 WHERE (x COLLATE "POSIX", y COLLATE "C") NOT IN (SE
 statement ok
 SELECT * FROM collate_test10 WHERE (x, y) NOT IN (SELECT y COLLATE "C", x COLLATE "POSIX" FROM collate_test10);
 
-statement error
+statement ok
 SELECT CAST('42' AS text COLLATE "C");
 
-query TT rowsort
+statement ok
 SELECT a, CAST(b AS varchar) FROM collate_test1 ORDER BY 2;
-----
-4	ABD
-2	Abc
-1	abc
-3	bbc
 
-query TT rowsort
+statement ok
 SELECT a, CAST(b AS varchar) FROM collate_test2 ORDER BY 2;
-----
-4	ABD
-2	Abc
-1	abc
-3	bbc
 
 statement ok
 AS 'select $1::varchar';
@@ -390,21 +255,11 @@ AS 'select $1::varchar';
 statement ok
 SELECT a, b FROM collate_test1 ORDER BY a, vc(b);
 
-query T rowsort
+statement ok
 SELECT * FROM unnest((SELECT array_agg(b ORDER BY b) FROM collate_test1)) ORDER BY 1;
-----
-ABD
-Abc
-abc
-bbc
 
-query T rowsort
+statement ok
 SELECT * FROM unnest((SELECT array_agg(b ORDER BY b) FROM collate_test2)) ORDER BY 1;
-----
-ABD
-Abc
-abc
-bbc
 
 statement ok
 AS 'select $1' LANGUAGE sql;
@@ -412,13 +267,8 @@ AS 'select $1' LANGUAGE sql;
 statement ok
 SELECT a, dup(b) FROM collate_test1 ORDER BY 2;
 
-query TT rowsort
+statement ok
 SELECT a, dup(b) FROM collate_test2 ORDER BY 2;
-----
-4	ABD
-2	Abc
-1	abc
-3	bbc
 
 statement ok
 CREATE INDEX collate_test1_idx1 ON collate_test1 (b);

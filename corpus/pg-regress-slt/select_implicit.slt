@@ -34,17 +34,24 @@ INSERT INTO test_missing_target VALUES (8, 4, 'CCCC', 'I');
 statement ok
 INSERT INTO test_missing_target VALUES (9, 4, 'CCCC', 'j');
 
-statement ok
+query TT rowsort
 SELECT c, count(*) FROM test_missing_target GROUP BY test_missing_target.c ORDER BY c;
+----
+ABAB	2
+BBBB	2
+CCCC	2
+XXXX	1
+bbbb	1
+cccc	2
 
 query T rowsort
 SELECT count(*) FROM test_missing_target GROUP BY test_missing_target.c ORDER BY c;
 ----
-2
-2
-2
 1
 1
+2
+2
+2
 2
 
 statement error
@@ -70,24 +77,24 @@ SELECT test_missing_target.b, count(*)
 query T rowsort
 SELECT c FROM test_missing_target ORDER BY a;
 ----
+ABAB
+ABAB
+BBBB
+BBBB
+CCCC
+CCCC
 XXXX
-ABAB
-ABAB
-BBBB
-BBBB
 bbbb
 cccc
 cccc
-CCCC
-CCCC
 
 query T rowsort
 SELECT count(*) FROM test_missing_target GROUP BY b ORDER BY b desc;
 ----
-4
-3
-2
 1
+2
+3
+4
 
 query T rowsort
 SELECT count(*) FROM test_missing_target ORDER BY 1 desc;
@@ -195,10 +202,10 @@ SELECT count(c) FROM test_missing_target
 GROUP BY lower(test_missing_target.c)
 ORDER BY lower(test_missing_target.c);
 ----
+1
 2
 3
 4
-1
 
 statement error
 SELECT count(a) FROM test_missing_target GROUP BY a ORDER BY b;
@@ -207,8 +214,8 @@ query T rowsort
 SELECT count(b) FROM test_missing_target GROUP BY b/2 ORDER BY b/2;
 ----
 1
-5
 4
+5
 
 query TT rowsort
 SELECT lower(test_missing_target.c), count(c)
@@ -237,8 +244,8 @@ query T rowsort
 SELECT count(b) FROM test_missing_target
 	GROUP BY (b + 1) / 2 ORDER BY (b + 1) / 2 desc;
 ----
-7
 3
+7
 
 statement error
 SELECT count(x.a) FROM test_missing_target x, test_missing_target y

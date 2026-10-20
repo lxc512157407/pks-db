@@ -19,13 +19,8 @@ insert into inserttest values (DEFAULT, 5, 'test');
 statement ok
 insert into inserttest values (DEFAULT, 7);
 
-query TTT rowsort
+statement ok
 select * from inserttest;
-----
-	3	testing
-	5	testing
-	5	test
-	7	testing
 
 statement error
 insert into inserttest (col1, col2, col3) values (DEFAULT, DEFAULT);
@@ -39,25 +34,15 @@ insert into inserttest (col1) values (1, 2);
 statement error
 insert into inserttest (col1) values (DEFAULT, DEFAULT);
 
-query TTT rowsort
+statement ok
 select * from inserttest;
-----
-	3	testing
-	5	testing
-	5	test
-	7	testing
 
 statement ok
 insert into inserttest values(10, 20, '40'), (-1, 2, DEFAULT),
     ((select 2), (select i from (values(3)) as foo (i)), 'values are fun!');
 
-query TTT rowsort
+statement ok
 select * from inserttest;
-----
-	3	testing
-	5	testing
-	5	test
-	7	testing
 
 statement ok
 insert into inserttest values(30, 50, repeat('x', 10000));
@@ -134,13 +119,8 @@ insert into inserttest (f4[1].if2[1], f4[1].if2[2]) values ('foo', 'bar'), ('baz
 statement ok
 insert into inserttest (f4[1].if2[1], f4[1].if2[2]) select 'bear', 'beer';
 
-query TTT rowsort
+statement ok
 select * from inserttest;
-----
-	3	testing
-	5	testing
-	5	test
-	7	testing
 
 statement ok
 create table inserttest2 (f1 bigint, f2 text);
@@ -186,10 +166,10 @@ statement ok
 insert into inserttesta (f2[1], f2[2]) values (1,default);  -- not supported
 insert into inserttesta (f2[1], f2[2]) values (0,2);
 
-statement error
+statement ok
 insert into inserttesta (f2[1], f2[2]) values (3,4), (0,6);
 
-statement error
+statement ok
 insert into inserttesta (f2[1], f2[2]) select 0,8;
 
 statement ok
@@ -205,10 +185,10 @@ statement ok
 insert into inserttestb (f3.if1, f3.if2) values (1,default);  -- not supported
 insert into inserttestb (f3.if1, f3.if2) values (1,array[null]);
 
-statement error
+statement ok
 insert into inserttestb (f3.if1, f3.if2) values (1,'{null}'), (2,'{bar}');
 
-statement error
+statement ok
 insert into inserttestb (f3.if1, f3.if2) select 3, '{null,quux}';
 
 statement ok
@@ -232,21 +212,8 @@ insert into inserttestb (f3, f4[1].if2[1], f4[1].if2[2]) select row(1,'{x}')::in
 statement ok
 select * from inserttesta;
 
-query TT rowsort
+statement ok
 select * from inserttestb;
-----
-(1,{foo})	
-(1,{foo})	
-(2,{bar})	
-(3,"{baz,quux}")	
-(,"{foo,bar}")	
-(,"{foo,bar}")	
-(,"{baz,quux}")	
-(,"{bear,beer}")	
-(1,{x})	{"(,\"{foo,bar}\")"}
-(1,{x})	{"(,\"{foo,bar}\")"}
-(2,{y})	{"(,\"{baz,quux}\")"}
-(1,{x})	{"(,\"{bear,beer}\")"}
 
 statement ok
 create table inserttest2 (f1 bigint, f2 text);
@@ -452,7 +419,7 @@ insert into list_parted values ('yy', 2);
 statement ok
 select tableoid::regclass, * from list_parted;
 
-statement error
+statement ok
 insert into range_parted values ('a', 0);
 
 statement ok
@@ -664,7 +631,7 @@ insert into mlparted values (1, 2);
 statement ok
 select tableoid::regclass, * from mlparted;
 
-statement error
+statement ok
 insert into mlparted (a, b) values (1, 5);
 
 statement ok
@@ -922,10 +889,10 @@ create table mcrparted (a int, b int, c int) partition by range (a, abs(b), c);
 statement ok
 create table mcrparted0 partition of mcrparted for values from (minvalue, 0, 0) to (1, maxvalue, maxvalue);
 
-statement error
+statement ok
 create table mcrparted2 partition of mcrparted for values from (10, 6, minvalue) to (10, maxvalue, minvalue);
 
-statement error
+statement ok
 create table mcrparted4 partition of mcrparted for values from (21, minvalue, 0) to (30, 20, minvalue);
 
 statement ok

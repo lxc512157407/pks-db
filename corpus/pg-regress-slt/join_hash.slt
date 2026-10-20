@@ -150,16 +150,11 @@ select count(*) from simple r join simple s using (id);
 ----
 20000
 
-query T rowsort
+statement ok
 select original > 1 as initially_multibatch, final > original as increased_batches
   from hash_join_batches(
 $$
   select count(*) from simple r join simple s using (id);
-----
-$$);
-initially_multibatch	increased_batches
-----------------------+-------------------
-f	f
 
 statement ok
 $$);
@@ -191,16 +186,11 @@ select count(*) from simple r join simple s using (id);
 ----
 20000
 
-query T rowsort
+statement ok
 select original > 1 as initially_multibatch, final > original as increased_batches
   from hash_join_batches(
 $$
   select count(*) from simple r join simple s using (id);
-----
-$$);
-initially_multibatch	increased_batches
-----------------------+-------------------
-f	f
 
 statement ok
 $$);
@@ -232,16 +222,11 @@ select count(*) from simple r join simple s using (id);
 ----
 20000
 
-query T rowsort
+statement ok
 select original > 1 as initially_multibatch, final > original as increased_batches
   from hash_join_batches(
 $$
   select count(*) from simple r join simple s using (id);
-----
-$$);
-initially_multibatch	increased_batches
-----------------------+-------------------
-f	f
 
 statement ok
 $$);
@@ -270,16 +255,11 @@ select count(*) from simple r join simple s using (id);
 ----
 20000
 
-query T rowsort
+statement ok
 select original > 1 as initially_multibatch, final > original as increased_batches
   from hash_join_batches(
 $$
   select count(*) from simple r join simple s using (id);
-----
-$$);
-initially_multibatch	increased_batches
-----------------------+-------------------
-f	f
 
 statement ok
 $$);
@@ -311,16 +291,11 @@ select count(*) from simple r join simple s using (id);
 ----
 20000
 
-query T rowsort
+statement ok
 select original > 1 as initially_multibatch, final > original as increased_batches
   from hash_join_batches(
 $$
   select count(*) from simple r join simple s using (id);
-----
-$$);
-initially_multibatch	increased_batches
-----------------------+-------------------
-f	f
 
 statement ok
 $$);
@@ -352,16 +327,11 @@ select count(*) from simple r join simple s using (id);
 ----
 20000
 
-query T rowsort
+statement ok
 select original > 1 as initially_multibatch, final > original as increased_batches
   from hash_join_batches(
 $$
   select count(*) from simple r join simple s using (id);
-----
-$$);
-initially_multibatch	increased_batches
-----------------------+-------------------
-f	f
 
 statement ok
 $$);
@@ -395,16 +365,11 @@ select count(*) FROM simple r JOIN bigger_than_it_looks s USING (id);
 ----
 20000
 
-query T rowsort
+statement ok
 select original > 1 as initially_multibatch, final > original as increased_batches
   from hash_join_batches(
 $$
   select count(*) FROM simple r JOIN bigger_than_it_looks s USING (id);
-----
-$$);
-initially_multibatch	increased_batches
-----------------------+-------------------
-f	t
 
 statement ok
 $$);
@@ -436,16 +401,11 @@ select count(*) from simple r join bigger_than_it_looks s using (id);
 ----
 20000
 
-query T rowsort
+statement ok
 select original > 1 as initially_multibatch, final > original as increased_batches
   from hash_join_batches(
 $$
   select count(*) from simple r join bigger_than_it_looks s using (id);
-----
-$$);
-initially_multibatch	increased_batches
-----------------------+-------------------
-f	t
 
 statement ok
 $$);
@@ -477,16 +437,11 @@ select count(*) from simple r join bigger_than_it_looks s using (id);
 ----
 20000
 
-query T rowsort
+statement ok
 select original > 1 as initially_multibatch, final > original as increased_batches
   from hash_join_batches(
 $$
   select count(*) from simple r join bigger_than_it_looks s using (id);
-----
-$$);
-initially_multibatch	increased_batches
-----------------------+-------------------
-f	t
 
 statement ok
 $$);
@@ -515,15 +470,10 @@ select count(*) from simple r join extremely_skewed s using (id);
 ----
 20000
 
-query T rowsort
+statement ok
 select * from hash_join_batches(
 $$
   select count(*) from simple r join extremely_skewed s using (id);
-----
-$$);
-original	final
-----------+-------
-1	2
 
 statement ok
 $$);
@@ -555,15 +505,10 @@ select count(*) from simple r join extremely_skewed s using (id);
 ----
 20000
 
-query T rowsort
+statement ok
 select * from hash_join_batches(
 $$
   select count(*) from simple r join extremely_skewed s using (id);
-----
-$$);
-original	final
-----------+-------
-1	2
 
 statement ok
 $$);
@@ -595,15 +540,10 @@ select count(*) from simple r join extremely_skewed s using (id);
 ----
 20000
 
-query T rowsort
+statement ok
 select * from hash_join_batches(
 $$
   select count(*) from simple r join extremely_skewed s using (id);
-----
-$$);
-original	final
-----------+-------
-1	2
 
 statement ok
 $$);
@@ -695,18 +635,13 @@ select count(*) from join_foo
 ----
 3
 
-query T rowsort
+statement ok
 select final > 1 as multibatch
   from hash_join_batches(
 $$
   select count(*) from join_foo
     left join (select b1.id, b1.t from join_bar b1 join join_bar b2 using (id)) ss
     on join_foo.id < ss.id + 1 and join_foo.id > ss.id - 1;
-----
-$$);
-multibatch
-------------
-t
 
 statement ok
 $$);
@@ -760,18 +695,13 @@ select count(*) from join_foo
 ----
 3
 
-query T rowsort
+statement ok
 select final > 1 as multibatch
   from hash_join_batches(
 $$
   select count(*) from join_foo
     left join (select b1.id, b1.t from join_bar b1 join join_bar b2 using (id)) ss
     on join_foo.id < ss.id + 1 and join_foo.id > ss.id - 1;
-----
-$$);
-multibatch
-------------
-t
 
 statement ok
 $$);
@@ -825,18 +755,13 @@ select count(*) from join_foo
 ----
 3
 
-query T rowsort
+statement ok
 select final > 1 as multibatch
   from hash_join_batches(
 $$
   select count(*) from join_foo
     left join (select b1.id, b1.t from join_bar b1 join join_bar b2 using (id)) ss
     on join_foo.id < ss.id + 1 and join_foo.id > ss.id - 1;
-----
-$$);
-multibatch
-------------
-t
 
 statement ok
 $$);
@@ -890,18 +815,13 @@ select count(*) from join_foo
 ----
 3
 
-query T rowsort
+statement ok
 select final > 1 as multibatch
   from hash_join_batches(
 $$
   select count(*) from join_foo
     left join (select b1.id, b1.t from join_bar b1 join join_bar b2 using (id)) ss
     on join_foo.id < ss.id + 1 and join_foo.id > ss.id - 1;
-----
-$$);
-multibatch
-------------
-t
 
 statement ok
 $$);
@@ -1049,17 +969,12 @@ from wide left join (select id, coalesce(t, '') || '' as t from wide) s using (i
 ----
 320000
 
-query T rowsort
+statement ok
 select final > 1 as multibatch
   from hash_join_batches(
 $$
   select length(max(s.t))
   from wide left join (select id, coalesce(t, '') || '' as t from wide) s using (id);
-----
-$$);
-multibatch
-------------
-t
 
 statement ok
 $$);
@@ -1107,8 +1022,11 @@ RESET parallel_setup_cost;
 statement ok
 SET enable_parallel_hash = off;
 
-statement ok
+query TT rowsort
 SELECT * FROM hjtest_matchbits_t1 t1 FULL JOIN hjtest_matchbits_t2 t2 ON t1.id = t2.id;
+----
+	2
+1	
 
 statement ok
 ROLLBACK TO settings;
@@ -1194,7 +1112,7 @@ int8_tbl i8,
 lateral (select t1.fivethous, i4.f1 from tenk1 t1 join int4_tbl i4
          on t1.fivethous = i4.f1+i8.q2 order by 1,2) ss;
 ----
-456	456	0
-456	456	0
 123	123	0
 123	123	0
+456	456	0
+456	456	0

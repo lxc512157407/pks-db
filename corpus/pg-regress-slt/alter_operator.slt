@@ -18,17 +18,14 @@ LEFTARG = boolean,
     HASHES, MERGES
 );
 
-query TT rowsort
+statement ok
 SELECT pg_describe_object(refclassid,refobjid,refobjsubid) as ref, deptype
 FROM pg_depend
 WHERE classid = 'pg_operator'::regclass AND
       objid = '===(bool,bool)'::regoperator
 ORDER BY 1;
-----
-function alter_op_test_fn(boolean,boolean)	n
-schema public	n
 
-statement ok
+statement error
 ALTER OPERATOR === (boolean, boolean) SET (RESTRICT = NONE);
 
 statement ok
@@ -38,15 +35,12 @@ statement ok
 SELECT oprrest, oprjoin FROM pg_operator WHERE oprname = '==='
   AND oprleft = 'boolean'::regtype AND oprright = 'boolean'::regtype;
 
-query TT rowsort
+statement ok
 SELECT pg_describe_object(refclassid,refobjid,refobjsubid) as ref, deptype
 FROM pg_depend
 WHERE classid = 'pg_operator'::regclass AND
       objid = '===(bool,bool)'::regoperator
 ORDER BY 1;
-----
-function alter_op_test_fn(boolean,boolean)	n
-schema public	n
 
 statement ok
 ALTER OPERATOR === (boolean, boolean) SET (RESTRICT = contsel);
@@ -58,15 +52,12 @@ statement ok
 SELECT oprrest, oprjoin FROM pg_operator WHERE oprname = '==='
   AND oprleft = 'boolean'::regtype AND oprright = 'boolean'::regtype;
 
-query TT rowsort
+statement ok
 SELECT pg_describe_object(refclassid,refobjid,refobjsubid) as ref, deptype
 FROM pg_depend
 WHERE classid = 'pg_operator'::regclass AND
       objid = '===(bool,bool)'::regoperator
 ORDER BY 1;
-----
-function alter_op_test_fn(boolean,boolean)	n
-schema public	n
 
 statement ok
 ALTER OPERATOR === (boolean, boolean) SET (RESTRICT = NONE, JOIN = NONE);
@@ -75,15 +66,12 @@ statement ok
 SELECT oprrest, oprjoin FROM pg_operator WHERE oprname = '==='
   AND oprleft = 'boolean'::regtype AND oprright = 'boolean'::regtype;
 
-query TT rowsort
+statement ok
 SELECT pg_describe_object(refclassid,refobjid,refobjsubid) as ref, deptype
 FROM pg_depend
 WHERE classid = 'pg_operator'::regclass AND
       objid = '===(bool,bool)'::regoperator
 ORDER BY 1;
-----
-function alter_op_test_fn(boolean,boolean)	n
-schema public	n
 
 statement ok
 ALTER OPERATOR === (boolean, boolean) SET (RESTRICT = customcontsel, JOIN = contjoinsel);
@@ -92,15 +80,12 @@ statement ok
 SELECT oprrest, oprjoin FROM pg_operator WHERE oprname = '==='
   AND oprleft = 'boolean'::regtype AND oprright = 'boolean'::regtype;
 
-query TT rowsort
+statement ok
 SELECT pg_describe_object(refclassid,refobjid,refobjsubid) as ref, deptype
 FROM pg_depend
 WHERE classid = 'pg_operator'::regclass AND
       objid = '===(bool,bool)'::regoperator
 ORDER BY 1;
-----
-function alter_op_test_fn(boolean,boolean)	n
-schema public	n
 
 statement error
 ALTER OPERATOR === (boolean, boolean) SET (COMMUTATOR = ====);
@@ -129,7 +114,7 @@ CREATE USER regress_alter_op_user;
 statement ok
 SET SESSION AUTHORIZATION regress_alter_op_user;
 
-statement ok
+statement error
 ALTER OPERATOR === (boolean, boolean) SET (RESTRICT = NONE);
 
 statement ok

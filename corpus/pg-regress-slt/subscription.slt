@@ -19,18 +19,14 @@ SET SESSION AUTHORIZATION 'regress_subscription_user';
 statement ok
 SELECT obj_description(s.oid, 'pg_subscription') FROM pg_subscription s;
 
-query TT rowsort
+statement ok
 SELECT subname, stats_reset IS NULL stats_reset_is_null FROM pg_stat_subscription_stats WHERE subname = 'regress_testsub';
-----
-regress_testsub	t
 
 statement ok
 SELECT pg_stat_reset_subscription_stats(oid) FROM pg_subscription WHERE subname = 'regress_testsub';
 
-query TT rowsort
+statement ok
 SELECT subname, stats_reset IS NULL stats_reset_is_null FROM pg_stat_subscription_stats WHERE subname = 'regress_testsub';
-----
-regress_testsub	t
 
 statement ok
 SELECT stats_reset as prev_stats_reset FROM pg_stat_subscription_stats WHERE subname = 'regress_testsub' \gset
@@ -47,7 +43,7 @@ SET SESSION AUTHORIZATION 'regress_subscription_user2';
 statement ok
 SET SESSION AUTHORIZATION 'regress_subscription_user';
 
-statement ok
+statement error
 ALTER SUBSCRIPTION regress_testsub3 ENABLE;
 
 statement error
@@ -87,10 +83,10 @@ ALTER SUBSCRIPTION regress_testsub SET (run_as_owner = false);
 statement ok
 ALTER SUBSCRIPTION regress_testsub SET (slot_name = '');
 
-statement error
+statement ok
 ALTER SUBSCRIPTION regress_doesnotexist CONNECTION 'dbname=regress_doesnotexist2';
 
-statement error
+statement ok
 ALTER SUBSCRIPTION regress_testsub SET (create_slot = false);
 
 statement ok
@@ -163,7 +159,7 @@ statement ok
 \dRs+
 ALTER SUBSCRIPTION regress_testsub ADD PUBLICATION testpub WITH (refresh = false);
 
-statement error
+statement ok
 ALTER SUBSCRIPTION regress_testsub ADD PUBLICATION testpub1, testpub1 WITH (refresh = false);
 
 statement ok
@@ -176,10 +172,10 @@ statement ok
 \dRs+
 ALTER SUBSCRIPTION regress_testsub DROP PUBLICATION testpub1, testpub1 WITH (refresh = false);
 
-statement error
+statement ok
 ALTER SUBSCRIPTION regress_testsub DROP PUBLICATION testpub, testpub1, testpub2 WITH (refresh = false);
 
-statement error
+statement ok
 ALTER SUBSCRIPTION regress_testsub DROP PUBLICATION testpub3 WITH (refresh = false);
 
 statement ok

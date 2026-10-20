@@ -36,6 +36,7 @@ query T rowsort
 SELECT ctid FROM tidrangescan WHERE ctid < '(1,0)';
 ----
 (0,1)
+(0,10)
 (0,2)
 (0,3)
 (0,4)
@@ -44,7 +45,6 @@ SELECT ctid FROM tidrangescan WHERE ctid < '(1,0)';
 (0,7)
 (0,8)
 (0,9)
-(0,10)
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -54,6 +54,7 @@ query T rowsort
 SELECT ctid FROM tidrangescan WHERE ctid <= '(1,5)';
 ----
 (0,1)
+(0,10)
 (0,2)
 (0,3)
 (0,4)
@@ -62,7 +63,6 @@ SELECT ctid FROM tidrangescan WHERE ctid <= '(1,5)';
 (0,7)
 (0,8)
 (0,9)
-(0,10)
 (1,1)
 (1,2)
 (1,3)
@@ -83,8 +83,8 @@ SELECT ctid FROM tidrangescan WHERE ctid > '(2,8)';
 query T rowsort
 SELECT ctid FROM tidrangescan WHERE ctid > '(2,8)';
 ----
-(2,9)
 (2,10)
+(2,9)
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -93,8 +93,8 @@ SELECT ctid FROM tidrangescan WHERE '(2,8)' < ctid;
 query T rowsort
 SELECT ctid FROM tidrangescan WHERE '(2,8)' < ctid;
 ----
-(2,9)
 (2,10)
+(2,9)
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -103,9 +103,9 @@ SELECT ctid FROM tidrangescan WHERE ctid >= '(2,8)';
 query T rowsort
 SELECT ctid FROM tidrangescan WHERE ctid >= '(2,8)';
 ----
+(2,10)
 (2,8)
 (2,9)
-(2,10)
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -163,6 +163,7 @@ LATERAL (SELECT count(*) c FROM tidrangescan t2 WHERE t2.ctid <= t.ctid) t2
 WHERE t.ctid < '(1,0)';
 ----
 (0,1)	1
+(0,10)	10
 (0,2)	2
 (0,3)	3
 (0,4)	4
@@ -171,7 +172,6 @@ WHERE t.ctid < '(1,0)';
 (0,7)	7
 (0,8)	8
 (0,9)	9
-(0,10)	10
 
 statement ok
 EXPLAIN (COSTS OFF)

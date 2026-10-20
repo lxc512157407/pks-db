@@ -24,10 +24,15 @@ statement ok
 UPDATE onek
    SET unique1 = onek.unique1 - 1;
 
-statement ok
+query T rowsort
 SELECT two, stringu1, ten, string4
    INTO TABLE tmp
    FROM onek;
+----
+FROM onek
+SET stringu1 = reverse_name(onek.stringu1)
+UPDATE tmp
+WHERE onek.stringu1 = 'JBAAAA' and
 
 statement ok
 UPDATE tmp
@@ -169,16 +174,20 @@ RETURNS setof equipment_r
    AS 'select * from equipment_r where equipment_r.hobby = hobby'
    LANGUAGE SQL;
 
-statement ok
+query TT rowsort
 SELECT p.name, name(p.hobbies) FROM ONLY person p;
+----
+joe	basketball
+mike	posthacking
+sally	basketball
 
 query TT rowsort
 SELECT p.name, name(p.hobbies) FROM person* p;
 ----
-mike	posthacking
-joe	basketball
-sally	basketball
 jeff	posthacking
+joe	basketball
+mike	posthacking
+sally	basketball
 
 query TT rowsort
 SELECT DISTINCT hobbies_r.name, name(hobbies_r.equipment) FROM hobbies_r
@@ -192,67 +201,67 @@ skywalking	guts
 query TT rowsort
 SELECT hobbies_r.name, (hobbies_r.equipment).name FROM hobbies_r;
 ----
-posthacking	advil
-posthacking	peet's coffee
-posthacking	advil
-posthacking	peet's coffee
 basketball	hightops
 basketball	hightops
+posthacking	advil
+posthacking	advil
+posthacking	peet's coffee
+posthacking	peet's coffee
 skywalking	guts
 
 query TTT rowsort
 SELECT p.name, name(p.hobbies), name(equipment(p.hobbies)) FROM ONLY person p;
 ----
+joe	basketball	hightops
 mike	posthacking	advil
 mike	posthacking	peet's coffee
-joe	basketball	hightops
 sally	basketball	hightops
 
 query TTT rowsort
 SELECT p.name, name(p.hobbies), name(equipment(p.hobbies)) FROM person* p;
 ----
-mike	posthacking	advil
-mike	posthacking	peet's coffee
-joe	basketball	hightops
-sally	basketball	hightops
 jeff	posthacking	advil
 jeff	posthacking	peet's coffee
+joe	basketball	hightops
+mike	posthacking	advil
+mike	posthacking	peet's coffee
+sally	basketball	hightops
 
 query TTT rowsort
 SELECT name(equipment(p.hobbies)), p.name, name(p.hobbies) FROM ONLY person p;
 ----
 advil	mike	posthacking
-peet's coffee	mike	posthacking
 hightops	joe	basketball
 hightops	sally	basketball
+peet's coffee	mike	posthacking
 
 query TTT rowsort
 SELECT (p.hobbies).equipment.name, p.name, name(p.hobbies) FROM person* p;
 ----
+advil	jeff	posthacking
 advil	mike	posthacking
-peet's coffee	mike	posthacking
 hightops	joe	basketball
 hightops	sally	basketball
-advil	jeff	posthacking
 peet's coffee	jeff	posthacking
+peet's coffee	mike	posthacking
 
 query TTT rowsort
 SELECT (p.hobbies).equipment.name, name(p.hobbies), p.name FROM ONLY person p;
 ----
 advil	posthacking	mike
-peet's coffee	posthacking	mike
 hightops	basketball	joe
 hightops	basketball	sally
+peet's coffee	posthacking	mike
 
 query TTT rowsort
 SELECT name(equipment(p.hobbies)), name(p.hobbies), p.name FROM person* p;
 ----
+advil	posthacking	jeff
 advil	posthacking	mike
-peet's coffee	posthacking	mike
 hightops	basketball	joe
 hightops	basketball	sally
-advil	posthacking	jeff
 peet's coffee	posthacking	jeff
+peet's coffee	posthacking	mike
 
 query T rowsort
 SELECT name(equipment(hobby_construct(text 'skywalking', text 'mer')));
@@ -293,9 +302,9 @@ query T rowsort
 SELECT name(equipment_named_ambiguous_2b(text 'skywalking'));
 ----
 advil
-peet's coffee
-hightops
 guts
+hightops
+peet's coffee
 
 query T rowsort
 SELECT hobbies_by_name('basketball');
@@ -305,12 +314,12 @@ joe
 query TT rowsort
 SELECT name, overpaid(emp.*) FROM emp;
 ----
-sharon	t
-sam	t
 bill	t
-jeff	f
 cim	f
+jeff	f
 linda	f
+sam	t
+sharon	t
 
 query TT rowsort
 SELECT * FROM equipment(ROW('skywalking', 'mer'));
@@ -325,21 +334,21 @@ guts
 query TTT rowsort
 SELECT *, name(equipment(h.*)) FROM hobbies_r h;
 ----
-posthacking	mike	advil
-posthacking	mike	peet's coffee
-posthacking	jeff	advil
-posthacking	jeff	peet's coffee
 basketball	joe	hightops
 basketball	sally	hightops
+posthacking	jeff	advil
+posthacking	jeff	peet's coffee
+posthacking	mike	advil
+posthacking	mike	peet's coffee
 skywalking		guts
 
 query TTT rowsort
 SELECT *, (equipment(CAST((h.*) AS hobbies_r))).name FROM hobbies_r h;
 ----
-posthacking	mike	advil
-posthacking	mike	peet's coffee
-posthacking	jeff	advil
-posthacking	jeff	peet's coffee
 basketball	joe	hightops
 basketball	sally	hightops
+posthacking	jeff	advil
+posthacking	jeff	peet's coffee
+posthacking	mike	advil
+posthacking	mike	peet's coffee
 skywalking		guts

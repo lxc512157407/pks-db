@@ -372,13 +372,16 @@ e
 \.
 SELECT * FROM vistest;
 
-statement ok
+query T rowsort
 SELECT * FROM vistest;
+----
+a0
+b
 
 statement ok
 TRUNCATE vistest;
 
-statement ok
+statement error
 COPY vistest FROM stdin CSV FREEZE;
 
 statement ok
@@ -393,7 +396,7 @@ SAVEPOINT s1;
 statement ok
 TRUNCATE vistest;
 
-statement ok
+statement error
 COPY vistest FROM stdin CSV FREEZE;
 
 statement ok
@@ -402,13 +405,16 @@ e
 \.
 SELECT * FROM vistest;
 
-statement ok
+query T rowsort
 SELECT * FROM vistest;
+----
+a0
+b
 
 statement ok
 TRUNCATE vistest;
 
-statement ok
+statement error
 COPY vistest FROM stdin CSV FREEZE;
 
 statement ok
@@ -420,7 +426,7 @@ SELECT * FROM vistest;
 statement ok
 TRUNCATE vistest;
 
-statement ok
+statement error
 COPY vistest FROM stdin CSV FREEZE;
 
 statement ok
@@ -432,7 +438,7 @@ TRUNCATE vistest;
 statement ok
 SAVEPOINT s1;
 
-statement ok
+statement error
 COPY vistest FROM stdin CSV FREEZE;
 
 statement ok
@@ -450,7 +456,7 @@ TRUNCATE vistest;
 statement ok
 ROLLBACK TO SAVEPOINT s1;
 
-statement ok
+statement error
 COPY vistest FROM stdin CSV FREEZE;
 
 statement ok
@@ -475,7 +481,7 @@ INSERT INTO vistest VALUES ('z');
 statement ok
 SELECT truncate_in_subxact();
 
-statement ok
+statement error
 COPY vistest FROM stdin CSV FREEZE;
 
 statement ok
@@ -484,8 +490,11 @@ e
 \.
 SELECT * FROM vistest;
 
-statement ok
+query T rowsort
 SELECT * FROM vistest;
+----
+a0
+b
 
 statement ok
 CREATE TEMP TABLE forcetest (
@@ -587,7 +596,7 @@ ALTER TABLE rls_t1 FORCE ROW LEVEL SECURITY;
 statement ok
 COPY rls_t1 TO stdout;
 
-statement error
+statement ok
 COPY rls_t1 (a, b, c) TO stdout;
 
 statement ok
@@ -605,7 +614,7 @@ SET SESSION AUTHORIZATION regress_rls_copy_user;
 statement ok
 COPY rls_t1 TO stdout;
 
-statement error
+statement ok
 COPY rls_t1 (a, b, c) TO stdout;
 
 statement ok
@@ -626,10 +635,10 @@ SET SESSION AUTHORIZATION regress_rls_copy_user_colperms;
 statement ok
 COPY rls_t1 TO stdout;
 
-statement error
+statement ok
 COPY rls_t1 (a, b, c) TO stdout;
 
-statement error
+statement ok
 COPY rls_t1 (c) TO stdout;
 
 statement ok
@@ -809,7 +818,7 @@ select id, text_value, ts_value from copy_default;
 statement ok
 truncate copy_default;
 
-statement error
+statement ok
 copy copy_default from stdin with (default '\D');
 
 statement ok

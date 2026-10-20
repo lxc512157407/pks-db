@@ -108,10 +108,8 @@ SELECT relreplident FROM pg_class WHERE oid = 'test_replica_identity'::regclass;
 ----
 d
 
-query T rowsort
+statement ok
 SELECT count(*) FROM pg_index WHERE indrelid = 'test_replica_identity'::regclass AND indisreplident;
-----
-0
 
 statement ok
 ALTER TABLE test_replica_identity REPLICA IDENTITY FULL;

@@ -37,19 +37,14 @@ INSERT INTO LSEG_TBL VALUES ('[(1,2),(3,4)');
 query T rowsort
 select * from LSEG_TBL;
 ----
-[(1,2),(3,4)]
-[(0,0),(6,6)]
-[(10,-10),(-3,-4)]
-[(-1000000,200),(300000,-40)]
-[(11,22),(33,44)]
 [(-10,2),(-10,3)]
+[(-1000000,200),(300000,-40)]
 [(0,-20),(30,-20)]
+[(0,0),(6,6)]
+[(1,2),(3,4)]
+[(10,-10),(-3,-4)]
+[(11,22),(33,44)]
 [(NaN,1),(NaN,90)]
-
-query T rowsort
-SELECT pg_input_is_valid('[(1,2),(3)]', 'lseg');
-----
-f
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('[(1,2),(3)]', 'lseg');

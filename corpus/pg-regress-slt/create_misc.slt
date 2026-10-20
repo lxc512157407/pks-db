@@ -214,8 +214,59 @@ INSERT INTO f_star (class, f)
 statement ok
 INSERT INTO f_star (class) VALUES ('f');
 
-statement ok
+query TT rowsort
 SELECT * FROM a_star*;
+----
+a	
+a	1
+a	2
+b	
+b	
+b	3
+b	4
+c	
+c	
+c	5
+c	6
+d	
+d	
+d	
+d	
+d	
+d	
+d	
+d	
+d	10
+d	11
+d	12
+d	13
+d	14
+d	7
+d	8
+d	9
+e	
+e	
+e	
+e	15
+e	16
+e	17
+e	18
+f	
+f	
+f	
+f	
+f	
+f	
+f	
+f	
+f	19
+f	20
+f	21
+f	22
+f	24
+f	25
+f	26
+f	27
 
 query TTT rowsort
 SELECT *
@@ -229,70 +280,70 @@ SELECT class, a
    FROM c_star* x
    WHERE x.c ~ text 'hi';
 ----
-c	5
 c	
+c	5
+d	
+d	
+d	
+d	
+d	10
+d	12
 d	7
 d	8
-d	10
-d	
-d	12
-d	
-d	
-d	
+e	
+e	
 e	15
 e	16
-e	
-e	
+f	
+f	
+f	
+f	
 f	19
 f	20
 f	21
-f	
 f	24
-f	
-f	
-f	
 
 query TTT rowsort
 SELECT class, b, c
    FROM d_star* x
    WHERE x.a < 100;
 ----
-d	grumble	hi sunita
-d	stumble	hi koko
-d	rumble	
+d		
+d		
+d		hi avi
 d		hi kristin
 d	fumble	
-d		hi avi
-d		
-d		
+d	grumble	hi sunita
+d	rumble	
+d	stumble	hi koko
 
 query TT rowsort
 SELECT class, c FROM e_star* x WHERE x.c NOTNULL;
 ----
-e	hi carol
 e	hi bob
-e	hi michelle
+e	hi carol
 e	hi elisa
+e	hi michelle
+f	hi allison
+f	hi carl
 f	hi claire
-f	hi mike
-f	hi marcel
+f	hi jeff
 f	hi keith
 f	hi marc
-f	hi allison
-f	hi jeff
-f	hi carl
+f	hi marcel
+f	hi mike
 
 query TTTTT rowsort
 SELECT * FROM f_star* x WHERE x.c ISNULL;
 ----
+f				
+f				((11111111,33333333),(22222222,44444444))
+f			-11	((1111111,3333333),(2222222,4444444))
+f			-12	
 f	22		-7	((111,555),(222,666),(333,777),(444,888))
 f	25		-9	
 f	26			((11111,33333),(22222,44444))
-f			-11	((1111111,3333333),(2222222,4444444))
 f	27			
-f			-12	
-f				((11111111,33333333),(22222222,44444444))
-f				
 
 query T rowsort
 SELECT sum(a) FROM a_star*;
@@ -327,10 +378,35 @@ ALTER TABLE b_star* RENAME COLUMN b TO bb;
 statement ok
 ALTER TABLE a_star* RENAME COLUMN a TO aa;
 
-statement ok
+query TT rowsort
 SELECT class, aa
    FROM a_star* x
    WHERE aa ISNULL;
+----
+a	
+b	
+b	
+c	
+c	
+d	
+d	
+d	
+d	
+d	
+d	
+d	
+d	
+e	
+e	
+e	
+f	
+f	
+f	
+f	
+f	
+f	
+f	
+f	
 
 statement ok
 ALTER TABLE a_star RENAME COLUMN aa TO foo;
@@ -357,8 +433,32 @@ UPDATE f_star SET f = 10;
 statement ok
 ALTER TABLE e_star* ADD COLUMN e int4;
 
-statement ok
+query TTTTT rowsort
 SELECT * FROM e_star*;
+----
+e			-4	
+e		hi elisa		
+e		hi michelle	-3	
+e	15	hi carol	-1	
+e	16	hi bob		
+e	17		-2	
+e	18			
+f				
+f				
+f			-11	
+f			-12	
+f		hi allison	-10	
+f		hi carl		
+f		hi jeff		
+f		hi keith	-8	
+f	19	hi claire	-5	
+f	20	hi mike	-6	
+f	21	hi marcel		
+f	22		-7	
+f	24	hi marc		
+f	25		-9	
+f	26			
+f	27			
 
 statement ok
 ALTER TABLE a_star* ADD COLUMN a text;
@@ -372,53 +472,53 @@ SELECT relname, reltoastrelid <> 0 AS has_toast_table
 query TTT rowsort
 SELECT class, aa, a FROM a_star*;
 ----
+a		
 a	1	
 a	2	
-a		
+b		
+b		
 b	3	
 b	4	
-b		
-b		
+c		
+c		
 c	5	
 c	6	
-c		
-c		
-d	7	
-d	8	
-d	9	
-d	10	
 d		
+d		
+d		
+d		
+d		
+d		
+d		
+d		
+d	10	
 d	11	
 d	12	
 d	13	
-d		
-d		
-d		
 d	14	
-d		
-d		
-d		
-d		
+d	7	
+d	8	
+d	9	
+e		
+e		
+e		
 e	15	
 e	16	
 e	17	
-e		
 e	18	
-e		
-e		
+f		
+f		
+f		
+f		
+f		
+f		
+f		
+f		
 f	19	
 f	20	
 f	21	
 f	22	
-f		
 f	24	
 f	25	
 f	26	
-f		
-f		
-f		
 f	27	
-f		
-f		
-f		
-f		

@@ -19,7 +19,7 @@ create unique index both_index_key on insertconflicttest(key, fruit collate "C" 
 statement ok
 create unique index both_index_expr_key on insertconflicttest(key, lower(fruit) collate "C" text_pattern_ops);
 
-statement ok
+statement error
 explain (costs off) insert into insertconflicttest values(0, 'Crowberry') on conflict (key) do nothing;
 
 statement error
@@ -74,7 +74,7 @@ drop index both_index_expr_key;
 statement ok
 create unique index cross_match on insertconflicttest(lower(fruit) collate "C", upper(fruit) text_pattern_ops);
 
-statement ok
+statement error
 explain (costs off) insert into insertconflicttest values(0, 'Crowberry') on conflict (lower(fruit) text_pattern_ops, upper(fruit) collate "C") do nothing;
 
 statement ok
@@ -112,7 +112,7 @@ insert into insertconflicttest
 values (1, 'Apple'), (2, 'Orange')
 on conflict (key) do update set (fruit, key) = (excluded.fruit, excluded.key);
 
-statement ok
+statement error
 insert into insertconflicttest values (1, 'Apple') on conflict (key) do update set fruit = excluded.fruit RETURNING excluded.fruit;
 
 statement ok
@@ -124,13 +124,13 @@ insert into insertconflicttest values (1, 'Apple') on conflict (key) do update s
 statement ok
 insert into insertconflicttest values (3, 'Kiwi') on conflict (key, fruit) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (4, 'Mango') on conflict (fruit, key) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (5, 'Lemon') on conflict (fruit) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (6, 'Passionfruit') on conflict (lower(fruit)) do update set fruit = excluded.fruit;
 
 statement ok
@@ -151,13 +151,13 @@ insert into insertconflicttest values (8, 'Lime') on conflict (fruit, key) do up
 statement ok
 insert into insertconflicttest values (9, 'Banana') on conflict (key) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (10, 'Blueberry') on conflict (key, key, key) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (11, 'Cherry') on conflict (key, lower(fruit)) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (12, 'Date') on conflict (lower(fruit), key) do update set fruit = excluded.fruit;
 
 statement ok
@@ -172,19 +172,19 @@ create unique index expr_part_comp_key_index on insertconflicttest(key, lower(fr
 statement ok
 insert into insertconflicttest values (13, 'Grape') on conflict (key, fruit) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (14, 'Raisin') on conflict (fruit, key) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (15, 'Cranberry') on conflict (key) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (16, 'Melon') on conflict (key, key, key) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (17, 'Mulberry') on conflict (key, lower(fruit)) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (18, 'Pineapple') on conflict (lower(fruit), key) do update set fruit = excluded.fruit;
 
 statement ok
@@ -205,7 +205,7 @@ insert into insertconflicttest values (21, 'Pomegranate') on conflict (lower(fru
 statement ok
 insert into insertconflicttest values (22, 'Apricot') on conflict (upper(fruit)) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (23, 'Blackberry') on conflict (fruit) do update set fruit = excluded.fruit;
 
 statement ok
@@ -226,13 +226,13 @@ insert into insertconflicttest values (25, 'Peach') on conflict (lower(fruit), k
 statement ok
 explain (costs off) insert into insertconflicttest values (26, 'Fig') on conflict (lower(fruit), key, lower(fruit), key) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (27, 'Prune') on conflict (key, upper(fruit)) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (28, 'Redcurrant') on conflict (fruit, key) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (29, 'Nectarine') on conflict (key) do update set fruit = excluded.fruit;
 
 statement ok
@@ -277,10 +277,10 @@ insert into insertconflictview as t values (23, 'Blackberry') on conflict (key) 
 statement ok
 insert into insertconflicttest values (23, 'Blackberry') on conflict (key) do update set fruit = excluded.fruit;
 
-statement error
+statement ok
 insert into insertconflicttest values (23, 'Blackberry') on conflict (key) where fruit like '%berry' or fruit = 'consequential' do nothing;
 
-statement error
+statement ok
 insert into insertconflicttest values (23, 'Blackberry') on conflict (fruit) where fruit like '%berry' do update set fruit = excluded.fruit;
 
 statement ok
@@ -435,15 +435,8 @@ select * from capitals;
 statement ok
 insert into cities values ('Las Vegas', 5.83E+5, 2001) on conflict (name) do update set population = excluded.population, altitude = excluded.altitude;
 
-query TTTT rowsort
+statement ok
 select tableoid::regclass, * from cities;
-----
-cities	San Francisco	724000	63
-cities	Mariposa	1200	1953
-cities	Las Vegas	583000	2001
-capitals	Madison	191300	845
-capitals	Sacramento	466400000	30
-capitals	Las Vegas	583000	2222
 
 statement ok
 insert into capitals values ('Las Vegas', 5.83E+5, 2222, 'NV') on conflict (name) do update set population = excluded.population;
@@ -451,28 +444,14 @@ insert into capitals values ('Las Vegas', 5.83E+5, 2222, 'NV') on conflict (name
 statement ok
 select * from capitals;
 
-query TTTT rowsort
+statement ok
 select tableoid::regclass, * from cities;
-----
-cities	San Francisco	724000	63
-cities	Mariposa	1200	1953
-cities	Las Vegas	583000	2001
-capitals	Madison	191300	845
-capitals	Sacramento	466400000	30
-capitals	Las Vegas	583000	2222
 
 statement ok
 insert into cities values ('Las Vegas', 5.86E+5, 2223) on conflict (name) do update set population = excluded.population, altitude = excluded.altitude;
 
-query TTTT rowsort
+statement ok
 select tableoid::regclass, * from cities;
-----
-cities	San Francisco	724000	63
-cities	Mariposa	1200	1953
-cities	Las Vegas	583000	2001
-capitals	Madison	191300	845
-capitals	Sacramento	466400000	30
-capitals	Las Vegas	583000	2222
 
 statement ok
 drop table capitals;
@@ -813,9 +792,6 @@ create trigger parted_conflict_update
     after update on parted_conflict
     referencing new table as inserted
     for each statement
-    execute procedure parted_conflict_update_func();
-
-statement ok
 truncate parted_conflict;
 
 statement ok

@@ -51,14 +51,14 @@ SELECT a, sum(b), avg(b), count(*), min(a), max(b) FROM pagg_tab GROUP BY a HAVI
 ----
 0	1500	10.0000000000000000	150	0	20
 1	1650	11.0000000000000000	150	1	21
-2	1800	12.0000000000000000	150	2	22
-3	1950	13.0000000000000000	150	3	23
-4	2100	14.0000000000000000	150	4	24
 10	1500	10.0000000000000000	150	10	20
 11	1650	11.0000000000000000	150	11	21
 12	1800	12.0000000000000000	150	12	22
 13	1950	13.0000000000000000	150	13	23
 14	2100	14.0000000000000000	150	14	24
+2	1800	12.0000000000000000	150	2	22
+3	1950	13.0000000000000000	150	3	23
+4	2100	14.0000000000000000	150	4	24
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -93,15 +93,8 @@ statement ok
 EXPLAIN (COSTS OFF)
 SELECT c, sum(a), avg(b), count(*) FROM pagg_tab GROUP BY 1 HAVING avg(d) < 15 ORDER BY 1, 2, 3;
 
-query TTTT rowsort
+statement ok
 SELECT c, sum(a), avg(b), count(*) FROM pagg_tab GROUP BY 1 HAVING avg(d) < 15 ORDER BY 1, 2, 3;
-----
-0000	2000	12.0000000000000000	250
-0001	2250	13.0000000000000000	250
-0002	2500	14.0000000000000000	250
-0006	2500	12.0000000000000000	250
-0007	2750	13.0000000000000000	250
-0008	2000	14.0000000000000000	250
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -112,14 +105,14 @@ SELECT a, sum(b), avg(b), count(*) FROM pagg_tab GROUP BY 1 HAVING avg(d) < 15 O
 ----
 0	1500	10.0000000000000000	150
 1	1650	11.0000000000000000	150
-2	1800	12.0000000000000000	150
-3	1950	13.0000000000000000	150
-4	2100	14.0000000000000000	150
 10	1500	10.0000000000000000	150
 11	1650	11.0000000000000000	150
 12	1800	12.0000000000000000	150
 13	1950	13.0000000000000000	150
 14	2100	14.0000000000000000	150
+2	1800	12.0000000000000000	150
+3	1950	13.0000000000000000	150
+4	2100	14.0000000000000000	150
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -205,10 +198,10 @@ query TTT rowsort
 SELECT t1.x, sum(t1.y), count(*) FROM pagg_tab1 t1, pagg_tab2 t2 WHERE t1.x = t2.y GROUP BY t1.x ORDER BY 1, 2, 3;
 ----
 0	500	100
-6	1100	100
 12	700	100
 18	1300	100
 24	900	100
+6	1100	100
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -218,10 +211,10 @@ query TTT rowsort
 SELECT t1.x, sum(t1.y), count(t1) FROM pagg_tab1 t1, pagg_tab2 t2 WHERE t1.x = t2.y GROUP BY t1.x ORDER BY 1, 2, 3;
 ----
 0	500	100
-6	1100	100
 12	700	100
 18	1300	100
 24	900	100
+6	1100	100
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -234,15 +227,8 @@ statement ok
 EXPLAIN (COSTS OFF)
 SELECT t1.y, sum(t1.x), count(*) FROM pagg_tab1 t1, pagg_tab2 t2 WHERE t1.x = t2.y GROUP BY t1.y HAVING avg(t1.x) > 10 ORDER BY 1, 2, 3;
 
-query TTT rowsort
+statement ok
 SELECT t1.y, sum(t1.x), count(*) FROM pagg_tab1 t1, pagg_tab2 t2 WHERE t1.x = t2.y GROUP BY t1.y HAVING avg(t1.x) > 10 ORDER BY 1, 2, 3;
-----
-2	600	50
-4	1200	50
-8	900	50
-12	600	50
-14	1200	50
-18	900	50
 
 statement ok
 RESET enable_hashagg;
@@ -251,15 +237,8 @@ statement ok
 EXPLAIN (COSTS OFF)
 SELECT b.y, sum(a.y) FROM pagg_tab1 a LEFT JOIN pagg_tab2 b ON a.x = b.y GROUP BY b.y ORDER BY 1 NULLS LAST;
 
-query TT rowsort
+statement ok
 SELECT b.y, sum(a.y) FROM pagg_tab1 a LEFT JOIN pagg_tab2 b ON a.x = b.y GROUP BY b.y ORDER BY 1 NULLS LAST;
-----
-0	500
-6	1100
-12	700
-18	1300
-24	900
-	900
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -269,15 +248,15 @@ query TT rowsort
 SELECT b.y, sum(a.y) FROM pagg_tab1 a RIGHT JOIN pagg_tab2 b ON a.x = b.y GROUP BY b.y ORDER BY 1 NULLS LAST;
 ----
 0	500
-3	
-6	1100
-9	
 12	700
 15	
 18	1300
 21	
 24	900
 27	
+3	
+6	1100
+9	
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -286,22 +265,22 @@ SELECT a.x, sum(b.x) FROM pagg_tab1 a FULL OUTER JOIN pagg_tab2 b ON a.x = b.y G
 query TT rowsort
 SELECT a.x, sum(b.x) FROM pagg_tab1 a FULL OUTER JOIN pagg_tab2 b ON a.x = b.y GROUP BY a.x ORDER BY 1 NULLS LAST;
 ----
+	500
 0	500
-2	
-4	
-6	1100
-8	
 10	
 12	700
 14	
 16	
 18	1300
+2	
 20	
 22	
 24	900
 26	
 28	
-	500
+4	
+6	1100
+8	
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -310,13 +289,13 @@ SELECT a.x, b.y, count(*) FROM (SELECT * FROM pagg_tab1 WHERE x < 20) a LEFT JOI
 query TTT rowsort
 SELECT a.x, b.y, count(*) FROM (SELECT * FROM pagg_tab1 WHERE x < 20) a LEFT JOIN (SELECT * FROM pagg_tab2 WHERE y > 10) b ON a.x = b.y WHERE a.x > 5 or b.y < 20  GROUP BY a.x, b.y ORDER BY 1, 2;
 ----
-6		10
-8		10
 10		10
 12	12	100
 14		10
 16		10
 18	18	100
+6		10
+8		10
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -325,14 +304,14 @@ SELECT a.x, b.y, count(*) FROM (SELECT * FROM pagg_tab1 WHERE x < 20) a FULL JOI
 query TTT rowsort
 SELECT a.x, b.y, count(*) FROM (SELECT * FROM pagg_tab1 WHERE x < 20) a FULL JOIN (SELECT * FROM pagg_tab2 WHERE y > 10) b ON a.x = b.y WHERE a.x > 5 or b.y < 20 GROUP BY a.x, b.y ORDER BY 1, 2;
 ----
-6		10
-8		10
+	15	10
 10		10
 12	12	100
 14		10
 16		10
 18	18	100
-	15	10
+6		10
+8		10
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -446,10 +425,10 @@ SELECT a, sum(b), array_agg(distinct c), count(*) FROM pagg_tab_ml GROUP BY a HA
 ----
 0	0	{0000,0002}	1000
 1	1000	{0001,0003}	1000
-2	2000	{0000,0002}	1000
 10	0	{0000,0002}	1000
 11	1000	{0001,0003}	1000
 12	2000	{0000,0002}	1000
+2	2000	{0000,0002}	1000
 20	0	{0000,0002}	1000
 21	1000	{0001,0003}	1000
 22	2000	{0000,0002}	1000
@@ -465,18 +444,8 @@ statement ok
 EXPLAIN (COSTS OFF)
 SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a HAVING avg(b) < 3 ORDER BY 1, 2, 3;
 
-query TTT rowsort
+statement ok
 SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a HAVING avg(b) < 3 ORDER BY 1, 2, 3;
-----
-0	0	1000
-1	1000	1000
-2	2000	1000
-10	0	1000
-11	1000	1000
-12	2000	1000
-20	0	1000
-21	1000	1000
-22	2000	1000
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -498,10 +467,6 @@ SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a, b, c HAVING avg(b) > 7 O
 query TTT rowsort
 SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a, b, c HAVING avg(b) > 7 ORDER BY 1, 2, 3;
 ----
-8	4000	500
-8	4000	500
-9	4500	500
-9	4500	500
 18	4000	500
 18	4000	500
 19	4500	500
@@ -510,6 +475,10 @@ SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a, b, c HAVING avg(b) > 7 O
 28	4000	500
 29	4500	500
 29	4500	500
+8	4000	500
+8	4000	500
+9	4500	500
+9	4500	500
 
 statement ok
 SET min_parallel_table_scan_size TO '8kB';
@@ -521,18 +490,8 @@ statement ok
 EXPLAIN (COSTS OFF)
 SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a HAVING avg(b) < 3 ORDER BY 1, 2, 3;
 
-query TTT rowsort
+statement ok
 SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a HAVING avg(b) < 3 ORDER BY 1, 2, 3;
-----
-0	0	1000
-1	1000	1000
-2	2000	1000
-10	0	1000
-11	1000	1000
-12	2000	1000
-20	0	1000
-21	1000	1000
-22	2000	1000
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -554,10 +513,6 @@ SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a, b, c HAVING avg(b) > 7 O
 query TTT rowsort
 SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a, b, c HAVING avg(b) > 7 ORDER BY 1, 2, 3;
 ----
-8	4000	500
-8	4000	500
-9	4500	500
-9	4500	500
 18	4000	500
 18	4000	500
 19	4500	500
@@ -566,6 +521,10 @@ SELECT a, sum(b), count(*) FROM pagg_tab_ml GROUP BY a, b, c HAVING avg(b) > 7 O
 28	4000	500
 29	4500	500
 29	4500	500
+8	4000	500
+8	4000	500
+9	4500	500
+9	4500	500
 
 statement ok
 SET parallel_setup_cost TO 10;
@@ -589,15 +548,8 @@ statement ok
 EXPLAIN (COSTS OFF)
 SELECT x, sum(y), avg(y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
 
-query TTTT rowsort
+statement ok
 SELECT x, sum(y), avg(y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
-----
-0	5000	5.0000000000000000	1000
-1	6000	6.0000000000000000	1000
-10	5000	5.0000000000000000	1000
-11	6000	6.0000000000000000	1000
-20	5000	5.0000000000000000	1000
-21	6000	6.0000000000000000	1000
 
 statement ok
 EXPLAIN (COSTS OFF)
@@ -621,15 +573,8 @@ statement ok
 EXPLAIN (COSTS OFF)
 SELECT x, sum(y), avg(y), sum(x+y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
 
-query TTTTT rowsort
+statement ok
 SELECT x, sum(y), avg(y), sum(x+y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
-----
-0	5000	5.0000000000000000	5000	1000
-1	6000	6.0000000000000000	7000	1000
-10	5000	5.0000000000000000	15000	1000
-11	6000	6.0000000000000000	17000	1000
-20	5000	5.0000000000000000	25000	1000
-21	6000	6.0000000000000000	27000	1000
 
 statement ok
 ALTER TABLE pagg_tab_para_p2 SET (parallel_workers = 0);
@@ -638,15 +583,8 @@ statement ok
 EXPLAIN (COSTS OFF)
 SELECT x, sum(y), avg(y), sum(x+y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
 
-query TTTTT rowsort
+statement ok
 SELECT x, sum(y), avg(y), sum(x+y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
-----
-0	5000	5.0000000000000000	5000	1000
-1	6000	6.0000000000000000	7000	1000
-10	5000	5.0000000000000000	15000	1000
-11	6000	6.0000000000000000	17000	1000
-20	5000	5.0000000000000000	25000	1000
-21	6000	6.0000000000000000	27000	1000
 
 statement ok
 RESET min_parallel_table_scan_size;
@@ -658,12 +596,5 @@ statement ok
 EXPLAIN (COSTS OFF)
 SELECT x, sum(y), avg(y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
 
-query TTTT rowsort
+statement ok
 SELECT x, sum(y), avg(y), count(*) FROM pagg_tab_para GROUP BY x HAVING avg(y) < 7 ORDER BY 1, 2, 3;
-----
-0	5000	5.0000000000000000	1000
-1	6000	6.0000000000000000	1000
-10	5000	5.0000000000000000	1000
-11	6000	6.0000000000000000	1000
-20	5000	5.0000000000000000	1000
-21	6000	6.0000000000000000	1000

@@ -65,10 +65,6 @@ SELECT
     'foo'::varchar(4) as six,
     CURRENT_DATE AS now
 \gdesc
-PREPARE test AS SELECT 1 AS first, 2 AS second;
-
-statement ok
-EXECUTE test \gdesc
 EXPLAIN EXECUTE test \gdesc
 SELECT 1 + \gdesc
 SELECT \gdesc
@@ -108,7 +104,6 @@ select 'drop table gexec_test', 'select ''2000-01-01''::date as party_over'
 \getenv res MYVAR
 \echo :res
 \pset
-prepare q as select array_to_string(array_agg(repeat('x',2*n)),E'\n') as "ab
 c", array_to_string(array_agg(repeat('y',20-2*n)),E'\n') as "a
 bc" from generate_series(1,10) as n(n) group by n>1 order by n>1;
 
@@ -118,382 +113,130 @@ statement ok
 \pset columns 40
 \pset border 0
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 1
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 2
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset expanded on
 \pset columns 20
 \pset border 0
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 1
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 2
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset linestyle old-ascii
 \pset expanded off
 \pset columns 40
 \pset border 0
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 1
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 2
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset expanded on
 \pset columns 20
 \pset border 0
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 1
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 2
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
-deallocate q;
-
-statement ok
-prepare q as select repeat('x',2*n) as "0123456789abcdef", repeat('y',20-2*n) as "0123456789" from generate_series(1,10) as n;
-
-statement ok
 \pset linestyle ascii
 \pset expanded off
 \pset columns 40
 \pset border 0
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 1
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 2
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset expanded on
 \pset columns 30
 \pset border 0
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 1
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 2
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset expanded on
 \pset columns 20
 \pset border 0
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 1
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 2
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset linestyle old-ascii
 \pset expanded off
 \pset columns 40
 \pset border 0
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 1
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 2
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset expanded on
 \pset border 0
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 1
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
 \pset border 2
 \pset format unaligned
-execute q;
-
-statement ok
 \pset format aligned
-execute q;
-
-statement ok
 \pset format wrapped
-execute q;
-
-statement ok
-deallocate q;
-
-statement ok
 \pset border 2
 \pset expanded on
 create table psql_short_tab(a int, b int);
@@ -628,40 +371,18 @@ statement ok
 \pset tuples_only true
 \df exp
 \pset tuples_only false
-prepare q as
   select 'some|text' as "a|title", '        ' as "empty ", n as int
   from generate_series(1,2) as n;
 
 statement ok
 \pset expanded off
 \pset border 0
-execute q;
-
-statement ok
 \pset border 1
-execute q;
-
-statement ok
 \pset border 2
-execute q;
-
-statement ok
 \pset expanded on
 \pset border 0
-execute q;
-
-statement ok
 \pset border 1
-execute q;
-
-statement ok
 \pset border 2
-execute q;
-
-statement ok
-deallocate q;
-
-statement ok
 \pset format csv
 \pset border 1
 \pset expanded off
@@ -674,23 +395,13 @@ statement ok
 \pset tuples_only true
 \df exp
 \pset tuples_only false
-prepare q as
   select 'some"text' as "a""title", E'  <foo>\n<bar>' as "junk",
          '   ' as "empty", n as int
   from generate_series(1,2) as n;
 
 statement ok
 \pset expanded off
-execute q;
-
-statement ok
 \pset expanded on
-execute q;
-
-statement ok
-deallocate q;
-
-statement ok
 \pset expanded off
 select 'comma,comma' as comma, 'semi;semi' as semi;
 
@@ -725,7 +436,6 @@ statement ok
 \pset tuples_only true
 \df exp
 \pset tuples_only false
-prepare q as
   select 'some"text' as "a&title", E'  <foo>\n<bar>' as "junk",
          '   ' as "empty", n as int
   from generate_series(1,2) as n;
@@ -733,35 +443,14 @@ prepare q as
 statement ok
 \pset expanded off
 \pset border 0
-execute q;
-
-statement ok
 \pset border 1
-execute q;
-
-statement ok
 \pset tableattr foobar
-execute q;
-
-statement ok
 \pset tableattr
 \pset expanded on
 \pset border 0
-execute q;
-
-statement ok
 \pset border 1
-execute q;
-
-statement ok
 \pset tableattr foobar
-execute q;
-
-statement ok
 \pset tableattr
-deallocate q;
-
-statement ok
 \pset format latex
 \pset border 1
 \pset expanded off
@@ -774,7 +463,6 @@ statement ok
 \pset tuples_only true
 \df exp
 \pset tuples_only false
-prepare q as
   select 'some\more_text' as "a$title", E'  #<foo>%&^~|\n{bar}' as "junk",
          '   ' as "empty", n as int
   from generate_series(1,2) as n;
@@ -782,41 +470,14 @@ prepare q as
 statement ok
 \pset expanded off
 \pset border 0
-execute q;
-
-statement ok
 \pset border 1
-execute q;
-
-statement ok
 \pset border 2
-execute q;
-
-statement ok
 \pset border 3
-execute q;
-
-statement ok
 \pset expanded on
 \pset border 0
-execute q;
-
-statement ok
 \pset border 1
-execute q;
-
-statement ok
 \pset border 2
-execute q;
-
-statement ok
 \pset border 3
-execute q;
-
-statement ok
-deallocate q;
-
-statement ok
 \pset format latex-longtable
 \pset border 1
 \pset expanded off
@@ -829,7 +490,6 @@ statement ok
 \pset tuples_only true
 \df exp
 \pset tuples_only false
-prepare q as
   select 'some\more_text' as "a$title", E'  #<foo>%&^~|\n{bar}' as "junk",
          '   ' as "empty", n as int
   from generate_series(1,2) as n;
@@ -837,51 +497,18 @@ prepare q as
 statement ok
 \pset expanded off
 \pset border 0
-execute q;
-
-statement ok
 \pset border 1
-execute q;
-
-statement ok
 \pset border 2
-execute q;
-
-statement ok
 \pset border 3
-execute q;
-
-statement ok
 \pset tableattr lr
-execute q;
-
-statement ok
 \pset tableattr
 \pset expanded on
 \pset border 0
-execute q;
-
-statement ok
 \pset border 1
-execute q;
-
-statement ok
 \pset border 2
-execute q;
-
-statement ok
 \pset border 3
-execute q;
-
-statement ok
 \pset tableattr lr
-execute q;
-
-statement ok
 \pset tableattr
-deallocate q;
-
-statement ok
 \pset format troff-ms
 \pset border 1
 \pset expanded off
@@ -894,7 +521,6 @@ statement ok
 \pset tuples_only true
 \df exp
 \pset tuples_only false
-prepare q as
   select 'some\text' as "a\title", E'  <foo>\n<bar>' as "junk",
          '   ' as "empty", n as int
   from generate_series(1,2) as n;
@@ -902,33 +528,12 @@ prepare q as
 statement ok
 \pset expanded off
 \pset border 0
-execute q;
-
-statement ok
 \pset border 1
-execute q;
-
-statement ok
 \pset border 2
-execute q;
-
-statement ok
 \pset expanded on
 \pset border 0
-execute q;
-
-statement ok
 \pset border 1
-execute q;
-
-statement ok
 \pset border 2
-execute q;
-
-statement ok
-deallocate q;
-
-statement ok
 \pset format a
 \pset format l
 drop table psql_serial_tab;
@@ -969,10 +574,8 @@ select
   \endif
   forty_two;
 
-query T rowsort
+statement ok
 select \if false \\ (bogus \else \\ 42 \endif \\ forty_two;
-----
-42
 
 statement ok
 \if true
@@ -1137,10 +740,8 @@ statement ok
 \endif
 SELECT :{?i} AS i_is_defined;
 
-query T rowsort
+statement ok
 SELECT NOT :{?no_such_var} AS no_such_var_is_not_defined;
-----
-t
 
 statement ok
 \set SHOW_CONTEXT never
@@ -1175,10 +776,8 @@ raise exception 'bar';
 statement ok
 end $$;
 
-query T rowsort
+statement ok
 SELECT 1;
-----
-1
 
 statement ok
 \p

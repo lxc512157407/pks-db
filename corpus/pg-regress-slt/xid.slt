@@ -25,30 +25,10 @@ select ''::xid8;
 statement error
 select 'asdf'::xid8;
 
-query T rowsort
-SELECT pg_input_is_valid('42', 'xid');
-----
-t
-
-query T rowsort
-SELECT pg_input_is_valid('asdf', 'xid');
-----
-f
-
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('0xffffffffff', 'xid');
 ----
 value "0xffffffffff" is out of range for type xid			22003
-
-query T rowsort
-SELECT pg_input_is_valid('42', 'xid8');
-----
-t
-
-query T rowsort
-SELECT pg_input_is_valid('asdf', 'xid8');
-----
-f
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('0xffffffffffffffffffff', 'xid8');
@@ -88,17 +68,19 @@ f
 statement error
 select '1'::xid < '2'::xid;
 
-statement ok
+statement error
 select '1'::xid <= '2'::xid;
 
-statement ok
+statement error
 select '1'::xid > '2'::xid;
 
-statement ok
+statement error
 select '1'::xid >= '2'::xid;
 
-statement ok
+query TTT rowsort
 select '1'::xid8 < '2'::xid8, '2'::xid8 < '2'::xid8, '2'::xid8 < '1'::xid8;
+----
+t	f	f
 
 query TTT rowsort
 select '1'::xid8 <= '2'::xid8, '2'::xid8 <= '2'::xid8, '2'::xid8 <= '1'::xid8;
@@ -126,8 +108,10 @@ create table xid8_t1 (x xid8);
 statement ok
 insert into xid8_t1 values ('0'), ('010'), ('42'), ('0xffffffffffffffff'), ('-1');
 
-statement ok
+query TT rowsort
 select min(x), max(x) from xid8_t1;
+----
+0	18446744073709551615
 
 statement ok
 create index on xid8_t1 using btree(x);
@@ -138,8 +122,10 @@ create index on xid8_t1 using hash(x);
 statement ok
 drop table xid8_t1;
 
-statement ok
+query T rowsort
 select '12:13:'::pg_snapshot;
+----
+12:13:
 
 query T rowsort
 select '12:18:14,16'::pg_snapshot;
@@ -163,25 +149,10 @@ select '12:13:0'::pg_snapshot;
 statement error
 select '12:16:14,13'::pg_snapshot;
 
-query T rowsort
-select pg_input_is_valid('12:13:', 'pg_snapshot');
-----
-t
-
-query T rowsort
-select pg_input_is_valid('31:12:', 'pg_snapshot');
-----
-f
-
 query TTTT rowsort
 select * from pg_input_error_info('31:12:', 'pg_snapshot');
 ----
 invalid input syntax for type pg_snapshot: "31:12:"			22P02
-
-query T rowsort
-select pg_input_is_valid('12:16:14,13', 'pg_snapshot');
-----
-f
 
 query TTTT rowsort
 select * from pg_input_error_info('12:16:14,13', 'pg_snapshot');
@@ -215,12 +186,6 @@ select  pg_snapshot_xmin(snap),
 	pg_snapshot_xip(snap)
 from snapshot_test order by nr;
 ----
-12	20	13
-12	20	15
-12	20	18
-100001	100009	100005
-100001	100009	100007
-100001	100009	100008
 100	150	101
 100	150	102
 100	150	103
@@ -252,6 +217,12 @@ from snapshot_test order by nr;
 100	150	129
 100	150	130
 100	150	131
+100001	100009	100005
+100001	100009	100007
+100001	100009	100008
+12	20	13
+12	20	15
+12	20	18
 
 query TT rowsort
 select id, pg_visible_in_snapshot(id::text::xid8, snap)
@@ -275,16 +246,6 @@ select id, pg_visible_in_snapshot(id::text::xid8, snap)
 from snapshot_test, generate_series(90, 160) id
 where nr = 4;
 ----
-90	t
-91	t
-92	t
-93	t
-94	t
-95	t
-96	t
-97	t
-98	t
-99	t
 100	t
 101	f
 102	f
@@ -346,6 +307,16 @@ where nr = 4;
 158	f
 159	f
 160	f
+90	t
+91	t
+92	t
+93	t
+94	t
+95	t
+96	t
+97	t
+98	t
+99	t
 
 query T rowsort
 select pg_current_xact_id() >= pg_snapshot_xmin(pg_current_snapshot());

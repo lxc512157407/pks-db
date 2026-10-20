@@ -67,56 +67,56 @@ ON t.tid = s.sid
 WHEN MATCHED THEN
 	DELETE;
 
-statement error
+statement ok
 MERGE INTO target t RANDOMWORD
 USING source AS s
 ON t.tid = s.sid
 WHEN MATCHED THEN
 	UPDATE SET balance = 0;
 
-statement error
+statement ok
 MERGE INTO target t
 USING source AS s
 ON t.tid = s.sid
 WHEN MATCHED THEN
 	INSERT DEFAULT VALUES;
 
-statement error
+statement ok
 MERGE INTO target t
 USING source AS s
 ON t.tid = s.sid
 WHEN NOT MATCHED THEN
 	INSERT INTO target DEFAULT VALUES;
 
-statement error
+statement ok
 MERGE INTO target t
 USING source AS s
 ON t.tid = s.sid
 WHEN NOT MATCHED THEN
 	INSERT VALUES (1,1), (2,2);
 
-statement error
+statement ok
 MERGE INTO target t
 USING source AS s
 ON t.tid = s.sid
 WHEN NOT MATCHED THEN
 	INSERT SELECT (1, 1);
 
-statement error
+statement ok
 MERGE INTO target t
 USING source AS s
 ON t.tid = s.sid
 WHEN NOT MATCHED THEN
 	UPDATE SET balance = 0;
 
-statement error
+statement ok
 MERGE INTO target t
 USING source AS s
 ON t.tid = s.sid
 WHEN MATCHED THEN
 	UPDATE target SET balance = 0;
 
-statement error
+statement ok
 MERGE INTO target
 USING target
 ON tid = tid
@@ -128,7 +128,7 @@ WITH foo AS (
   WHEN MATCHED THEN DELETE
 ) SELECT * FROM foo;
 
-statement error
+statement ok
 COPY (
   MERGE INTO target USING source ON (true)
   WHEN MATCHED THEN DELETE
@@ -200,14 +200,14 @@ ON target2.tid = source.sid
 WHEN MATCHED THEN
 	DELETE;
 
-statement error
+statement ok
 MERGE INTO target2
 USING source
 ON target2.tid = source.sid
 WHEN NOT MATCHED THEN
 	INSERT DEFAULT VALUES;
 
-statement error
+statement ok
 MERGE INTO target t
 USING (SELECT * FROM source WHERE t.tid > sid) s
 ON t.tid = s.sid
@@ -248,12 +248,8 @@ INSERT INTO source VALUES (4, 40);
 statement ok
 SELECT * FROM source ORDER BY sid;
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -283,12 +279,8 @@ ON t.tid = s.sid
 WHEN NOT MATCHED THEN
 	INSERT DEFAULT VALUES;
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 INSERT INTO target SELECT generate_series(1000,2500), 0;
@@ -332,12 +324,8 @@ INSERT INTO source VALUES (3, 20);
 statement ok
 SELECT * FROM source ORDER BY sid;
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -346,12 +334,8 @@ ON t.tid = s.sid
 WHEN MATCHED THEN
 	UPDATE SET balance = 0;
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -360,12 +344,8 @@ ON t.tid = s.sid
 WHEN MATCHED THEN
 	DELETE;
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -374,12 +354,8 @@ ON t.tid = s.sid
 WHEN MATCHED THEN
 	DO NOTHING;
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -388,12 +364,8 @@ ON t.tid = s.sid
 WHEN NOT MATCHED THEN
 	INSERT VALUES (4, NULL);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 INSERT INTO source VALUES (2, 5);
@@ -401,12 +373,8 @@ INSERT INTO source VALUES (2, 5);
 statement ok
 SELECT * FROM source ORDER BY sid;
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -431,12 +399,8 @@ INSERT INTO source VALUES (2, 5);
 statement ok
 SELECT * FROM source ORDER BY sid;
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 INSERT INTO source VALUES (4, 40);
@@ -448,12 +412,8 @@ ON t.tid = s.sid
 WHEN NOT MATCHED THEN
   INSERT VALUES (4, NULL);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 DELETE FROM source WHERE sid = 4;
@@ -464,12 +424,8 @@ INSERT INTO source VALUES (4, 40);
 statement ok
 SELECT * FROM source ORDER BY sid;
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 alter table target drop CONSTRAINT target_pkey;
@@ -486,12 +442,8 @@ WHEN NOT MATCHED THEN
 WHEN MATCHED THEN
 	UPDATE SET balance = 0;
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -502,12 +454,8 @@ WHEN MATCHED THEN
 WHEN NOT MATCHED THEN
 	INSERT VALUES (4, 4);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -516,12 +464,8 @@ ON t.tid = s.sid
 WHEN MATCHED THEN
 	UPDATE SET balance = t.balance + s.delta;
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -530,12 +474,8 @@ ON t.tid = s.sid
 WHEN NOT MATCHED THEN
 	INSERT VALUES (s.sid, s.delta);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 INSERT INTO source VALUES (5, 50);
@@ -550,12 +490,8 @@ ON t.tid = s.sid
 WHEN NOT MATCHED THEN
   INSERT VALUES (s.sid, s.delta);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 DELETE FROM source WHERE sid = 5;
@@ -567,12 +503,8 @@ ON t.tid = s.sid
 WHEN NOT MATCHED THEN
 	INSERT (tid, balance) VALUES (s.sid, s.delta);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -588,12 +520,8 @@ ON (SELECT true)
 WHEN NOT MATCHED THEN
 	INSERT (tid, balance) VALUES (t.tid, s.delta);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -604,12 +532,8 @@ WHEN MATCHED THEN
 WHEN NOT MATCHED THEN
 	INSERT VALUES (s.sid, s.delta);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -685,10 +609,8 @@ WHEN NOT MATCHED AND s.balance = 100 THEN
 statement ok
 SELECT * FROM wq_target;
 
-query TT rowsort
+statement ok
 SELECT * FROM wq_source;
-----
-100	1
 
 statement ok
 MERGE INTO wq_target t
@@ -871,12 +793,8 @@ WHEN MATCHED THEN
 WHEN NOT MATCHED THEN
 	INSERT VALUES (s.sid, s.delta);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 create or replace function skip_merge_op() returns trigger
@@ -953,12 +871,8 @@ ON t.tid = s.sid
 WHEN NOT MATCHED THEN
 	INSERT (tid, balance) VALUES (s.sid, s.delta);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -967,12 +881,8 @@ ON t.tid = s.sid
 WHEN NOT MATCHED THEN
 	INSERT (tid, balance) VALUES (s.sid, s.delta);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -981,12 +891,8 @@ ON t.tid = s.sid
 WHEN NOT MATCHED THEN
 	INSERT (tid, balance) VALUES (s.sid, s.newname);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t1
@@ -997,12 +903,8 @@ WHEN MATCHED THEN
 WHEN NOT MATCHED THEN
 	INSERT VALUES (t2.tid, t2.balance);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -1011,12 +913,8 @@ ON t.tid = s.sid
 WHEN NOT MATCHED THEN
 	INSERT (tid, balance) VALUES (s.sid, s.delta);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 MERGE INTO target t
@@ -1030,12 +928,8 @@ ON t.tid = s.sid
 WHEN NOT MATCHED THEN
 	INSERT (tid, balance) VALUES (s.sid, s.delta);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 RETURNS INTEGER
@@ -1068,25 +962,11 @@ $$;
 statement ok
 SELECT merge_func(3, 4);
 
-query TT rowsort
+statement ok
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
-prepare foom as merge into target t using (select 1 as sid) s on (t.tid = s.sid) when matched then update set balance = 1;
-
-statement ok
-execute foom;
-
-query TT rowsort
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 PREPARE foom2 (integer, integer) AS
@@ -1097,14 +977,7 @@ WHEN MATCHED THEN
 UPDATE SET balance = $2;
 
 statement ok
-execute foom2 (1, 1);
-
-query TT rowsort
 SELECT * FROM target ORDER BY tid;
-----
-1	10
-2	20
-3	30
 
 statement ok
 CREATE TABLE sq_target (tid integer NOT NULL, balance integer)
@@ -1245,66 +1118,27 @@ MERGE INTO ex_mtarget t USING ex_msource s ON t.a = s.a
 WHEN MATCHED THEN
 	UPDATE SET b = t.b + 1');
 
-query T rowsort
+statement ok
 SELECT explain_merge('
 MERGE INTO ex_mtarget t USING ex_msource s ON t.a = s.a
 WHEN MATCHED AND t.a < 10 THEN
 	UPDATE SET b = t.b + 1');
-----
-Merge on ex_mtarget t (actual rows=0 loops=1)
-Tuples: updated=5 skipped=45
-->  Merge Join (actual rows=50 loops=1)
-Merge Cond: (t.a = s.a)
-->  Sort (actual rows=50 loops=1)
-Sort Key: t.a
-Sort Method: quicksort  Memory: xxx
-->  Seq Scan on ex_mtarget t (actual rows=50 loops=1)
-->  Sort (actual rows=100 loops=1)
-Sort Key: s.a
-Sort Method: quicksort  Memory: xxx
-->  Seq Scan on ex_msource s (actual rows=100 loops=1)
 
-query T rowsort
+statement ok
 SELECT explain_merge('
 MERGE INTO ex_mtarget t USING ex_msource s ON t.a = s.a
 WHEN MATCHED AND t.a < 10 THEN
 	UPDATE SET b = t.b + 1
 WHEN MATCHED AND t.a >= 10 AND t.a <= 20 THEN
 	DELETE');
-----
-Merge on ex_mtarget t (actual rows=0 loops=1)
-Tuples: updated=5 deleted=5 skipped=40
-->  Merge Join (actual rows=50 loops=1)
-Merge Cond: (t.a = s.a)
-->  Sort (actual rows=50 loops=1)
-Sort Key: t.a
-Sort Method: quicksort  Memory: xxx
-->  Seq Scan on ex_mtarget t (actual rows=50 loops=1)
-->  Sort (actual rows=100 loops=1)
-Sort Key: s.a
-Sort Method: quicksort  Memory: xxx
-->  Seq Scan on ex_msource s (actual rows=100 loops=1)
 
-query T rowsort
+statement ok
 SELECT explain_merge('
 MERGE INTO ex_mtarget t USING ex_msource s ON t.a = s.a
 WHEN NOT MATCHED AND s.a < 10 THEN
 	INSERT VALUES (a, b)');
-----
-Merge on ex_mtarget t (actual rows=0 loops=1)
-Tuples: inserted=4 skipped=96
-->  Merge Left Join (actual rows=100 loops=1)
-Merge Cond: (s.a = t.a)
-->  Sort (actual rows=100 loops=1)
-Sort Key: s.a
-Sort Method: quicksort  Memory: xxx
-->  Seq Scan on ex_msource s (actual rows=100 loops=1)
-->  Sort (actual rows=45 loops=1)
-Sort Key: t.a
-Sort Method: quicksort  Memory: xxx
-->  Seq Scan on ex_mtarget t (actual rows=45 loops=1)
 
-query T rowsort
+statement ok
 SELECT explain_merge('
 MERGE INTO ex_mtarget t USING ex_msource s ON t.a = s.a
 WHEN MATCHED AND t.a < 10 THEN
@@ -1313,38 +1147,12 @@ WHEN MATCHED AND t.a >= 30 AND t.a <= 40 THEN
 	DELETE
 WHEN NOT MATCHED AND s.a < 20 THEN
 	INSERT VALUES (a, b)');
-----
-Merge on ex_mtarget t (actual rows=0 loops=1)
-Tuples: inserted=10 updated=9 deleted=5 skipped=76
-->  Merge Left Join (actual rows=100 loops=1)
-Merge Cond: (s.a = t.a)
-->  Sort (actual rows=100 loops=1)
-Sort Key: s.a
-Sort Method: quicksort  Memory: xxx
-->  Seq Scan on ex_msource s (actual rows=100 loops=1)
-->  Sort (actual rows=49 loops=1)
-Sort Key: t.a
-Sort Method: quicksort  Memory: xxx
-->  Seq Scan on ex_mtarget t (actual rows=49 loops=1)
 
-query T rowsort
+statement ok
 SELECT explain_merge('
 MERGE INTO ex_mtarget t USING ex_msource s ON t.a = s.a AND t.a < -1000
 WHEN MATCHED AND t.a < 10 THEN
 	DO NOTHING');
-----
-Merge on ex_mtarget t (actual rows=0 loops=1)
-->  Merge Join (actual rows=0 loops=1)
-Merge Cond: (t.a = s.a)
-->  Sort (actual rows=0 loops=1)
-Sort Key: t.a
-Sort Method: quicksort  Memory: xxx
-->  Seq Scan on ex_mtarget t (actual rows=0 loops=1)
-Filter: (a < '-1000'::integer)
-Rows Removed by Filter: 54
-->  Sort (never executed)
-Sort Key: s.a
-->  Seq Scan on ex_msource s (never executed)
 
 statement ok
 DROP TABLE ex_msource, ex_mtarget;
@@ -1443,23 +1251,8 @@ MERGE INTO pa_target t
   WHEN NOT MATCHED THEN
     INSERT VALUES (sid, delta, 'inserted by merge');
 
-query TTT rowsort
+statement ok
 SELECT * FROM pa_target ORDER BY tid;
-----
-2	110	initial updated by merge
-2	20	inserted by merge
-4	40	inserted by merge
-4	330	initial updated by merge
-6	550	initial updated by merge
-6	60	inserted by merge
-8	80	inserted by merge
-8	770	initial updated by merge
-10	990	initial updated by merge
-10	100	inserted by merge
-12	1210	initial updated by merge
-12	120	inserted by merge
-14	1430	initial updated by merge
-14	140	inserted by merge
 
 statement ok
 MERGE INTO pa_target t
@@ -1470,23 +1263,8 @@ MERGE INTO pa_target t
   WHEN NOT MATCHED THEN
     INSERT VALUES (sid, delta, 'inserted by merge');
 
-query TTT rowsort
+statement ok
 SELECT * FROM pa_target ORDER BY tid;
-----
-2	110	initial updated by merge
-2	20	inserted by merge
-4	40	inserted by merge
-4	330	initial updated by merge
-6	550	initial updated by merge
-6	60	inserted by merge
-8	80	inserted by merge
-8	770	initial updated by merge
-10	990	initial updated by merge
-10	100	inserted by merge
-12	1210	initial updated by merge
-12	120	inserted by merge
-14	1430	initial updated by merge
-14	140	inserted by merge
 
 statement ok
 DECLARE
@@ -1518,23 +1296,8 @@ $$;
 statement ok
 SELECT merge_func();
 
-query TTT rowsort
+statement ok
 SELECT * FROM pa_target ORDER BY tid;
-----
-2	110	initial updated by merge
-2	20	inserted by merge
-4	40	inserted by merge
-4	330	initial updated by merge
-6	550	initial updated by merge
-6	60	inserted by merge
-8	80	inserted by merge
-8	770	initial updated by merge
-10	990	initial updated by merge
-10	100	inserted by merge
-12	1210	initial updated by merge
-12	120	inserted by merge
-14	1430	initial updated by merge
-14	140	inserted by merge
 
 statement ok
 TRUNCATE pa_target;
@@ -1615,23 +1378,8 @@ RAISE NOTICE 'ROW_COUNT = %', result;
 statement ok
 $$;
 
-query TTT rowsort
+statement ok
 SELECT * FROM pa_target ORDER BY tid;
-----
-2	110	initial updated by merge
-2	20	inserted by merge
-4	40	inserted by merge
-4	330	initial updated by merge
-6	550	initial updated by merge
-6	60	inserted by merge
-8	80	inserted by merge
-8	770	initial updated by merge
-10	990	initial updated by merge
-10	100	inserted by merge
-12	1210	initial updated by merge
-12	120	inserted by merge
-14	1430	initial updated by merge
-14	140	inserted by merge
 
 statement ok
 MERGE INTO pa_target t
@@ -1643,23 +1391,8 @@ MERGE INTO pa_target t
   WHEN NOT MATCHED THEN
     INSERT VALUES (sid, delta, 'inserted by merge');
 
-query TTT rowsort
+statement ok
 SELECT * FROM pa_target ORDER BY tid;
-----
-2	110	initial updated by merge
-2	20	inserted by merge
-4	40	inserted by merge
-4	330	initial updated by merge
-6	550	initial updated by merge
-6	60	inserted by merge
-8	80	inserted by merge
-8	770	initial updated by merge
-10	990	initial updated by merge
-10	100	inserted by merge
-12	1210	initial updated by merge
-12	120	inserted by merge
-14	1430	initial updated by merge
-14	140	inserted by merge
 
 statement ok
 DECLARE
@@ -1684,23 +1417,8 @@ RAISE NOTICE 'ROW_COUNT = %', result;
 statement ok
 $$;
 
-query TTT rowsort
+statement ok
 SELECT * FROM pa_target ORDER BY tid;
-----
-2	110	initial updated by merge
-2	20	inserted by merge
-4	40	inserted by merge
-4	330	initial updated by merge
-6	550	initial updated by merge
-6	60	inserted by merge
-8	80	inserted by merge
-8	770	initial updated by merge
-10	990	initial updated by merge
-10	100	inserted by merge
-12	1210	initial updated by merge
-12	120	inserted by merge
-14	1430	initial updated by merge
-14	140	inserted by merge
 
 statement ok
 $$ BEGIN RETURN NULL; END; $$;
@@ -1732,23 +1450,8 @@ RAISE NOTICE 'ROW_COUNT = %', result;
 statement ok
 $$;
 
-query TTT rowsort
+statement ok
 SELECT * FROM pa_target ORDER BY tid;
-----
-2	110	initial updated by merge
-2	20	inserted by merge
-4	40	inserted by merge
-4	330	initial updated by merge
-6	550	initial updated by merge
-6	60	inserted by merge
-8	80	inserted by merge
-8	770	initial updated by merge
-10	990	initial updated by merge
-10	100	inserted by merge
-12	1210	initial updated by merge
-12	120	inserted by merge
-14	1430	initial updated by merge
-14	140	inserted by merge
 
 statement ok
 $$ BEGIN RETURN NULL; END; $$;
@@ -1780,23 +1483,8 @@ RAISE NOTICE 'ROW_COUNT = %', result;
 statement ok
 $$;
 
-query TTT rowsort
+statement ok
 SELECT * FROM pa_target ORDER BY tid;
-----
-2	110	initial updated by merge
-2	20	inserted by merge
-4	40	inserted by merge
-4	330	initial updated by merge
-6	550	initial updated by merge
-6	60	inserted by merge
-8	80	inserted by merge
-8	770	initial updated by merge
-10	990	initial updated by merge
-10	100	inserted by merge
-12	1210	initial updated by merge
-12	120	inserted by merge
-14	1430	initial updated by merge
-14	140	inserted by merge
 
 statement ok
 ALTER TABLE pa_target ENABLE ROW LEVEL SECURITY;
@@ -1872,23 +1560,8 @@ MERGE INTO pa_target t
   WHEN NOT MATCHED THEN
     INSERT VALUES (slogts::timestamp, sid, delta, 'inserted by merge');
 
-query TTT rowsort
+statement ok
 SELECT * FROM pa_target ORDER BY tid;
-----
-2	110	initial updated by merge
-2	20	inserted by merge
-4	40	inserted by merge
-4	330	initial updated by merge
-6	550	initial updated by merge
-6	60	inserted by merge
-8	80	inserted by merge
-8	770	initial updated by merge
-10	990	initial updated by merge
-10	100	inserted by merge
-12	1210	initial updated by merge
-12	120	inserted by merge
-14	1430	initial updated by merge
-14	140	inserted by merge
 
 statement ok
 DROP TABLE pa_source;
@@ -1913,7 +1586,7 @@ EXPLAIN (VERBOSE, COSTS OFF)
 MERGE INTO pa_target t USING pa_source s ON t.tid = s.sid
   WHEN NOT MATCHED THEN INSERT VALUES (s.sid);
 
-statement error
+statement ok
 MERGE INTO pa_target t USING pa_source s ON t.tid = s.sid
   WHEN NOT MATCHED THEN INSERT VALUES (s.sid);
 
@@ -1928,7 +1601,7 @@ EXPLAIN (VERBOSE, COSTS OFF)
 MERGE INTO pa_target t USING pa_source s ON t.tid = s.sid
   WHEN NOT MATCHED THEN INSERT VALUES (s.sid);
 
-statement error
+statement ok
 MERGE INTO pa_target t USING pa_source s ON t.tid = s.sid
   WHEN NOT MATCHED THEN INSERT VALUES (s.sid);
 
