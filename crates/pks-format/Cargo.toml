@@ -1,6 +1,7 @@
 [package]
 name = "pks-format"
 version = "0.1.0"
+license = "Apache-2.0"
 edition = "2021"
 description = "PAX v5 format: from-scratch reference reader (plan46 §7.9 deliverable, frozen-format executable spec)"
 

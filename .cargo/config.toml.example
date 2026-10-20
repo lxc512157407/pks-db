@@ -1,0 +1,10 @@
+# 开源模板（不含任何本机路径/私有工具链）。
+# 需要自定义 target 目录时用环境变量 CARGO_TARGET_DIR，或在本文件基础上
+# 取消下一行注释后另存为 .cargo/config.toml（本机配置不入库）。
+
+# [build]
+# target-dir = "target"
+
+[term.progress]
+when = "always"
+width = 100

@@ -100,6 +100,10 @@ allow = [
     "Unicode-DFS-2016",
     "OpenSSL",
     "Unicode-3.0",
+    # bzip2-1.0.6（libbz2-rs-sys）：bzip2 原版许可——非 OSI 列表但为宽松许可
+    # （允许商用/修改/再分发，仅保留版权与免责声明）。开源发布所需的最小例外；
+    # 若后续移除 bzip2 依赖可回收（BATCH-106 开源就绪核查）。
+    "bzip2-1.0.6",
 ]
 # The confidence threshold for detecting a license from license text.
 # The higher the value, the more closely the license text must be to the

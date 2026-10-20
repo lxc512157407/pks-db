@@ -1,6 +1,7 @@
 [package]
 name = "pks-mywire"
 version = "0.1.0"
+license = "Apache-2.0"
 edition = "2021"
 description = "PKS-DB MySQL wire-protocol 接入层（三生态矩阵 mywire 入口，文本协议 + 真实 SQL 执行）"
 

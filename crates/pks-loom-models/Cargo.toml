@@ -19,6 +19,7 @@
 [package]
 name = "pks-loom-models"
 version = "0.1.0"
+license = "Apache-2.0"
 edition = "2021"
 publish = false
 description = "Loom deterministic simulation models for PKS-DB concurrent structures"

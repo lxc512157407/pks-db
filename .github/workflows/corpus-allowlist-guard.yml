@@ -1,0 +1,21 @@
+name: corpus-allowlist-guard
+
+# 语料白名单守卫（开源就绪）：MySQL/TiDB MTR 等 GPL 系外部语料不得被
+# 跟踪进 Apache-2.0 主仓（私有语料库运行时提供）。脚本自带正则自检。
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 语料白名单守卫
+        run: bash scripts/check-corpus-allowlist.sh

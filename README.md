@@ -422,3 +422,6 @@ pks-db/
 ## License
 
 Apache-2.0
+
+第三方内容（PostgreSQL/pgvector 回归语料等）的版权声明与许可文本见
+[THIRD_PARTY_NOTICES](docs/THIRD_PARTY_NOTICES.md)。
