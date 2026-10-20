@@ -211,3 +211,7 @@ driver 形态同 `dsqp_op_matrix`）：
 - smart error 契约：`FIELD_NOT_FOUND` + `suggestion.corrected_query` + `join_path`；
 - 一对多行膨胀（不去重）、LEFT、多跳、`via` 消歧、target filters、join 上聚合、
   compound OR、无关联路径显式报错、`AccessLevel`（auto/explicit/private）。
+- 首轮驱动（`tests/join_autoinfer_dualpath_tests.rs`）已落地 7 组：INNER 单跳 /
+  主表过滤 / 目标过滤（多表格式）/ LEFT 孤儿行 + NULL / 多跳 / 无路径报错 6 组
+  双通道全绿；点号 filters 一组钉住 **BATCH-106**（文档 §3.3 承诺的点号跨表
+  filters 未归一化 → 主表未知字段判否 → JOIN 静默空集），修复后去 `#[ignore]`。
