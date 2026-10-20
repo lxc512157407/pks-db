@@ -6,25 +6,36 @@
 > 均由**探针语料直接实锤**（`target/probes/probe_date_float.slt`，台账
 > `target/slt-ledger-probe/`），非推断。
 
-## 一、date 列 WHERE 等值谓词返回 0 行（🔴 静默漏数据）
+## 一、date 列 WHERE 等值谓词返回 0 行（🔴 静默漏数据）——机理修正（2026-10-21 02:46）
 
-**现象**：
-- `SELECT f1 FROM DATE_TBL WHERE f1 = '1957-04-09'` → **0 行**（DSQP 裸投影
-  与 DF（CTE/派生表/DISTINCT）两侧同）。
-- 同一语义放投影：`SELECT f1, f1 = '1957-04-09' AS eq FROM DATE_TBL
-  WHERE f1 < '1957-05-01'` → 行存在且 `eq = 1`。
-- 范围谓词正常：`f1 < '1997-01-01'` / `f1 >= '1997-01-01'` / `<>` 均返回正确
-  子集（仅受 §二 无效日期行影响）。
+> ⚠️ 本节首版机理描述有误（"投影上下文正常/等值字面量未按日期类型对齐"是
+> 推断）；下文为探针实证修正。**且当前工作区行为包含另一窗口进行中的
+> temporal WIP（plan65 S1a，01:50 落地 + 02:27 仍在改
+> `rewrite_temporal_special`），date 过滤面正在被其重构——本条目修复
+> 必须等该批次落地后复测再定位，避免撞车。**
 
-**结论**：等值比较的字面量在**过滤上下文**未按日期类型对齐（投影表达式上下
-文正常）。DSQP 与 DF 两条路径同时失效 → 差分对拍无法定位是哪一层，但两侧
-一致地错。`IN` / `OR`（等值支）同属等值类，同样受影响；**退化窗口
-`BETWEEN x AND x`（等价等值）同样返回 0 行**（差值语料 2 条实锤）。
+分层实证（`tests/date_filter_probe.rs` 三角验证 + SLT 探针）：
 
-**语料处置（S1 行域裁剪，非降门禁）**：date 族在修复前禁用等值类谓词
-（eq / IN / NOT IN / OR-of-eq / 退化 BETWEEN），保留 ne/范围/BETWEEN/NOT
-BETWEEN/AND 区间（均实测正常）。`retire_when`：本条目修复后生成器恢复全
-谓词并重生成。
+| 路径 | 等值 | 范围 |
+|:--|:--|:--|
+| 存储渲染 | 字符串 ISO（`f1: "1957-04-09"`，含 `_pks_seq`） | 同左 |
+| DSQP 原生（executor 直连） | ✅ 1 行（字符串等值命中） | ❌ 0 行（`$lt:"1997-01-01"` 走 `parse_numeric_op` 的 `parse::<f64>` 失败 → 降级 `Eq(Null)` 永不匹配） |
+| DataFusion（ctx 直连） | ❌ 0 行（provider schema 声明 Date32；`build_scan_predicates` Date 臂把 ISO 转 days 产 `PredValue::F64`，而存储 chunk 是 VarStr → `chunk_live_rows` 对 VarStr 列遇非 Str 谓词值**整 chunk 放行**交 FilterExec；FilterExec 按 Date32 求值本应正确——等值 0 行的准确原因待 temporal 批次落地后重查） | （WIP 期）全表不过滤 |
+| router 实际路由 | → DATAFUSION（0 行） | → DATAFUSION |
+
+**当前工作区行为（02:46 SLT 探针，与差分同通道）**：等值 0 行（静默漏数据）、
+范围**全表返回不过滤**（静默多数据，更危险）、全表投影正常。
+
+**时间线（护栏价值实证）**：差分 sweep 600/600 全绿在 01:14（plan65 S1a
+之前）；01:50 同事提交 timestamptz 批次 + 02:27 仍在改 temporal 改写 →
+当前 date 行为漂移。**差分语料是同事批次落地后的第一道回归网**：落地后立即
+重跑 `slt_pks_native_diff`，mismatch 逐条归因（WIP 回归 → 同事修；既有缺陷
+→ 本条目范围）。
+
+**语料处置（维持）**：date 族在修复前禁用等值类谓词（eq / IN / NOT IN /
+OR-of-eq / 退化 BETWEEN）；**范围类谓词当前也不可信（WIP 期全表返回），
+待 temporal 批次落地复测后决定恢复或同样裁剪**。范围实测正常的结论已过时
+（那是 01:14 前的代码），本条目 §五的待修方向相应挂起。
 
 ## 二、无效历法日期 '1997-02-29' 存储后不可比较（🔴 口径分裂）
 
@@ -70,9 +81,10 @@ upstream 口径收敛后恢复。
 
 ## 验证与锚点
 
-- 探针：`target/probes/probe_date_float.slt`；台账
-  `target/slt-ledger-probe/slt-ledger-latest.json`（9 mm / 2 pass，逐条打印
-  实际存储行）。
+- 探针（三轮）：`target/probes/probe_date_float.slt`（首轮）、
+  `tests/date_filter_probe.rs`（分层三角：executor 直连 / ctx 直连 / router
+  路由归属；调查完删除或留档）、`target/probes/date_eq_range.slt`
+  （02:46 工作区现状）。
 - 差分语料：`corpus/pks-native/differential/diff_date.slt`（行域/谓词类裁剪
   注记在头）；`diff_float.slt`（float4 溢出行剔除注记在头）。
 - 生成器裁剪点：`scripts/slt_dualpath_gen.py`（`build_date_tables` /
@@ -80,9 +92,14 @@ upstream 口径收敛后恢复。
   BATCH-104 引用与 retire_when）。
 - 夜巡复验：`slt_pks_native_diff`（100% 门禁）。
 
-## 待修（按影响排序）
+## 待修（按影响排序；①②挂起待 temporal 批次落地复测）
 
-1. date 过滤等值字面量类型对齐（DSQP translator + DF filter 两处；
-   投影上下文已有正确路径可参照）。
-2. 无效日期/溢出输入的拒绝或饱和语义（PG 口径对齐；涉及 INSERT 值校验）。
-3. float4 科学计数展示（f32→f64 转换尾数/指数拼接）。
+1. 【挂起-撞车面】date 过滤等值 0 行 + 范围全表返回——date 过滤链正被
+   plan65 S1a 线重构（`rewrite_temporal_special` / arrow_conv / schema），
+   等其落地后重跑 `slt_pks_native_diff` 归因：WIP 回归归同事线，存量缺陷
+   按本条目机理修（DSQP 侧 `parse_numeric_op` 对 ISO 日期串的降级路径 +
+   DF 侧谓词值与 VarStr 存储的对齐）。
+2. 【挂起-同上】无效日期/溢出输入的拒绝或饱和语义（PG 口径对齐；涉及
+   INSERT 值校验）。
+3. 【可并行】float4 科学计数展示（f32→f64 转换尾数/指数拼接，§四——
+   双通道同错的渲染层，不与 temporal 线冲突）。
