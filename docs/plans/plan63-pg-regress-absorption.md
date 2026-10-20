@@ -724,3 +724,13 @@ source"）与 `VALUES (DEFAULT, ...)`。修法：translator source=None →
 stats/truncate pass 15→25（bit.slt 7→17，夹具解锁 +10）、statement ok
 246→272。残 36 条为表不存在的上层 fixture 缺口（identity/分区 CREATE
 未收编）。详见 `docs/audit/BATCH-98.md`。
+
+### 2026-10-20 深夜 BATCH-99：identity/serial fixture 第一层（选项顺序归一 + serial 映射）
+
+identity 括号选项 `(start with 7 increment by 5)` 因 sqlparser 单遍顺序
+匹配解析失败（START 在 INCREMENT 前）——新增 `rewrite_identity_options`
+前置归一（纯度护栏 + 引号感知，4 单测）；serial/smallserial/bigserial
+类型映射 I64 + router 建表文本回查落 auto_increment。identity.slt（HEAD）
+statement ok 60→85（+25）。**挂起项**：非 id 命名 serial 列的
+auto_increment 标志在 create_table/序列化链丢失（is_auto 判定失败实锚），
+probe_serial 系列探针钉住边界。详见 `docs/audit/BATCH-99.md`。

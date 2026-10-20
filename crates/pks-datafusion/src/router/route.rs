@@ -2748,6 +2748,28 @@ impl PksSqlRouter {
                             }
                         }
                     }
+                    // PG serial 族（BATCH-99）：serial/smallserial/bigserial 类型
+                    // 即隐式自增列——列类型文本回查（与 AUTO_INCREMENT 同款兜底；
+                    // `colname serial` 词法形态，中间只隔类型本身）。
+                    if !auto_increment {
+                        let col_up = col_name.to_ascii_uppercase();
+                        if let Some(pos) = sql_upper.find(&col_up) {
+                            let after = &sql_upper[pos + col_up.len()..];
+                            let ser = ["SERIAL", "SMALLSERIAL", "BIGSERIAL"]
+                                .iter()
+                                .find_map(|kw| after.find(kw).map(|p| (p, *kw)));
+                            if let Some((sep, _)) = ser {
+                                let between = &after[..sep];
+                                if !between.contains(',')
+                                    && !between.contains('(')
+                                    && !between.contains(')')
+                                {
+                                    auto_increment = true;
+                                    nullable = false;
+                                }
+                            }
+                        }
+                    }
                     fields.push(FieldDef {
                         name: col_name,
                         field_type,

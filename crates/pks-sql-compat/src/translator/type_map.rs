@@ -172,6 +172,21 @@ pub fn sql_data_type_to_field_type(
         Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("name") => FieldType::String,
         Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("oid") => FieldType::I64,
         Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("path") => FieldType::String,
+        // PG serial 族（BATCH-99）：serial/smallserial/bigserial = int 整数 +
+        // 隐式自增序列。类型面映射为整数（serial=I64 与 int8 同宽，serial 的
+        // 值域由 int4 序列产生——I64 承载无损）；自增行为由 CREATE TABLE
+        // 语句文本的 `serial` 词法回查落 auto_increment（route.rs 与
+        // AUTO_INCREMENT 同款兜底），INSERT 缺省时由序列赋值。
+        Dt::Custom(name, _)
+            if {
+                let n = name.to_string();
+                n.eq_ignore_ascii_case("serial")
+                    || n.eq_ignore_ascii_case("smallserial")
+                    || n.eq_ignore_ascii_case("bigserial")
+            } =>
+        {
+            FieldType::I64
+        }
         // PG 专有基础类型族（plan63 批 C 第一波，2026-10-12）：pg-regress v7 台账
         // 实证——各文件自建表因下列类型缺 Custom 臂 CREATE 失败 → 本文件
         // table not found 级联（残余 1,281 条的主体，矿位清单见 plan63 §六）。

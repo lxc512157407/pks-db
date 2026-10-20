@@ -28,6 +28,11 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     let sql = super::rewrite_pgvector_ops::rewrite_pgvector_ops(sql);
     let sql = super::rewrite_pgvector_ops::rewrite_array_constructor(&sql);
     let sql = super::rewrite_pgvector_ops::rewrite_unnest_agg(&sql);
+    // ④ GENERATED ... AS IDENTITY (opts) 括号内选项顺序归一（BATCH-99）：
+    // sqlparser 的 sequence 选项解析是单遍顺序匹配，`start with 7 increment
+    // by 5` 因 START 在前报 "Expected: ), found: increment"——重排为解析器
+    // 期望序（increment 最前），引号感知、非纯选项块零扰动。
+    let sql = super::rewrite_identity_options::rewrite_identity_options_order(&sql);
     let sql: &str = &sql;
     // 注意：MySQL 分区 DDL 语义校验（mysql_partition_violation）不在此层——
     // parse_sql 失败会让 route 落 DataFusion 兜底，而 DF 方言同样接受分区
