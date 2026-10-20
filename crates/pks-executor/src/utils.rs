@@ -110,7 +110,14 @@ fn normalize_dotted_filter_keys(
                 out.insert(t, Value::Object(existing));
             }
             Some(other) => {
-                // 同表键已是非对象形态：保留原值，点号键不静默覆盖
+                // 同表键已是非对象形态（畸形输入：表名键携带标量值，如
+                // {"orders": 5} + {"orders.amount": ...}）：保留原值，点号
+                // 键不静默覆盖标量。行为选择（BATCH-106）：非对象表键在下
+                // 游 extract 分支 2 会被当字段名过滤掉（值非 Object 不满足
+                // 分支 1），点号条件同样不生效——即整组畸形输入不下传任何
+                // 跨表条件，宁可空过滤也不猜测语义（fail-safe 方向：对
+                // SELECT 是"不过滤多返回"，对 DELETE/UPDATE 由空过滤护栏
+                // 显式拒绝）。
                 out.insert(t, other);
             }
             None => {
@@ -700,6 +707,28 @@ mod utils_tests {
         let out = extract_table_filters(&filters, "orders", &g);
         assert_eq!(out.get("status"), Some(&json!("paid")));
         assert_eq!(out.get("amount"), Some(&json!({"$gte": 100})));
+    }
+
+    /// BATCH-106 交叉验证补钉：表名键为非对象（畸形输入）时保留原值，
+    /// 点号键不覆盖——整组不生效（fail-safe：不猜测语义）。
+    #[test]
+    fn extract_dotted_key_vs_non_object_table_key_keeps_scalar() {
+        let g = graph();
+        g.insert("orders".into(), EntityDef::default());
+        let mut filters = HashMap::new();
+        filters.insert("orders".to_string(), json!(5));
+        filters.insert("orders.amount".to_string(), json!({"$gte": 100}));
+        let out = extract_table_filters(&filters, "users", &g);
+        assert_eq!(out.get("orders"), Some(&json!(5)), "原标量保留");
+        assert!(
+            !out.contains_key("amount"),
+            "点号条件不得拼进非对象表键: {out:?}"
+        );
+        let target = extract_table_filters(&filters, "orders", &g);
+        assert!(
+            !target.contains_key("amount"),
+            "目标表同样不接收（畸形组整体不生效）: {target:?}"
+        );
     }
 
     /// has_compound_filters 四操作符
