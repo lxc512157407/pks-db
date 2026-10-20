@@ -392,13 +392,56 @@ COLUMN json 3（引擎 DDL 面，非函数面）。
 **效果**（四文件同口径对拍，`slt-ledger-s3-json` vs v4 per-file）：
 - `histogram-debug.slt`：**63→77 ok（+14，err 24→10）**——json_remove 14 条全清；
 - `blob_partial_update*.slt` / `multi_value_basic.slt`：ok/err 不变（25/24、
-  24/8、163/308）。**诚实归因**：这些文件里的 json_replace/json_storage_*/
-  json_overlaps 调用位于 `update … set j = json_replace(…)` 与
-  `explain format indent update` 中，函数已能解析，但语句止于引擎
-  `UPDATE operation on table 'tab'` / EXPLAIN 不支持的 UPDATE（**UPDATE
-  引擎面缺口**，非函数面）——错误形态从 Invalid function 换位为 UPDATE 缺口，
-  计数守恒。BATCH-67 已记同族（"update+json_set 赋值是引擎 UPDATE 面缺口"）。
+  24/8、163/308）。**归因（2026-10-21 S3-UPDATE 批次已修正）**：json_replace
+  调用位于 `update … set j = json_replace(…)` 中，止于 UPDATE 面；而
+  **json_storage_* 的 8+8 条是上批自身缺陷**（声明 Int64/输出 StringArray
+  的 DF 断言），并非 UPDATE——当时"计数守恒=UPDATE 挡住"的判断对 storage
+  部分是错的，S3-UPDATE 批已修并复跑（两文件 49/32→81/0）。
 - 四文件 json_* 函数指纹归零（`json_audit` 扫描：仅剩 3 条 ALTER ADD COLUMN json）。
 
 **验证**：fn_tail json_s3 单测 4/4；`cargo check -p pks-sql-compat --lib
 --features sql-compat,datafusion-integration` 0 error；四文件对拍如上。
+
+### 2026-10-21 S3-UPDATE：引擎 UPDATE 面——标量函数赋值逐行求值（innodb 32 stmt 解锁）
+
+**验证先行**（拦断面定位，非凭印象）：`UPDATE operation on table 'tab'` 是
+DataFusion physical_planner.rs:807 对 provider.update 调用的上下文包装，
+真实内因在 `pks-datafusion/src/pks_provider/expr_eval.rs::eval_expr_with_row`
+——只支持 Literal/Column/BinaryExpr，`Expr::ScalarFunction` 落 `_ => None`，
+`apply_assignments_to_row` 随即报 NotImplemented。**同时查出上一条 S3 的
+错误归因**：blob_partial_update 的 8+8 条 `json_storage_*` 不是 UPDATE 语句
+导致，而是我 S3 批声明的 return_type=Int64 与输出 StringArray 不一致触发
+DF 断言 `result_data_type == *expected_type`——**是我上一批的缺陷**，本批
+一并修复（Int64 输出分支补三函数）。
+
+**实施**：
+1. `eval_expr_with_row` 新增 `Expr::ScalarFunction`：参数按标量递归求值 →
+   复用 DF `ScalarUDFImpl::invoke_with_args`（builtin 与注册 UDF 同一面，
+   单行标量入参）→ 标量回 JSON。JSON 赋值族（json_set/replace/remove/
+   storage_*/overlaps）与内置函数均可求值。
+2. 新增 `Expr::Cast`：JSON 在本引擎以文本承载——字符串类目标（Utf8/
+   LargeUtf8/Utf8View）文本原样；数值/布尔目标按标量转换；其余诚实拒绝。
+   覆盖 `update t1 set j = cast('[...]' as json)` 形态。
+3. fn_tail `json_overlaps`/`json_storage_size`/`json_storage_free` 输出分支
+   补 Int64Array（修上批断言缺陷）；单测助手按 UDF 自身 return_type 构造
+   return_field（同款陷阱）。
+
+**效果**（`slt-ledger-upd2` / 全量 `slt-ledger-innodb-s3upd`）：
+
+| 口径 | 前 | 后 |
+|:--|--:|--:|
+| blob_partial_update + _2（ok/err） | 49 / 32 | **81 / 0** |
+| innodb 全量（@all，697 文件） | v4 17,312 ok / 3,982 err（80.6%） | **17,694 ok / 3,478 err（82.9%）** |
+
+全量口径注：10-17 v4 与本次之间另有他窗口多批代码变动（语料语句总数
+21,471→21,351，−120），**+2.2pt 不可全部归因本批**；可归因部分 = 两 blob
+文件 49→81 ok（UPDATE ScalarFunction 16 + storage 断言 16 全清）。
+全量 `Invalid function 'json_*'` 指纹 = 0；剩 `UPDATE operation on table
+'t1'` 42 条（v4 196）为 **主键列不可 SET 的 fail-closed 守卫**（DELETE+INSERT
+语义决策，非缺口，维持）。
+
+**验证**：fn_tail json_s3 单测 4/4；`cargo check -p pks-datafusion --lib`
+0 error；两 blob 文件与全量 @all 对拍如上。
+**协作备注**：他窗口 `FieldDef.json_gin` 新增使已提交的 `pks-auth/
+owner_stamp/mod.rs` 构造点缺字段（全仓构建红，非其 WIP 文件）——本地最小
+补 `json_gin: false` 解开构建以完成验证，该行不入本批提交，留其重构批收编。

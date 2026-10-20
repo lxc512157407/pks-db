@@ -552,6 +552,11 @@ mod fn_tail_impl {
                 || name == "day" || name == "year" || name == "weekofyear"
                 || name == "to_seconds" || name == "unix_timestamp" || name == "sleep"
                 || name == "field" || name == "found_rows"
+                // plan65 S3：json_overlaps/storage_* 声明 Int64——输出必须走
+                // Int64Array（此前漏进 StringArray，DF 断言 result_data_type
+                // == expected_type 失败，blob_partial_update 8+8 条实锚）
+                || name == "json_overlaps" || name == "json_storage_size"
+                || name == "json_storage_free"
             {
                 for s in &outs {
                     outs_i.push(s.as_ref().and_then(|x| x.parse::<i64>().ok()));
@@ -688,16 +693,18 @@ mod json_s3_tests {
             "json_overlaps" => "json_overlaps",
             _ => unreachable!(),
         });
-        let cols: Vec<ColumnarValue> = args.into_iter().map(ColumnarValue::Scalar).collect();
-        let out = ScalarUDF::new_from_impl(udf)
+        let cols: Vec<ColumnarValue> = args.iter().cloned().map(ColumnarValue::Scalar).collect();
+        let arg_types: Vec<datafusion::arrow::datatypes::DataType> =
+            args.iter().map(|s| s.data_type()).collect();
+        let udf = ScalarUDF::new_from_impl(udf);
+        let ret = udf.return_type(&arg_types).ok()?;
+        let out = udf
             .invoke_with_args(ScalarFunctionArgs {
                 args: cols,
                 arg_fields: vec![],
                 number_rows: 1,
                 return_field: Arc::new(datafusion::arrow::datatypes::Field::new(
-                    "o",
-                    datafusion::arrow::datatypes::DataType::Utf8,
-                    true,
+                    "o", ret, true,
                 )),
                 config_options: Arc::new(datafusion::config::ConfigOptions::default()),
             })
@@ -705,14 +712,19 @@ mod json_s3_tests {
         match out {
             ColumnarValue::Scalar(ScalarValue::Utf8(v)) => v,
             ColumnarValue::Array(a) => {
-                let s = a
-                    .as_any()
-                    .downcast_ref::<datafusion::arrow::array::StringArray>()?;
-                if a.is_empty() || !s.is_valid(0) {
-                    None
-                } else {
-                    Some(s.value(0).to_string())
+                if a.is_empty() || !a.is_valid(0) {
+                    return None;
                 }
+                if let Some(s) = a
+                    .as_any()
+                    .downcast_ref::<datafusion::arrow::array::StringArray>()
+                {
+                    return Some(s.value(0).to_string());
+                }
+                // plan65 S3：json_overlaps/storage_* 走 Int64Array（声明 Int64）
+                a.as_any()
+                    .downcast_ref::<datafusion::arrow::array::Int64Array>()
+                    .map(|n| n.value(0).to_string())
             }
             _ => None,
         }

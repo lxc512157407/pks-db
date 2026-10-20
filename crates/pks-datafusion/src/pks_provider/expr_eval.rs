@@ -244,7 +244,101 @@ pub(crate) fn eval_expr_with_row(
                 _ => None,
             }
         }
+        // plan65 S3-UPDATE：标量函数逐行求值——UPDATE SET col = json_replace(j,
+        // '$[0]', v) 等 JSON 赋值族（innodb blob_partial_update 16 条实锚）。
+        // 复用 DataFusion 的 UDF 实装（builtin 与注册 UDF 同一 ScalarUDFImpl
+        // 面）：参数按标量递归求值 → invoke_with_args(单行) → 标量回 JSON。
+        Expr::ScalarFunction(sf) => {
+            use datafusion::logical_expr::ColumnarValue;
+            use datafusion::common::ScalarValue;
+            let args: Vec<ScalarValue> = sf
+                .args
+                .iter()
+                .map(|a| eval_expr_with_row(a, row).map(|v| json_to_scalar(&v)))
+                .collect::<Option<Vec<_>>>()?;
+            let arg_types: Vec<datafusion::arrow::datatypes::DataType> =
+                args.iter().map(|s| s.data_type()).collect();
+            let return_type = sf.func.return_type(&arg_types).ok()?;
+            let arg_fields: Vec<std::sync::Arc<datafusion::arrow::datatypes::Field>> = args
+                .iter()
+                .map(|s| {
+                    std::sync::Arc::new(datafusion::arrow::datatypes::Field::new(
+                        "arg",
+                        s.data_type(),
+                        true,
+                    ))
+                })
+                .collect();
+            let out = sf
+                .func
+                .invoke_with_args(datafusion::logical_expr::ScalarFunctionArgs {
+                    args: args.into_iter().map(ColumnarValue::Scalar).collect(),
+                    arg_fields,
+                    number_rows: 1,
+                    return_field: std::sync::Arc::new(datafusion::arrow::datatypes::Field::new(
+                        "result",
+                        return_type,
+                        true,
+                    )),
+                    config_options: std::sync::Arc::new(
+                        datafusion::config::ConfigOptions::default(),
+                    ),
+                })
+                .ok()?;
+            let sv = match out {
+                ColumnarValue::Scalar(s) => s,
+                ColumnarValue::Array(a) if a.len() == 1 => {
+                    ScalarValue::try_from_array(&a, 0).ok()?
+                }
+                _ => return None,
+            };
+            Some(scalar_value_to_json(&sv))
+        }
+        // plan65 S3-UPDATE：`cast(x as json)` / `cast(x as char)`——JSON 在本
+        // 引擎以文本承载，字符串类目标 = 文本原样；数值/布尔目标按标量转换。
+        Expr::Cast(c) => {
+            use datafusion::arrow::datatypes::DataType;
+            let v = eval_expr_with_row(&c.expr, row)?;
+            match c.field.data_type() {
+                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => Some(match v {
+                    serde_json::Value::String(s) => serde_json::Value::String(s),
+                    other => serde_json::Value::String(other.to_string()),
+                }),
+                DataType::Int64 | DataType::Int32 | DataType::Int16 | DataType::Int8 => v
+                    .as_i64()
+                    .or_else(|| v.as_str()?.parse().ok())
+                    .map(|n| serde_json::json!(n)),
+                DataType::Float64 | DataType::Float32 => v
+                    .as_f64()
+                    .or_else(|| v.as_str()?.parse().ok())
+                    .map(|f| serde_json::json!(f)),
+                DataType::Boolean => Some(serde_json::json!(v.as_bool().unwrap_or(false))),
+                // 其余目标类型诚实拒绝（日期/时间等，调用方报错而非半更新）
+                _ => None,
+            }
+        }
         _ => None,
+    }
+}
+
+/// JSON 值 → 标量（ScalarFunction 参数面）：JSON 以文本承载，数组/对象
+/// 序列化为文本；数值/布尔/字符串直映射。
+fn json_to_scalar(v: &serde_json::Value) -> datafusion::common::ScalarValue {
+    use datafusion::common::ScalarValue;
+    match v {
+        serde_json::Value::Null => ScalarValue::Null,
+        serde_json::Value::Bool(b) => ScalarValue::Boolean(Some(*b)),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                ScalarValue::Int64(Some(i))
+            } else if let Some(f) = n.as_f64() {
+                ScalarValue::Float64(Some(f))
+            } else {
+                ScalarValue::Utf8(Some(n.to_string()))
+            }
+        }
+        serde_json::Value::String(s) => ScalarValue::Utf8(Some(s.clone())),
+        other => ScalarValue::Utf8(Some(other.to_string())),
     }
 }
 
