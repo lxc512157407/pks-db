@@ -559,10 +559,19 @@ statement ok
 alter table rewriteme alter column foo type numeric(12,4);
 
 statement ok
+set timezone to 'UTC';
+
+statement ok
 alter table rewriteme alter column bar type timestamp;
 
 statement ok
+set timezone to '0';
+
+statement ok
 alter table rewriteme alter column bar type timestamptz;
+
+statement ok
+set timezone to 'Europe/London';
 
 statement ok
 alter table rewriteme alter column bar type timestamp; -- does rewrite

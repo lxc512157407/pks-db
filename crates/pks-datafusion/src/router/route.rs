@@ -1420,6 +1420,25 @@ impl PksSqlRouter {
                             .and_then(|p| p.as_ident())
                             .map(|i| i.value.to_ascii_lowercase())
                             .unwrap_or_default();
+                        // plan65 S1b：PG `SET timezone = <值>` 真正落态（会话
+                        // 时区影响 timestamptz 输入解释与 asctime 渲染）。值按
+                        // PG/POSIX 偏移约定解析（`+02:00` = UTC−2）；非法值
+                        // 诚实报错（PG 22023 同义），不做 no-op 撒谎。
+                        if name == "timezone" {
+                            let v = values
+                                .first()
+                                .and_then(set_value_text)
+                                .unwrap_or_default();
+                            if !pks_common::entity::extended_types::set_session_timezone_value(&v)
+                            {
+                                return Err(datafusion::error::DataFusionError::Plan(format!(
+                                    "invalid value for parameter \"TimeZone\": \"{v}\""
+                                ))
+                                .into());
+                            }
+                            tracing::debug!(sql, "SET timezone 生效（会话时区落态）");
+                            return Ok(RouteResult::DataFusion(vec![]));
+                        }
                         matches!(
                             name.as_str(),
                             "transaction_read_only"
@@ -1448,6 +1467,19 @@ impl PksSqlRouter {
                                 | "innodb_lock_wait_timeout"
                         )
                     }
+                    // plan65 S1b：PG `SET TIME ZONE <值>`（sqlparser 专门变体；
+                    // 与 `SET timezone = <值>` 同义，按 POSIX 偏移约定解析）。
+                    Set::SetTimeZone { value, .. } => {
+                        let v = set_value_text(value).unwrap_or_default();
+                        if !pks_common::entity::extended_types::set_session_timezone_value(&v) {
+                            return Err(datafusion::error::DataFusionError::Plan(format!(
+                                "invalid value for parameter \"TimeZone\": \"{v}\""
+                            ))
+                            .into());
+                        }
+                        tracing::debug!(sql, "SET TIME ZONE 生效（会话时区落态）");
+                        return Ok(RouteResult::DataFusion(vec![]));
+                    }
                     _ => false,
                 };
                 if accepted {
@@ -1455,6 +1487,26 @@ impl PksSqlRouter {
                     return Ok(RouteResult::DataFusion(vec![]));
                 }
                 // 不在收编面 → 原路径落 DataFusion（保持既有报错行为，不吞未知面）
+            }
+
+            // plan65 S1b：`RESET timezone` 回到服务器默认（PKS_TIMEZONE/UTC）。
+            // 此前 RESET 落 DataFusion 的 no-op，会让已落态的会话时区滞留，
+            // 语料 `SET …; …; RESET timezone;` 段边界失效。
+            if let Statement::Reset(reset) = stmt {
+                use sqlparser::ast::Reset;
+                let name = match &reset.reset {
+                    Reset::ALL => Some("all".to_string()),
+                    Reset::ConfigurationParameter(n) => n
+                        .0
+                        .last()
+                        .and_then(|p| p.as_ident())
+                        .map(|i| i.value.to_ascii_lowercase()),
+                };
+                if matches!(name.as_deref(), Some("timezone") | Some("all")) {
+                    pks_common::entity::extended_types::reset_session_timezone();
+                    tracing::debug!(sql, "RESET timezone 生效（回服务器默认）");
+                    return Ok(RouteResult::DataFusion(vec![]));
+                }
             }
 
             // #56 过程化 SQL 与游标脚手架：CREATE FUNCTION / CREATE PROCEDURE /
@@ -6126,4 +6178,21 @@ fn count_max_placeholder(stmt_text: &str) -> usize {
         let _ = s.visit(&mut v);
     }
     v.max
+}
+
+/// `SET` 值表达式 → 文本（plan65 S1b：SET timezone 只受理字面量/裸标识符；
+/// 表达式形态交回原有路径）。`Value::Number` 因 sqlparser 的 bigdecimal
+/// feature 形状不同不做匹配——数字偏移在语料里都带引号。
+fn set_value_text(expr: &sqlparser::ast::Expr) -> Option<String> {
+    use sqlparser::ast::{Expr, Value, ValueWithSpan};
+    match expr {
+        Expr::Value(ValueWithSpan { value, .. }) => match value {
+            Value::SingleQuotedString(s)
+            | Value::EscapedStringLiteral(s)
+            | Value::UnicodeStringLiteral(s) => Some(s.clone()),
+            _ => None,
+        },
+        Expr::Identifier(i) => Some(i.value.clone()),
+        _ => None,
+    }
 }

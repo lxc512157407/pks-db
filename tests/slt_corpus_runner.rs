@@ -310,8 +310,10 @@ impl AsyncDB for PksSltDb {
                         let fw = t.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
                         let pu = t.to_ascii_uppercase();
                         let vec_guc = pu.contains("HNSW.") || pu.contains("IVFFLAT.");
-                        !((fw == "SET" && !pu.contains(" TRANSACTION") && !vec_guc)
-                            || fw == "RESET"
+                        // plan65 S1b：PG 会话时区语句不吞（真送 router 落态）
+                        let tz_stmt = is_pg_timezone_stmt(t);
+                        !((fw == "SET" && !pu.contains(" TRANSACTION") && !vec_guc && !tz_stmt)
+                            || (fw == "RESET" && !tz_stmt)
                             || fw == "PRAGMA"
                             || fw == "INSTALL"
                             || fw == "LOAD")
@@ -339,11 +341,15 @@ impl AsyncDB for PksSltDb {
             .to_ascii_uppercase();
         let up = sql.to_ascii_uppercase();
         let is_vector_guc = up.contains("HNSW.") || up.contains("IVFFLAT.");
-        if (first_word == "SET" && !up.contains(" TRANSACTION") && !is_vector_guc)
-            || first_word == "RESET"
+        // plan65 S1b：PG 会话时区 SET/RESET 必须真送 router 落态（其余
+        // SET/RESET 仍短路——引擎无对应产物，接受即声明面）。
+        let tz_stmt = is_pg_timezone_stmt(sql);
+        if ((first_word == "SET" && !up.contains(" TRANSACTION") && !is_vector_guc)
+            && !tz_stmt
+            || (first_word == "RESET" && !tz_stmt)
             || first_word == "PRAGMA"
             || first_word == "INSTALL"
-            || first_word == "LOAD"
+            || first_word == "LOAD")
         {
             return Ok(DBOutput::StatementComplete(0));
         }
@@ -546,6 +552,19 @@ fn null_cell() -> &'static str {
     }
 }
 
+/// plan65 S1b：PG 会话时区语句判定——`SET timezone = …` / `SET TIME ZONE …`
+/// / `RESET timezone`（含 RESET ALL）。仅这两族送 router 落态，其余
+/// SET/RESET 仍走原有吞吐（引擎无对应产物）。
+fn is_pg_timezone_stmt(t: &str) -> bool {
+    let l = t.trim().trim_end_matches(';').trim().to_ascii_lowercase();
+    ((l.starts_with("set timezone")
+        || l.starts_with("set time zone")
+        || l.starts_with("set local time zone")
+        || l.starts_with("set session timezone"))
+        && !l.contains("transaction"))
+        || matches!(l.as_str(), "reset timezone" | "reset time zone" | "reset all")
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum BoolStyle {
     /// 1/0（SQLite pinned 口径，默认）
@@ -713,34 +732,57 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
             match col.data_type() {
                 // plan65 S1：PG 模式的时间戳渲染 = DateStyle=Postgres asctime
                 // （`Wed Dec 26 20:05:06 2001 PST`）——timestamptz 按会话时区
-                // （PKS_TIMEZONE，等价 PGTZ）折算并带缩写；naive 不带缩写。
-                // 两通道共用 pks-common 的 format_*_asctime（API 面同函数）。
-                DataType::Timestamp(arrow_schema::TimeUnit::Microsecond, tz)
-                    if matches!(bool_style(), BoolStyle::Tf) =>
-                {
+                // （PKS_TIMEZONE / SET timezone 落态）折算并带缩写；naive 不带
+                // 缩写。四种 TimeUnit 统一折算到微秒（DF 字面量 cast 常为
+                // Nanosecond；表列为 Microsecond）。
+                DataType::Timestamp(unit, tz) if matches!(bool_style(), BoolStyle::Tf) => {
                     use arrow_array::cast::as_primitive_array;
-                    use arrow_array::types::TimestampMicrosecondType;
-                    let arr = as_primitive_array::<TimestampMicrosecondType>(col.as_ref());
+                    use arrow_array::types::{
+                        TimestampMicrosecondType, TimestampMillisecondType,
+                        TimestampNanosecondType, TimestampSecondType,
+                    };
                     let tz_aware = tz.is_some();
                     let sess = pks_common::entity::extended_types::session_timezone();
-                    for i in 0..arr.len() {
-                        let cell = if arr.is_null(i) {
-                            null_cell().to_string()
-                        } else {
-                            let v = arr.value(i);
-                            if v == i64::MAX {
-                                "infinity".to_string()
-                            } else if v == i64::MIN {
-                                "-infinity".to_string()
-                            } else if tz_aware {
-                                pks_common::entity::extended_types::format_timestamptz_asctime(v, &sess)
-                                    .unwrap_or_else(|| v.to_string())
-                            } else {
-                                pks_common::entity::extended_types::format_timestamp_asctime(v)
-                                    .unwrap_or_else(|| v.to_string())
+                    macro_rules! render_ts {
+                        ($ty:ty, $conv:expr) => {{
+                            let arr = as_primitive_array::<$ty>(col.as_ref());
+                            for i in 0..arr.len() {
+                                let cell = if arr.is_null(i) {
+                                    null_cell().to_string()
+                                } else {
+                                    let raw = arr.value(i);
+                                    if raw == i64::MAX {
+                                        "infinity".to_string()
+                                    } else if raw == i64::MIN {
+                                        "-infinity".to_string()
+                                    } else {
+                                        let v: i64 = $conv(raw);
+                                        if tz_aware {
+                                            pks_common::entity::extended_types::format_timestamptz_asctime(v, &sess)
+                                                .unwrap_or_else(|| v.to_string())
+                                        } else {
+                                            pks_common::entity::extended_types::format_timestamp_asctime(v)
+                                                .unwrap_or_else(|| v.to_string())
+                                        }
+                                    }
+                                };
+                                rows[base + i].push(cell);
                             }
-                        };
-                        rows[base + i].push(cell);
+                        }};
+                    }
+                    match unit {
+                        arrow_schema::TimeUnit::Second => {
+                            render_ts!(TimestampSecondType, |v: i64| v.saturating_mul(1_000_000))
+                        }
+                        arrow_schema::TimeUnit::Millisecond => {
+                            render_ts!(TimestampMillisecondType, |v: i64| v.saturating_mul(1_000))
+                        }
+                        arrow_schema::TimeUnit::Microsecond => {
+                            render_ts!(TimestampMicrosecondType, |v: i64| v)
+                        }
+                        arrow_schema::TimeUnit::Nanosecond => {
+                            render_ts!(TimestampNanosecondType, |v: i64| v / 1_000)
+                        }
                     }
                 }
                 // plan64 interval 批：Interval(MonthDayNano) 用 PG traditional

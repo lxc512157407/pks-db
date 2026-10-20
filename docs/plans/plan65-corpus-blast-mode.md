@@ -266,3 +266,57 @@ RESET）。**单一固定会话时区不可能同时满足两段**——S1 的�
 **验证**：pks-common timezone 4/4；sql-compat 新增 MSK/MET DST 改写探针
 1/1；`cargo check -p pks-common -p pks-bitcask -p pks-sql-compat
 -p pks-datafusion -p pks-executor --lib` exit=0；runner 全量重建成功。
+
+### 2026-10-21 S1b：`SET timezone` 会话落态——语料恢复 + 引擎真执行
+
+**先验证后动手（本批纪律样例）**：sqlparser 0.62 `Set::SingleAssignment`/
+`Set::SetTimeZone{local,value}`/`Reset(ResetStatement)` AST 形状、runner 两处
+SET 吞口（`slt_corpus_runner.rs` 块级预拆 + 主路径 first_word）、router SET
+no-op 白名单、转换器 `SKIP_LINE` 逐点 file:line 实证后才动码。
+
+**A. 引擎（pks-common + router）**：
+- 会话时区从进程常量升级为**可变全局**（`RwLock<PgTimeZone>`，
+  `set_session_timezone_value` / `reset_session_timezone`）；默认 =
+  `PKS_TIMEZONE`（缺省 UTC）。
+- `parse_session_timezone_value` 受理数字偏移，**双符号习惯**以
+  timestamptz.out 的 OF 期望逐值锚定：带符号 = POSIX（`'+02:00'`→UTC−2、
+  `'-13:00'`→UTC+13）；无符号 = 东经为正（`'00:30'`→UTC+00:30，期望 OF
+  `-00:30`）；域守卫时≤15/分<60（`'16:00'` 拒）。
+- router：`SET timezone = v` / `SET [TIME ZONE|TimeZone TO] v` 真执行落态，
+  非法值诚实报错（不再 no-op 撒谎）；`RESET timezone|ALL` 回服务器默认。
+  `Reset::ALL` 只吃 timezone 语义、其余变量维持原路径。
+- DF `SessionConfig.execution.time_zone = "+00:00"`（两 ctor 同步）——
+  `timestamp with time zone` 字面量 cast 才产出 tz-aware 类型（默认 None
+  退化 `Timestamp(Nanosecond, None)`，渲染层无从判定，探针实测）。
+- runner：`is_pg_timezone_stmt` 判定放行 `SET timezone`/`SET TIME ZONE`/
+  `RESET timezone|ALL` 送 router；块级预拆同款放行（否则 SET 在 statement
+  ok 块第二位被吞）。渲染臂扩到全部四种 TimeUnit（DF cast 常产 Nanosecond）。
+**B. 语料**：转换器 `SKIP_LINE` 剔除 `timezone`（datestyle/intervalstyle
+维持丢弃——未实现面）。全库重生成 diff 审计（逐文件 deleted-lines 脚本）：
+仅 4 文件受影响，event_trigger/horology/rangetypes **0 删行**纯增 SET；
+timestamptz 的 5 个 DEL 为 difflib 对齐伪影（to_char SELECT 18 条全数保留，
+语句数 +22 恰为 22 条 SET/RESET；`SET …;` 无期望块按 statement ok 转换，
+配对路径 plan64 日期批已实证）。4 文件已复制入库。
+**C. 端到端探针**（`target/s1b-probe/probe.slt`，6 query）：SET→INSERT
+解释→两时区渲染→RESET 回默认→`::timestamptz` 命名区字面量→`SET TIME
+ZONE`/`SET TimeZone TO` 变体，6/6 全绿（此前 0/6：SET 被吞 + naive 渲染）。
+
+**效果**（`target/slt-ledger-s4-regress` → `slt-ledger-s1b-final`，同代码
+同口径）：
+
+| 文件 | S1a 后 | S1b 后 |
+|:--|--:|--:|
+| timestamptz（152q） | 4 | **41（27.0%）** |
+| horology（238q） | 22 | 31 |
+| timestamp（39q） | 5 | 8 |
+| date（91q） | 74 | 74 |
+| time（15q） | 6 | 6 |
+| **五文件合计（535q）** | 111（20.7%） | **160（29.9%）** |
+
+**残差归属**（timestamptz 55 mm + 58 err）：`make_timestamptz` 15（S2 UDF）、
+`AT TIME ZONE` 14（表达式缺）、`SET datestyle` 段（语料侧维持丢弃）、
+BC/域外年份（诚实拒绝）。tz 段落已从"语料侧不可判定"解除，仅 datestyle
+交叉段维持。
+
+**验证**：pks-common timezone 6/6；探针 6/6；`cargo check -p pks-common
+-p pks-datafusion --lib` 0 error；doc-link 门禁通过。

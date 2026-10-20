@@ -97,15 +97,17 @@ impl PgTimeZone {
     }
 }
 
+/// 无名固定偏移 → PG 输出形态（`+02`/`-04:30`/`+00`；timestamptz.sql
+/// 的 `OF` 列与 psql 文本同口径）。
 fn format_offset_name(secs: i32) -> String {
     let sign = if secs < 0 { '-' } else { '+' };
     let a = secs.unsigned_abs();
     let h = a / 3600;
     let m = (a % 3600) / 60;
     if m == 0 {
-        format!("UTC{sign}{h:02}")
+        format!("{sign}{h:02}")
     } else {
-        format!("UTC{sign}{h:02}:{m:02}")
+        format!("{sign}{h:02}:{m:02}")
     }
 }
 
@@ -147,18 +149,99 @@ pub fn parse_timezone(s: &str) -> Option<PgTimeZone> {
     t.parse::<Tz>().ok().map(PgTimeZone::named)
 }
 
-/// 会话时区（等价 PG `timezone` GUC 的服务器默认 / harness `PGTZ`）。
+/// `SET timezone` 值 → 时区句柄（plan65 S1b）。
 ///
-/// 环境变量 `PKS_TIMEZONE`（IANA 名、POSIX 名或 PG 缩写）；缺省/非法回退
-/// UTC。进程内缓存一次（引擎侧写入解释与渲染必须同口径）。
+/// 与 [`parse_timezone`] 的差别：额外受理**数字偏移**（`'00:00'`/`'+02:00'`/
+/// `'-13:00'`/`'04:15'`），且按 **PG/POSIX 符号约定**——值里的 `+` 表示
+/// 西经（UTC−），`-` 表示东经（UTC+）。语料锚：timestamptz.sql
+/// `SET timezone = '+02:00'` 期望 `OF` 为 `-02`。
+pub fn parse_session_timezone_value(s: &str) -> Option<PgTimeZone> {
+    let t = s.trim().trim_matches('\'').trim();
+    if t.is_empty() {
+        return None;
+    }
+    if let Some(east_secs) = parse_offset_zone_spec(t) {
+        return Some(PgTimeZone(PgTzSpec::Fixed {
+            offset: east_secs,
+            abbr: "",
+        }));
+    }
+    parse_timezone(t)
+}
+
+/// 数字偏移串 → 东经为正的秒数。受理 `HH` / `HH:MM` / `±HH` / `±HH:MM`；
+/// 符号按 POSIX 约定反转（`+02:00` → −7200）。域守卫：时 ≤15、分 <60。
+fn parse_offset_zone_spec(t: &str) -> Option<i32> {
+    // 无符号偏移 = 东经为正（PG ISO 习惯；`00:30` = UTC+00:30——
+    // timestamptz.out `SET timezone = '00:30'` 期望 OF `-00:30` 实锚）。
+    // 带符号：POSIX 习惯 `+` = 西经、`-` = 东经（`+02:00` = UTC−2，
+    // `'-13:00'` = UTC+13——同文件两段并存，PG 就是这么定义的）。
+    let (sign, body) = match t.as_bytes().first() {
+        Some(b'+') => (-1i32, &t[1..]),
+        Some(b'-') => (1i32, &t[1..]),
+        _ => (1i32, t),
+    };
+    let (h, m) = match body.split_once(':') {
+        Some((h, m)) => (h, m),
+        None => (body, "0"),
+    };
+    if h.is_empty() || m.is_empty() || m.len() > 2 {
+        return None;
+    }
+    if !h.bytes().all(|b| b.is_ascii_digit()) || !m.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let hh: i32 = h.parse().ok()?;
+    let mm: i32 = m.parse().ok()?;
+    if hh > 15 || mm >= 60 {
+        return None;
+    }
+    Some(sign * (hh * 3600 + mm * 60))
+}
+
+/// 服务器默认会话时区（环境变量 `PKS_TIMEZONE`，等价 PG `PGTZ`/服务器
+/// `timezone` GUC 默认；缺省/非法回退 UTC）。
+pub fn default_session_timezone() -> PgTimeZone {
+    std::env::var("PKS_TIMEZONE")
+        .ok()
+        .and_then(|s| parse_session_timezone_value(&s))
+        .unwrap_or_else(PgTimeZone::utc)
+}
+
+fn tz_cell() -> &'static parking_lot::RwLock<PgTimeZone> {
+    static CELL: OnceLock<parking_lot::RwLock<PgTimeZone>> = OnceLock::new();
+    CELL.get_or_init(|| parking_lot::RwLock::new(default_session_timezone()))
+}
+
+/// 当前会话时区（PG `timezone` GUC 等价语义）。
+///
+/// **边界（plan65 S1b）**：进程级可变状态，服务嵌入式/单会话路径
+/// （SLT runner 顺序执行）。pgwire 多连接共享同一全局——按连接落态
+/// 属后续切片（pgwire 目前对 SET timezone 仍 short-circuit no-op，
+/// 不引入跨连接串扰）。
 pub fn session_timezone() -> PgTimeZone {
-    static CACHE: OnceLock<PgTimeZone> = OnceLock::new();
-    *CACHE.get_or_init(|| {
-        std::env::var("PKS_TIMEZONE")
-            .ok()
-            .and_then(|s| parse_timezone(&s))
-            .unwrap_or_else(PgTimeZone::utc)
-    })
+    *tz_cell().read()
+}
+
+/// `SET timezone = <值>`：解析并落态。非法值返回 false（由调用方报错）。
+pub fn set_session_timezone_value(s: &str) -> bool {
+    match parse_session_timezone_value(s) {
+        Some(tz) => {
+            *tz_cell().write() = tz;
+            true
+        }
+        None => false,
+    }
+}
+
+/// 直接设置会话时区（已解析句柄）。
+pub fn set_session_timezone(tz: PgTimeZone) {
+    *tz_cell().write() = tz;
+}
+
+/// `RESET timezone`：回到服务器默认（`PKS_TIMEZONE`/UTC）。
+pub fn reset_session_timezone() {
+    *tz_cell().write() = default_session_timezone();
 }
 
 /// 微秒时间戳 → PG asctime 文本（无时区语义词：`Thu Jan 02 03:04:05 1997`）。
@@ -286,6 +369,53 @@ mod tests {
             utc,
             NaiveDate::from_ymd_opt(1997, 2, 11).unwrap().and_hms_opt(1, 32, 1).unwrap()
         );
+    }
+
+    #[test]
+    fn session_zone_value_posix_sign() {
+        // 带符号 = POSIX 习惯（`+02:00` = UTC−2，`-13:00` = UTC+13；
+        // 无符号 = 东经为正（`00:30` = UTC+00:30）——timestamptz.out 的
+        // OF 期望双向实锚：`'+02:00'`→OF `-02`、`'00:30'`→OF `-00:30`、
+        // `'-00:30'`→OF `+00:30`。
+        assert_eq!(
+            parse_session_timezone_value("+02:00").unwrap().offset_now(),
+            -2 * 3600
+        );
+        assert_eq!(
+            parse_session_timezone_value("-13:00").unwrap().offset_now(),
+            13 * 3600
+        );
+        assert_eq!(
+            parse_session_timezone_value("00:30").unwrap().offset_now(),
+            30 * 60
+        );
+        assert_eq!(
+            parse_session_timezone_value("-00:30").unwrap().offset_now(),
+            30 * 60
+        );
+        assert_eq!(
+            parse_session_timezone_value("04:15").unwrap().offset_now(),
+            4 * 3600 + 15 * 60
+        );
+        assert!(parse_session_timezone_value("16:00").is_none()); // 时域守卫
+        assert!(parse_session_timezone_value("00:60").is_none());
+        // 命名区/缩写仍走原解析
+        assert!(parse_session_timezone_value("Europe/Moscow").is_some());
+        assert!(parse_session_timezone_value("UTC").is_some());
+    }
+
+    #[test]
+    fn session_zone_set_and_reset() {
+        assert!(set_session_timezone_value("Europe/Moscow"));
+        let winter = NaiveDate::from_ymd_opt(2001, 12, 27)
+            .unwrap()
+            .and_hms_opt(9, 5, 6)
+            .unwrap();
+        let (_, off, abbr) = session_timezone().to_local(winter);
+        assert_eq!(off, 3 * 3600);
+        assert_eq!(abbr, "MSK");
+        reset_session_timezone();
+        assert_eq!(session_timezone(), default_session_timezone());
     }
 
     #[test]

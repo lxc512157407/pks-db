@@ -50,8 +50,13 @@ impl PksSessionContext {
         // information_schema（BATCH-26 曾开启 DF 原生实现；plan60 G-06 起改用
         // 自定义 provider——原生在 schema_for_ref 硬编码短路不可扩展，缺约束
         // 视图且 data_type 为 Arrow Debug 记法。见 information_schema_ext.rs）
-        let config = datafusion::prelude::SessionConfig::new()
+        let mut config = datafusion::prelude::SessionConfig::new()
             .set_usize("datafusion.sql_parser.recursion_limit", 200);
+        // plan65 S1b：DF 执行时区固定 UTC——`timestamp with time zone`
+        // 字面量/cast 才会产出 tz-aware 类型（默认 None 退化成
+        // Timestamp(Nanosecond, None)，渲染层无从判定 timestamptz）。
+        // 存储恒 UTC 微秒；显示时区由 pks-common 会话时区在渲染端折算。
+        config.options_mut().execution.time_zone = Some("+00:00".to_string());
         let ctx = SessionContext::new_with_state(
             Self::state_with_pks_rules(
                 SessionStateBuilder::new_with_default_features()
@@ -74,8 +79,10 @@ impl PksSessionContext {
     pub fn new_with_runtime(db: &PksDb, rt: Arc<datafusion::execution::runtime_env::RuntimeEnv>) -> Self {
         // 调大递归限制：sqlite-slt 语料大量复杂子查询（plan41 刀2）
         // information_schema（BATCH-26→G-06）：与 new() 同口径，自定义 provider 接管
-        let config = datafusion::prelude::SessionConfig::new()
+        let mut config = datafusion::prelude::SessionConfig::new()
             .set_usize("datafusion.sql_parser.recursion_limit", 200);
+        // plan65 S1b：同 new()——执行时区 UTC（tz-aware 类型判定所需）
+        config.options_mut().execution.time_zone = Some("+00:00".to_string());
         let ctx = SessionContext::new_with_state(
             Self::state_with_pks_rules(
                 SessionStateBuilder::new_with_default_features()

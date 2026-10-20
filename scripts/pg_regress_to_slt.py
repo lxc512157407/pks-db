@@ -37,7 +37,7 @@ SKIP_LINE = re.compile(
     r"^\s*(?:"
     r"SET\s+(?:session_authorization|search_path|client_min_messages|"
     r"standard_conforming_strings|lock_timeout|statement_timeout|"
-    r"client_encoding|datestyle|intervalstyle|timezone|"
+    r"client_encoding|datestyle|intervalstyle|"
     r"default_transaction_isolation|seed)\b"
     r"|CREATE\s+(?:FUNCTION|PROCEDURE|AGGREGATE|OPERATOR|TYPE|DOMAIN|"
     r"LANGUAGE|EXTENSION|PUBLICATION|SUBSCRIPTION|RULE|CAST|COLLATION)\b"

@@ -1347,28 +1347,55 @@ SELECT to_char(d, 'FF1 FF2 FF3 FF4 FF5 FF6  ff1 ff2 ff3 ff4 ff5 ff6  MS US')
 7 78 789 7890 78901 789012  7 78 789 7890 78901 789012  789 789012
 
 statement ok
-SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+SET timezone = '00:00';
 
 statement ok
 SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
 
 statement ok
-SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+SET timezone = '+02:00';
 
 statement ok
 SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
 
 statement ok
-SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+SET timezone = '-13:00';
 
 statement ok
 SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
 
 statement ok
-SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+SET timezone = '-00:30';
 
 statement ok
 SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+SET timezone = '00:30';
+
+statement ok
+SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+SET timezone = '-04:30';
+
+statement ok
+SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+SET timezone = '04:30';
+
+statement ok
+SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+SET timezone = '-04:15';
+
+statement ok
+SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
+
+statement ok
+SET timezone = '04:15';
 
 statement ok
 SELECT to_char(now(), 'OF') as "OF", to_char(now(), 'TZH:TZM') as "TZH:TZM";
@@ -1377,28 +1404,55 @@ statement ok
 RESET timezone;
 
 statement ok
+SET timezone = '00:00';
+
+statement ok
 SELECT to_char(now(), 'of') as "Of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
 
 statement ok
-SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+SET timezone = '+02:00';
 
 statement ok
 SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
 
 statement ok
-SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+SET timezone = '-13:00';
 
 statement ok
 SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
 
 statement ok
-SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+SET timezone = '-00:30';
 
 statement ok
 SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
 
 statement ok
+SET timezone = '00:30';
+
+statement ok
 SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+
+statement ok
+SET timezone = '-04:30';
+
+statement ok
+SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+
+statement ok
+SET timezone = '04:30';
+
+statement ok
+SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+
+statement ok
+SET timezone = '-04:15';
+
+statement ok
+SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
+
+statement ok
+SET timezone = '04:15';
 
 statement ok
 SELECT to_char(now(), 'of') as "of", to_char(now(), 'tzh:tzm') as "tzh:tzm";
@@ -1439,6 +1493,9 @@ SELECT * FROM TIMESTAMPTZ_TST ORDER BY a;
 
 statement ok
 DROP TABLE TIMESTAMPTZ_TST;
+
+statement ok
+set TimeZone to 'America/New_York';
 
 query T rowsort
 SELECT make_timestamptz(1973, 07, 15, 08, 15, 55.33);
@@ -1555,6 +1612,9 @@ select * from generate_series('2020-01-01 00:00'::timestamptz,
                               '0 hour'::interval);
 
 statement ok
+SET TimeZone to 'UTC';
+
+statement ok
 SELECT date_add('2022-10-30 00:00:00+01'::timestamptz,
                 '1 day'::interval);
 
@@ -1600,6 +1660,9 @@ Wed Mar 31 22:00:00 2021 UTC
 
 statement ok
 RESET TimeZone;
+
+statement ok
+SET TimeZone to 'UTC';
 
 statement ok
 SELECT '2011-03-27 00:00:00 Europe/Moscow'::timestamptz;
@@ -1903,6 +1966,9 @@ SELECT to_timestamp('-Infinity'::float);
 
 statement error
 SELECT to_timestamp('NaN'::float);
+
+statement ok
+SET TimeZone to 'Europe/Moscow';
 
 statement ok
 SELECT '2011-03-26 21:00:00 UTC'::timestamptz;

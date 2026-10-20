@@ -1359,10 +1359,16 @@ statement ok
 select int8range(10000000000::int8, 20000000000::int8,'(]');
 
 statement ok
+set timezone to '-08';
+
+statement ok
 select '[2010-01-01 01:00:00 -05, 2010-01-01 02:00:00 -08)'::tstzrange;
 
 statement ok
 select '[2010-01-01 01:00:00 -08, 2010-01-01 02:00:00 -05)'::tstzrange;
+
+statement ok
+set timezone to default;
 
 statement ok
 CREATE ROLE regress_subtype;

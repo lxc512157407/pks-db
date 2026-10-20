@@ -2138,6 +2138,9 @@ SELECT '4714-11-24 BC'::date::timestamptz;
 Mon Nov 24 00:00:00 4714 LMT BC
 
 statement ok
+SET TimeZone = 'UTC-2';
+
+statement ok
 SELECT '4714-11-24 BC'::date::timestamptz;  -- fail
 SELECT '4714-11-24 BC'::date < '2020-10-05'::timestamptz as t;
 
