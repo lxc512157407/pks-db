@@ -734,3 +734,12 @@ identity 括号选项 `(start with 7 increment by 5)` 因 sqlparser 单遍顺序
 statement ok 60→85（+25）。**挂起项**：非 id 命名 serial 列的
 auto_increment 标志在 create_table/序列化链丢失（is_auto 判定失败实锚），
 probe_serial 系列探针钉住边界。详见 `docs/audit/BATCH-99.md`。
+
+### 2026-10-20 深夜 BATCH-100：serial 自增标志丢失根修（文本回查词边界）
+
+B99 挂起项收口：非 id 命名 serial 列自增失效的根因**不在** entity 序列化
+链（全链排查排除），而在 B99 文本回查的 `find(列名)` 首命中——单字母列名
+`a` 先撞 `TABLE` 的 A，between 含 `(` 拒绝置位。修法 = 词边界候选遍历。
+probe_serial 系 3/3 全绿；identity.slt serial 域残差清零；bit 持平、
+truncate stmt_err 58→30。教训：探针须含最坏命名用例（`id` 命名恰好绕过
+缺陷）。详见 `docs/audit/BATCH-100.md`。

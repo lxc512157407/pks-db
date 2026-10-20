@@ -2751,23 +2751,42 @@ impl PksSqlRouter {
                     // PG serial 族（BATCH-99）：serial/smallserial/bigserial 类型
                     // 即隐式自增列——列类型文本回查（与 AUTO_INCREMENT 同款兜底；
                     // `colname serial` 词法形态，中间只隔类型本身）。
+                    // 词边界判定：列名可能命中表名等更早文本里的子串（单字母
+                    // 列名 `a` 会先撞 `TABLE` 的 A），必须逐词位候选遍历——
+                    // 候选处左侧须是非标识符字符（行首/空白/逗号/括号）。
                     if !auto_increment {
                         let col_up = col_name.to_ascii_uppercase();
-                        if let Some(pos) = sql_upper.find(&col_up) {
-                            let after = &sql_upper[pos + col_up.len()..];
-                            let ser = ["SERIAL", "SMALLSERIAL", "BIGSERIAL"]
-                                .iter()
-                                .find_map(|kw| after.find(kw).map(|p| (p, *kw)));
-                            if let Some((sep, _)) = ser {
-                                let between = &after[..sep];
-                                if !between.contains(',')
-                                    && !between.contains('(')
-                                    && !between.contains(')')
-                                {
-                                    auto_increment = true;
-                                    nullable = false;
+                        let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+                        let mut from = 0usize;
+                        while let Some(rel) = sql_upper[from..].find(&col_up) {
+                            let pos = from + rel;
+                            let left_ok = pos == 0
+                                || sql_upper.as_bytes()[pos - 1..pos]
+                                    .first()
+                                    .is_none_or(|c| !ident(*c));
+                            let right = pos + col_up.len();
+                            let right_ok = sql_upper
+                                .as_bytes()
+                                    .get(right)
+                                    .is_none_or(|c| !ident(*c));
+                            if left_ok && right_ok {
+                                let after = &sql_upper[right..];
+                                let ser = ["SERIAL", "SMALLSERIAL", "BIGSERIAL"]
+                                    .iter()
+                                    .find_map(|kw| after.find(kw).map(|p| (p, *kw)));
+                                if let Some((sep, _)) = ser {
+                                    let between = &after[..sep];
+                                    if !between.contains(',')
+                                        && !between.contains('(')
+                                        && !between.contains(')')
+                                    {
+                                        auto_increment = true;
+                                        nullable = false;
+                                    }
+                                    break;
                                 }
                             }
+                            from = pos + col_up.len().max(1);
                         }
                     }
                     fields.push(FieldDef {
