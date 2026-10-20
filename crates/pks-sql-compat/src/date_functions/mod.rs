@@ -143,12 +143,14 @@ mod basic_udf;
 mod core;
 mod family_entries;
 mod family_name;
+mod make_timestamptz;
 mod mysql_family;
 mod typeof_udf;
 
 pub use basic_udf::*;
 pub use core::*;
 pub use family_entries::*;
+pub use make_timestamptz::*;
 pub use mysql_family::*;
 pub use typeof_udf::*;
 

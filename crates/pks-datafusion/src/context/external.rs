@@ -387,6 +387,14 @@ impl PksSessionContext {
             "pg_input_error_info",
             crate::sql_compat::math_functions::pg_input_error_info_udtf(),
         );
+        // plan65 S2a：PG make_timestamptz（6/7 参；tz 参数受理数字偏移/
+        // IANA/POSIX/缩写，±16 域与无符号数字按 PG 报错——pinned 三条）
+        ctx.register_udf(crate::sql_compat::date_functions::make_timestamptz_udf());
+        // plan65 S2b：pg_sleep 限长 no-op（对齐 sleep 的语料策略：真睡会拖
+        // 全量跑批；上限 5s 防真等，>5s 报错拒挂死）+ date_subtract 别名
+        // （PG14 语义 timestamptz − interval；DF 内置 date_sub 语义面兼容）
+        ctx.register_udf(crate::sql_compat::math_functions::pg_sleep_udf());
+        ctx.register_udf(crate::sql_compat::math_functions::date_subtract_udf());
 
         // pgvector SQL 面（plan60 §9.3.7 → §9.3.8，2026-10-08）：`::vector`
         // 家族 cast 与 `<=>`/`<->` 由 df_vectorop 改写为下列 UDF 调用。

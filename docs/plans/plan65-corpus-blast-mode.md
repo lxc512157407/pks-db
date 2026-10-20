@@ -320,3 +320,41 @@ BC/域外年份（诚实拒绝）。tz 段落已从"语料侧不可判定"解除
 
 **验证**：pks-common timezone 6/6；探针 6/6；`cargo check -p pks-common
 -p pks-datafusion --lib` 0 error；doc-link 门禁通过。
+
+### 2026-10-21 S2：时间函数补件——make_timestamptz / pg_sleep / date_subtract
+
+**先验证后动手**：PG 语义全部从 `expected/timestamptz.out` 实锚——
+- `make_timestamptz` 数字时区参数的 15 形态（`WITH tzs` 表逐值：`+1`/`+1:`/
+  `+1:0`/`+100`/`+1:00`/`+01:00`/`+10…`/`+10:00:01`/秒进位 `+10:00:1`→
+  `12:44:59`）统一为 HHMM 连读 + 冒号分段双解读；POSIX 反转（`+10` =
+  UTC−10）；域守卫 `'2'`（必须带符号）/`'±16'`（out of range）pinned 报错；
+- `date_subtract` 3 参 = 日历感知减法（Warsaw 本地 10/31 −1d 跨 DST 保
+  +02 偏移 → Oct 29 22:00 UTC），2 参 = UTC 平减。
+
+**落地**（`date_functions/make_timestamptz.rs` + `math_functions/pg_time_fns.rs`，
+`external.rs` 三行注册——与另一窗口 pg_input_* 注册块追加式共存）：
+- `make_timestamptz`：6 参会话时区形 + 7 参显式 tz 形（数字偏移/IANA/POSIX/
+  PG 缩写四类）；返回 `Timestamp(µs, "+00:00")`；非法年月日诚实报错；
+- `pg_sleep`：限长 no-op（对齐 sleep 语料策略，>5s 拒绝防真等）；
+- `date_subtract`：月/日字段按 origin 区日历折算（borrow 链日→月→年），
+  时间字段线性平减。
+
+**效果**（`slt-ledger-s1b-tz3` → `slt-ledger-s2-tz`/`s2-regress`）：
+
+| 口径 | S1b 后 | S2 后 |
+|:--|--:|--:|
+| timestamptz（152q） | 41 | **48（31.6%）** |
+| 五文件+interval（650q） | 212（32.6%） | **219（33.7%）** |
+
+`make_timestamptz` 15 条 exec_err 全清（指纹消失）；`pg_sleep` 3 条清零；
+`date_subtract` 2 条清零。interval.slt 52 维持。**残差**：`AT TIME ZONE
+'msk'` 14 条（表达式形态，归后续切片——需要 NaiveDateTime→named-zone
+的双向转换函数）；`WITH tzs` 表内 15 行 rowsort 期望列序随 SZ 顺序（已过）。
+
+**协作事件**：验证期另一窗口 `procedural.rs`（PL/pgSQL WIP）曾使 pks-datafusion
+编译红 40 分钟（sqlparser 0.61/0.62 parse_expr API 差异 + async 递归）——未动其
+WIP 文件，轮询其编译面转绿后完成验证；其转绿同时把 plpgsql 拦截挂进 route()
+（与我 S1b 的 SET 分支同函数共存无冲突）。
+
+**验证**：make_timestamptz 数字时区单测 1/1（15+5 断言）；pks-common
+timezone 6/6；`cargo check -p pks-sql-compat -p pks-datafusion --lib` 0 error。

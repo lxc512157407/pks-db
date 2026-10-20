@@ -55,3 +55,5 @@ mod xml_functions;
 pub use xml_functions::*;
 mod pg_input_functions;
 pub use pg_input_functions::*;
+mod pg_time_fns;
+pub use pg_time_fns::*;
