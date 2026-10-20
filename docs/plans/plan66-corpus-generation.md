@@ -190,3 +190,24 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 - date 族等值类谓词缺席（BATCH-104 §一）；date 的安全面为 ne/范围/BETWEEN/
   NOT BETWEEN/AND 区间。
 - 生成器与语料同批提交；扩面（全量可解析 SELECT / 更多族）按 §四 S2+ 推进。
+
+### S1 期间发现：DSQP 自动 JOIN（图路径）无跨路径覆盖（S3 扩面项）
+
+`docs/dsqp.md`（§3.2/§3.3/§5.7/术语表）把"自动 JOIN"列为 DSQP 原生核心能力：
+点号 `select`/`filters` → `parse_select` 拆多表 `fields`
+（`crates/pks-mcp/src/server/tools_translate.rs`）→ 执行器 `detect_join_tables`
+（`crates/pks-executor/src/utils.rs:105`）→ `RelationGraph` BFS 多跳寻路
+（`crates/pks-common/src/entity/graph.rs:366`）→ Hash/FFX/列式 JOIN
+（`crates/pks-executor/src/join/mod.rs`；`join_type=left`、`via` 消歧、多跳、
+join 上聚合、compound OR）。SQL `JOIN` 语法被 translator 明确拒绝交 DataFusion
+（`pks-sql-compat/src/lib.rs` 测试），即**同一语义两套独立实现**；而自动 JOIN 侧
+仅 unit/e2e 覆盖（`join_e2e_cov_tests`、`graph_via_bug_verification_tests`），
+无语料/夜巡规模对拍。
+
+S3 扩面时增加 `join_autoinfer` 不变量组（A=DSQP 点号面，B=SQL JOIN(DF) +
+构造数据推导期望——差分+变换双 oracle；SLT 触达不到：关系注册无 SQL DDL，
+driver 形态同 `dsqp_op_matrix`）：
+- 点号解析/裸字段推断（D7）/同名歧义全返回/object vs relation 判别（D6）；
+- smart error 契约：`FIELD_NOT_FOUND` + `suggestion.corrected_query` + `join_path`；
+- 一对多行膨胀（不去重）、LEFT、多跳、`via` 消歧、target filters、join 上聚合、
+  compound OR、无关联路径显式报错、`AccessLevel`（auto/explicit/private）。
