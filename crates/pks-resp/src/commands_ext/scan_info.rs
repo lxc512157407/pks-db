@@ -153,8 +153,10 @@ pub(crate) fn user_key_count(h: &crate::handlers::RespHandler, ns: &str) -> usiz
 /// 每个键都是真实计算值——A.20 复核：输出即验证，keyspace 段有单测对账）：
 /// - Server：redis_version（协议兼容目标——Dragonfly/KeyDB 桥接惯例）+
 ///   pks_version（真实引擎版本）+ uptime/lru_clock（真实计算）
+/// - Memory（BATCH-108）：used_memory（全量精算的键值+开销估算，见
+///   memory.rs 口径）/ maxmemory / maxmemory_policy / evicted_keys
 /// - Keyspace：dbN:keys=X,expires=Y（引擎真身计数 + TTL 索引分桶）
-/// 未跟踪的段（memory/stats/replication 明细）不输出——不伪造数据。
+/// 未跟踪的段（replication/stats 明细）不输出——不伪造数据。
 pub(crate) fn cmd_info(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     let section = rest
         .first()
@@ -183,6 +185,9 @@ pub(crate) fn cmd_info(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
         }
         _ => {}
     }
+    if section == "memory" || section == "default" {
+        out.push_str(&crate::commands_ext::info_memory_lines(h));
+    }
     if section == "keyspace" || section == "default" {
         out.push_str("# Keyspace\r\n");
         for (db, ns) in crate::handlers::DB_NS.iter().enumerate() {
@@ -209,9 +214,9 @@ pub(crate) fn cmd_info(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
 }
 
 /// CONFIG GET 的诚实子集：返回引擎真实取值（GET 无伪装）。
-/// CONFIG SET 一律报 Unsupported——本引擎没有任何运行期可变参数，返回 OK
-/// 即是"假装可配"（A.20 复核定性与 Redis 对未知参数同款错误消息，双端可
-/// 对拍；真实不可变的运行形态见 GET 的真值）。
+/// CONFIG SET（BATCH-108）：`maxmemory` 与 `maxmemory-policy` 是运行期可变
+/// 参数（真实生效，见 memory.rs）；其余参数一律报 Unsupported——本引擎
+/// 没有对应运行期开关，返回 OK 即"假装可配"。
 pub(crate) fn cmd_config(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     let Some(sub) = rest.first() else {
         return Reply::err("wrong number of arguments for 'config'");
@@ -221,13 +226,16 @@ pub(crate) fn cmd_config(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> 
             if rest.len() != 2 {
                 return Reply::err("wrong number of arguments for 'config get'");
             }
+            // BATCH-108：maxmemory / maxmemory-policy 返回动态真值
+            let maxmemory_s = h.mem.maxmemory().to_string();
+            let policy_s = h.mem.policy().as_str().to_string();
             let known: &[(&str, &str)] = &[
                 ("databases", "16"),
                 ("requirepass", h.auth_token.as_deref().unwrap_or("")),
-                ("maxmemory", "0"),
+                ("maxmemory", maxmemory_s.as_str()),
                 ("save", ""),
                 ("appendonly", "yes"),
-                ("maxmemory-policy", "noeviction"),
+                ("maxmemory-policy", policy_s.as_str()),
             ];
             let matched: Vec<(&str, &str)> = known
                 .iter()
@@ -242,16 +250,39 @@ pub(crate) fn cmd_config(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> 
             Reply::Array(out)
         }
         b"set" => {
-            let Some(param) = rest.get(1) else {
+            if rest.len() != 3 {
                 return Reply::err("wrong number of arguments for 'config set'");
-            };
-            // 本引擎无运行期可变参数——一律按"未知选项"报错。消息与真
-            // Redis 8.10.2 对未知参数的原文逐字对齐（A.20 复核回工：不做
-            // no-op 假装可配；实测原文 2026-09-21）
-            Reply::err(format!(
-                "Unknown option or number of arguments for CONFIG SET - '{}'",
-                String::from_utf8_lossy(param)
-            ))
+            }
+            let param = String::from_utf8_lossy(&rest[1]).to_ascii_lowercase();
+            let value = String::from_utf8_lossy(&rest[2]).to_string();
+            match param.as_str() {
+                "maxmemory" => match crate::commands_ext::parse_memory_arg(&value) {
+                    Some(bytes) => {
+                        h.mem.set_maxmemory(bytes);
+                        Reply::ok()
+                    }
+                    None => Reply::Error(
+                        "ERR CONFIG SET failed - argument couldn't be parsed into an integer"
+                            .into(),
+                    ),
+                },
+                "maxmemory-policy" => match crate::commands_ext::MaxmemoryPolicy::parse(&value) {
+                    Some(p) => {
+                        h.mem.set_policy(p);
+                        Reply::ok()
+                    }
+                    None => Reply::Error(format!(
+                        "ERR CONFIG SET failed - Invalid argument '{value}' for CONFIG SET 'maxmemory-policy'"
+                    )),
+                },
+                // 其余参数：本引擎无对应运行期开关——按"未知选项"报错。消息与
+                // 真 Redis 8.10.2 对未知参数的原文逐字对齐（A.20 复核回工：
+                // 不做 no-op 假装可配；实测原文 2026-09-21）
+                _ => Reply::err(format!(
+                    "Unknown option or number of arguments for CONFIG SET - '{}'",
+                    String::from_utf8_lossy(&rest[1])
+                )),
+            }
         }
         _ => Reply::err("CONFIG subcommand must be one of GET, SET"),
     }

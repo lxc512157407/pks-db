@@ -137,6 +137,14 @@ impl crate::handlers::RespHandler {
 
     /// 连续 SET 批执行；失败回退逐条（NeedGrow 契约 = "Retry with smaller batch"）
     fn cmd_set_batch(&self, cmds: &mut [Command], out: &mut Vec<Reply>) {
+        // BATCH-108：maxmemory 生效时禁攒批——攒批（insert_many）绕过
+        // dispatch 的内存闸门，超限写会静默落库。退回逐条 dispatch。
+        if self.mem.maxmemory() != 0 {
+            for c in cmds.iter() {
+                out.push(self.dispatch(c));
+            }
+            return;
+        }
         if let Err(e) = self.ensure_ns() {
             for _ in cmds.iter() {
                 out.push(Reply::err(e.clone()));
@@ -215,6 +223,8 @@ mod zset_cmds;
 mod zset_cmds2;
 // 过期/持久化/迁移命令族（expire/ttl/setex/copy/move...）
 mod expire_cmds;
+// BATCH-108：maxmemory 淘汰（CONFIG SET maxmemory / maxmemory-policy 执行面）
+mod memory;
 // SCAN 通用 + INFO/CONFIG/CLIENT 服务器族
 mod scan_info;
 
@@ -223,6 +233,7 @@ pub(crate) use expire_cmds::*;
 pub(crate) use hash_cmds::*;
 pub(crate) use key_cmds::*;
 pub(crate) use list_cmds::*;
+pub(crate) use memory::*;
 pub(crate) use multi::*;
 pub(crate) use pubsub::*;
 pub(crate) use pubsub_cmds::*;

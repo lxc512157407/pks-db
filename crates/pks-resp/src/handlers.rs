@@ -80,6 +80,9 @@ pub struct RespHandler {
     pub(crate) db: std::sync::atomic::AtomicU8,
     /// 本连接名（A.20 CLIENT SETNAME）。连接私有，clone_shallow fresh=None。
     pub(crate) client_name: parking_lot::Mutex<Option<String>>,
+    /// 服务器级内存配置（BATCH-108 maxmemory/淘汰）：Arc 共享——CONFIG SET
+    /// 对所有连接即时生效（Redis 语义）。
+    pub(crate) mem: std::sync::Arc<crate::commands_ext::MemoryState>,
 }
 
 impl RespHandler {
@@ -106,6 +109,7 @@ impl RespHandler {
             authenticated: std::sync::atomic::AtomicBool::new(false),
             db: std::sync::atomic::AtomicU8::new(0),
             client_name: parking_lot::Mutex::new(None),
+            mem: std::sync::Arc::new(crate::commands_ext::MemoryState::new()),
         }
     }
 
@@ -166,6 +170,12 @@ impl RespHandler {
         // 不拦会把事务内命令直接落库（绕过入队）。
         if let Some(queued) = crate::commands_ext::multi_intercept(self, &name, rest) {
             return queued;
+        }
+
+        // BATCH-108：maxmemory 闸门（写在 MULTI 拦截之后——入队命令不占内存，
+        // EXEC 逐条重入 dispatch 时才判定）。超限且无法淘汰 → OOM，命令不执行。
+        if let Some(reply) = crate::commands_ext::memory_gate(self, &name, rest) {
+            return reply;
         }
 
         match name.as_str() {

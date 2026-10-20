@@ -1737,17 +1737,21 @@ fn a20_server_info_config_time_client_command() {
     assert_eq!(r, b"*2\r\n$9\r\ndatabases\r\n$2\r\n16\r\n");
     let r = h.dispatch(&cmd(&["CONFIG", "GET", "maxmemory"])).encode();
     assert!(strc(&r, "0"));
-    // CONFIG SET：一律按未知选项报错（A.20 复核回工——返回 OK 即假装可配；
-    // 消息与真 Redis 8.10.2 对未知参数的原文逐字对齐，双端可对拍）
+    // CONFIG SET：BATCH-108 起 maxmemory / maxmemory-policy 是真实可变参数；
+    // 其余参数仍按未知选项报错（消息与真 Redis 8.10.2 原文逐字对齐）
     let r = h.dispatch(&cmd(&["CONFIG", "SET", "nosuchparam", "1"])).encode();
     assert_eq!(
         r,
         b"-ERR Unknown option or number of arguments for CONFIG SET - 'nosuchparam'\r\n"
     );
-    let r = h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory", "100mb"])).encode();
     assert_eq!(
-        r,
-        b"-ERR Unknown option or number of arguments for CONFIG SET - 'maxmemory'\r\n"
+        h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory", "100mb"])).encode(),
+        b"+OK\r\n"
+    );
+    let r = h.dispatch(&cmd(&["CONFIG", "GET", "maxmemory"])).encode();
+    assert!(
+        strc(&r, "maxmemory") && strc(&r, &(100 * 1024 * 1024).to_string()),
+        "{r:?}"
     );
     // TIME：两个数字 bulk
     let r = h.dispatch(&cmd(&["TIME"])).encode();
@@ -2012,4 +2016,158 @@ fn zmscore_batch_point_reads() {
     // 全 miss
     let r = h.dispatch(&cmd(&["ZMSCORE", "zz", "x", "y"])).encode();
     assert_eq!(r, b"*2\r\n$-1\r\n$-1\r\n");
+}
+
+// ==================== BATCH-108：maxmemory + 淘汰 ====================
+
+/// CONFIG GET/SET 的 maxmemory 真值面：单位解析 + 回读 + 非法值报错。
+#[test]
+fn a21_config_maxmemory_set_get() {
+    let h = handler();
+    assert_eq!(
+        h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory", "1mb"])).encode(),
+        b"+OK\r\n"
+    );
+    let r = h.dispatch(&cmd(&["CONFIG", "GET", "maxmemory"])).encode();
+    assert!(strc(&r, "maxmemory") && strc(&r, "1048576"), "{r:?}");
+    // 策略回读（BATCH-108 前恒 noeviction）
+    assert_eq!(
+        h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory-policy", "allkeys-lru"]))
+            .encode(),
+        b"+OK\r\n"
+    );
+    let r = h.dispatch(&cmd(&["CONFIG", "GET", "maxmemory-policy"])).encode();
+    assert!(strc(&r, "allkeys-lru"), "{r:?}");
+    // 非法值：Redis 原文错误
+    let r = h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory", "abc"])).encode();
+    assert!(r.starts_with(b"-ERR CONFIG SET failed - argument couldn't be parsed"), "{r:?}");
+    let r = h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory-policy", "bogus"])).encode();
+    assert!(strc(&r, "Invalid argument 'bogus'"), "{r:?}");
+    // 0 = 不限制（回到默认）
+    assert_eq!(
+        h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory", "0"])).encode(),
+        b"+OK\r\n"
+    );
+}
+
+/// noeviction：超限后写命令回 -OOM（Redis 原文），已有 key 原样保留；
+/// 读/删不受影响（Redis 语义：超限只拦增长类命令）。
+#[test]
+fn a21_noeviction_rejects_writes_but_allows_del_and_read() {
+    let h = handler();
+    h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory", "4096"]));
+    h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory-policy", "noeviction"]));
+    let value = "v".repeat(200);
+    let mut oom_at = None;
+    for i in 0..100 {
+        let key = format!("nk{i}");
+        let r = h.dispatch(&cmd(&["SET", &key, &value])).encode();
+        if r.starts_with(b"-OOM") {
+            oom_at = Some(i);
+            break;
+        }
+        assert_eq!(r, b"+OK\r\n", "写入应成功直到超限: i={i}");
+    }
+    let idx = oom_at.expect("noeviction 超限后必须 OOM");
+    assert!(idx > 0, "上限 4096 不可能第一条就 OOM");
+    // 超限期间读与删仍可用
+    assert_eq!(h.dispatch(&cmd(&["GET", "nk0"])).encode().starts_with(b"$"), true);
+    let del = h.dispatch(&cmd(&["DEL", "nk0"])).encode();
+    assert_eq!(del, b":1\r\n");
+}
+
+/// allkeys-random：写命令持续成功（淘汰兜底），键数被压在上限内。
+#[test]
+fn a21_allkeys_eviction_keeps_writes_succeeding() {
+    let h = handler();
+    h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory", "8192"]));
+    h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory-policy", "allkeys-random"]));
+    let value = "x".repeat(200);
+    for i in 0..200 {
+        let key = format!("ek{i}");
+        let r = h.dispatch(&cmd(&["SET", &key, &value])).encode();
+        assert_eq!(r, b"+OK\r\n", "淘汰策略下写入不应失败: i={i}");
+    }
+    let n = h.dispatch(&cmd(&["DBSIZE"])).encode();
+    // 200 × ~233B 远超 8192 → 必有淘汰（键数 < 200）
+    let n: i64 = String::from_utf8_lossy(&n[1..n.len() - 2]).parse().unwrap();
+    assert!(n < 200, "应有淘汰，实际键数 {n}");
+    assert!(n > 0, "不应把数据全清空");
+}
+
+/// volatile-random：只淘汰带 TTL 的 key，无 TTL 的 key 必须存活。
+#[test]
+fn a21_volatile_eviction_spares_persistent_keys() {
+    let h = handler();
+    h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory", "8192"]));
+    h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory-policy", "volatile-random"]));
+    h.dispatch(&cmd(&["SET", "keep", "persistent-value"]));
+    let value = "y".repeat(200);
+    let mut ooms = 0;
+    for i in 0..120 {
+        let key = format!("tk{i}");
+        let r = h.dispatch(&cmd(&["SET", &key, &value])).encode();
+        if r.starts_with(b"-OOM") {
+            // TTL 候选耗尽后 OOM 是正确语义
+            ooms += 1;
+            if ooms > 3 {
+                break;
+            }
+            continue;
+        }
+        h.dispatch(&cmd(&["EXPIRE", &key, "1000"]));
+    }
+    assert_eq!(
+        h.dispatch(&cmd(&["EXISTS", "keep"])).encode(),
+        b":1\r\n",
+        "无 TTL 的 key 不得被 volatile 策略淘汰"
+    );
+    // 证明确实发生了淘汰（而不是上限没生效）：120 × ~233B 远超 8192，
+    // 写入绝大多数成功且键数被压在上限内 = volatile 候选被持续清理。
+    let n = h.dispatch(&cmd(&["DBSIZE"])).encode();
+    let n: i64 = String::from_utf8_lossy(&n[1..n.len() - 2]).parse().unwrap();
+    assert!(n < 120, "volatile 淘汰应压住键数，实际 {n}");
+    assert!(ooms < 4, "volatile 候选充足时不应反复 OOM");
+}
+
+/// 结构化 key 的淘汰是整 key 级联（zset 的主键/member/计数器一起消失，
+/// 不残留半结构）。
+#[test]
+fn a21_eviction_removes_whole_structure() {
+    let h = handler();
+    h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory", "4096"]));
+    h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory-policy", "allkeys-random"]));
+    let big = "z".repeat(300);
+    for i in 0..80 {
+        let key = format!("zk{i}");
+        h.dispatch(&cmd(&["ZADD", &key, "1", &format!("{key}-member-{big}")]));
+    }
+    // 淘汰后：随机抽一个早期 key，要么整键不存在（TYPE none），要么结构完整
+    let r = h.dispatch(&cmd(&["TYPE", "zk0"])).encode();
+    let t = String::from_utf8_lossy(&r);
+    assert!(t.contains("none") || t.contains("zset"), "{t}");
+    if t.contains("none") {
+        // 整键消失：ZCARD 必须是 0（不残留 member 复活）
+        assert_eq!(h.dispatch(&cmd(&["ZCARD", "zk0"])).encode(), b":0\r\n");
+    }
+}
+
+/// INFO memory 段：真实精算值（写入后 used_memory > 0）+ 配置回显。
+#[test]
+fn a21_info_memory_section() {
+    let h = handler();
+    h.dispatch(&cmd(&["SET", "mk", "mv"]));
+    let r = h.dispatch(&cmd(&["INFO", "memory"])).encode();
+    let s = String::from_utf8_lossy(&r);
+    assert!(s.contains("# Memory"), "{s}");
+    assert!(s.contains("maxmemory:0"), "{s}");
+    assert!(s.contains("maxmemory_policy:noeviction"), "{s}");
+    assert!(s.contains("evicted_keys:0"), "{s}");
+    // used_memory 至少包含键值与记录开销（> 0）
+    let used_line = s
+        .lines()
+        .find(|l| l.starts_with("used_memory:"))
+        .expect("used_memory 行");
+    let used: u64 = used_line["used_memory:".len()..].trim().parse().unwrap();
+    assert!(used > 0, "写入后 used_memory 应为正数: {s}");
 }

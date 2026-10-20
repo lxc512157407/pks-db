@@ -58,6 +58,20 @@ async fn run(workers: usize) {
     // 未认证连接仅 AUTH/QUIT 可用。ephemeral/persistent 两模式通用。
     let auth_token = std::env::var("PKS_RESP_AUTH").ok().filter(|s| !s.is_empty());
 
+    // BATCH-108：maxmemory 启动配置（PKS_RESP_MAXMEMORY=100mb；0/未设 = 不限制）。
+    // 运行期可 CONFIG SET maxmemory 覆盖。
+    let maxmemory = match std::env::var("PKS_RESP_MAXMEMORY") {
+        Ok(v) if !v.trim().is_empty() => pks_db::resp::parse_maxmemory(&v).unwrap_or_else(|| {
+            eprintln!("PKS_RESP_MAXMEMORY 非法（示例 100mb / 1gb / 0）: {v}");
+            std::process::exit(1);
+        }),
+        _ => 0,
+    };
+    let maxmemory_policy = std::env::var("PKS_RESP_MAXMEMORY_POLICY")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "noeviction".to_string());
+
             // P2 挂载：默认 ephemeral；PKS_DATA_DIR 走持久化引擎（PAX 列存形态）
             // 注：PksDb::open_path 持久化路径与 RESP 单库语义的 flush 交互在 P4 评估，
             // P2 冒烟先开放（写穿透 bitcask region，重启恢复走 engine 既有语义）。
@@ -86,8 +100,13 @@ async fn run(workers: usize) {
                 eprintln!("打开持久化引擎失败 (dir={dir}): {e:?}");
                 std::process::exit(1);
             });
-            println!("RESP server (persistent) listening on {addr} (workers={workers}, auth={})", auth_token.is_some());
-            let cfg = pks_db::resp::RespConfig { addr, auth_token };
+            println!("RESP server (persistent) listening on {addr} (workers={workers}, auth={}, maxmemory={maxmemory})", auth_token.is_some());
+            let cfg = pks_db::resp::RespConfig {
+                addr,
+                auth_token,
+                maxmemory,
+                maxmemory_policy,
+            };
             RespServer::serve(Arc::new(engine), cfg)
                 .await
                 .unwrap_or_else(|e| {
@@ -96,8 +115,21 @@ async fn run(workers: usize) {
                 });
         }
         _ => {
-            println!("RESP server (ephemeral) listening on {addr} (workers={workers}, auth={})", auth_token.is_some());
-            RespServer::serve_ephemeral_with(&addr, auth_token)
+            println!("RESP server (ephemeral) listening on {addr} (workers={workers}, auth={}, maxmemory={maxmemory})", auth_token.is_some());
+            // BATCH-108：ephemeral 也走带配置的 serve（maxmemory/policy 两模式
+            // 同源）——空库 TTL 索引重建即刻返回，开销可忽略。
+            let engine = pks_bitcask::bitcask::engine::PksEngine::open_ephemeral()
+                .unwrap_or_else(|e| {
+                    eprintln!("打开内存引擎失败: {e:?}");
+                    std::process::exit(1);
+                });
+            let cfg = pks_db::resp::RespConfig {
+                addr,
+                auth_token,
+                maxmemory,
+                maxmemory_policy,
+            };
+            RespServer::serve(Arc::new(engine), cfg)
                 .await
                 .unwrap_or_else(|e| {
                     eprintln!("RESP server 错误: {e}");

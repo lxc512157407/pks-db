@@ -30,10 +30,15 @@
 //! - ✅ Pub/Sub 桥接：SUBSCRIBE/UNSUBSCRIBE/PSUBSCRIBE/PUNSUBSCRIBE/
 //!   PUBLISH/PUBSUB(NUMSUB/CHANNELS/PATTERNS)
 //! - ✅ 认证桥接：AUTH（PKS_RESP_AUTH 装配，requirepass 语义）
-//! - ✅ Server：INFO(诚实子集)/CONFIG(GET 真值 + SET 一律报未知选项)/
-//!   TIME/CLIENT SETNAME·GETNAME·ID/SHUTDOWN
+//! - ✅ Server：INFO(诚实子集，含 memory 段：used_memory/maxmemory/evicted_keys)/
+//!   CONFIG(GET 真值 + SET maxmemory·maxmemory-policy 真实生效，其余参数报
+//!   未知选项)/TIME/CLIENT SETNAME·GETNAME·ID/SHUTDOWN
+//! - ✅ 协议协商：HELLO 2/3（RESP3 专属帧 + RESP2 官方降级）
+//! - ✅ 内存上限：maxmemory + maxmemory-policy 八种取值；写命令超限按策略
+//!   整 key 淘汰，noeviction/无可淘汰 → `-OOM`（BATCH-108；LRU/LFU 为近似，
+//!   无 per-key 访问统计，详见 commands_ext/memory.rs）
 //!
-//! - ❌ 明确不做：RESP3 / cluster / WATCH CAS / BLPOP·BRPOP 阻塞 /
+//! - ❌ 明确不做：cluster / WATCH CAS / BLPOP·BRPOP 阻塞 /
 //!   Lua / Streams / Bitmap / HyperLogLog（桥接定位，见 plan43 A.16 映射表）
 //!
 //! # 挂载形态
@@ -59,3 +64,9 @@ mod commands_ext_tests;
 
 pub use handlers::RespHandler;
 pub use serve::{RespConfig, RespServer};
+
+/// 解析 Redis 风格内存大小（`1024` / `100kb` / `100mb` / `1gb`，1024 进制）——
+/// 启动配置（`PKS_RESP_MAXMEMORY`）与 `CONFIG SET maxmemory` 同一口径。
+pub fn parse_maxmemory(s: &str) -> Option<u64> {
+    commands_ext::parse_memory_arg(s)
+}

@@ -21,6 +21,12 @@ pub struct RespConfig {
     /// 其余命令回 -NOAUTH。SM9/API Key 等引擎级认证在 PksDb 装配形态接入
     ///（RESP 目前跑在裸 bitcask 上，共享口令即 requirepass 的桥接翻译）。
     pub auth_token: Option<String>,
+    /// 内存上限（BATCH-108，字节；0 = 不限制）。运行期可被
+    /// `CONFIG SET maxmemory` 覆盖。
+    pub maxmemory: u64,
+    /// 淘汰策略（BATCH-108，Redis 八种取值；默认 noeviction）。非法值启动
+    /// 告警并保持 noeviction（fail-safe：不因拼写错误退化成无限内存）。
+    pub maxmemory_policy: String,
 }
 
 impl Default for RespConfig {
@@ -28,6 +34,8 @@ impl Default for RespConfig {
         Self {
             addr: "127.0.0.1:7639".to_string(),
             auth_token: None,
+            maxmemory: 0,
+            maxmemory_policy: "noeviction".to_string(),
         }
     }
 }
@@ -62,6 +70,16 @@ impl RespServer {
     pub async fn serve(engine: Arc<PksEngine>, cfg: RespConfig) -> std::io::Result<()> {
         let mut handler = RespHandler::new(engine);
         handler.auth_token = cfg.auth_token.clone();
+        // BATCH-108：启动期 maxmemory（运行期可 CONFIG SET 覆盖）。策略非法
+        // 时保持默认 noeviction 并告警——拼写错误不得退化成无限内存。
+        handler.mem.set_maxmemory(cfg.maxmemory);
+        match crate::commands_ext::MaxmemoryPolicy::parse(&cfg.maxmemory_policy) {
+            Some(p) => handler.mem.set_policy(p),
+            None => tracing::warn!(
+                policy = %cfg.maxmemory_policy,
+                "unknown maxmemory-policy at startup, keeping noeviction"
+            ),
+        }
         // TTL 索引重建（A.10）：持久化模式重启后 ttl_index/ttl_any 是空表，
         // 但引擎内 TAG_TTL 键仍在——不重建则过期语义静默丢失（EXPIRE 过的
         // key 永不过期）。启动全量扫描回填；ephemeral 空库即刻返回。
@@ -241,11 +259,12 @@ fn io_other(e: pks_bitcask::bitcask::EngineError) -> std::io::Error {
 impl RespHandler {
     /// 浅克隆（engine Arc 克隆）
     pub(crate) fn clone_shallow(&self) -> Self {
-        // 五 Arc 共享：engine（同一引擎）/ ns_created（ns 建好全局生效，A.19
+        // 六 Arc 共享：engine（同一引擎）/ ns_created（ns 建好全局生效，A.19
         // 改位掩码）/ ttl_index + ttl_any（TTL 索引跨连接共享——EXPIRE 与 GET
         // 不同连接时索引不共享会把惰性过期弄丢，redis-cli 实连 2026-09-21
         // 抓到的回归）/ shutdown（SHUTDOWN 优雅关闭信号）/
-        // pubsub_manager（订阅索引全局可见——SUBSCRIBE A 连接、PUBLISH B 连接，A.17）
+        // pubsub_manager（订阅索引全局可见——SUBSCRIBE A 连接、PUBLISH B 连接，A.17）/
+        // mem（BATCH-108 maxmemory 服务器级配置——CONFIG SET 全连接即时生效）
         // multi / pubsub / authenticated / db **不克隆**：连接私有
         //（Redis 每连接独立事务态/订阅态/认证态/db 游标）
         Self {
@@ -261,6 +280,7 @@ impl RespHandler {
             authenticated: std::sync::atomic::AtomicBool::new(false),
             db: std::sync::atomic::AtomicU8::new(0),
             client_name: parking_lot::Mutex::new(None),
+            mem: std::sync::Arc::clone(&self.mem),
         }
     }
 }
