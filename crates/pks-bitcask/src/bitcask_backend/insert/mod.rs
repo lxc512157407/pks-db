@@ -46,6 +46,7 @@ fn field_type_value_size(ft: &FieldType) -> usize {
         FieldType::I64
         | FieldType::F64
         | FieldType::Timestamp
+        | FieldType::TimestampTz
         | FieldType::Time
         | FieldType::Date
         | FieldType::Serial => 1 + 8,

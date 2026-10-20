@@ -20,6 +20,9 @@ pub enum FieldType {
     Time,
     /// 时间戳类型（支持秒级和毫秒级）
     Timestamp,
+    /// 带时区时间戳（PG `timestamptz`；plan65 S1）。存储恒 UTC 微秒，
+    /// 时区仅影响输入解析与输出渲染（会话 timezone 语义）。
+    TimestampTz,
 
     // 🎯 新增：精确数值类型（P0 优先级）
     /// 定点数类型（高精度数值，金融场景）
@@ -97,7 +100,8 @@ impl PartialEq for FieldType {
             | (Bool, Bool)
             | (Bytes, Bytes)
             | (Json, Json) => true,
-            (Date, Date) | (Timestamp, Timestamp) | (Uuid, Uuid) | (Serial, Serial) => true,
+            (Date, Date) | (Timestamp, Timestamp) | (TimestampTz, TimestampTz)
+            | (Uuid, Uuid) | (Serial, Serial) => true,
             // R14 修复：Time 变体漏进 PartialEq——Time==Time 走 `_ => false`
             // 恒不等（同类两值判不等，serde 往返断言即炸）
             (Time, Time) => true,
@@ -246,6 +250,7 @@ mod tests {
             (FieldType::Date, "\"date\""),
             (FieldType::Time, "\"time\""),
             (FieldType::Timestamp, "\"timestamp\""),
+            (FieldType::TimestampTz, "\"timestamptz\""),
             (FieldType::Uuid, "\"uuid\""),
             (FieldType::Serial, "\"serial\""),
         ];

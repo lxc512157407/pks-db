@@ -11,10 +11,12 @@ use std::fmt;
 
 mod converter;
 mod interval;
+mod timezone;
 mod value;
 
 pub use converter::*;
 pub use interval::*;
+pub use timezone::*;
 pub use value::*;
 
 #[cfg(test)]

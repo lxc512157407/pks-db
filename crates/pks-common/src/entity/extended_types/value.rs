@@ -6,6 +6,7 @@
 //! 提供值表示、序列化、反序列化和操作逻辑。
 
 use super::super::field::FieldType;
+use super::timezone::{PgTimeZone, parse_timezone, session_timezone};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -120,8 +121,11 @@ impl ExtendedValue {
                 return Some(iso);
             }
         }
-        // ① 剥尾部时区偏移（±HH / ±HH:MM / Z）
+        // ① 剥尾部时区偏移（±HH / ±HHMM / ±HH:MM / Z）
         let (body, offset_secs) = parse_tz_offset(t)?;
+        // ①b 命名时区后缀（plan65 S1：MSK / PST8PDT / America/New_York /
+        // `MET DST`——显式时区按 tzdb 规则折算 UTC）
+        let (body, named_zone) = split_named_zone(body);
         // ①' `日期 allballs` = 该日 00:00:00（PG 特殊词，horology.slt 实锚）
         if let Some(date_part) = body
             .strip_suffix(" allballs")
@@ -142,7 +146,10 @@ impl ExtendedValue {
         }
         // ③ 紧凑 → 标准：YYYYMMDD[ T]HHMMSS[.f]
         let b = norm.as_bytes();
-        let iso = if b.len() >= 15
+        let iso = if let Some(dt) = parse_flexible_datetime(body) {
+            // plan65 S1：PG 灵活输入形态（asctime/月份名/日序/12 小时制）
+            dt.format("%Y-%m-%d %H:%M:%S%.f").to_string()
+        } else if b.len() >= 15
             && b[..8].iter().all(|c| c.is_ascii_digit())
             && (b[8] == b' ' || b[8] == b'T')
             && b[9..15].iter().all(|c| c.is_ascii_digit())
@@ -179,7 +186,18 @@ impl ExtendedValue {
         } else {
             return None;
         };
-        // ④ 偏移折算成 UTC（chrono FixedOffset 解析）
+        // ④ 时区折算 UTC：命名时区按 tzdb 规则，固定偏移按秒折算
+        if let Some(zone) = named_zone {
+            let dt = chrono::NaiveDateTime::parse_from_str(&iso, "%Y-%m-%d %H:%M:%S%.f")
+                .ok()
+                .or_else(|| {
+                    chrono::NaiveDate::parse_from_str(&iso, "%Y-%m-%d")
+                        .ok()
+                        .and_then(|d| d.and_hms_opt(0, 0, 0))
+                })?;
+            let utc = zone.local_to_utc(dt)?;
+            return Some(utc.format("%Y-%m-%d %H:%M:%S%.f").to_string());
+        }
         if offset_secs == 0 {
             Some(iso)
         } else {
@@ -195,6 +213,89 @@ impl ExtendedValue {
             // 亚秒保留：%.f 在无小数时省略、有时输出（chrono 语义）
             Some(shifted.format("%Y-%m-%d %H:%M:%S%.f").to_string())
         }
+    }
+
+    /// 时间戳文本是否**自带**时区（偏移或命名区）——plan65 S1 写路径判据：
+    /// 无显式时区的 timestamptz 按会话时区解释（PG 语义）。
+    pub fn timestamp_has_explicit_zone(s: &str) -> bool {
+        let t = s.trim();
+        let (body, off) = match parse_tz_offset(t) {
+            Some(x) => x,
+            None => return true, // 形态异常按"带时区"处理，交下游诚实报错
+        };
+        if off != 0 || body.len() != t.len() {
+            return true;
+        }
+        split_named_zone(body).1.is_some()
+    }
+
+    /// 朴素时间戳按**会话时区**解释 → UTC ISO 文本（plan65 S1 写路径）。
+    /// 仅用于 `timestamp with time zone` 上下文；调用方先用
+    /// [`Self::timestamp_has_explicit_zone`] 判定无显式时区。
+    pub fn timestamp_apply_session_timezone(s: &str) -> Option<String> {
+        let t = s.trim().to_string();
+        let norm = Self::normalize_pg_timestamp_text(&t).unwrap_or(t);
+        let dt = chrono::NaiveDateTime::parse_from_str(&norm, "%Y-%m-%d %H:%M:%S%.f")
+            .ok()
+            .or_else(|| {
+                chrono::NaiveDate::parse_from_str(&norm, "%Y-%m-%d")
+                    .ok()
+                    .and_then(|d| d.and_hms_opt(0, 0, 0))
+            })?;
+        let utc = session_timezone().local_to_utc(dt)?;
+        Some(utc.format("%Y-%m-%d %H:%M:%S%.f").to_string())
+    }
+
+    /// plan65 S1：timestamptz 上下文的时间戳文本 → UTC ISO 文本。
+    ///
+    /// 语义优先级（PG）：
+    /// 1. `epoch` → 1970-01-01 00:00:00Z；
+    /// 2. 显式时区/偏移（`MSK`/`PST8PDT`/`MET DST`/`±HH:MM`/`±HHMM`/`Z`）
+    ///    → 按 tzdb/偏移折算 UTC（`normalize_pg_timestamp_text` 同源）；
+    /// 3. 特殊词（today/yesterday/tomorrow/now）或朴素时间文本 → 按会话
+    ///    时区解释后折算 UTC。
+    ///
+    /// 返回 None = 不受理（调用方原样交下游报错；`infinity` 由调用方先拦）。
+    pub fn resolve_pg_timestamptz_literal_at(
+        s: &str,
+        anchor: chrono::DateTime<chrono::Local>,
+    ) -> Option<String> {
+        let t = s.trim();
+        if t.eq_ignore_ascii_case("epoch") {
+            return Some("1970-01-01 00:00:00".to_string());
+        }
+        // ② 显式时区/偏移 + 普通时间文本（仅显式时区才可在此返回 UTC——
+        // 朴素文本 normalize 也会返回 Some，必须走 ③ 的会话时区解释）
+        if Self::timestamp_has_explicit_zone(t)
+            && let Some(iso) = Self::normalize_pg_timestamp_text(t)
+        {
+            return Some(iso);
+        }
+        // ③ 特殊词 / 朴素时间文本 [+ 时区后缀]
+        let (body, zone) = split_named_zone(t);
+        let (body, offset) = parse_tz_offset(body)?;
+        let body = body.trim();
+        let naive_iso = Self::resolve_pg_timestamp_literal_at(body, anchor)
+            .or_else(|| Self::normalize_pg_timestamp_text(body))?;
+        let naive = chrono::NaiveDateTime::parse_from_str(&naive_iso, "%Y-%m-%d %H:%M:%S%.f")
+            .or_else(|_| {
+                chrono::NaiveDate::parse_from_str(&naive_iso, "%Y-%m-%d")
+                    .map(|d| d.and_hms_opt(0, 0, 0).unwrap_or_default())
+            })
+            .ok()?;
+        let utc = if let Some(z) = zone {
+            z.local_to_utc(naive)?
+        } else if offset != 0 {
+            naive - chrono::Duration::seconds(offset as i64)
+        } else {
+            session_timezone().local_to_utc(naive)?
+        };
+        Some(utc.format("%Y-%m-%d %H:%M:%S%.f").to_string())
+    }
+
+    /// [`Self::resolve_pg_timestamptz_literal_at`] 的语句级时钟便捷入口。
+    pub fn resolve_pg_timestamptz_literal(s: &str) -> Option<String> {
+        Self::resolve_pg_timestamptz_literal_at(s, chrono::Local::now())
     }
 
     /// ISO 时间戳串 "YYYY-MM-DD[ T]HH:MM:SS[.ffffff]" → 自纪元**微秒**数
@@ -676,9 +777,33 @@ fn parse_tz_offset(s: &str) -> Option<(&str, i32)> {
     if b.is_empty() {
         return None;
     }
+    // 纯日期形态（`1997-01-02` 末尾 `-02` 不是偏移！）——先判死，防日期
+    // 日段被 ±HH 分支误吞（plan65 S1 实锚：timestamptz.slt 日期字面量）
+    if chrono::NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").is_ok()
+        || chrono::NaiveDate::parse_from_str(s.trim(), "%Y%m%d").is_ok()
+    {
+        return Some((s, 0));
+    }
     // Z 后缀（UTC）
     if b[b.len() - 1] == b'Z' || b[b.len() - 1] == b'z' {
         return Some((&s[..b.len() - 1], 0));
+    }
+    // ±HHMM（末 5 字节、独立 token；PG 的 `-0800` 形态）。域守卫：
+    // 时 ≤15、分 <60——防把年份 `-0097` 误当偏移。
+    if b.len() > 5 {
+        let k = b.len() - 5;
+        let sign = b[k];
+        if (sign == b'+' || sign == b'-')
+            && b[k + 1..].iter().all(|c| c.is_ascii_digit())
+            && (k == 0 || b[k - 1].is_ascii_whitespace())
+        {
+            let hh: i32 = s[k + 1..k + 3].parse().ok()?;
+            let mm: i32 = s[k + 3..k + 5].parse().ok()?;
+            if hh <= 15 && mm < 60 {
+                let secs = hh * 3600 + mm * 60;
+                return Some((s[..k].trim_end(), if sign == b'-' { -secs } else { secs }));
+            }
+        }
     }
     // ±HH（末 3 字节）
     if b.len() > 3 {
@@ -688,8 +813,10 @@ fn parse_tz_offset(s: &str) -> Option<(&str, i32)> {
             && b[k + 1..].iter().all(|c| c.is_ascii_digit())
         {
             let hh: i32 = s[k + 1..].parse().ok()?;
-            let secs = hh * 3600;
-            return Some((&s[..k], if sign == b'-' { -secs } else { secs }));
+            if hh <= 15 {
+                let secs = hh * 3600;
+                return Some((&s[..k], if sign == b'-' { -secs } else { secs }));
+            }
         }
         // ±HH:MM（末 6 字节）
         if b.len() > 6 {
@@ -711,7 +838,72 @@ fn parse_tz_offset(s: &str) -> Option<(&str, i32)> {
     Some((s, 0))
 }
 
-/// normalize_pg_timestamp_text 辅助（horology 续批）：Julian 时间戳族。
+/// 剥尾部命名时区（plan65 S1）：`MSK` / `PST8PDT` / `America/New_York` /
+/// `MET DST`（`DST` 修饰词随前一词一起消费）。未命中返回 (原文, None)。
+fn split_named_zone(body: &str) -> (&str, Option<PgTimeZone>) {
+    fn split_last(s: &str) -> (&str, &str) {
+        match s.rfind(|c: char| c.is_whitespace()) {
+            Some(i) => (&s[..i], s[i + 1..].trim()),
+            None => ("", s),
+        }
+    }
+    let t = body.trim_end();
+    if t.is_empty() {
+        return (t, None);
+    }
+    let (head, last) = split_last(t);
+    if let Some(z) = parse_timezone(last) {
+        return (head.trim_end(), Some(z));
+    }
+    // `MET DST`：DST 是修饰词，时区名在前一词
+    if last.eq_ignore_ascii_case("DST") && !head.is_empty() {
+        let (head2, ztok) = split_last(head);
+        if let Some(z) = parse_timezone(ztok) {
+            return (head2.trim_end(), Some(z));
+        }
+    }
+    (t, None)
+}
+
+/// PG 灵活时间戳文本 → 朴素时刻（plan65 S1）。
+///
+/// 覆盖 timestamptz.slt 输入面的无歧义子集：ISO/紧凑、asctime（带/不带
+/// 星期）、月份名短横线、日序 `YYYY.DDD`、12 小时制、MDY 数字段。
+/// 无法解析返回 None（调用方原样交下游诚实报错）。
+fn parse_flexible_datetime(body: &str) -> Option<chrono::NaiveDateTime> {
+    use chrono::NaiveDateTime;
+    // 顺序：具体形态在前（chrono 要求整串消费，形态间不会互相吞）
+    const DATE_TIME_FORMATS: &[&str] = &[
+        "%Y-%m-%d %H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%a %b %d %H:%M:%S%.f %Y",
+        "%b %d %H:%M:%S%.f %Y",
+        "%b %d %I:%M:%S%p %Y",
+        "%b %d %I:%M%p %Y",
+        "%b-%d-%Y %H:%M:%S%.f",
+        "%m-%d-%Y %H:%M:%S%.f",
+        "%Y.%j %H:%M:%S%.f",
+        "%Y%m%d %H%M%S%.f",
+        "%Y%m%dT%H%M%S%.f",
+        "%y%b%d %I:%M:%S%p",
+        "%y%b%d %H:%M:%S",
+        "%y/%m/%d %H:%M:%S",
+    ];
+    const DATE_FORMATS: &[&str] = &["%Y-%m-%d", "%m-%d-%Y", "%Y.%j", "%Y%m%d"];
+    for fmt in DATE_TIME_FORMATS {
+        if let Ok(dt) = NaiveDateTime::parse_from_str(body, fmt) {
+            return Some(dt);
+        }
+    }
+    for fmt in DATE_FORMATS {
+        if let Ok(d) = chrono::NaiveDate::parse_from_str(body, fmt) {
+            return d.and_hms_opt(0, 0, 0);
+        }
+    }
+    None
+}
+
+/// `normalize_pg_timestamp_text` 辅助（horology 续批）：Julian 时间戳族。
 /// 输入 = J 后的剩余体：`<JD>[.f][±HH]` / `<JD>[ T]HHMMSS[.f][±HH]`。
 /// JD（Julian Day Number，整数日）→ epoch days = jd - 2440588；
 /// .f 小数日（.5 = 12h）；时间体覆盖当日时刻。偏移折算 UTC。

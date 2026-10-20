@@ -63,7 +63,19 @@ pub fn columnar_chunk_into_record_batch(
                     FieldType::Timestamp,
                     Some(ChunkColumn::I64 { values, nulls }),
                 ) => primitive_i64_from_parts(
-                    // D4 同步（2026-09-22）：值消费侧与 schema 侧同为微秒+UTC
+                    // D4 同步：值消费侧与 schema 侧同为微秒；plan65 S1 起
+                    // naive = tz None、timestamptz = Some("+00:00")
+                    DataType::Timestamp(
+                        datafusion::arrow::datatypes::TimeUnit::Microsecond,
+                        None,
+                    ),
+                    values,
+                    nulls,
+                ),
+                (
+                    FieldType::TimestampTz,
+                    Some(ChunkColumn::I64 { values, nulls }),
+                ) => primitive_i64_from_parts(
                     DataType::Timestamp(
                         datafusion::arrow::datatypes::TimeUnit::Microsecond,
                         Some("+00:00".into()),
@@ -167,7 +179,19 @@ pub fn columnar_chunk_into_record_batch(
                     FieldType::Timestamp,
                     Some(ChunkColumn::SharedI64 { values, nulls }),
                 ) => primitive_shared(
-                    // D4 同步（2026-09-22）：共享列零拷贝路径与 owned 路径同为微秒+UTC
+                    // D4 同步：与 owned 路径同为微秒；plan65 S1 起 naive
+                    // 无 tz 串（timestamptz 由下一臂承接）
+                    DataType::Timestamp(
+                        datafusion::arrow::datatypes::TimeUnit::Microsecond,
+                        None,
+                    ),
+                    Arc::clone(&values),
+                    &nulls,
+                ),
+                (
+                    FieldType::TimestampTz,
+                    Some(ChunkColumn::SharedI64 { values, nulls }),
+                ) => primitive_shared(
                     DataType::Timestamp(
                         datafusion::arrow::datatypes::TimeUnit::Microsecond,
                         Some("+00:00".into()),

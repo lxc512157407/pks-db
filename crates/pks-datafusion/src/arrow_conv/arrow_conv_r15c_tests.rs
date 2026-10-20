@@ -1163,7 +1163,11 @@ fn arrow_to_pks_various_types() {
     assert_eq!(arrow_to_pks(&DataType::Date32), FieldType::Date);
     assert_eq!(arrow_to_pks(&DataType::Date64), FieldType::Date);
     assert_eq!(arrow_to_pks(&DataType::Timestamp(TimeUnit::Second, None)), FieldType::Timestamp);
-    assert_eq!(arrow_to_pks(&DataType::Timestamp(TimeUnit::Microsecond, Some("+00:00".into()))), FieldType::Timestamp);
+    // plan65 S1：tz 串存在 = timestamptz（此前两者同映射，目录/渲染无法区分）
+    assert_eq!(
+        arrow_to_pks(&DataType::Timestamp(TimeUnit::Microsecond, Some("+00:00".into()))),
+        FieldType::TimestampTz
+    );
     assert_eq!(
         arrow_to_pks(&DataType::Interval(IntervalUnit::MonthDayNano)),
         FieldType::Interval { leading_field: None, second_precision: None }
@@ -1172,12 +1176,17 @@ fn arrow_to_pks_various_types() {
 }
 
 /// D4（2026-09-22）：Timestamp 正向映射三处（schema 主臂/owned 值路径/
-/// SharedI64 零拷贝路径）均须为微秒 + UTC，与 plan46 附录 C PHYS 7 口径一致。
+/// SharedI64 零拷贝路径）均须为微秒；plan65 S1 起 naive 无 tz 串、
+/// timestamptz 带 `+00:00`（与 plan46 附录 C PHYS 7 存储口径不冲突）。
 #[test]
-fn timestamp_arrow_maps_to_microsecond_utc() {
+fn timestamp_arrow_maps_to_microsecond() {
     use datafusion::arrow::datatypes::TimeUnit;
     assert_eq!(
         field_type_to_arrow(&FieldType::Timestamp),
+        DataType::Timestamp(TimeUnit::Microsecond, None)
+    );
+    assert_eq!(
+        field_type_to_arrow(&FieldType::TimestampTz),
         DataType::Timestamp(TimeUnit::Microsecond, Some("+00:00".into()))
     );
 }

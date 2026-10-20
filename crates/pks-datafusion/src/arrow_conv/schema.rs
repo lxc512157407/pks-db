@@ -21,11 +21,17 @@ pub fn field_type_to_arrow(ft: &FieldType) -> DataType {
         // 🎯 新增类型的 Arrow 映射
         FieldType::Date => DataType::Date32, // Date 类型映射到 Arrow Date32
         FieldType::Time => DataType::Time64(datafusion::arrow::datatypes::TimeUnit::Microsecond),
-        // plan54 D4 修复（2026-09-22）：秒级 → 微秒 + UTC——原 Timestamp(Second)
-        // 使亚秒数据经 Arrow 出口丢失，且与 plan46 附录 C PHYS 7"UTC 微秒"
-        // 口径矛盾。盘上恒 UTC（plan54 §4.1 D4 时区语义声明），时区显示/
-        // 转换归 SQL 层函数（§4.2 实测项）。
+        // plan54 D4 修复（2026-09-22）：秒级 → 微秒——原 Timestamp(Second)
+        // 使亚秒数据经 Arrow 出口丢失。盘上恒 UTC 微秒（plan46 附录 C
+        // PHYS 7），时区显示/转换归 SQL 层函数（§4.2 实测项）。
+        // plan65 S1：naive 与 timestamptz 分离——前者 Timestamp(µs, None)，
+        // 后者 Timestamp(µs, Some("+00:00"))（存储均 UTC 微秒；tz 串是
+        // 类型/渲染语义，information_schema 依此报 with/without time zone）。
         FieldType::Timestamp => DataType::Timestamp(
+            datafusion::arrow::datatypes::TimeUnit::Microsecond,
+            None,
+        ),
+        FieldType::TimestampTz => DataType::Timestamp(
             datafusion::arrow::datatypes::TimeUnit::Microsecond,
             Some("+00:00".into()),
         ),
@@ -114,7 +120,9 @@ pub fn arrow_to_pks(dt: &DataType) -> FieldType {
         DataType::Utf8 | DataType::Utf8View | DataType::LargeUtf8 => FieldType::String,
         DataType::Binary | DataType::LargeBinary => FieldType::Bytes,
         DataType::Date32 | DataType::Date64 => FieldType::Date,
-        DataType::Timestamp(_, _) => FieldType::Timestamp,
+        DataType::Timestamp(_, None) => FieldType::Timestamp,
+        // plan65 S1：带时区串的 Timestamp → timestamptz 原生变体
+        DataType::Timestamp(_, Some(_)) => FieldType::TimestampTz,
         DataType::Decimal128(p, s) => FieldType::Decimal {
             precision: *p,
             scale: *s as u8,

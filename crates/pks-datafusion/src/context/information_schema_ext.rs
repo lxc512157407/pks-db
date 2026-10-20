@@ -765,6 +765,9 @@ fn pks_type_info(f: &FieldDef) -> (String, Option<u64>, Option<u64>, Option<u64>
         Ft::Date => ("date".into(), None, None, None, None, s(0), None),
         Ft::Time => ("time without time zone".into(), None, None, None, None, s(6), None),
         Ft::Timestamp => ("timestamp without time zone".into(), None, None, None, None, s(6), None),
+        // plan65 S1：timestamptz 原生变体（此前两者同映射，目录层把 naive
+        // 列也谎报成 with time zone）
+        Ft::TimestampTz => ("timestamp with time zone".into(), None, None, None, None, s(6), None),
         Ft::Decimal { precision, scale } => (
             "numeric".into(), None, Some(*precision as u64), s(10), Some(*scale as u64), None, None,
         ),

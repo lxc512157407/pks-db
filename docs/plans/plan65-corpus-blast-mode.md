@@ -83,6 +83,11 @@ client_min_messages/application_name/standard_conforming_strings/datestyle/inter
 （`PST8PDT`，psql 文本 `Wed Dec 26 12:05:06 2001 PST`）——PG 自己的 harness 靠 `PGTZ`
 环境变量设定，属合法 harness 配置，**不是篡改期望**。
 
+> **2026-10-20 S1a 交叉验证修正**：上段「期望是 PST8PDT 单一口径」**不成立**——
+> 语料同一文件内混 PST（≈1-800 行）与 UTC/MSK（≈1500-1963 行）两段，原 PG 源
+> 靠 `SET timezone` 切段，转换器把 SET 整行丢弃。详见 §九 S1a；S1b 须先恢复
+> SET timezone 的语料面与会话落态，再谈单文件通过率。
+
 **改造面**：
 1. **会话时区状态**：`PksSessionContext` 增 `time_zone` 字段（**已验证可加**：
    结构体全部字段 Arc 共享；pgwire 每连接持 `Arc<PksSessionContext>`，会话状态可
@@ -216,3 +221,48 @@ rustc 峰值合计 ~29GB，free 跌到 2.7GB——按内存纪律杀掉自己发
 > **提交归属说明（2026-10-20）**：本 S4 改动集（上表 10 文件）因共享工作区的
 > 并发 `git add -A` 竞态，实际落在另一窗口的提交 `4578478aa`（plan66 S1）里，
 > 未单独成 commit；文件内容即本节所述，未被他窗口改动。
+
+### 2026-10-20 S1a：timestamptz 原生类型 + 命名时区解析 + 会话时区渲染（基础刀）
+
+**A. 类型系统**：`FieldType::TimestampTz` 原生变体（serde `"timestamptz"`）——
+此前 `timestamp [with|without] time zone` 同映射，时区语义在存储/目录/渲染三层
+全部丢失。sqlparser `TimezoneInfo::WithTimeZone|Tz` → TimestampTz；Arrow 侧
+naive = `Timestamp(µs, None)`、timestamptz = `Timestamp(µs, Some("+00:00"))`
+（存储均 UTC 微秒）。information_schema 的 with/without 判定顺带修正
+（此前 naive 列也谎报 with time zone）。
+**B. 时区底座**（`pks-common/.../extended_types/timezone.rs`，chrono-tz 0.10
+显式依赖）：IANA/POSIX 名（America/New_York/PST8PDT/MET）+ PG 缩写固定偏移
+（PST/PDT/MSK/EST…）解析；DST 空洞按转换**后**偏移（MSK 2011-03-27 02:00
+→ +04，timestamptz.slt pinned）；asctime 格式化双函数（naive/tz-aware）。
+**C. 输入**：`normalize_pg_timestamp_text` 扩命名区后缀、asctime（带/不带
+星期）、月份名短横线、日序 `YYYY.DDD`、12 小时制、MDY 数字段、`±HHMM` 偏移
+（带域守卫，防 `1997-01-02` 的 `-02` 被误当偏移）；新增
+`resolve_pg_timestamptz_literal_at` 统一语义（epoch → 显式时区 → 特殊词 →
+朴素文本按会话时区折算 UTC），写路径（INSERT TimestampTz 列）与查询改写
+（typed/postfix 两形态）同源。
+**D. 会话时区**：`PKS_TIMEZONE` 进程级默认（等价 PG harness `PGTZ`，缺省
+UTC）；runner PG 模式时间戳按 asctime 渲染（tz 列带缩写、naive 不带，
+哨兵 infinity/-infinity）。
+
+**数字**（UTC 默认；`target/slt-ledger-s4-regress` → `target/slt-ledger-s1-regress`）：
+五文件 pass 101→111（date 65→74、timestamp 4→5、horology 22=22、time 6=6、
+timestamptz 4=4），exec_err 288→257。timestamptz 单独：PST8PDT 下 pass 4→7、
+exec_err 91→70；UTC 下 pass 4。
+
+**关键交叉验证发现（推翻 §四「期望是 PST8PDT 单一口径」前提）**：
+timestamptz.slt 期望**分段混时区**——早期（≈1-800 行）PST/PDT、晚期
+（≈1500-1963 行）UTC/MSK。原 PG 源靠 `SET timezone` 切段，而转换器
+`SKIP_LINE` 把 `SET (…timezone|datestyle|intervalstyle)` 整行丢弃（只留
+RESET）。**单一固定会话时区不可能同时满足两段**——S1 的「前置
+`SET timezone='PST8PDT'`」设计不足。S1b 必须：① 转换器保留
+`SET timezone/datestyle/intervalstyle` 为 statement；② runner/引擎真正落态
+会话变量（当前 router 对 timezone 是 no-op 或未知面）；③ 重生成语料并按
+新口径重建基线（与 plan66 窗口错峰）。在 ②③ 落地前，该文件混合时区段
+维持语料侧不可判定（与 DateStyle 段同判）。
+
+**诚实边界**：`AT TIME ZONE 'MSK'` 14 条（DF 无该表达式形态/命名区解析）
+与 `make_timestamptz(…,'MSK')` 12 条归 S2/深水；BC 年份域外维持诚实拒绝。
+
+**验证**：pks-common timezone 4/4；sql-compat 新增 MSK/MET DST 改写探针
+1/1；`cargo check -p pks-common -p pks-bitcask -p pks-sql-compat
+-p pks-datafusion -p pks-executor --lib` exit=0；runner 全量重建成功。

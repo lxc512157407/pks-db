@@ -180,7 +180,7 @@ pub(super) fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> 
                 .collect();
             Arc::new(datafusion::arrow::array::Time64MicrosecondArray::from(v))
         }
-        FieldType::Timestamp => {
+        FieldType::Timestamp | FieldType::TimestampTz => {
             // Timestamp 类型作为 Int64 存储。字符串形态同 Date 分支（ISO → µs）。
             let v: Vec<Option<i64>> = values
                 .iter()
@@ -197,11 +197,16 @@ pub(super) fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> 
                 })
                 .collect();
             // D4（2026-09-22）：微秒口径与 schema 侧一致；ISO 字符串经
-            // iso_ts_to_micros 直转（秒×1e6），亚秒部分不再丢失
-            Arc::new(
-                datafusion::arrow::array::TimestampMicrosecondArray::from(v)
-                    .with_timezone_utc(),
-            )
+            // iso_ts_to_micros 直转（秒×1e6），亚秒部分不再丢失。
+            // plan65 S1：schema 侧 naive 为 Timestamp(µs, None)、timestamptz
+            // 为 Some("+00:00")——数组 tz 标记必须与之一致，否则
+            // RecordBatch::try_new 炸类型不匹配。
+            let arr = datafusion::arrow::array::TimestampMicrosecondArray::from(v);
+            if matches!(ft, FieldType::TimestampTz) {
+                Arc::new(arr.with_timezone_utc())
+            } else {
+                Arc::new(arr)
+            }
         }
         FieldType::Decimal { precision, scale } => {
             // CompactValue 无 Decimal 变体——decimal 存为 CompactValue::String（如 "1234.56"）。

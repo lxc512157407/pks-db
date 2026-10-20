@@ -518,6 +518,30 @@ impl DsqpExecutor {
                 }
             }
         }
+        // plan65 S1：timestamptz 列（TimestampTz）——显式时区（偏移/命名区）
+        // 折算 UTC；无时区按**会话时区**解释（PG 语义；runner 用
+        // PKS_TIMEZONE 等价 PGTZ）。特殊字面量（today/now/epoch）先解析为
+        // 朴素时刻再折算。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if matches!(
+                    field.field_type,
+                    crate::entity::field::FieldType::TimestampTz
+                ) && let Some(Value::String(s)) = values.get(&field.name).cloned()
+                {
+                    let t = s.trim();
+                    let norm = match t.to_ascii_lowercase().as_str() {
+                        "infinity" | "+infinity" => Some(json!(i64::MAX)),
+                        "-infinity" => Some(json!(i64::MIN)),
+                        _ => pks_common::entity::ExtendedValue::resolve_pg_timestamptz_literal(t)
+                            .map(|v| json!(v)),
+                    };
+                    if let Some(v) = norm {
+                        values.insert(field.name.clone(), v);
+                    }
+                }
+            }
+        }
         // Auto-embed：缺失 $vector 时自动生成（统一入口）。
         // fail-fast：嵌入失败则整条 insert 失败，保证 SQL 行与向量同事务一致。
         self.auto_embed_if_needed(&req.table, &mut values)?;

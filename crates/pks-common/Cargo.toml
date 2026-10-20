@@ -29,6 +29,9 @@ serde_json = { version = "1", features = ["float_roundtrip"] }  # 1-ULP 正确�
 serde = { version = "1", features = ["derive", "rc"] }
 # entity（批：2026-08-23 迁入）的时间类型依赖；规格与根包一致（serde feature 由实体 derive 需要）
 chrono = { version = "0.4", features = ["serde"] }
+# plan65 S1：PG 命名时区（MSK/PST8PDT/MET/America/New_York…）解析与
+# timestamptz 渲染缩写；离线 registry 已有 0.10.4 源码
+chrono-tz = "0.10"
 # entity registry/graph 的并发容器与锁；规格与根包逐字一致
 dashmap = "7.0.0-rc2"
 parking_lot = "0.12"

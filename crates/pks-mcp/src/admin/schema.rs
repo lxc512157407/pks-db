@@ -29,6 +29,7 @@ fn field_type_name(ft: &crate::entity::FieldType) -> String {
         Date => "date".into(),
         Time => "time".into(),
         Timestamp => "timestamp".into(),
+        TimestampTz => "timestamptz".into(),
         Decimal { .. } => "decimal".into(),
         Enum { .. } => "enum".into(),
         Array { .. } => "array".into(),

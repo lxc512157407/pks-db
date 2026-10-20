@@ -230,6 +230,14 @@ fn resolve_iso(
     {
         return Some(iso);
     }
+    // plan65 S1：timestamptz 上下文——显式时区（MSK/PST8PDT/MET DST/偏移）、
+    // 特殊词（today/now…）与朴素文本统一按会话时区折算 UTC（语义在
+    // pks-common `resolve_pg_timestamptz_literal_at`，写路径同源）。
+    if kind == TemporalKind::TimestampTz
+        && let Some(iso) = ExtendedValue::resolve_pg_timestamptz_literal_at(content, anchor)
+    {
+        return Some(iso);
+    }
     // plan64 interval 批：@ 量化语法规范化（interval.slt 语料形态）——
     // ① `@ ` 前缀剥除 ② 尾部 ` ago` → 全段取负 ③ 单词缩写展开（sec/min/
     // hour/hr/day/week/month/mon/year/yr → DF 认的全词）④ HH:MM 二段 →
@@ -528,9 +536,15 @@ mod tests {
     }
 
     #[test]
-    fn timezone_suffix_form_left_to_deep_water() {
-        let sql = "SELECT timestamp with time zone 'tomorrow EST'";
-        assert_eq!(rewrite_temporal_special_literals(sql), sql);
+    fn timezone_suffix_form_now_resolved() {
+        // plan65 S1：`tomorrow EST` 由时区深水区转收编——折算 UTC 后交 DF
+        let out = rewrite_temporal_special_literals("SELECT timestamp with time zone 'tomorrow EST'");
+        assert!(!out.contains("EST"), "got: {out}");
+        assert!(
+            out.starts_with("SELECT timestamp with time zone '"),
+            "got: {out}"
+        );
+        assert!(!out.contains("tomorrow"), "got: {out}");
     }
 
     #[test]
@@ -856,3 +870,18 @@ mod interval_quantified_tests {
     }
 }
 
+
+#[cfg(test)]
+mod tz_s1_probe_tests {
+    use super::rewrite_temporal_special_literals as rw;
+
+    #[test]
+    fn msk_postfix_and_prefix_resolved() {
+        let out = rw("SELECT '2011-03-27 00:00:00 MSK'::timestamptz");
+        assert!(!out.contains("MSK"), "postfix got: {out}");
+        let out = rw("SELECT timestamp with time zone '2011-03-27 00:00:00 MSK'");
+        assert!(!out.contains("MSK"), "prefix got: {out}");
+        let out = rw("SELECT '2001-12-27 04:05:06.789 MET DST'::timestamptz");
+        assert!(!out.contains("MET DST"), "met dst got: {out}");
+    }
+}

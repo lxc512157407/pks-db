@@ -178,7 +178,7 @@ pub(super) fn build_column_from_chunk(ft: &FieldType, col: &crate::storage::pks_
                 .collect();
             Arc::new(datafusion::arrow::array::Date32Array::from(v))
         }
-        // Timestamp ← I64 chunk
+        // Timestamp ← I64 chunk（naive：无 tz 串；timestamptz 见下一臂）
         (FieldType::Timestamp, ChunkColumn::I64 { values, nulls }) => {
             let v: Vec<Option<i64>> = values
                 .iter()
@@ -187,7 +187,16 @@ pub(super) fn build_column_from_chunk(ft: &FieldType, col: &crate::storage::pks_
                 .collect();
             // D4（2026-09-22）：物理值恒微秒——TimestampSecondArray 使亚秒
             // 丢失且与 schema 侧 Microsecond 不符（wide_schema 测试实锤）。
-            // with_timezone_utc 对齐 schema 侧 Timestamp(Microsecond, "+00:00")
+            // plan65 S1：naive 列 schema 为 Timestamp(µs, None)，数组不带 tz。
+            Arc::new(datafusion::arrow::array::TimestampMicrosecondArray::from(v))
+        }
+        // TimestampTz ← I64 chunk（schema 侧 Timestamp(µs, Some("+00:00"))）
+        (FieldType::TimestampTz, ChunkColumn::I64 { values, nulls }) => {
+            let v: Vec<Option<i64>> = values
+                .iter()
+                .zip(nulls.iter())
+                .map(|(&x, &nl)| if nl { None } else { Some(x) })
+                .collect();
             Arc::new(
                 datafusion::arrow::array::TimestampMicrosecondArray::from(v)
                     .with_timezone_utc(),

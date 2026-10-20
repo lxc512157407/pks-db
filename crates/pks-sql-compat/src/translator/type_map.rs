@@ -64,9 +64,15 @@ pub fn sql_data_type_to_field_type(
         // TemporalKind::Time（pax_table_write.rs 两处）与 Arrow 出口
         // Time64(Microsecond) 均已就绪，仅本入口缺映射
         Dt::Time(_, _) => FieldType::Time,
-        Dt::Timestamp(_, _) | Dt::TimestampNtz(_) | Dt::Datetime(_) => {
-            FieldType::Timestamp
-        }
+        // plan65 S1：`timestamp with time zone` / `timestamptz` → 原生
+        // TimestampTz（时区仅影响输入解释与输出渲染，存储恒 UTC 微秒）；
+        // 其余（无 tz / NTZ / MySQL DATETIME）维持 naive Timestamp。
+        Dt::Timestamp(_, tz) => match tz {
+            sqlparser::ast::TimezoneInfo::WithTimeZone
+            | sqlparser::ast::TimezoneInfo::Tz => FieldType::TimestampTz,
+            _ => FieldType::Timestamp,
+        },
+        Dt::TimestampNtz(_) | Dt::Datetime(_) => FieldType::Timestamp,
         // INTERVAL → 原生 FieldType::Interval（plan54 D11①，2026-09-22 用户
         // 拍板：无法映射既有类型就新编原生变体——月不定长塞 F64 秒丢月语义、
         // 塞 String 丢类型语义）。sqlparser 的 fields 限定域（YEAR TO MONTH

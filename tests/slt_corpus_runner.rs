@@ -711,6 +711,38 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
             // 布尔/浮点走 SLT 口径定制渲染，其余类型交给 arrow ArrayFormatter
             // （Decimal/Date/Timestamp 等由 formatter 保证正确形态）。
             match col.data_type() {
+                // plan65 S1：PG 模式的时间戳渲染 = DateStyle=Postgres asctime
+                // （`Wed Dec 26 20:05:06 2001 PST`）——timestamptz 按会话时区
+                // （PKS_TIMEZONE，等价 PGTZ）折算并带缩写；naive 不带缩写。
+                // 两通道共用 pks-common 的 format_*_asctime（API 面同函数）。
+                DataType::Timestamp(arrow_schema::TimeUnit::Microsecond, tz)
+                    if matches!(bool_style(), BoolStyle::Tf) =>
+                {
+                    use arrow_array::cast::as_primitive_array;
+                    use arrow_array::types::TimestampMicrosecondType;
+                    let arr = as_primitive_array::<TimestampMicrosecondType>(col.as_ref());
+                    let tz_aware = tz.is_some();
+                    let sess = pks_common::entity::extended_types::session_timezone();
+                    for i in 0..arr.len() {
+                        let cell = if arr.is_null(i) {
+                            null_cell().to_string()
+                        } else {
+                            let v = arr.value(i);
+                            if v == i64::MAX {
+                                "infinity".to_string()
+                            } else if v == i64::MIN {
+                                "-infinity".to_string()
+                            } else if tz_aware {
+                                pks_common::entity::extended_types::format_timestamptz_asctime(v, &sess)
+                                    .unwrap_or_else(|| v.to_string())
+                            } else {
+                                pks_common::entity::extended_types::format_timestamp_asctime(v)
+                                    .unwrap_or_else(|| v.to_string())
+                            }
+                        };
+                        rows[base + i].push(cell);
+                    }
+                }
                 // plan64 interval 批：Interval(MonthDayNano) 用 PG traditional
                 // 渲染（pinned 期望 `10 days 12:00:00`/`1 mon 15 days`；arrow
                 // ArrayFormatter 默认 `7 days 84 hours` 不做日 spill）——与
