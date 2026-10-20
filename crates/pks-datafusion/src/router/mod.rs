@@ -223,6 +223,8 @@ mod ctas_column_security_tests;
 #[cfg(test)]
 mod create_view_tests;
 #[cfg(test)]
+mod slow_query_metrics_tests; // BATCH-109：路由层监控埋点
+#[cfg(test)]
 mod set_transaction_tests;
 #[cfg(test)]
 mod grant_revoke_tests;

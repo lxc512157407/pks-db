@@ -860,13 +860,48 @@ impl PksSqlRouter {
         }
     }
 
+    /// 路由入口（BATCH-109：监控埋点 wrapper）。
+    ///
+    /// 计时 + 记账只覆盖 **DataFusion 路径**（含执行缓存命中）：DSQP 直译路径
+    /// 由 `DsqpExecutor::execute` 自身埋点，此处再记会双计。错误面同理——只记
+    /// `RouterError::DataFusion`（DSQP 错误已由 executor 记过）。
+    ///
+    /// 此前慢查询/性能指标只覆盖 DSQP 面：JOIN/子查询/聚合等走 DataFusion 的
+    /// 读请求（BI/psql/MySQL 客户端的主查询形态）从不进 SlowQueryLog，Dashboard
+    /// 慢查询页对读负载近似空白。
+    pub(crate) async fn route(
+        &self,
+        sql: &str,
+        stmt: Option<&sqlparser::ast::Statement>,
+    ) -> Result<RouteResult, RouterError> {
+        let started = std::time::Instant::now();
+        let result = self.route_inner(sql, stmt).await;
+        let latency_us = started.elapsed().as_micros() as u64;
+        let (record, success) = match &result {
+            Ok(r) => (route_has_datafusion(r), true),
+            Err(RouterError::DataFusion(_)) => (true, false),
+            Err(_) => (false, false),
+        };
+        if record {
+            let (query_type, table) = sql_query_meta(stmt, sql);
+            self.db.executor.metrics.record_query_detailed(
+                query_type,
+                success,
+                latency_us,
+                None,
+                &table,
+            );
+        }
+        result
+    }
+
     /// 路由内核：简单查询（含 UPDATE 等可转译写）→ DSQP 转译执行；否则 DataFusion 兜底 + 写缓存。
     ///
     /// **外部表路由**（plans/2.dashboard数据导入导出.md Phase 1-3）：
     /// - 查询涉及**未本地化**外部表 → 走 DataFusion 联邦查询路径（委托外部 provider）；
     ///   后续异步触发 CopyEngine 按需复制命中的数据（路径B）。
     /// - 查询涉及**已本地化**外部表 或 纯本地表 → 尝试 DSQP 转译；失败则 DataFusion。
-    pub(crate) async fn route(
+    async fn route_inner(
         &self,
         sql: &str,
         stmt: Option<&sqlparser::ast::Statement>,
@@ -6201,6 +6236,81 @@ fn set_value_text(expr: &sqlparser::ast::Expr) -> Option<String> {
             _ => None,
         },
         Expr::Identifier(i) => Some(i.value.clone()),
+        _ => None,
+    }
+}
+
+// ===== BATCH-109：路由层监控埋点辅助 =====
+
+/// RouteResult 是否包含 DataFusion 执行结果（`Multi` 递归检查）。
+/// 只对 DataFusion 面记账——DSQP 路径由 executor 自身埋点，避免双计。
+pub(crate) fn route_has_datafusion(r: &RouteResult) -> bool {
+    match r {
+        RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) => true,
+        RouteResult::Dsqp(_) => false,
+        RouteResult::Multi(inner) => inner.iter().any(route_has_datafusion),
+    }
+}
+
+/// 监控口径的语句类型 + 目标表（SlowQueryLog / performance metrics 标签）。
+/// 有 AST 时零解析成本；无 AST（直接文本调用）时按首关键字兜底。
+fn sql_query_meta(
+    stmt: Option<&sqlparser::ast::Statement>,
+    sql: &str,
+) -> (&'static str, String) {
+    use sqlparser::ast::Statement as S;
+    let query_type = match stmt {
+        Some(S::Query(_)) => "Select",
+        Some(S::Insert(_)) => "Insert",
+        Some(S::Update(_)) => "Update",
+        Some(S::Delete(_)) => "Delete",
+        Some(S::CreateTable(_)) => "CreateTable",
+        Some(S::Drop { .. }) => "Drop",
+        Some(S::AlterTable(_)) => "AlterTable",
+        Some(_) => "SQL",
+        None => {
+            let head = sql
+                .trim_start()
+                .split_whitespace()
+                .next()
+                .unwrap_or("")
+                .to_ascii_uppercase();
+            match head.as_str() {
+                "SELECT" | "WITH" | "SHOW" | "EXPLAIN" => "Select",
+                "INSERT" => "Insert",
+                "UPDATE" => "Update",
+                "DELETE" => "Delete",
+                _ => "SQL",
+            }
+        }
+    };
+    let table = match stmt {
+        Some(s @ S::Query(_)) => statement_table_names(s).into_iter().next(),
+        Some(S::Insert(ins)) => match &ins.table {
+            sqlparser::ast::TableObject::TableName(name) => Some(leaf_name(name)),
+            _ => None,
+        },
+        Some(S::Update(upd)) => factor_table_name(&upd.table.relation),
+        Some(S::Delete(del)) => {
+            use sqlparser::ast::FromTable;
+            let twjs = match &del.from {
+                FromTable::WithFromKeyword(t) | FromTable::WithoutKeyword(t) => t,
+            };
+            twjs.first().and_then(|t| factor_table_name(&t.relation))
+        }
+        Some(S::CreateTable(ct)) => Some(leaf_name(&ct.name)),
+        Some(S::AlterTable(at)) => Some(leaf_name(&at.name)),
+        Some(S::Drop { names, .. }) => names.first().map(leaf_name),
+        _ => None,
+    }
+    .unwrap_or_default();
+    (query_type, table)
+}
+
+/// TableFactor → 表名（只认普通表；子查询/表函数返回 None）。
+fn factor_table_name(tf: &sqlparser::ast::TableFactor) -> Option<String> {
+    match tf {
+        sqlparser::ast::TableFactor::Table { name, .. } => Some(leaf_name(name)),
         _ => None,
     }
 }
