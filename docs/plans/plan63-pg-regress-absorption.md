@@ -753,3 +753,12 @@ pg_attribute+attidentity/attgenerated、information_schema.columns+
 is_identity/identity_generation。途中抓到 pg_catalog 守卫臂又排到具体臂
 之前的同型回归（BATCH-93 修过一次）——移正后 identity.slt statement ok
 85→105（+20），sysviews 19/19 维持无回归。详见 `docs/audit/BATCH-101.md`。
+
+### 2026-10-21 凌晨 BATCH-102：COPY FROM stdin 数据流展开为 INSERT
+
+runner 预处理层新增 expand_copy_stdin：`COPY t FROM stdin;` + tab 数据行 +
+`\.` 整段替换为等价多行 INSERT（\N→NULL、引号翻倍），数据真导入（此前
+COPY 语句 DF 报错 + 数据丢弃 → 表空成片 mismatch）。块结构三坑（终止符
+注释化形态/三处头管理/裸语句补头）由单测钉住。四文件 COPY 指纹清零，
+identity itest9 拿到真数据；BIT 十六进制位串渲染差为独立类型域登记。
+详见 `docs/audit/BATCH-102.md`。

@@ -1629,7 +1629,148 @@ fn preprocess_script(script: &str) -> String {
         out.push_str(line);
         out.push('\n');
     }
-    strip_psql_artifacts(&out)
+    expand_copy_stdin(&out)
+}
+
+/// PG `COPY t FROM stdin` 数据流展开（BATCH-102）。
+///
+/// 语料形态：`COPY t FROM stdin;` 后（通常隔一个 statement ok 头）跟 tab
+/// 分隔数据行，`\.` 终止。此前 `strip_psql_artifacts` 只做数据流截断——
+/// COPY 语句本身落 DF parser 报错（`Expected: end of statement, found
+/// FROM`），数据行丢弃、表空导致后续查询成片 mismatch（bit/identity/
+/// copy2 等 40 站点）。
+///
+/// 本层把 COPY 语句替换为等价 `INSERT INTO t VALUES (...)`（数据行逐行
+/// 转换）：tab 分列、`\N` → NULL、单引号翻倍转义、字符串整体加引号。
+/// PG COPY 文本协议的 `\t`/`\n` 字面转义序列原样保留（引擎侧按字面处理，
+/// 语料数据面未出现该形态）。列子句 `COPY t (b, c) FROM stdin` 原样带过。
+fn expand_copy_stdin(script: &str) -> String {
+    let upper = script.to_ascii_uppercase();
+    let mut out = String::with_capacity(script.len());
+    let lines: Vec<&str> = script.lines().collect();
+    // 字符边界检查辅助（upper 与原文同长度，pos 通用）
+    let sql_is_char_boundary_ok = |s: &str, pos: usize| -> bool {
+        s.is_char_boundary(pos) && (pos == 0 || s.is_char_boundary(pos - 1))
+    };
+    let mut i = 0usize;
+    while i < lines.len() {
+        let t = lines[i].trim();
+        // COPY <target> FROM stdin;（词边界 + 以 stdin 结尾的目标形态）
+        let is_copy_stdin = {
+            let u = t.to_ascii_uppercase();
+            u.starts_with("COPY ")
+                && u.ends_with("FROM STDIN;")
+                && !u.contains(" FROM '")
+        };
+        if is_copy_stdin {
+            // 目标提取：剥掉 "COPY " 前缀 + 尾部 "FROM STDIN"（大小写不敏感
+            // 定位——upper 与原文字节位对齐，ASCII 语料安全）
+            let trimmed = t.trim_end_matches(';').trim_end();
+            let t_up = trimmed.to_ascii_uppercase();
+            let target = match t_up.rfind(" FROM STDIN") {
+                Some(pos) => trimmed[..pos].trim_start().to_string(),
+                _ => trimmed.to_string(),
+            };
+            // 再剥 COPY 前缀
+            let target = target
+                .strip_prefix("COPY ")
+                .map(|s| s.trim().to_string())
+                .unwrap_or(target);
+            // 向后找数据流：跳过紧随的空行/statement 头（bit.slt 实际形态
+            // 是 COPY 行 → 空行 → statement ok → 数据行 → \.），取到 `\.` 的数据行
+            let mut j = i + 1;
+            while j < lines.len() && lines[j].trim().is_empty() {
+                j += 1;
+            }
+            if j < lines.len()
+                && (lines[j].trim_start().starts_with("statement")
+                    || lines[j].trim_start().starts_with("query"))
+            {
+                j += 1;
+            }
+            let mut data_rows: Vec<String> = Vec::new();
+            let mut terminator = None;
+            let mut k = j;
+            while k < lines.len() {
+                let dl = lines[k].trim();
+                // 终止符两形态：`preprocess_script` 注释化产物 + 裸 `\.`。
+                // 本函数在注释化之后、strip_psql_artifacts 之前运行。
+                if dl == "# psql-cmd: \\." || dl == "\\." {
+                    terminator = Some(k);
+                    break;
+                }
+                // 数据行：非空且不以 SQL 关键字开头（防护：数据流里混入
+                // 后续语句的形态——语料不出现，防御性截断）
+                if dl.is_empty()
+                    || dl.starts_with("statement")
+                    || dl.starts_with("query")
+                    || dl.starts_with('#')
+                {
+                    break;
+                }
+                data_rows.push(dl.to_string());
+                k += 1;
+            }
+            if let Some(term) = terminator {
+                // 展开：INSERT 逐行（单行/多行都走多行 VALUES，直观可审计）。
+                // 头管理：①COPY 行自带的前置头（statement ok/query 已在 out 尾）
+                // 是孤儿——本块体将被 INSERT 替换，回退删掉；②数据流前的头行
+                // （扫描跳过的那行）已不输出，本处补新头。
+                let prev_is_header = out
+                    .lines()
+                    .last()
+                    .is_some_and(|l| {
+                        let lt = l.trim_start();
+                        lt.starts_with("statement") || lt.starts_with("query")
+                    });
+                if prev_is_header
+                    && let Some(pos) = out.trim_end_matches('\n').rfind('\n')
+                {
+                    out.truncate(pos + 1);
+                } else if prev_is_header {
+                    out.clear();
+                }
+                if !data_rows.is_empty() {
+                    let values: Vec<String> = data_rows
+                        .iter()
+                        .map(|row| {
+                            let cols: Vec<String> = row
+                                .split('\t')
+                                .map(|c| {
+                                    if c == "\\N" {
+                                        "NULL".to_string()
+                                    } else {
+                                        format!("'{}'", c.replace('\'', "''"))
+                                    }
+                                })
+                                .collect();
+                            format!("({})", cols.join(", "))
+                        })
+                        .collect();
+                    out.push_str(&format!(
+                        "statement ok\nINSERT INTO {} VALUES\n{};\n\n",
+                        target,
+                        values.join(",\n")
+                    ));
+                } else {
+                    out.push_str("statement ok\nSELECT 1;\n\n");
+                }
+                i = term + 1;
+                // `\.` 后紧跟非空语句行（bit.slt:153 裸 SELECT 形态）：原由
+                // strip_psql_artifacts 形态 2 补头——本函数先消费了 `\.`，
+                // 该补头职责移到这里。
+                if i < lines.len() && !lines[i].trim().is_empty() {
+                    out.push_str("statement ok\n");
+                }
+                continue;
+            }
+            // 无终止符：原样保留（交由既有截断路径处理）
+        }
+        out.push_str(lines[i]);
+        out.push('\n');
+        i += 1;
+    }
+    out
 }
 
 /// psql 元命令伪影清理（plan55 Phase 1，消 `found: #` 伪影）。
@@ -7265,6 +7406,35 @@ async fn slt_corpus_sweep() {
 mod psql_artifact_tests {
     use super::*;
 
+    #[test]
+    fn copy_stdin_expands_to_insert() {
+        // BATCH-102：COPY FROM stdin 数据流展开为 INSERT（bit.slt 实际形态：
+        // COPY 行 → 空行 → statement ok → 数据行 → \.）
+        let input = "statement ok\nCREATE TABLE t (a text, b text);\n\nstatement ok\nCOPY t FROM stdin;\n\nstatement ok\nx1\ty1\nx2\ty2\n\\.\n\nquery TT rowsort\nSELECT * FROM t;\n----\nx1\ty1\nx2\ty2\n";
+        let out = preprocess_script(input);
+        assert!(
+            out.contains("INSERT INTO t VALUES"),
+            "expanded: {out}"
+        );
+        assert!(!out.contains("COPY t FROM stdin"), "copy dropped: {out}");
+        assert!(out.contains("'x1'"), "values quoted: {out}");
+    }
+
+    #[test]
+    fn copy_stdin_null_and_quote_escape() {
+        // \N → NULL；单引号翻倍（PG COPY 文本协议）
+        let input = "statement ok\nCOPY t FROM stdin;\n\nstatement ok\na'b\t\\N\n\\.\n\n";
+        let out = preprocess_script(input);
+        assert!(out.contains("'a''b', NULL"), "escaped: {out}");
+    }
+
+    #[test]
+    fn copy_from_var_ref_not_expanded() {
+        // psql 变量 COPY（数据文件不在语料仓）不走展开（整块剔除路径接管）
+        let input = "statement ok\nCOPY onek FROM :'filename';\n\nquery T\nSELECT 1;\n----\n1\n";
+        let out = preprocess_script(input);
+        assert!(!out.contains("INSERT INTO onek"), "no expansion: {out}");
+    }
     #[test]
     fn form1_meta_glued_sql() {
         // 形态 1：元命令行 + 同块后续 SQL → 删元命令，SQL 保留
