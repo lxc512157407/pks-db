@@ -22,7 +22,7 @@ use once_cell::sync::Lazy;
 use sqlparser::ast::{
     ArgMode, BinaryOperator, ConditionalStatementBlock, CreateFunction, CreateFunctionBody,
     CreateTrigger, Declare, Expr, FetchDirection, FromTable, Function, FunctionArg, FunctionArgExpr,
-    FunctionArguments, FunctionDesc, Ident, ObjectName, Statement, TableFactor, TableObject,
+    FunctionArguments, FunctionDesc, Ident, ObjectName, ObjectNamePart, Statement, TableFactor, TableObject,
     TriggerEvent, TriggerPeriod, TriggerExecBody, UnaryOperator, Value, ValueWithSpan,
 };
 use sqlparser::dialect::GenericDialect;
@@ -393,7 +393,28 @@ fn like_match(s: &str, pattern: &str) -> bool {
     )
 }
 
-/// UDF 目录项：SQL 体函数表达式（用于 SELECT 调用重写）。
+/// PL/pgSQL 过程语句（D 项解释器 AST）。覆盖常用子集：
+/// DECLARE 变量、赋值（`:=`/`=`）、IF/ELSIF/ELSE、WHILE、SELECT INTO、RETURN、RAISE，
+/// 以及裸 SQL 语句（INSERT/UPDATE/DELETE/PERFORM 等，经 sqlparser 解析后路由执行）。
+/// 不支持：EXCEPTION 块、FOR ... IN SELECT 游标循环、动态 EXECUTE、自定义类型/cursor 变量。
+#[derive(Debug, Clone)]
+enum PlStmt {
+    Declare(Vec<(String, Option<Expr>)>),
+    Assign { target: String, expr: Expr },
+    If {
+        cond: Expr,
+        then_block: Vec<PlStmt>,
+        else_block: Vec<PlStmt>,
+    },
+    While { cond: Expr, block: Vec<PlStmt> },
+    Return(Option<Expr>),
+    Raise { level: String, msg: String },
+    SelectInto { targets: Vec<String>, query: String },
+    Raw(Statement),
+    Block(Vec<PlStmt>),
+}
+
+/// UDF 目录项：SQL 体函数表达式（用于 SELECT 调用重写）或 PL/pgSQL 过程体（用于解释执行）。
 #[derive(Debug, Clone, Default)]
 struct UdfDef {
     name: String,
@@ -401,6 +422,10 @@ struct UdfDef {
     params: Vec<String>,
     /// 成功抽取到的函数体表达式文本（如 `x + 1`），None 表示无法内联。
     body: Option<String>,
+    /// PL/pgSQL 解释体（LANGUAGE plpgsql 时填充），None 表示非 plpgsql。
+    pl_body: Option<Vec<PlStmt>>,
+    /// 返回类型提示（如 `int`），用于调用结果构造批次。
+    return_type: Option<String>,
 }
 
 /// 触发器事件（内部枚举，独立于协议 DsqpOperation，以区分 DELETE 与 TRUNCATE）。
@@ -556,6 +581,389 @@ fn string_literal_value(e: &Expr) -> Option<String> {
     }
 }
 
+// ===== PL/pgSQL 解释器（D 项，2026-10-21 落地）=====
+// plpgsql 语法（DECLARE/BEGIN/IF/WHILE/SELECT INTO/RETURN/RAISE/赋值）与标准 SQL 不同，
+// 无法直接整体复用 sqlparser，故手写递归下降解析器，语块（BEGIN..END / IF..END IF /
+// WHILE..END LOOP）按关键字深度归组，单条语句再按首词分派。表达式/裸 SQL 复用
+// sqlparser 的 parse_expr / parse_sql。执行复用本引擎已有的 eval_scalar/eval_cond/route。
+
+fn is_ident_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+fn word_boundary_before(b: &[u8], i: usize) -> bool {
+    i == 0 || !is_ident_byte(b[i - 1])
+}
+fn word_boundary_after(b: &[u8], i: usize) -> bool {
+    i >= b.len() || !is_ident_byte(b[i])
+}
+fn skip_ws(s: &str, i: usize) -> usize {
+    let b = s.as_bytes();
+    let mut j = i;
+    while j < b.len() && (b[j] == b' ' || b[j] == b'\t' || b[j] == b'\n' || b[j] == b'\r') {
+        j += 1;
+    }
+    j
+}
+
+/// 抽取 `AS $$...$$` / `AS $tag$...$tag$` 的函数体文本（plpgsql 体）。
+fn extract_dollar_body(sql: &str) -> Option<String> {
+    let up = sql.to_ascii_uppercase();
+    let idx = up.find(" AS ")?;
+    let after = idx + 4;
+    let b = sql.as_bytes();
+    let n = b.len();
+    let mut j = after;
+    while j < n && (b[j] == b' ' || b[j] == b'\t' || b[j] == b'\n' || b[j] == b'\r') {
+        j += 1;
+    }
+    if j >= n || b[j] != b'$' {
+        return None;
+    }
+    let ks = j;
+    let mut ke = j + 1;
+    while ke < n && b[ke] != b'$' {
+        ke += 1;
+    }
+    if ke >= n {
+        return None;
+    }
+    let open = &sql[ks..=ke]; // 含首尾 $
+    let rest = &sql[ke + 1..];
+    let close_pos = rest.find(open)?;
+    Some(rest[..close_pos].to_string())
+}
+
+/// 把 plpgsql 体按顶层 `;`（块结构内部不切分）拆成语句文本。
+fn split_plpgsql_statements(body: &str) -> Result<Vec<String>, String> {
+    let b = body.as_bytes();
+    let n = b.len();
+    let mut out: Vec<String> = Vec::new();
+    let mut cur = String::new();
+    let mut depth_begin = 0i32;
+    let mut depth_if = 0i32;
+    let mut depth_while = 0i32;
+    let mut in_squote = false;
+    let mut in_dquote = false;
+    let mut i = 0usize;
+    while i < n {
+        let c = b[i];
+        if !in_dquote && c == b'\'' {
+            in_squote = true;
+            cur.push('\'');
+            i += 1;
+            continue;
+        }
+        if in_squote {
+            if c == b'\'' {
+                in_squote = false;
+            }
+            cur.push(c as char);
+            i += 1;
+            continue;
+        }
+        if !in_squote && c == b'"' {
+            in_dquote = !in_dquote;
+            cur.push('"');
+            i += 1;
+            continue;
+        }
+        if in_dquote {
+            cur.push(c as char);
+            i += 1;
+            continue;
+        }
+        if c == b'$' {
+            // 美元引号 $$...$$ 整段原样拷贝（防御性：函数体内一般无嵌套）。
+            let mut k = i + 1;
+            while k < n && b[k] != b'$' {
+                k += 1;
+            }
+            if k < n {
+                cur.push_str(&body[i..=k]);
+                i = k + 1;
+                continue;
+            }
+        }
+        if c == b';' {
+            cur.push(';');
+            if depth_begin == 0 && depth_if == 0 && depth_while == 0 {
+                let s = cur.trim().to_string();
+                if !s.is_empty() {
+                    out.push(s);
+                }
+                cur.clear();
+            }
+            i += 1;
+            continue;
+        }
+        if word_boundary_before(b, i) {
+            let up = body[i..].to_ascii_uppercase();
+            if up.starts_with("BEGIN") && word_boundary_after(b, i + 5) {
+                depth_begin += 1;
+            } else if up.starts_with("END") && word_boundary_after(b, i + 3) {
+                let a = skip_ws(body, i + 3);
+                let nxt = body[a..].to_ascii_uppercase();
+                if nxt.starts_with("IF") && word_boundary_after(b, a + 2) {
+                    depth_if -= 1;
+                } else if nxt.starts_with("LOOP") && word_boundary_after(b, a + 4) {
+                    depth_while -= 1;
+                } else {
+                    depth_begin -= 1;
+                }
+            } else if up.starts_with("IF") && word_boundary_after(b, i + 2) && !up.starts_with("IFNULL") {
+                depth_if += 1;
+            } else if up.starts_with("WHILE") && word_boundary_after(b, i + 5) {
+                depth_while += 1;
+            }
+        }
+        cur.push(c as char);
+        i += 1;
+    }
+    let s = cur.trim().to_string();
+    if !s.is_empty() {
+        out.push(s);
+    }
+    Ok(out)
+}
+
+fn parse_expr(s: &str) -> Result<Expr, String> {
+    let mut parser = Parser::new(&GenericDialect {})
+        .try_with_sql(s)
+        .map_err(|e| format!("plpgsql: 表达式解析失败 `{s}`: {e}"))?;
+    parser
+        .parse_expr()
+        .map_err(|e| format!("plpgsql: 表达式解析失败 `{s}`: {e}"))
+}
+
+fn is_sql_keyword(w: &str) -> bool {
+    matches!(
+        w.to_ascii_uppercase().as_str(),
+        "SELECT" | "INSERT" | "UPDATE" | "DELETE" | "PERFORM" | "BEGIN" | "IF" | "WHILE"
+            | "RETURN" | "RAISE" | "DECLARE" | "LOOP" | "END" | "ELSE" | "ELSIF" | "THEN"
+            | "CASE" | "FOR" | "CREATE" | "DROP" | "ALTER" | "TRUNCATE" | "WITH" | "CALL"
+            | "GRANT" | "REVOKE"
+    )
+}
+
+/// 拆分赋值 `var := expr` / `var = expr`（仅当首词为标识符）。
+fn split_assign(t: &str) -> Option<(String, String)> {
+    let first = t.split_whitespace().next()?;
+    if is_sql_keyword(first) {
+        return None;
+    }
+    if let Some(p) = t.find(":=") {
+        return Some((t[..p].trim().to_string(), t[p + 2..].trim().to_string()));
+    }
+    let bytes = t.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'=' && i + 1 < bytes.len() && !matches!(bytes[i + 1], b'=' | b'>' | b'<' | b'!') {
+            let lhs = t[..i].trim();
+            if !lhs.is_empty() && !lhs.contains('(') && !lhs.contains('\'') {
+                return Some((lhs.to_string(), t[i + 1..].trim().to_string()));
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn split_elsif_else(body: &str) -> (String, Option<String>) {
+    if let Some(p) = body.to_uppercase().find(" ELSE ") {
+        (body[..p].to_string(), Some(body[p + 6..].to_string()))
+    } else {
+        (body.to_string(), None)
+    }
+}
+
+fn parse_if(t: &str) -> Result<PlStmt, String> {
+    let then_idx = t.to_uppercase().find(" THEN ").ok_or("IF 缺少 THEN")?;
+    let cond = parse_expr(t[2..then_idx].trim())?;
+    let after = then_idx + 6;
+    let upper = t[after..].to_uppercase();
+    let end_idx = upper.find(" END IF ").or_else(|| upper.rfind(" END IF")).ok_or("IF 缺少 END IF")?;
+    let body = &t[after..after + end_idx];
+    let (then_txt, else_txt) = split_elsif_else(body);
+    let then_block = parse_plpgsql(&then_txt)?;
+    let else_block = match else_txt {
+        Some(e) if e.trim().to_ascii_uppercase().starts_with("ELSIF") => vec![parse_if(&e)?],
+        Some(e) => parse_plpgsql(&e)?,
+        None => vec![],
+    };
+    Ok(PlStmt::If {
+        cond,
+        then_block,
+        else_block,
+    })
+}
+
+fn parse_while(t: &str) -> Result<PlStmt, String> {
+    let loop_idx = t.to_uppercase().find(" LOOP ").ok_or("WHILE 缺少 LOOP")?;
+    let cond = parse_expr(t[5..loop_idx].trim())?;
+    let after = loop_idx + 6;
+    let upper = t[after..].to_uppercase();
+    let end_idx = upper
+        .find(" END LOOP ")
+        .or_else(|| upper.rfind(" END LOOP"))
+        .ok_or("WHILE 缺少 END LOOP")?;
+    let block = parse_plpgsql(&t[after..after + end_idx])?;
+    Ok(PlStmt::While { cond, block })
+}
+
+fn parse_raise(t: &str) -> Result<PlStmt, String> {
+    let rest = t[5..].trim();
+    let (level, msg) = if let Some(q) = rest.find('\'') {
+        let level = rest[..q].trim().to_string();
+        let endq = rest[q + 1..].find('\'').ok_or("RAISE 消息引号不匹配")?;
+        let msg = rest[q + 1..q + 1 + endq].to_string();
+        (level, msg)
+    } else {
+        ("NOTICE".to_string(), rest.to_string())
+    };
+    Ok(PlStmt::Raise { level, msg })
+}
+
+fn parse_select_into(t: &str) -> Result<PlStmt, String> {
+    let upper = t.to_uppercase();
+    let into_idx = upper.find(" INTO ").ok_or("SELECT INTO 缺少 INTO")?;
+    let query = t[..into_idx].trim().to_string();
+    let targets_txt = t[into_idx + 6..].trim();
+    let targets_txt = targets_txt.strip_prefix("STRICT ").unwrap_or(targets_txt);
+    let targets: Vec<String> = targets_txt.split(',').map(|s| s.trim().to_string()).collect();
+    Ok(PlStmt::SelectInto { targets, query })
+}
+
+/// 解析单条 plpgsql 语句为 PlStmt。
+fn parse_one_plstmt(text: &str) -> Result<PlStmt, String> {
+    let t = text.trim();
+    let up = t.to_ascii_uppercase();
+    if up.starts_with("BEGIN") {
+        let inner = t[5..].trim();
+        let inner = inner.strip_suffix("END").unwrap_or(inner).trim();
+        let inner = inner.strip_suffix(';').unwrap_or(inner).trim();
+        return Ok(PlStmt::Block(parse_plpgsql(inner)?));
+    }
+    if up.starts_with("DECLARE") {
+        let rest = t[7..].trim();
+        let decls_txt = split_plpgsql_statements(rest)?;
+        let mut out = Vec::new();
+        for d in decls_txt {
+            let d = d.trim().trim_end_matches(';').trim();
+            if d.is_empty() {
+                continue;
+            }
+            let (name, expr) = if let Some(p) = d.find(":=") {
+                (d[..p].trim().to_string(), Some(parse_expr(d[p + 2..].trim())?))
+            } else {
+                (d.split_whitespace().next().unwrap_or("").to_string(), None)
+            };
+            out.push((name, expr));
+        }
+        return Ok(PlStmt::Declare(out));
+    }
+    if up.starts_with("IF") {
+        return parse_if(t);
+    }
+    if up.starts_with("WHILE") {
+        return parse_while(t);
+    }
+    if up.starts_with("RETURN") {
+        let rest = t[6..].trim();
+        if rest.is_empty() {
+            return Ok(PlStmt::Return(None));
+        }
+        return Ok(PlStmt::Return(Some(parse_expr(rest)?)));
+    }
+    if up.starts_with("RAISE") {
+        return parse_raise(t);
+    }
+    if up.starts_with("SELECT") && t.to_uppercase().contains(" INTO ") {
+        return parse_select_into(t);
+    }
+    if let Some((target, expr_txt)) = split_assign(t) {
+        return Ok(PlStmt::Assign {
+            target,
+            expr: parse_expr(&expr_txt)?,
+        });
+    }
+    let mut stmts = Parser::parse_sql(&GenericDialect {}, t)
+        .map_err(|e| format!("plpgsql: 无法解析语句 `{t}`: {e}"))?;
+    if stmts.is_empty() {
+        return Err(format!("plpgsql: 空语句 `{t}`"));
+    }
+    Ok(PlStmt::Raw(stmts.remove(0)))
+}
+
+/// 解析 plpgsql 函数为语句块。
+pub(crate) fn parse_plpgsql(body: &str) -> Result<Vec<PlStmt>, String> {
+    let stmts = split_plpgsql_statements(body)?;
+    let mut out = Vec::new();
+    for s in stmts {
+        out.push(parse_one_plstmt(&s)?);
+    }
+    Ok(out)
+}
+
+/// 从批次首行第 col 列取标量（SELECT INTO 用），支持常见 arrow 类型。
+fn scalar_from_batch(batch: &RecordBatch, row: usize, col: usize) -> Scalar {
+    use datafusion::arrow::array::{
+        Array, BooleanArray, Float32Array, Float64Array, Int16Array, Int32Array, Int64Array,
+        StringArray,
+    };
+    use datafusion::arrow::datatypes::DataType;
+    let arr = batch.column(col);
+    if arr.is_null(row) {
+        return Scalar::Null;
+    }
+    match arr.data_type() {
+        DataType::Int64 => Scalar::Int(arr.as_any().downcast_ref::<Int64Array>().unwrap().value(row)),
+        DataType::Int32 => Scalar::Int(arr.as_any().downcast_ref::<Int32Array>().unwrap().value(row) as i64),
+        DataType::Int16 => Scalar::Int(arr.as_any().downcast_ref::<Int16Array>().unwrap().value(row) as i64),
+        DataType::Float64 => Scalar::Float(arr.as_any().downcast_ref::<Float64Array>().unwrap().value(row)),
+        DataType::Float32 => Scalar::Float(arr.as_any().downcast_ref::<Float32Array>().unwrap().value(row) as f64),
+        DataType::Utf8 => Scalar::Str(arr.as_any().downcast_ref::<StringArray>().unwrap().value(row).to_string()),
+        DataType::Boolean => Scalar::Bool(arr.as_any().downcast_ref::<BooleanArray>().unwrap().value(row)),
+        _ => Scalar::Null,
+    }
+}
+
+/// 把标量按返回类型提示构造单行进单列批次（plpgsql 函数调用结果）。
+fn scalar_to_batch(scalar: &Scalar, hint: &Option<String>) -> RecordBatch {
+    use datafusion::arrow::array::{BooleanArray, Float64Array, Int64Array, StringArray};
+    use datafusion::arrow::datatypes::{DataType, Field, Schema};
+    use std::sync::Arc;
+    let h = hint.as_deref().unwrap_or("").to_ascii_lowercase();
+    let dt = if h.contains("int") || h.contains("bigint") {
+        DataType::Int64
+    } else if h.contains("text") || h.contains("varchar") || h.contains("char") || h.contains("string") {
+        DataType::Utf8
+    } else if h.contains("float") || h.contains("numeric") || h.contains("real") || h.contains("double") {
+        DataType::Float64
+    } else if h.contains("bool") {
+        DataType::Boolean
+    } else {
+        match scalar {
+            Scalar::Str(_) => DataType::Utf8,
+            Scalar::Float(_) => DataType::Float64,
+            Scalar::Bool(_) => DataType::Boolean,
+            _ => DataType::Int64,
+        }
+    };
+    let array: datafusion::arrow::array::ArrayRef = match (&dt, scalar) {
+        (DataType::Int64, Scalar::Int(v)) => Arc::new(Int64Array::from(vec![*v])),
+        (DataType::Int64, _) => Arc::new(Int64Array::from(vec![Option::<i64>::None])),
+        (DataType::Utf8, Scalar::Str(v)) => Arc::new(StringArray::from(vec![v.as_str()])),
+        (DataType::Utf8, _) => Arc::new(StringArray::from(vec![Option::<&str>::None])),
+        (DataType::Float64, Scalar::Float(v)) => Arc::new(Float64Array::from(vec![*v])),
+        (DataType::Float64, _) => Arc::new(Float64Array::from(vec![Option::<f64>::None])),
+        (DataType::Boolean, Scalar::Bool(v)) => Arc::new(BooleanArray::from(vec![*v])),
+        (DataType::Boolean, _) => Arc::new(BooleanArray::from(vec![Option::<bool>::None])),
+        _ => Arc::new(Int64Array::from(vec![Option::<i64>::None])),
+    };
+    let schema = Arc::new(Schema::new(vec![Field::new("?", dt, true)]));
+    RecordBatch::try_new(schema, vec![array]).unwrap()
+}
+
 impl PksSqlRouter {
     /// CREATE FUNCTION：优先透传 DataFusion 原生注册；失败则降级为目录登记，
     /// 并抽取 SQL 体函数表达式，使后续 `SELECT f()` 经文本重写真实执行。
@@ -565,6 +973,35 @@ impl PksSqlRouter {
         cf: &CreateFunction,
     ) -> Result<RouteResult, RouterError> {
         let name = cf.name.to_string();
+        // D 项（2026-10-21）：PL/pgSQL 解释器落地。检测 LANGUAGE plpgsql，抽取
+        // $$...$$ 体并解析为语句块，登记进 UDF 目录；调用经 route.rs 的 plpgsql
+        // 拦截路径解释执行（覆盖赋值/IF/WHILE/SELECT INTO/RETURN/RAISE 常用子集）。
+        let is_plpgsql = sql.to_ascii_uppercase().contains("LANGUAGE PLPGSQL");
+        if is_plpgsql {
+            let params = udf_params(cf);
+            let return_type = cf.return_type.as_ref().map(|rt| rt.to_string());
+            let pl_body = extract_dollar_body(sql)
+                .map(|b| parse_plpgsql(&b))
+                .transpose()
+                .map_err(|e| {
+                    RouterError::Dsqp(crate::error::PksError::ValidationError(format!(
+                        "PL/pgSQL 函数 `{name}` 解析失败: {e}"
+                    )))
+                })?;
+            let mut cat = UDF_CATALOG.lock().unwrap();
+            cat.entry(db_key(&self.db)).or_default().insert(
+                name.clone(),
+                UdfDef {
+                    name: name.clone(),
+                    params,
+                    body: None,
+                    pl_body,
+                    return_type,
+                },
+            );
+            tracing::info!(function = %name, "CREATE FUNCTION: PL/pgSQL 已登记（解释执行）");
+            return Ok(RouteResult::DataFusion(vec![]));
+        }
         // 优先尝试 DataFusion 原生注册（支持则真执行，无需重写）；
         // 失败（如本方言尚不支持的 SQL 体函数）则降级为目录登记 + SELECT 重写兜底。
         let native_ok = self.ctx.sql(sql).await.is_ok();
@@ -578,6 +1015,8 @@ impl PksSqlRouter {
                     name: name.clone(),
                     params,
                     body,
+                    pl_body: None,
+                    return_type: None,
                 },
             );
             tracing::warn!(
@@ -1536,6 +1975,223 @@ async fn bind_call_args(
         out
     }
 
+    /// 执行 plpgsql 语句块，遇到 RETURN 提前返回标量（None = 落到末尾）。
+    async fn exec_plpgsql_block(
+        &self,
+        stmts: &[PlStmt],
+        scope: &mut HashMap<String, Scalar>,
+        subst: &HashMap<String, String>,
+    ) -> Result<Option<Scalar>, RouterError> {
+        for s in stmts {
+            match s {
+                PlStmt::Declare(decls) => {
+                    for (name, expr) in decls {
+                        let v = match expr {
+                            Some(e) => self.eval_scalar(e, scope, subst).await?,
+                            None => Scalar::Null,
+                        };
+                        scope.insert(name.clone(), v);
+                    }
+                }
+                PlStmt::Assign { target, expr } => {
+                    let v = self.eval_scalar(expr, scope, subst).await?;
+                    scope.insert(target.clone(), v);
+                }
+                PlStmt::If {
+                    cond,
+                    then_block,
+                    else_block,
+                } => {
+                    if self.eval_cond(cond, scope, subst).await? {
+                        if let Some(r) = Box::pin(self.exec_plpgsql_block(then_block, scope, subst)).await? {
+                            return Ok(Some(r));
+                        }
+                    } else if let Some(r) = Box::pin(self.exec_plpgsql_block(else_block, scope, subst)).await? {
+                        return Ok(Some(r));
+                    }
+                }
+                PlStmt::While { cond, block } => {
+                    let mut guard = 0usize;
+                    while self.eval_cond(cond, scope, subst).await? {
+                        guard += 1;
+                        if guard > MAX_WHILE_ITERS {
+                            return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                                "PL/pgSQL: WHILE 循环超过上限".into(),
+                            )));
+                        }
+                        if let Some(r) = Box::pin(self.exec_plpgsql_block(block, scope, subst)).await? {
+                            return Ok(Some(r));
+                        }
+                    }
+                }
+                PlStmt::Return(e) => {
+                    let v = match e {
+                        Some(expr) => self.eval_scalar(expr, scope, subst).await?,
+                        None => Scalar::Null,
+                    };
+                    return Ok(Some(v));
+                }
+                PlStmt::Raise { level, msg } => {
+                    tracing::info!(level = %level, "PL/pgSQL RAISE: {msg}");
+                }
+                PlStmt::SelectInto { targets, query } => {
+                    let batches = self.ctx.sql(query).await.map_err(RouterError::DataFusion)?;
+                    if let Some(batch) = batches.first() {
+                        if batch.num_rows() > 0 {
+                            for (i, tgt) in targets.iter().enumerate() {
+                                if i < batch.num_columns() {
+                                    let v = scalar_from_batch(batch, 0, i);
+                                    scope.insert(tgt.clone(), v);
+                                }
+                            }
+                        }
+                    }
+                }
+                PlStmt::Raw(stmt) => {
+                    Box::pin(self.route(&stmt.to_string(), None)).await?;
+                }
+                PlStmt::Block(inner) => {
+                    if let Some(r) = Box::pin(self.exec_plpgsql_block(inner, scope, subst)).await? {
+                        return Ok(Some(r));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// 调用已登记的 plpgsql 函数，返回其 RETURN 标量。
+    async fn exec_plpgsql_call(&self, name: &str, args: &[Scalar]) -> Result<Scalar, RouterError> {
+        let def = {
+            let cat = UDF_CATALOG.lock().unwrap();
+            cat.get(&db_key(&self.db)).and_then(|m| m.get(name)).cloned()
+        };
+        let def = def.ok_or_else(|| {
+            RouterError::Dsqp(crate::error::PksError::ValidationError(format!(
+                "PL/pgSQL 函数未登记: {name}"
+            )))
+        })?;
+        let block = def.pl_body.ok_or_else(|| {
+            RouterError::Dsqp(crate::error::PksError::ValidationError(format!(
+                "函数 `{name}` 非 PL/pgSQL 解释体"
+            )))
+        })?;
+        let mut scope: HashMap<String, Scalar> = HashMap::new();
+        for (p, a) in def.params.iter().zip(args.iter()) {
+            if !p.is_empty() {
+                scope.insert(p.clone(), a.clone());
+            }
+        }
+        match self.exec_plpgsql_block(&block, &mut scope, &HashMap::new()).await? {
+            Some(v) => Ok(v),
+            None => Ok(Scalar::Null),
+        }
+    }
+
+    /// 调用 plpgsql 函数并包装为单行进单列批次（供 route.rs `SELECT f()` 拦截路径返回）。
+    async fn exec_plpgsql_call_batch(
+        &self,
+        name: &str,
+        args: &[Scalar],
+    ) -> Result<RecordBatch, RouterError> {
+        let return_type = {
+            let cat = UDF_CATALOG.lock().unwrap();
+            cat.get(&db_key(&self.db))
+                .and_then(|m| m.get(name))
+                .and_then(|d| d.return_type.clone())
+        };
+        let scalar = self.exec_plpgsql_call(name, args).await?;
+        Ok(scalar_to_batch(&scalar, &return_type))
+    }
+
+    /// 拦截 `SELECT plpgsql_func(args)`：若函数已在 UDF 目录登记为 PL/pgSQL 解释体，
+    /// 则解释执行并返回单行列批次；否则返回 None 走原路（普通 SQL 体函数仍由
+    /// rewrite_udf_calls 处理，无 FROM 的标量函数翻译路径不可靠）。
+    pub(crate) async fn try_dispatch_plpgsql_call(
+        &self,
+        sql: &str,
+        stmt: Option<&Statement>,
+    ) -> Result<Option<RecordBatch>, RouterError> {
+        let parsed = match stmt {
+            Some(s) => s.clone(),
+            None => {
+                let t = sql.trim_start();
+                if !t.to_ascii_uppercase().starts_with("SELECT ") {
+                    return Ok(None);
+                }
+                match Parser::parse_sql(&GenericDialect {}, sql) {
+                    Ok(mut v) if v.len() == 1 => v.remove(0),
+                    _ => return Ok(None),
+                }
+            }
+        };
+        let func = match &parsed {
+            Statement::Query(q) => {
+                if let sqlparser::ast::SetExpr::Select(select) = &*q.body {
+                    if select.projection.len() != 1 || !select.from.is_empty() {
+                        return Ok(None);
+                    }
+                    match &select.projection[0] {
+                        sqlparser::ast::SelectItem::UnnamedExpr(Expr::Function(f))
+                        | sqlparser::ast::SelectItem::ExprWithAlias {
+                            expr: Expr::Function(f),
+                            ..
+                        } => f,
+                        _ => return Ok(None),
+                    }
+                } else {
+                    return Ok(None);
+                }
+            }
+            _ => return Ok(None),
+        };
+        let name = func
+            .name
+            .0
+            .last()
+            .and_then(|p| match p {
+                ObjectNamePart::Identifier(id) => Some(id.value.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        if name.is_empty() {
+            return Ok(None);
+        }
+        // 仅当该名在 UDF 目录中且为 plpgsql 解释体时才拦截。
+        let is_pl = {
+            let cat = UDF_CATALOG.lock().unwrap();
+            cat.get(&db_key(&self.db))
+                .and_then(|m| m.get(&name))
+                .map(|d| d.pl_body.is_some())
+                .unwrap_or(false)
+        };
+        if !is_pl {
+            return Ok(None);
+        }
+        // 求值实参（MVP：仅支持字面/常量表达式；含列引用则回落原路）。
+        let mut args: Vec<Scalar> = Vec::new();
+        let fargs = match &func.args {
+            FunctionArguments::List(l) => &l.args,
+            _ => return Ok(None),
+        };
+        for fa in fargs {
+            let expr = match fa {
+                FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => e,
+                FunctionArg::Named { arg, .. } => match arg {
+                    FunctionArgExpr::Expr(e) => e,
+                    _ => return Ok(None),
+                },
+                _ => return Ok(None),
+            };
+            match self.eval_scalar(expr, &HashMap::new(), &HashMap::new()).await {
+                Ok(s) => args.push(s),
+                Err(_) => return Ok(None),
+            }
+        }
+        let batch = self.exec_plpgsql_call_batch(&name, &args).await?;
+        Ok(Some(batch))
+    }
+
     /// 触发匹配表/事件/阶段的触发器（执行体语句或 EXECUTE PROCEDURE）。
     ///
     /// G-08：`ctx` 为行上下文（OLD/NEW 各行）。有行时 FOR EACH ROW 逐行触发
@@ -2150,11 +2806,6 @@ fn replace_word(s: &str, word: &str, rep: &str) -> String {
         i += ch.len_utf8();
     }
     out
-}
-
-/// 是否为标识符合法字符（用于整词边界判断）。
-fn is_ident_byte(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || c == b'_'
 }
 
 // ────────────────── G-08 深语义：OLD/NEW 行上下文（impl 块） ──────────────────

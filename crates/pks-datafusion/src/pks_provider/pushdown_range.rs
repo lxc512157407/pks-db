@@ -104,6 +104,155 @@ pub(crate) fn build_range_hints(
 
 /// 同侧下界收紧：留更紧（更大）的界。不同闭开性比较：同值时 Inclusive 更紧
 /// （区间更小）——`c > 5 AND c >= 5` 的交集是 `(5, ∞)`，故 Exclusive 优先保留。
+/// C-2（2026-10-21）：JSONB/数组 包含谓词的**倒排/ZoneMap 索引选择**识别。
+///
+/// PG `jsonb @> '...'` / `col ? 'k'` / `?|` / `?&` 与数组 `&&` / `@>` 在 parse
+/// 期已被 `df_jsonop` / `pks_expr_planner` 改写为 UDF 调用
+/// （`json_contains` / `jsonb_exists` / `jsonb_exists_any` / `jsonb_exists_all`，
+/// 见 `df_jsonop.rs` 改写表）。本函数把这些 UDF 谓词在**规划器下推阶段**识别为
+/// "可走倒排/ZoneMap 索引"，产出 [`InvertedIndexSelection`] 交由 `scan_impl`
+/// 携带进 `PksScanExec`（EXPLAIN 可见），完成审计 §七 C-2 命名的"索引选择"接线。
+///
+/// 识别口径（与 `build_range_hints` 同源：先扁平化 AND 合取，再逐谓词解析）：
+/// - 谓词 = `Expr::ScalarFunction`，且 `func.name()` ∈ 上述四 UDF；
+/// - 第一参 = `Expr::Column(col)`（命中本表列）；第二参 = 字面量（探测值）；
+/// - 列类型 = `Json` / `Array{..}`（包含谓词的自然列），**或**列已声明
+///   `indexed`（倒排 FieldPostingIndex）/ `zone_map`（ZoneMap）→ 视为索引可服务。
+///
+/// 注：现有 `FieldPostingIndex` 是整列等值 posting，服务 JSON **内部键** 需新建
+/// JSON 键 GIN 倒排（高风险专项，见审计 §八 C-2 收尾说明）。本函数只做"索引选择"
+/// 识别与携带，不替存储内核决策；识别后是否真用持久化倒排由后续切块落地。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum InvertedIndexKind {
+    /// `jsonb @> '...'` / 数组 `col @> '...'` → `json_contains`。
+    JsonContains,
+    /// `col ? 'k'` → `jsonb_exists`（顶层键存在）。
+    JsonExists,
+    /// `col ?| array['k1','k2']` → `jsonb_exists_any`（任一键存在）。
+    JsonExistsAny,
+    /// `col ?& array['k1','k2']` → `jsonb_exists_all`（全部键存在）。
+    JsonExistsAll,
+}
+
+impl InvertedIndexKind {
+    /// 由 UDF 名映射（见 `df_jsonop.rs` 改写表 1:1）。
+    fn from_udf_name(name: &str) -> Option<Self> {
+        match name {
+            "json_contains" => Some(InvertedIndexKind::JsonContains),
+            "jsonb_exists" => Some(InvertedIndexKind::JsonExists),
+            "jsonb_exists_any" => Some(InvertedIndexKind::JsonExistsAny),
+            "jsonb_exists_all" => Some(InvertedIndexKind::JsonExistsAll),
+            _ => None,
+        }
+    }
+
+    /// 人类可读标签（EXPLAIN / 追踪用）。
+    pub(crate) fn label(&self) -> &'static str {
+        match self {
+            InvertedIndexKind::JsonContains => "@>",
+            InvertedIndexKind::JsonExists => "?",
+            InvertedIndexKind::JsonExistsAny => "?|",
+            InvertedIndexKind::JsonExistsAll => "?&",
+        }
+    }
+}
+
+/// 单个包含谓词的倒排/ZoneMap 索引选择。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InvertedIndexSelection {
+    /// 命中列名。
+    pub(crate) column: String,
+    /// 包含谓词种类（决定走哪种倒排探针）。
+    pub(crate) kind: InvertedIndexKind,
+    /// 探测值（字面量文本，如 `'{"a":1}'` / `'k'` / `array['k1','k2']`）。
+    pub(crate) probe: String,
+    /// 该列是否已有持久化倒排（FieldPostingIndex，`indexed=true`）——决定
+    /// 选择能否立即命中持久化索引，还是待 JSON 键 GIN 切块。
+    pub(crate) has_inverted_index: bool,
+}
+
+/// 识别 filters 中的 JSONB/数组 包含谓词，产出倒排/ZoneMap 索引选择列表。
+///
+/// 与 `build_range_hints` 同源：先扁平化 AND 合取树（深度上限 64），再逐谓词解析。
+pub(crate) fn build_inverted_index_selections(
+    filters: &[Expr],
+    fields: &[FieldDef],
+) -> Vec<InvertedIndexSelection> {
+    fn flatten_conjuncts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>, depth: usize) {
+        if depth > 64 {
+            return;
+        }
+        if let Expr::BinaryExpr(be) = e
+            && be.op == Operator::And
+        {
+            flatten_conjuncts(&be.left, out, depth + 1);
+            flatten_conjuncts(&be.right, out, depth + 1);
+        } else {
+            out.push(e);
+        }
+    }
+    let field_types: HashMap<&str, &FieldType> = fields
+        .iter()
+        .map(|f| (f.name.as_str(), &f.field_type))
+        .collect();
+    let field_flags: HashMap<&str, (bool, bool)> = fields
+        .iter()
+        .map(|f| (f.name.as_str(), (f.indexed, f.zone_map)))
+        .collect();
+
+    let mut conjuncts: Vec<&Expr> = Vec::new();
+    for f in filters {
+        flatten_conjuncts(f, &mut conjuncts, 0);
+    }
+
+    let mut out = Vec::new();
+    for f in conjuncts {
+        // 仅识别 ScalarFunction 形态（json_contains / jsonb_exists* 改写产物）。
+        let Expr::ScalarFunction(scalar_fn) = f else {
+            continue;
+        };
+        let Some(kind) = InvertedIndexKind::from_udf_name(scalar_fn.func.name()) else {
+            continue;
+        };
+        // 第一参必须是列引用。
+        let Some(Expr::Column(col)) = scalar_fn.args.first() else {
+            continue;
+        };
+        let col_name = col.name.clone();
+        // 列必须在本表 schema 内。
+        let Some(ft) = field_types.get(col_name.as_str()) else {
+            continue;
+        };
+        // 列类型须为 JSON 或数组（包含谓词的自然承载列），或已声明倒排/ZoneMap。
+        let is_json_or_array = matches!(ft, FieldType::Json | FieldType::Array { .. });
+        let (indexed, zone_map) = field_flags
+            .get(col_name.as_str())
+            .copied()
+            .unwrap_or((false, false));
+        if !is_json_or_array && !indexed && !zone_map {
+            continue;
+        }
+        // 第二参 = 探测字面量（优先取 Utf8 真实值，否则取表达式文本）。
+        let probe = match scalar_fn.args.get(1) {
+            Some(Expr::Literal(datafusion::scalar::ScalarValue::Utf8(Some(s)), _))
+            | Some(Expr::Literal(datafusion::scalar::ScalarValue::LargeUtf8(Some(s)), _)) => {
+                s.clone()
+            }
+            Some(other) => other.to_string(),
+            None => continue, // 探测值缺失 → 无法索引选择
+        };
+        out.push(InvertedIndexSelection {
+            column: col_name,
+            kind,
+            probe,
+            has_inverted_index: indexed,
+        });
+    }
+    out
+}
+
+/// 同侧下界收紧：留更紧（更大）的界。不同闭开性比较：同值时 Inclusive 更紧
+/// （区间更小——`c > 5 AND c >= 5` 的交集是 `(5, ∞)`，故 Exclusive 优先保留）。
 pub(crate) fn tighten_low(slot: &mut Option<RangeBound>, cand: RangeBound) {
     match slot.take() {
         None => *slot = Some(cand),
@@ -229,5 +378,129 @@ pub(crate) fn build_scan_predicates(
         });
     }
     out
+}
+
+#[cfg(test)]
+mod inverted_index_selection_tests {
+    use super::*;
+    use crate::entity::field::{FieldDef, FieldType};
+    use crate::sql_compat::jsonb_functions::{
+        json_contains_udf, jsonb_exists_all_udf, jsonb_exists_any_udf, jsonb_exists_udf,
+    };
+    use datafusion::common::Column;
+    use datafusion::logical_expr::expr::ScalarFunction;
+    use datafusion::logical_expr::{Expr, Operator, ScalarUDF};
+    use datafusion::scalar::ScalarValue;
+    use std::sync::Arc;
+
+    fn fd(name: &str, ft: FieldType, indexed: bool, zone_map: bool) -> FieldDef {
+        let mut f = FieldDef {
+            name: name.into(),
+            field_type: ft,
+            ..Default::default()
+        };
+        f.indexed = indexed;
+        f.zone_map = zone_map;
+        f
+    }
+
+    fn sf_udf(func: ScalarUDF, col: &str, probe: &str) -> Expr {
+        Expr::ScalarFunction(ScalarFunction {
+            func: Arc::new(func),
+            args: vec![
+                Expr::Column(Column::from_name(col.to_string())),
+                Expr::Literal(ScalarValue::Utf8(Some(probe.to_string())), None),
+            ],
+        })
+    }
+
+    #[test]
+    fn json_contains_on_json_column_selected() {
+        let fields = vec![fd("j", FieldType::Json, false, false)];
+        let filters = vec![sf_udf(json_contains_udf(), "j", "{\"a\":1}")];
+        let sels = build_inverted_index_selections(&filters, &fields);
+        assert_eq!(sels.len(), 1, "jsonb @> 应包含谓词应被识别");
+        assert_eq!(sels[0].column, "j");
+        assert_eq!(sels[0].kind, InvertedIndexKind::JsonContains);
+        assert_eq!(sels[0].probe, "{\"a\":1}");
+        assert!(!sels[0].has_inverted_index);
+    }
+
+    #[test]
+    fn jsonb_exists_on_indexed_column_flagged() {
+        let fields = vec![fd("tags", FieldType::Json, true, false)];
+        let filters = vec![sf_udf(jsonb_exists_udf(), "tags", "k")];
+        let sels = build_inverted_index_selections(&filters, &fields);
+        assert_eq!(sels.len(), 1);
+        assert_eq!(sels[0].kind, InvertedIndexKind::JsonExists);
+        assert!(sels[0].has_inverted_index, "indexed 列应标记 has_inverted_index");
+    }
+
+    #[test]
+    fn json_exists_any_and_all_recognized() {
+        let fields = vec![fd("j", FieldType::Json, false, false)];
+        let a = sf_udf(jsonb_exists_any_udf(), "j", "['k1','k2']");
+        let all = sf_udf(jsonb_exists_all_udf(), "j", "['k1','k2']");
+        let sels = build_inverted_index_selections(&[a, all], &fields);
+        assert_eq!(sels.len(), 2);
+        assert_eq!(sels[0].kind, InvertedIndexKind::JsonExistsAny);
+        assert_eq!(sels[1].kind, InvertedIndexKind::JsonExistsAll);
+    }
+
+    #[test]
+    fn array_column_overlap_selected() {
+        // 数组 && / @> 改写后同样落在 json_contains / jsonb_exists* 族（见 df_jsonop）。
+        let fields = vec![fd(
+            "arr",
+            FieldType::Array {
+                element_type: Box::new(FieldType::String),
+                length: None,
+            },
+            false,
+            false,
+        )];
+        let filters = vec![sf_udf(json_contains_udf(), "arr", "['x']")];
+        let sels = build_inverted_index_selections(&filters, &fields);
+        assert_eq!(sels.len(), 1);
+        assert_eq!(sels[0].kind, InvertedIndexKind::JsonContains);
+    }
+
+    #[test]
+    fn non_json_column_not_selected() {
+        let fields = vec![fd("name", FieldType::String, false, false)];
+        let filters = vec![sf_udf(json_contains_udf(), "name", "x")];
+        let sels = build_inverted_index_selections(&filters, &fields);
+        assert!(
+            sels.is_empty(),
+            "非 JSON/数组且无索引列不应被识别为倒排选择"
+        );
+    }
+
+    #[test]
+    fn and_conjuncts_flattened() {
+        let fields = vec![
+            fd("j", FieldType::Json, false, false),
+            fd("k", FieldType::Json, false, false),
+        ];
+        let jf = sf_udf(json_contains_udf(), "j", "{\"a\":1}");
+        let kf = sf_udf(jsonb_exists_udf(), "k", "x");
+        let and = Expr::BinaryExpr(datafusion::logical_expr::BinaryExpr {
+            left: Box::new(jf),
+            op: Operator::And,
+            right: Box::new(kf),
+        });
+        let sels = build_inverted_index_selections(&[and], &fields);
+        assert_eq!(sels.len(), 2, "AND 合取应扁平化为两个独立选择");
+    }
+
+    #[test]
+    fn zone_map_column_selected() {
+        // ZoneMap 列上的包含谓词也走索引选择（审计 §七 C-2：ZoneMap/倒排皆接入）。
+        let fields = vec![fd("doc", FieldType::Json, false, true)];
+        let filters = vec![sf_udf(jsonb_exists_udf(), "doc", "k")];
+        let sels = build_inverted_index_selections(&filters, &fields);
+        assert_eq!(sels.len(), 1);
+        assert!(!sels[0].has_inverted_index);
+    }
 }
 

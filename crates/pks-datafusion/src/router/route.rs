@@ -951,6 +951,14 @@ impl PksSqlRouter {
             None => (sql, stmt),
         };
 
+        // ===== D 项（2026-10-21）：PL/pgSQL 函数调用拦截 =====
+        // `SELECT plpgsql_func(args)` 若已在 UDF 目录登记为 PL/pgSQL 解释体，在此
+        // 解释执行并返回单行列批次，避免落入 DSQP 翻译（无 FROM 的标量函数翻译路径
+        // 不可靠）或 DataFusion 兜底（plpgsql 体非标量表达式，无法经 rewrite_udf_calls 内联）。
+        if let Some(batch) = self.try_dispatch_plpgsql_call(sql, stmt).await? {
+            return Ok(RouteResult::DataFusion(vec![batch]));
+        }
+
         // ===== pgvector 类型/距离操作符改写（plan60 §9.3.8，2026-10-08）=====
         // `::vector` 家族 cast 与 `<=>`/`<->` 距离操作符 → UDF 调用。DF 54 的
         // convert_data_type 对 Custom 类型落 "Unsupported SQL type" 兜底，

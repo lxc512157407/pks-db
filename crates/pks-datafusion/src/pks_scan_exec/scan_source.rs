@@ -52,6 +52,11 @@ pub struct PksScanExec {
     /// 22 题 A/B 全量净输 14.6% 的教训），故只在 Like 谓词在场时开。
     /// PKS_BATCH_ROWS 环境变量显式值优先（手工 A/B 门保留）。
     pub(crate) batch_target: usize,
+    /// C-2（2026-10-21）：JSONB/数组 包含谓词的倒排/ZoneMap 索引选择。
+    /// 由 `scan_impl` 经 `build_inverted_index_selections` 识别后携带进本 plan
+    /// （EXPLAIN 可见），完成审计 §七 C-2 "索引选择"接线。空 = 无包含谓词
+    /// 被识别为可走倒排/ZoneMap。
+    pub(crate) inverted_index_selections: Vec<crate::pks_provider::InvertedIndexSelection>,
     /// plan39 S12：扫描解码可观测性。S11 Q1 拆账暴露本算子 metrics 空白
     /// （75% 端到端靠减法推出）——`elapsed_compute`（解码+转换 CPU）+ 
     /// `output_rows`（物化行数）按分区累计，EXPLAIN ANALYZE 直读。
@@ -84,6 +89,7 @@ impl PksScanExec {
             dyn_filters: Vec::new(),
             owner_allowed: None,
             batch_target: 0,
+            inverted_index_selections: Vec::new(),
             metrics: ExecutionPlanMetricsSet::new(),
         }
     }
@@ -120,6 +126,7 @@ impl PksScanExec {
             dyn_filters: Vec::new(),
             owner_allowed: None,
             batch_target: 0,
+            inverted_index_selections: Vec::new(),
             metrics: ExecutionPlanMetricsSet::new(),
         }
     }
@@ -136,6 +143,17 @@ impl PksScanExec {
     /// 二十五期：自适应攒批目标行数（provider 侧 Like 判定后注入）。
     pub fn with_batch_target(mut self, target: usize) -> Self {
         self.batch_target = target;
+        self
+    }
+
+    /// C-2（2026-10-21）：携带 JSONB/数组 包含谓词的倒排/ZoneMap 索引选择
+    /// （由 `scan_impl` 经 `build_inverted_index_selections` 识别后注入）。
+    /// EXPLAIN 可见，完成审计 §七 C-2 "索引选择"接线。
+    pub fn with_inverted_index_selections(
+        mut self,
+        selections: Vec<crate::pks_provider::InvertedIndexSelection>,
+    ) -> Self {
+        self.inverted_index_selections = selections;
         self
     }
 

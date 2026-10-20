@@ -227,6 +227,19 @@ pub(crate) async fn scan_impl(
     if std::env::var("PKS_HINT_TRACE").ok().as_deref() == Some("1") && !hints.is_empty() {
         eprintln!("[hint_trace] table={} hints={:?}", provider.table, hints);
     }
+    // C-2（2026-10-21）：JSONB/数组 包含谓词的倒排/ZoneMap 索引选择识别。
+    // 与 ZoneMap hints 同源管线：识别后携带进 PksScanExec（EXPLAIN 可见），
+    // 完成审计 §七 C-2 "索引选择"接线。纯识别 + 携带，不改既有扫描语义
+    // （谓词权威仍由 DataFusion FilterExec 兜底）。
+    let inv_selections = build_inverted_index_selections(filters, &provider.visible_fields);
+    if std::env::var("PKS_INVINDEX_TRACE").ok().as_deref() == Some("1")
+        && !inv_selections.is_empty()
+    {
+        eprintln!(
+            "[invindex_trace] table={} selections={:?}",
+            provider.table, inv_selections
+        );
+    }
     // BATCH-15 九期后续：剪枝开关（值对拍用）。off = 产空 hint 表——
     // 链路照常走（zero-hint 快路径），行为等价于剪枝不存在。
     // 用途：tpch_bench 双跑值 diff（on/off 各跑一遍比对结果）——Q6 误剪
@@ -288,7 +301,8 @@ pub(crate) async fn scan_impl(
             };
             let mut plan = crate::datafusion::pks_scan_exec::PksScanExec::new_streaming(
                 stream, out_fields, schema, predicates,
-            );
+            )
+            .with_inverted_index_selections(inv_selections.clone());
             // 二十五期：自适应攒批——filters 含 Like/SimilarTo（含
             // negated）时注入出口攒批 65536。like kernel 逐批 matcher
             // 构建固定成本在小批下每行摊 2~4×（Q13 实测 3.2×）；非
@@ -360,7 +374,8 @@ pub(crate) async fn scan_impl(
         chunks,
         out_fields,
         out_schema,
-    );
+    )
+    .with_inverted_index_selections(inv_selections.clone());
     // plan61 P0.3-③（eager 路径同款）：全局 PK 有序 ⇒ 声明输出序免 SortExec。
     if let Some(pk_name) = pk_ordering_column(provider)
         && provider
