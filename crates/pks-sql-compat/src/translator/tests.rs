@@ -628,6 +628,40 @@ fn test_insert_no_columns_trailing_columns_take_defaults() {
 }
 
 #[test]
+fn test_insert_default_values_row() {
+    // INSERT ... DEFAULT VALUES：source 为 None → 空 data，整行交给引擎
+    // DEFAULT 填充层（BATCH-98）。
+    let schema = |_: &str| -> Option<Vec<String>> {
+        Some(vec!["a".to_string(), "b".to_string()])
+    };
+    let stmt = first_stmt("INSERT INTO t DEFAULT VALUES");
+    let req = translate_statement_to_dsqp_with_schema(stmt, &schema).unwrap();
+    // `{}` 会被 data_array() 判为零行，故用单元素空对象数组表达"一行零显式列"
+    assert_eq!(req.data, serde_json::json!([{}]));
+}
+
+#[test]
+fn test_insert_explicit_default_keyword_omits_column() {
+    // VALUES 内显式 DEFAULT = 该列取列默认值（省略该列）；显式 NULL 仍落
+    // null（两者语义不同，不得混同）。
+    let schema = |_: &str| -> Option<Vec<String>> {
+        Some(vec!["a".to_string(), "b".to_string()])
+    };
+    for sql in [
+        "INSERT INTO t VALUES (1, DEFAULT)",
+        "INSERT INTO t (a, b) VALUES (1, DEFAULT)",
+    ] {
+        let stmt = first_stmt(sql);
+        let req = translate_statement_to_dsqp_with_schema(stmt, &schema).unwrap();
+        assert_eq!(req.data, serde_json::json!({"a": 1}), "sql: {sql}");
+    }
+
+    let stmt = first_stmt("INSERT INTO t VALUES (1, NULL)");
+    let req = translate_statement_to_dsqp_with_schema(stmt, &schema).unwrap();
+    assert_eq!(req.data, serde_json::json!({"a": 1, "b": null}));
+}
+
+#[test]
 fn test_insert_no_columns_mismatch_or_absent_schema() {
     // schema 列数与 VALUES 不匹配 → Err（不静默吞数据）
     let stmt = first_stmt("INSERT INTO t VALUES (1, 'x')");

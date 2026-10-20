@@ -29,15 +29,15 @@ pub fn translate_statement_to_dsqp_with_schema(
         Statement::Insert { 0: insert } => {
             let table_name = insert_table_name(&insert.table)?;
             let columns: Vec<String> = insert.columns.iter().map(extract_object_name).collect();
-            let source = insert
-                .source
-                .ok_or_else(|| "INSERT missing VALUES source".to_string())?;
+            // INSERT ... DEFAULT VALUES：sqlparser 的 source 为 None（无 VALUES
+            // 列表）——PG 语义 = 整行取列默认值，translate_insert 以空 data 表达，
+            // 由引擎 insert_main 的 DEFAULT 填充层补齐（BATCH-98）。
             // upsert 形态：REPLACE INTO / INSERT OR REPLACE|IGNORE / ON CONFLICT /
             // ON DUPLICATE KEY UPDATE 都落入 Insert.on / replace_into / or 字段。
             translate_insert(
                 table_name,
                 columns,
-                *source,
+                insert.source.map(|s| *s),
                 schema_columns,
                 insert.on,
                 insert.replace_into,

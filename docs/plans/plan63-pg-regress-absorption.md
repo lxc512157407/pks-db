@@ -713,3 +713,14 @@ BATCH-93 §八.1 的挂死文件不是死循环：日期批新代码
 解析 + 执行期懒回退）。foreign_key.slt（HEAD 内容）statement ok
 408→527 / err 423→287；6 文件 HEAD 探针 query pass 1→4；fast_default
 同指纹 28→0。详见 `docs/audit/BATCH-97.md`。
+
+### 2026-10-20 深夜 BATCH-98：INSERT DEFAULT 族（DEFAULT VALUES + 显式 DEFAULT）
+
+BATCH-97 的第二层：`INSERT ... DEFAULT VALUES`（73 处 "Inserts without a
+source"）与 `VALUES (DEFAULT, ...)`。修法：translator source=None →
+单元素空对象数组 `[{}]`（`{}` 会被 data_array 判零行）；VALUES 单元格
+`InsertValue::Default` 标记 + 行 map 跳过该列，显式 NULL 仍落 NULL。
+验证：单测 15/15、DEFAULT 探针 4/4+1/1；HEAD 语料探针 bit/identity/
+stats/truncate pass 15→25（bit.slt 7→17，夹具解锁 +10）、statement ok
+246→272。残 36 条为表不存在的上层 fixture 缺口（identity/分区 CREATE
+未收编）。详见 `docs/audit/BATCH-98.md`。

@@ -11,12 +11,26 @@ use pks_common::protocol_types::request::UpsertClause;
 pub(crate) fn translate_insert(
     table_name: String,
     columns: Vec<String>,
-    source: Query,
+    source: Option<Query>,
     schema_columns: &dyn Fn(&str) -> Option<Vec<String>>,
     on: Option<sqlparser::ast::OnInsert>,
     replace_into: bool,
     or_conflict: Option<sqlparser::ast::SqliteOnConflict>,
 ) -> Result<DsqpRequest, String> {
+    // INSERT ... DEFAULT VALUES（sqlparser source = None）：PG 语义 = 一整行
+    // 全部取列默认值。空对象 `{}` 会被 `data_array()` 判为零行（`Value::Object
+    // if !map.is_empty()` 守卫），故用**单元素空对象数组** `[{}]` 表达"一行、
+    // 零显式列"——引擎 insert_main 的 DEFAULT 填充层补齐全部列。
+    // 显式列清单形态（`INSERT INTO t (a) DEFAULT VALUES` 在 PG 里非法）不特判。
+    let Some(source) = source else {
+        return build_insert_request(
+            table_name,
+            serde_json::json!([{}]),
+            on,
+            replace_into,
+            or_conflict,
+        );
+    };
     // 从 source 中提取所有行 VALUES
     let all_rows = extract_values_from_query(source)?;
 
@@ -73,7 +87,7 @@ pub(crate) fn translate_insert(
         let mut data = HashMap::new();
         let values = &all_rows[0];
         for (i, col) in columns.iter().enumerate() {
-            if let Some(value) = values.get(i) {
+            if let Some(InsertValue::Value(value)) = values.get(i) {
                 data.insert(col.clone(), value.clone());
             }
         }
@@ -85,7 +99,7 @@ pub(crate) fn translate_insert(
             .map(|row_values| {
                 let mut row_map = HashMap::new();
                 for (i, col) in columns.iter().enumerate() {
-                    if let Some(value) = row_values.get(i) {
+                    if let Some(InsertValue::Value(value)) = row_values.get(i) {
                         row_map.insert(col.clone(), value.clone());
                     }
                 }
@@ -461,19 +475,40 @@ pub(crate) fn extract_target_column(target: &sqlparser::ast::AssignmentTarget) -
     }
 }
 
+/// VALUES 单元格：普通字面量，或显式 `DEFAULT` 关键字（PG 语义 = 该列取列
+/// 默认值）。`DEFAULT` 在 sqlparser 里落 `Expr::Identifier("default")`（表达式
+/// 位置的裸关键字），不是独立 Value 变体。
+enum InsertValue {
+    Value(serde_json::Value),
+    Default,
+}
+
+/// 裸 `DEFAULT`（未加引号）才是指定默认值；带引号的 "default" 是列名引用。
+fn is_default_keyword(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Identifier(ident)
+            if ident.quote_style.is_none() && ident.value.eq_ignore_ascii_case("default")
+    )
+}
+
 /// 提取 VALUES 中的值
-fn extract_values_from_query(query: Query) -> Result<Vec<Vec<serde_json::Value>>, String> {
+fn extract_values_from_query(query: Query) -> Result<Vec<Vec<InsertValue>>, String> {
     match *query.body {
         SetExpr::Values(values) => {
             // 修复：提取所有行 VALUES，而非只取 first()
             // sqlparser 0.62 使用 rows 字段
-            let rows: Vec<Vec<serde_json::Value>> = values
+            let rows: Vec<Vec<InsertValue>> = values
                 .rows
                 .iter()
                 .map(|row| {
                     row.iter()
                         .map(|expr| {
-                            extract_expr_value(expr).map(|v| v.unwrap_or(serde_json::json!(null)))
+                            if is_default_keyword(expr) {
+                                return Ok(InsertValue::Default);
+                            }
+                            extract_expr_value(expr)
+                                .map(|v| InsertValue::Value(v.unwrap_or(serde_json::json!(null))))
                         })
                         .collect::<Result<_, _>>()
                 })
@@ -486,15 +521,16 @@ fn extract_values_from_query(query: Query) -> Result<Vec<Vec<serde_json::Value>>
             // 一元负号数字之外的表达式全部视为非常量。
             for row in &values.rows {
                 for expr in row.iter() {
-                    let is_constant = matches!(
-                        expr,
-                        sqlparser::ast::Expr::Value(_)
-                            | sqlparser::ast::Expr::TypedString(_)
-                            | sqlparser::ast::Expr::UnaryOp {
-                                op: sqlparser::ast::UnaryOperator::Minus,
-                                ..
-                            }
-                    );
+                    let is_constant = is_default_keyword(expr)
+                        || matches!(
+                            expr,
+                            sqlparser::ast::Expr::Value(_)
+                                | sqlparser::ast::Expr::TypedString(_)
+                                | sqlparser::ast::Expr::UnaryOp {
+                                    op: sqlparser::ast::UnaryOperator::Minus,
+                                    ..
+                                }
+                        );
                     if !is_constant {
                         return Err(
                             "INSERT VALUES contains non-constant expressions; DataFusion path required"

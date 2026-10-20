@@ -11,8 +11,10 @@
 > BATCH-96 根修 collate.windows.win1252 "挂死"（temporal 改写器非 ASCII
 > char-boundary panic，此前长期 skip 的文件恢复入分母）；BATCH-97 补
 > INSERT 尾部缺列 DEFAULT、DROP 标识符折叠、FK 引用名折叠与 `REFERENCES`
-> 缺省父表主键。**口径警告**：日期批全量重转后 queries 6,996→5,027，
-> v16/B94 全量数字与当前语料不可直接对拍，新口径基线待重建（见 §四）。
+> 缺省父表主键；BATCH-98 收口 `DEFAULT VALUES` 与显式 `DEFAULT` 关键字
+> （bit.slt pass 7→17）。**口径警告**：日期批全量重转后 queries
+> 6,996→5,027，v16/B94 全量数字与当前语料不可直接对拍，新口径基线待重建
+> （见 §四）。
 >
 > **验证方法**：每项均经**源码符号搜索（file:line）+ 提交记录 + 语料通过率**
 > 三方交叉验证，不采信旧文档描述（文档普遍滞后）。本文件即最新基准——
@@ -50,7 +52,7 @@
 | **timestamp 时区/特殊字面量** | **部分落地（2026-10-20）**：INSERT 矫正层 + 查询侧 typed-string 改写（today/epoch/now/±infinity、月份名/Julian/紧凑、interval 渲染）；date.slt 18→60、timestamptz 0→2、time 2→4 | 中（残 asctime/时区渲染/DateStyle 会话变量） | plan64 时钟/日期批后续 |
 | **generate_series 表函数族** | ctor.rs:220 挂账（DuckDB 语料 226 条） | 中 | DuckDB 线批次 |
 | **date/time 函数族广度** | date_add/current_date 在；date_trunc 等族未扫到 | 中 | pg_catalog 批 B 连带 |
-| **INSERT 显式 DEFAULT 形态** | BATCH-97 已修"无列清单尾部缺列"；`INSERT ... DEFAULT VALUES`（73 处）与 `VALUES (DEFAULT, ...)` 显式关键字仍未收编（sqlparser source=None → 转译报 missing source） | 低-中（fixture 解锁） | 下一批（fixture 族） |
+| ~~INSERT 显式 DEFAULT 形态~~ | **v3 当日收口（BATCH-98）**：`DEFAULT VALUES` → 单元素空对象数组 `[{}]` 走引擎 DEFAULT 填充层；`VALUES (DEFAULT)` → `InsertValue::Default` 跳过该列（显式 NULL 仍落 NULL）。探针 4/4 statement + 1/1 query；bit.slt 夹具解锁 **pass 7→17** | 已闭环（残 = 表不存在的 fixture 层，见下行） | 已修复（BATCH-98） |
 | **分区表/SAVEPOINT fixture 链** | foreign_key.slt 剩余 statement err 主类：分区父表缺失、`SAVEPOINT requires BEGIN`、共享 catalog 冲突残留 | 低（statement 级，不解锁新功能） | 按 v18 基线排序 |
 
 ## 三、语料级语义磨平差距（功能在、边缘语义差）
@@ -98,9 +100,11 @@
     **runner rowsort 已由 BATCH-94 根修（+101/0 DOWN）**。
   - **pg_input_* 函数族已收口（BATCH-95）**：65 类型 + UDF + 4 列 SRF，
     探针 201 条 pass 199；仅 aclitem role 存在性 2 条诚实降级。
-  - **fixture 缺省语义已收口第一层（BATCH-97）**；下一层候选：
-    `INSERT ... DEFAULT VALUES`（73 处）/ `VALUES (DEFAULT, ...)`、
-    分区表/SAVEPOINT fixture 链、DML-through-view 语义（`df_view_dml` 骨架在）。
+  - **fixture 缺省语义已收口两层（BATCH-97/98）**：尾部缺列 DEFAULT +
+    `DEFAULT VALUES` + 显式 `DEFAULT` 关键字（bit.slt pass 7→17，DEFAULT
+    探针 4/4+1/1）；证据见 BATCH-97/98。下一层候选：分区表/SAVEPOINT
+    fixture 链、CREATE TABLE identity 族、DML-through-view 语义
+    （`df_view_dml` 骨架在）。
   - **低优先挂账**：ctid（165 处集中在 tidscan/tidrangescan/brin 等 PG 内部
     测试，需物理行定位语义）、ALTER/DROP 解析族（多数为 ALTER CONVERSION/
     LANGUAGE/FDW、DROP ROLE 等 PG 内部 DDL，产品价值低）。
