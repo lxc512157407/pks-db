@@ -6448,11 +6448,15 @@ dependencies = [
  "pks-engine",
  "pks-executor",
  "pks-sql-compat",
+ "rustls",
+ "rustls-pemfile",
+ "rustls-pki-types",
  "serde_json",
  "sha1",
  "sha2 0.10.9",
  "sqlparser",
  "tokio",
+ "tokio-rustls",
  "tracing",
 ]
 
@@ -6485,9 +6489,14 @@ dependencies = [
  "pks-sql-compat",
  "postgres-types",
  "proptest",
+ "rustls",
+ "rustls-pemfile",
+ "rustls-pki-types",
  "serde_json",
+ "sha2 0.10.9",
  "sqlparser",
  "tokio",
+ "tokio-rustls",
  "tracing",
 ]
 

@@ -1103,6 +1103,10 @@ pub(crate) fn quote_param(v: &crate::protocol::StmtParamValue) -> String {
 
 /// `?` 顺序替换为绑定值（引号/注释感知跳过字符串内问号）。
 /// long_data 命中的参数下标用累积字节当 Bytes 值（SEND_LONG_DATA 语义）。
+///
+/// BATCH-107：生产路径已改为 AST 层占位符替换（`substitute_stmt_placeholders`，
+/// 类型保真且不触碰字面量）；本函数仅保留为文本插值语义的测试参照，不进产物。
+#[cfg(test)]
 pub(crate) fn interpolate_placeholders(
     sql: &str,
     params: &[Option<crate::protocol::StmtParamValue>],
@@ -1431,10 +1435,6 @@ impl<'a> VisitorMut for SubstQ<'a> {
             }
             let lit = self.literals[self.next].clone();
             self.next += 1;
-            *expr = Expr::Value(ValueWithSpan {
-                value: SqlValue::SingleQuotedString(unquote_literal(&lit)),
-                span: sqlparser::tokenizer::Span::empty(),
-            });
             // 数字与 NULL 用裸字面量（类型保真）：按 quote_param_typed 的
             // 产物形态分派——裸数字（Int/Float）与 NULL 直接 Number/Null，
             // 引号串走 SingleQuotedString。
@@ -1449,7 +1449,7 @@ impl<'a> VisitorMut for SubstQ<'a> {
                     value: SqlValue::Number(format!("{n}"), false),
                     span: sqlparser::tokenizer::Span::empty(),
                 })
-            } else if let Ok(f) = s.parse::<f64>() {
+            } else if s.parse::<f64>().is_ok() {
                 if s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-' || c == 'e' || c == 'E' || c == '+')
                     && s.contains('.')
                 {

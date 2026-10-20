@@ -1,7 +1,8 @@
-# BATCH-107：wire 三修——PG SCRAM-SHA-256 + TLS / MySQL 真 prepared（AST 参数化）/ RESP3 HELLO
+# BATCH-107：wire 四修——PG SCRAM-SHA-256 + TLS / MySQL 真 prepared（AST 参数化）/ RESP3 HELLO / MySQL wire TLS
 
 > 2026-10-21 凌晨。用户拍板"把这三个都修了：有不可用比没有更可怕"。
 > 三个生态直连面的最大可用性阻塞各修一刀，全部带端到端/语义级测试。
+> 同日追加第四刀：mywire TLS（SSLRequest 升级）——见 §七。
 
 ## 一、PG：SCRAM-SHA-256 认证 + TLS（生产评审两大单点阻塞）
 
@@ -30,8 +31,9 @@
   内建 SSLRequest 协商）。无 cert 时 cleartext+无 TLS 打警告。
 - `pgwire-server` bin：`--scram` / `--tls-cert a.pem --tls-key b.pem`
   旗标 + 启动横幅（认证模式/TLS 状态）。
-- 注意：TLS 单测需证书材料，本批未做（rustls 测试证书生成留下一批）；
-  SCRAM 无 TLS 也可用（密码仍不上线——SCRAM 本身防窃听重放）。
+- 注意：PG 侧 TLS 端到端单测需证书材料，本批未做（证书生成器留下一批；
+  MySQL 侧已在 §七 用内联自签证书做了 TLS 全链路）。SCRAM 无 TLS 也可用
+  （密码仍不上线——SCRAM 本身防窃听重放）。
 
 ## 二、MySQL：真 prepared（AST 层占位符替换）
 
@@ -44,7 +46,8 @@
 序替换——Int/Float→裸 Number 字面量（类型保真）、NULL→Null、Bytes/DateTime
 →SingleQuotedString（AST String 节点，语句结构不可被值改写）、非常规浮点
 形态→CAST('..' AS DOUBLE)。与 pgwire 侧 route.rs 的 `substitute_placeholders`
-（$N 命名占位）同构。文本插值函数保留（fallback 面）。
+（$N 命名占位）同构。文本插值函数降为测试参照（`#[cfg(test)]`，生产不再
+调用——保留仅为文本插值语义的历史对照，不进产物）。
 
 5 单测：int 裸数字 / 字符串转义（值含引号不破结构）/ NULL / 字面量内 `?`
 不被替换（AST 语义天然区分，强于文本扫描）/ 计数不匹配报错。mywire 全
@@ -79,9 +82,11 @@ resp 全 lib **186/186**。
 | PG SCRAM | pgwire_scram_tests（裸协议 RFC 5802 客户端） | **2/2** |
 | PG 既有 | pgwire_smoke | 4/4 无回归 |
 | MySQL prepared | mywire stmt_placeholder_tests | **5/5** |
-| MySQL 既有 | mywire lib | 44/44 |
+| MySQL wire TLS | mywire serve_tests::tls_e2e（SSLRequest→'S'→rustls 握手→auth→SELECT） | **2/2** |
+| MySQL 既有 | mywire lib（无 tls feature 45；`--features tls` 47） | **45/45 · 47/47** |
 | RESP3 | resp lib（含 resp3 3 + hello 4 新增） | **186/186** |
 | 编译门 | cargo check --lib --features pg-wire-tls | 0 error |
+| 编译门 | cargo check -p pks-mywire --all-targets（±tls） | 0 error |
 
 ## 五、改动清单
 
@@ -98,6 +103,11 @@ resp 全 lib **186/186**。
 - `crates/pks-resp/src/codec.rs`：Reply 扩展帧型 + Protocol + encode_proto
   + write_replies(w, replies, proto) + resp3_tests；serve.rs：HELLO 拦截 +
   per-connection proto + hello_reply/HelloOutcome + hello_tests。
+- `crates/pks-mywire/`（§七）：Cargo.toml（`tls` feature + rustls 四依赖）；
+  serve.rs（MyWireStream + MyWireTlsMaterial + tls 配置 + build_tls_acceptor
+  + handle_conn_inner/handle_auth_and_loop 拆分 + SSLRequest 升级）；
+  main.rs（PKS_MYWIRE_TLS_CERT/KEY）；serve_tests.rs（tls_e2e 2 条 +
+  SSLRequest 拒绝 1 条 + 协议原语泛型化）。
 
 ## 六、教训
 
@@ -112,3 +122,40 @@ resp 全 lib **186/186**。
 4. **JS 写 Rust 源码的转义陷阱**：`\r\n` 经 node 字符串写入会变真实 CR
    字节破坏源码——批量改写 Rust 用 Edit 工具或 heredoc+'RSEOF'，别用
    node 内嵌转义。
+
+## 七、追加：mywire TLS（SSLRequest 升级，同日）
+
+**此前**：SSLRequest 分支收到 CLIENT_SSL 直接回 ERR 1043「TLS not supported
+by this endpoint (terminate TLS at deployment layer)」——MySQL 客户端
+`--ssl-mode=REQUIRED` 连不上，生产部署只能靠反代终结。
+
+**修法**（与 pgwire/tls 同栈同 provider）：
+
+- `MyWireConfig.tls: Option<MyWireTlsMaterial>`（cert/key PEM 路径）；serve
+  启动时装配一次 `TlsAcceptor`，所有连接 clone 共享（PEM 不按连接重解析）。
+  配置了但 feature 关 → 启动期 `io::Error` fail-fast（不静默明文）。
+- SSLRequest（32B 能力前缀含 CLIENT_SSL）→ **单字节裸 `'S'`**（MySQL 协议
+  约定，无包头）→ `acceptor.accept(sock)` TLS 握手 → 加密通道内读客户端
+  重发的 HandshakeResponse（seq=2）→ 进认证 + 命令循环。
+- **IO 泛型化**：`MyWireStream`（AsyncRead+AsyncWrite+Unpin 空 trait）+
+   blanket impl；`read_packet`/`write_one`/`handle_query`/`handle_stmt_prepare`
+  与新增 `handle_auth_and_loop<S>` 全部泛型化——明文 `TcpStream` 与
+  `TlsStream<TcpStream>` 共用同一条认证/命令循环，零复制。
+- feature off 时用 `TlsAcceptorPlaceholder` 占位类型保持
+  `handle_conn_inner` 单一签名（`cfg` 只切 SSLRequest 分支内的升级块）。
+- bin `pks-mywire`：`PKS_MYWIRE_TLS_CERT` / `PKS_MYWIRE_TLS_KEY`（成对，
+  只给一个直接退出）。
+
+**测试**（`serve_tests::tls_e2e`，`#[cfg(feature = "tls")]`）：
+
+- `ssl_request_upgrades_to_tls_then_auth_and_query`：内联自签 ECDSA P-256
+  证书（CN/SAN localhost，100 年）+ 客户端 NoVerify 校验器（仍执行 TLS
+  1.2/1.3 签名验证）——SSLRequest → 裸 'S' → 握手 → HandshakeResponse(seq=2)
+  → 认证 OK → `SELECT 1` 行值 = `1`。
+- `invalid_tls_material_fails_fast`：证书路径不存在 → serve_listener 返回
+  Err（不回落明文）。
+- `ssl_request_without_tls_is_rejected`（两种 feature 组合都跑）：未配置
+  TLS 时 SSLRequest 必须回 ERR 1043，不静默明文继续。
+
+**已知边界**：不支持客户端证书（单向 TLS）；caching_sha2 full path 仍
+fail-closed（与 TLS 无关，见 §二一期边界）。

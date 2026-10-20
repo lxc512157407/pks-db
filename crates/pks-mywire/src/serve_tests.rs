@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use pks_engine::PksDb;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use crate::serve::{serve_listener, MyWireConfig};
@@ -29,7 +29,7 @@ fn sha1(data: &[u8]) -> Vec<u8> {
     h.finalize().to_vec()
 }
 
-async fn read_packet(sock: &mut TcpStream) -> std::io::Result<(u8, Vec<u8>)> {
+async fn read_packet<S: AsyncRead + Unpin>(sock: &mut S) -> std::io::Result<(u8, Vec<u8>)> {
     let mut hdr = [0u8; 4];
     sock.read_exact(&mut hdr).await?;
     let len = (hdr[0] as usize) | ((hdr[1] as usize) << 8) | ((hdr[2] as usize) << 16);
@@ -38,7 +38,11 @@ async fn read_packet(sock: &mut TcpStream) -> std::io::Result<(u8, Vec<u8>)> {
     Ok((hdr[3], payload))
 }
 
-async fn write_packet(sock: &mut TcpStream, seq: u8, payload: &[u8]) -> std::io::Result<()> {
+async fn write_packet<S: AsyncWrite + Unpin>(
+    sock: &mut S,
+    seq: u8,
+    payload: &[u8],
+) -> std::io::Result<()> {
     let len = payload.len();
     let mut buf = vec![len as u8, (len >> 8) as u8, (len >> 16) as u8, seq];
     buf.extend_from_slice(payload);
@@ -92,34 +96,11 @@ impl RawClient {
     async fn connect(addr: &str) -> Self {
         let mut sock = TcpStream::connect(addr).await.expect("connect");
         let (_, greeting) = read_packet(&mut sock).await.expect("greeting");
-        // 解盐：proto(1) + version NUL + thread_id(4) + salt1(8) + filler(1) +
-        // caps(2)+charset(1)+status(2)+caps_hi(2)+alen(1)+reserved(10) + salt2(12)
-        let mut i = 1;
-        i += greeting[i..].iter().position(|&b| b == 0).unwrap();
-        i += 1 + 4; // NUL + thread_id
-        let mut salt = greeting[i..i + 8].to_vec();
-        i += 8 + 1 + 18;
-        salt.extend_from_slice(&greeting[i..i + 12]);
-
-        // scramble = SHA1(pw) XOR SHA1(salt || SHA1(SHA1(pw)))（官方公式）
-        let s1 = sha1(API_KEY.as_bytes());
-        let s2 = sha1(&s1);
-        let mut cat = salt.clone();
-        cat.extend_from_slice(&s2);
-        let s3 = sha1(&cat);
-        let scramble: Vec<u8> = s1.iter().zip(s3.iter()).map(|(a, b)| a ^ b).collect();
+        let salt = parse_greeting_salt(&greeting);
+        let scramble = native_scramble(API_KEY, &salt);
 
         // HandshakeResponse41：caps int<4>（PROTOCOL_41|SECURE|PLUGIN_AUTH，2026-10-07 MITM 校准）
-        let caps: u32 = 0x200 | 0x8000 | 0x80000;
-        let mut body = Vec::new();
-        body.extend_from_slice(&caps.to_le_bytes());
-        body.extend_from_slice(&16u32.to_le_bytes());
-        body.push(45);
-        body.extend_from_slice(&[0u8; 23]);
-        body.extend_from_slice(b"root\0");
-        body.push(20);
-        body.extend_from_slice(&scramble);
-        body.extend_from_slice(b"mysql_native_password\0");
+        let body = handshake_response_body(0x200 | 0x8000 | 0x80000, &scramble);
         write_packet(&mut sock, 1, &body).await.expect("handshake response");
         let (_, ok) = read_packet(&mut sock).await.expect("auth reply");
         assert_eq!(ok[0], 0x00, "认证应成功，got {ok:?}");
@@ -166,6 +147,42 @@ impl RawClient {
     }
 }
 
+/// 解握手包盐：proto(1) + version NUL + thread_id(4) + salt1(8) + filler(1) +
+/// caps(2)+charset(1)+status(2)+caps_hi(2)+alen(1)+reserved(10) + salt2(12)。
+fn parse_greeting_salt(greeting: &[u8]) -> Vec<u8> {
+    let mut i = 1;
+    i += greeting[i..].iter().position(|&b| b == 0).unwrap();
+    i += 1 + 4; // NUL + thread_id
+    let mut salt = greeting[i..i + 8].to_vec();
+    i += 8 + 1 + 18;
+    salt.extend_from_slice(&greeting[i..i + 12]);
+    salt
+}
+
+/// scramble = SHA1(pw) XOR SHA1(salt || SHA1(SHA1(pw)))（mysql_native_password 官方公式）。
+fn native_scramble(password: &str, salt: &[u8]) -> Vec<u8> {
+    let s1 = sha1(password.as_bytes());
+    let s2 = sha1(&s1);
+    let mut cat = salt.to_vec();
+    cat.extend_from_slice(&s2);
+    let s3 = sha1(&cat);
+    s1.iter().zip(s3.iter()).map(|(a, b)| a ^ b).collect()
+}
+
+/// HandshakeResponse41 包体（native_password，用户名 root，无 database）。
+fn handshake_response_body(caps: u32, scramble: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&caps.to_le_bytes());
+    body.extend_from_slice(&16u32.to_le_bytes());
+    body.push(45);
+    body.extend_from_slice(&[0u8; 23]);
+    body.extend_from_slice(b"root\0");
+    body.push(20);
+    body.extend_from_slice(scramble);
+    body.extend_from_slice(b"mysql_native_password\0");
+    body
+}
+
 /// ColumnDefinition41 里剥 lenenc 串（catalog/schema/table/org_table/name/org_name
 /// 后跟 0x0c 长度区），取第 5 个 lenenc 串（name）。
 fn parse_column_name(pkt: &[u8]) -> String {
@@ -210,6 +227,7 @@ async fn start_server() -> (String, tokio::task::JoinHandle<()>) {
         api_key: Some(Arc::from(API_KEY)),
         max_rows: 1000,
         max_connections: None,
+        tls: None,
     };
     let handle = tokio::spawn(async move {
         let _ = serve_listener(Arc::new(db), &cfg, listener).await;
@@ -526,5 +544,224 @@ async fn stmt_close_then_execute_unknown() {
     match c.stmt_execute(stmt_id, pc, &[]).await {
         QueryResult::Err(msg) => assert!(msg.contains("Unknown prepared"), "got {msg}"),
         other => panic!("expected Err, got {other:?}"),
+    }
+}
+
+/// 服务端未配置 TLS 时 SSLRequest 不得静默明文继续：回 ERR 1043（部署层
+/// 终结提示），连接关闭。两种 feature 组合下都应如此。
+#[tokio::test]
+async fn ssl_request_without_tls_is_rejected() {
+    let (addr, _handle) = start_server().await;
+    let mut sock = TcpStream::connect(&addr).await.expect("connect");
+    let (_, _greeting) = read_packet(&mut sock).await.expect("greeting");
+    let caps: u32 = 0x800 | 0x200; // CLIENT_SSL | PROTOCOL_41
+    let mut ssl_req = Vec::with_capacity(32);
+    ssl_req.extend_from_slice(&caps.to_le_bytes());
+    ssl_req.extend_from_slice(&(16u32 * 1024 * 1024).to_le_bytes());
+    ssl_req.push(45);
+    ssl_req.extend_from_slice(&[0u8; 23]);
+    write_packet(&mut sock, 1, &ssl_req).await.expect("ssl request");
+    let (_, pkt) = read_packet(&mut sock).await.expect("err reply");
+    assert_eq!(pkt[0], 0xff, "应为 ERR 包，got {pkt:?}");
+    // ERR 包：0xff + code(2) + '#' + sqlstate(5) + msg
+    assert_eq!(u16::from_le_bytes([pkt[1], pkt[2]]), 1043);
+    assert!(String::from_utf8_lossy(&pkt[9..]).contains("TLS not supported"));
+}
+
+// ── TLS 端到端（BATCH-107，`tls` feature）─────────────────────────────────
+
+#[cfg(feature = "tls")]
+mod tls_e2e {
+    use super::*;
+    use crate::serve::MyWireTlsMaterial;
+
+    /// 自签测试证书（CN=localhost，SAN localhost/127.0.0.1，100 年有效期；
+    /// openssl 生成后内联，仅测试用——客户端侧用 NoVerify 校验器）。
+    const CERT_PEM: &str = "\
+-----BEGIN CERTIFICATE-----
+MIIBnDCCAUGgAwIBAgIUfuL91WUyn1EnWCfnJF/Ti6ngkCMwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTAyMDIwMzgwMloYDzIxMjYwOTI2
+MjAzODAyWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAATKvVT2EExkjD5uQoH84ZTo9b2BZHdEyyIkKVSWEX8GgjnAwSacUnLX
+kx6wwoNjjLlZFAtpUgMl50WYPxGZSimJo28wbTAdBgNVHQ4EFgQUblHkibd27yJr
+hovAXX2R+YQvHZkwHwYDVR0jBBgwFoAUblHkibd27yJrhovAXX2R+YQvHZkwDwYD
+VR0TAQH/BAUwAwEB/zAaBgNVHREEEzARgglsb2NhbGhvc3SHBH8AAAEwCgYIKoZI
+zj0EAwIDSQAwRgIhAMj74smJlSI4o5ir3yWrBwHtBv+9A0S4jrgR0tt+yiSgAiEA
+i6DxqFL8x9c7g+KnagRZTn1CjLLuC2Dzc3aduHmYihE=
+-----END CERTIFICATE-----
+";
+    const KEY_PEM: &str = "\
+-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgFs3CKBn3zXPzNXSG
+QQJdwCafORmXIdRtb6LyXh05N5qhRANCAATKvVT2EExkjD5uQoH84ZTo9b2BZHdE
+yyIkKVSWEX8GgjnAwSacUnLXkx6wwoNjjLlZFAtpUgMl50WYPxGZSimJ
+-----END PRIVATE KEY-----
+";
+
+    fn write_material(name: &str, content: &str) -> std::path::PathBuf {
+        let mut p = std::env::temp_dir();
+        p.push(format!("pks-mywire-tls-{}-{name}", std::process::id()));
+        std::fs::write(&p, content).expect("write pem");
+        p
+    }
+
+    async fn start_tls_server() -> (String, tokio::task::JoinHandle<()>) {
+        let cert = write_material("cert.pem", CERT_PEM);
+        let key = write_material("key.pem", KEY_PEM);
+        let db = PksDb::open_memory().expect("open memory db");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().unwrap().to_string();
+        let cfg = MyWireConfig {
+            addr: addr.clone(),
+            api_key: Some(Arc::from(API_KEY)),
+            max_rows: 1000,
+            max_connections: None,
+            tls: Some(MyWireTlsMaterial {
+                cert_pem: cert.to_string_lossy().into_owned(),
+                key_pem: key.to_string_lossy().into_owned(),
+            }),
+        };
+        let handle = tokio::spawn(async move {
+            let _ = serve_listener(Arc::new(db), &cfg, listener).await;
+        });
+        (addr, handle)
+    }
+
+    /// 测试客户端：不校验证书链（自签），但走完整 TLS 1.2/1.3 握手与
+    /// 签名验证（用 rustls 自带验签函数，排除握手本身被跳过的假绿）。
+    #[derive(Debug)]
+    struct NoVerify(Arc<rustls::crypto::CryptoProvider>);
+
+    impl rustls::client::danger::ServerCertVerifier for NoVerify {
+        fn verify_server_cert(
+            &self,
+            _end_entity: &rustls_pki_types::CertificateDer<'_>,
+            _intermediates: &[rustls_pki_types::CertificateDer<'_>],
+            _server_name: &rustls_pki_types::ServerName<'_>,
+            _ocsp_response: &[u8],
+            _now: rustls_pki_types::UnixTime,
+        ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
+            Ok(rustls::client::danger::ServerCertVerified::assertion())
+        }
+
+        fn verify_tls12_signature(
+            &self,
+            message: &[u8],
+            cert: &rustls_pki_types::CertificateDer<'_>,
+            dss: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls12_signature(
+                message,
+                cert,
+                dss,
+                &self.0.signature_verification_algorithms,
+            )
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            message: &[u8],
+            cert: &rustls_pki_types::CertificateDer<'_>,
+            dss: &rustls::DigitallySignedStruct,
+        ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls13_signature(
+                message,
+                cert,
+                dss,
+                &self.0.signature_verification_algorithms,
+            )
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
+            self.0.signature_verification_algorithms.supported_schemes()
+        }
+    }
+
+    fn tls_connector() -> tokio_rustls::TlsConnector {
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let cfg = rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .expect("protocol versions")
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
+            .with_no_client_auth();
+        tokio_rustls::TlsConnector::from(Arc::new(cfg))
+    }
+
+    /// SSLRequest(32B, CLIENT_SSL) → 裸 'S' → TLS 握手 → 加密通道内重发
+    /// HandshakeResponse(seq=2) → 认证 OK → COM_QUERY 正常执行。
+    #[tokio::test]
+    async fn ssl_request_upgrades_to_tls_then_auth_and_query() {
+        let (addr, _handle) = start_tls_server().await;
+        let mut sock = TcpStream::connect(&addr).await.expect("connect");
+        let (_, greeting) = read_packet(&mut sock).await.expect("greeting");
+        let salt = parse_greeting_salt(&greeting);
+
+        // SSLRequest：caps(4) + max_packet(4) + charset(1) + reserved(23) = 32B
+        let caps: u32 = 0x800 | 0x200 | 0x8000 | 0x80000; // CLIENT_SSL|41|SECURE|PLUGIN_AUTH
+        let mut ssl_req = Vec::with_capacity(32);
+        ssl_req.extend_from_slice(&caps.to_le_bytes());
+        ssl_req.extend_from_slice(&(16u32 * 1024 * 1024).to_le_bytes());
+        ssl_req.push(45);
+        ssl_req.extend_from_slice(&[0u8; 23]);
+        assert_eq!(ssl_req.len(), 32);
+        write_packet(&mut sock, 1, &ssl_req).await.expect("ssl request");
+
+        // 服务端回单字节裸 'S'（无包头）
+        let mut ack = [0u8; 1];
+        sock.read_exact(&mut ack).await.expect("ssl ack");
+        assert_eq!(&ack, b"S", "SSLRequest 应得到裸 'S' 应答");
+
+        let mut tls = tls_connector()
+            .connect(
+                rustls_pki_types::ServerName::try_from("localhost").expect("server name"),
+                sock,
+            )
+            .await
+            .expect("tls handshake");
+
+        // 加密通道内重发 HandshakeResponse（协议序号 2）
+        let scramble = native_scramble(API_KEY, &salt);
+        write_packet(&mut tls, 2, &handshake_response_body(caps, &scramble))
+            .await
+            .expect("handshake response over tls");
+        let (_, ok) = read_packet(&mut tls).await.expect("auth reply");
+        assert_eq!(ok[0], 0x00, "TLS 通道认证应成功，got {ok:?}");
+
+        // 命令循环在加密通道内可用
+        let mut payload = vec![0x03u8];
+        payload.extend_from_slice(b"SELECT 1");
+        write_packet(&mut tls, 0, &payload).await.expect("query");
+        let (_, first) = read_packet(&mut tls).await.expect("result header");
+        let mut pos = 0usize;
+        assert_eq!(read_lenenc(&first, &mut pos), Some(1), "SELECT 1 应返回 1 列");
+        let (_, col) = read_packet(&mut tls).await.expect("column def");
+        // 列名由执行层给（`SELECT 1` 是 DataFusion 表达式名 Int64(1)），
+        // 这里只证列定义可解析；行的值才是语义断言。
+        assert!(!parse_column_name(&col).is_empty());
+        let (_, _col_term) = read_packet(&mut tls).await.expect("column terminator");
+        let (_, row) = read_packet(&mut tls).await.expect("row");
+        assert_eq!(parse_row(&row, 1), vec![Some("1".to_string())]);
+    }
+
+    /// 证书路径不存在 → 启动期 fail-fast（绝不回落到明文）。
+    #[tokio::test]
+    async fn invalid_tls_material_fails_fast() {
+        let db = PksDb::open_memory().expect("open memory db");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let cfg = MyWireConfig {
+            addr: "127.0.0.1:0".to_string(),
+            api_key: Some(Arc::from(API_KEY)),
+            max_rows: 1000,
+            max_connections: None,
+            tls: Some(MyWireTlsMaterial {
+                cert_pem: "Z:/definitely-missing/cert.pem".to_string(),
+                key_pem: "Z:/definitely-missing/key.pem".to_string(),
+            }),
+        };
+        let err = serve_listener(Arc::new(db), &cfg, listener)
+            .await
+            .expect_err("缺证书必须启动失败");
+        assert!(err.to_string().contains("cert"), "got {err}");
     }
 }

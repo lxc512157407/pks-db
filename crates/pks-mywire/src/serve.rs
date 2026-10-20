@@ -15,13 +15,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use bytes::{BytesMut};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 use crate::auth::{gen_salt, verify_caching_sha2_fast, verify_native_password};
 use pks_engine::PksDb;
 use crate::exec::{
-    count_placeholders, interpolate_placeholders, execute as exec_execute, split_statements,
+    count_placeholders, execute as exec_execute, split_statements,
     ConnExec, ExecOutcome, PreparedStmt,
 };
 use crate::protocol::{
@@ -35,6 +35,20 @@ use crate::protocol::{
 
 /// 线程 id 分配（握手包 thread id 字段 + COM_STATISTICS 的 Questions 计数）。
 static THREAD_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// 连接流抽象（BATCH-107）：明文 `TcpStream` 与 TLS `TlsStream<TcpStream>`
+/// 共用认证 + 命令循环（两者都满足 AsyncRead + AsyncWrite + Unpin）。
+pub(crate) trait MyWireStream: AsyncRead + AsyncWrite + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Unpin> MyWireStream for T {}
+
+/// TLS 证书/私钥 PEM 路径（BATCH-107，与 `PgWireTlsMaterial` 同构）。
+#[derive(Debug, Clone)]
+pub struct MyWireTlsMaterial {
+    /// 证书链 PEM（可含多张，首张为叶证书）。
+    pub cert_pem: String,
+    /// 私钥 PEM（PKCS#8 / PKCS#1 / SEC1 均可）。
+    pub key_pem: String,
+}
 
 /// MySQL wire 端点配置（对齐 PgWireConfig 语义：同一凭证面、fail-closed）。
 #[derive(Debug, Clone)]
@@ -51,6 +65,9 @@ pub struct MyWireConfig {
     /// 最大并发连接数（plan64 切片6B，与 PgWireConfig 同语义）。None 时回退
     /// `PKS_MAX_CONNECTIONS`，再缺省 200；0 = 无限制。
     pub max_connections: Option<usize>,
+    /// TLS 材料（BATCH-107）：Some 时 SSLRequest 升级为加密通道；需编译
+    /// `tls` feature（关 feature 时配置即启动报错，不静默明文）。
+    pub tls: Option<MyWireTlsMaterial>,
 }
 
 impl Default for MyWireConfig {
@@ -60,6 +77,7 @@ impl Default for MyWireConfig {
             api_key: None,
             max_rows: 10_000,
             max_connections: None,
+            tls: None,
         }
     }
 }
@@ -106,6 +124,9 @@ pub async fn serve_listener(
         "MySQL wire server listening"
     );
     let max_rows = cfg.max_rows;
+    // BATCH-107：TLS acceptor 在 listener 启动时装配一次（PEM 只解析一次，
+    // 所有连接共享 Arc）。未配置 tls → None；配置了但 feature 关 → 启动即错。
+    let tls_acceptor = build_tls_acceptor(cfg).map_err(std::io::Error::other)?;
     // plan64 切片6B：连接数闸门（与 pgwire 同款：Guard Drop 自动减，达上限
     // 立即关闭新连接；0 = 无限制）。
     let max_conn = cfg.effective_max_connections();
@@ -138,11 +159,74 @@ pub async fn serve_listener(
         };
         let api_key = api_key.clone();
         let db = Arc::clone(&db);
+        let tls_acceptor = tls_acceptor.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle_conn(sock, db, api_key, max_rows).await {
+            #[cfg(feature = "tls")]
+            let res = match tls_acceptor {
+                Some(a) => handle_conn_tls(sock, db, api_key, max_rows, a).await,
+                None => handle_conn(sock, db, api_key, max_rows).await,
+            };
+            // 非 tls 构建：acceptor 恒 None（配置了 tls 已在启动期报错）。
+            #[cfg(not(feature = "tls"))]
+            let res = {
+                let _ = tls_acceptor;
+                handle_conn(sock, db, api_key, max_rows).await
+            };
+            if let Err(e) = res {
                 tracing::debug!(peer = %peer, error = %e, "MySQL wire connection closed with error");
             }
         });
+    }
+}
+
+/// feature off 时的占位 acceptor 类型：恒不构造（acceptor 恒 None），只为让
+/// `handle_conn_inner` 的签名在两种 feature 组合下保持单一形态。
+#[cfg(not(feature = "tls"))]
+#[derive(Clone)]
+struct TlsAcceptorPlaceholder;
+
+/// acceptor 类型别名（tls feature 开 = tokio-rustls，关 = 占位）。
+#[cfg(feature = "tls")]
+type ConnTlsAcceptor = tokio_rustls::TlsAcceptor;
+#[cfg(not(feature = "tls"))]
+type ConnTlsAcceptor = TlsAcceptorPlaceholder;
+
+/// TLS 材料装配（BATCH-107）。cfg.tls Some 且 tls feature 开 → acceptor；
+/// Some 但 feature 关 → 启动即报错（fail-fast，不静默明文）。
+fn build_tls_acceptor(cfg: &MyWireConfig) -> Result<Option<ConnTlsAcceptor>, String> {
+    #[cfg(feature = "tls")]
+    {
+        let Some(m) = &cfg.tls else { return Ok(None); };
+        use std::io::BufReader;
+        let certs: Vec<rustls_pki_types::CertificateDer> = rustls_pemfile::certs(
+            &mut BufReader::new(std::fs::File::open(&m.cert_pem).map_err(|e| {
+                format!("open cert {}: {e}", m.cert_pem)
+            })?),
+        )
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("parse cert pem: {e}"))?;
+        if certs.is_empty() {
+            return Err(format!("no certificate in {}", m.cert_pem));
+        }
+        let key = rustls_pemfile::private_key(&mut BufReader::new(
+            std::fs::File::open(&m.key_pem).map_err(|e| format!("open key {}: {e}", m.key_pem))?,
+        ))
+        .map_err(|e| format!("parse key pem: {e}"))?
+        .ok_or_else(|| format!("no private key in {}", m.key_pem))?;
+        rustls::crypto::ring::default_provider().install_default().ok();
+        let cfg = rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .map_err(|e| format!("cert/key mismatch: {e}"))?;
+        tracing::info!("MySQL wire TLS enabled (SSLRequest upgrade supported)");
+        Ok(Some(tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(cfg))))
+    }
+    #[cfg(not(feature = "tls"))]
+    {
+        if cfg.tls.is_some() {
+            return Err("tls configured but feature off: rebuild with --features pks-mywire/tls".into());
+        }
+        Ok(None)
     }
 }
 
@@ -151,10 +235,32 @@ pub async fn serve_listener(
 // ─────────────────────────────────────────────────────────────────────────────
 
 async fn handle_conn(
+    sock: TcpStream,
+    db: Arc<PksDb>,
+    api_key: Option<Arc<str>>,
+    max_rows: usize,
+) -> std::io::Result<()> {
+    handle_conn_inner(sock, db, api_key, max_rows, None).await
+}
+
+/// BATCH-107 追加：TLS 版连接入口（serve 层配置 acceptor 后走这里）。
+#[cfg(feature = "tls")]
+async fn handle_conn_tls(
+    sock: TcpStream,
+    db: Arc<PksDb>,
+    api_key: Option<Arc<str>>,
+    max_rows: usize,
+    acceptor: tokio_rustls::TlsAcceptor,
+) -> std::io::Result<()> {
+    handle_conn_inner(sock, db, api_key, max_rows, Some(acceptor)).await
+}
+
+async fn handle_conn_inner(
     mut sock: TcpStream,
     db: Arc<PksDb>,
     api_key: Option<Arc<str>>,
     max_rows: usize,
+    tls_acceptor: Option<ConnTlsAcceptor>,
 ) -> std::io::Result<()> {
     let salt = gen_salt();
     let thread_id = THREAD_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -170,13 +276,39 @@ async fn handle_conn(
     let Some((_, payload)) = read_packet(&mut sock, &mut rbuf).await? else {
         return Ok(());
     };
-    let mut seq: u8 = 1;
+    let seq: u8 = 1;
 
-    // SSLRequest：32 字节能力前缀 + CLIENT_SSL（本端不宣告 TLS——部署层终结）。
-    // caps 是 int<4>（[0..4]），与 parse_handshake_response 同一布局。
+    // SSLRequest：32 字节能力前缀 + CLIENT_SSL。BATCH-107 追加 TLS：
+    // 配置了 acceptor → 回单字节裸 ack（未加密的 'S'，MySQL 协议约定，
+    // 无包头）后立即 TLS 握手，握手完成前不再读任何 MySQL 包，客户端在
+    // 加密通道内重发完整 HandshakeResponse；未配置 → 保持 v1 语义
+    // （ERR 1043，部署层终结提示）。
     if payload.len() == 32 {
         let caps = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
         if caps & CLIENT_SSL != 0 {
+            #[cfg(feature = "tls")]
+            if let Some(acceptor) = &tls_acceptor {
+                // MySQL 协议：SSLRequest 的应答是单字节裸 'S'（无包头、无
+                // payload），客户端收到后立即开始 TLS 握手；握手完成后在
+                // 加密通道内重发完整 HandshakeResponse（seq=2）。
+                sock.write_all(b"S").await?;
+                sock.flush().await?;
+                let mut tls_sock = acceptor
+                    .accept(sock)
+                    .await
+                    .map_err(|e| std::io::Error::other(format!("TLS handshake failed: {e}")))?;
+                let mut rbuf = BytesMut::with_capacity(256);
+                let Some((hseq, payload)) = read_packet(&mut tls_sock, &mut rbuf).await? else {
+                    return Ok(());
+                };
+                return handle_auth_and_loop(
+                    tls_sock, db, api_key, max_rows, salt, thread_id, payload, hseq,
+                )
+                .await;
+            }
+            // 未编译/未配置 TLS：保持 v1 语义（ERR 1043，部署层终结提示）。
+            #[cfg(not(feature = "tls"))]
+            let _ = &tls_acceptor;
             write_one(
                 &mut sock,
                 seq,
@@ -190,6 +322,26 @@ async fn handle_conn(
             return Ok(());
         }
     }
+
+    // 明文路径：HandshakeResponse 已读（seq=1），直接进认证 + 命令循环。
+    handle_auth_and_loop(sock, db, api_key, max_rows, salt, thread_id, payload, 1).await
+}
+
+/// 认证 + 命令循环（BATCH-107 从 `handle_conn_inner` 抽出）：明文与 TLS 两条
+/// 入口共用。`payload` = 客户端 HandshakeResponse 原文；`seq` = 其包头序号
+/// （明文 1；TLS 升级后客户端在加密通道内重发，序号 2）。
+#[allow(clippy::too_many_arguments)]
+async fn handle_auth_and_loop<S: MyWireStream>(
+    mut sock: S,
+    db: Arc<PksDb>,
+    api_key: Option<Arc<str>>,
+    max_rows: usize,
+    salt: [u8; 20],
+    _thread_id: u64,
+    payload: Vec<u8>,
+    mut seq: u8,
+) -> std::io::Result<()> {
+    let mut rbuf = BytesMut::with_capacity(256);
 
     let resp = match parse_handshake_response(&payload) {
         Ok(r) => r,
@@ -457,8 +609,8 @@ async fn handle_conn(
 
 /// COM_QUERY：多语句分割逐条执行；遇错即停但连接保留（MySQL 语义）。
 /// 返回 false = 连接应关闭（当前恒 true，保留扩展点）。
-async fn handle_query(
-    sock: &mut TcpStream,
+async fn handle_query<S: MyWireStream>(
+    sock: &mut S,
     exec: &mut ConnExec,
     max_rows: usize,
     cmd_seq: u8,
@@ -497,8 +649,8 @@ async fn handle_query(
 /// SELECT 类解析投影名——执行成功路径的列元会与 prepare 应答一致由
 /// 插值保真保证；非 SELECT 列数 0）。
 #[allow(clippy::too_many_arguments)]
-async fn handle_stmt_prepare(
-    sock: &mut TcpStream,
+async fn handle_stmt_prepare<S: MyWireStream>(
+    sock: &mut S,
     exec: &mut ConnExec,
     stmts: &mut std::collections::HashMap<u32, PreparedStmt>,
     next_stmt_id: &mut u32,
@@ -624,8 +776,8 @@ fn status_flags(exec: &ConnExec) -> u16 {
 }
 
 /// 读一个完整报文（含 0xFFFFFF continuation 合并）；连接关闭 → None。
-async fn read_packet(
-    sock: &mut TcpStream,
+async fn read_packet<S: MyWireStream>(
+    sock: &mut S,
     buf: &mut BytesMut,
 ) -> std::io::Result<Option<(u8, Vec<u8>)>> {
     let (seq, mut payload) = loop {
@@ -654,7 +806,7 @@ async fn read_packet(
     Ok(Some((seq, payload)))
 }
 
-async fn write_one(sock: &mut TcpStream, seq: u8, payload: &[u8]) -> std::io::Result<()> {
+async fn write_one<S: MyWireStream>(sock: &mut S, seq: u8, payload: &[u8]) -> std::io::Result<()> {
     let mut out = BytesMut::new();
     encode_packet(seq, payload, &mut out);
     sock.write_all(&out).await

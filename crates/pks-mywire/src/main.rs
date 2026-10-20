@@ -7,11 +7,14 @@
 //! 环境变量：
 //!   PKS_SERVER_API_KEY  认证口令（与 HTTP/pgwire 同一凭证面；未设 → 拒绝所有登录）
 //!   PKS_DATA_DIR        持久化目录（未设 → 内存态）
+//!   PKS_MYWIRE_TLS_CERT / PKS_MYWIRE_TLS_KEY
+//!                       TLS 证书/私钥 PEM 路径（BATCH-107；需 `tls` feature，
+//!                       两者必须同时设置——客户端 SSLRequest 走加密通道）
 
 use std::sync::Arc;
 
 use pks_engine::PksDb;
-use pks_mywire::serve::{serve, MyWireConfig};
+use pks_mywire::serve::{serve, MyWireConfig, MyWireTlsMaterial};
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
@@ -23,6 +26,19 @@ async fn main() -> std::io::Result<()> {
 
     let api_key = std::env::var("PKS_SERVER_API_KEY").ok().map(Arc::from);
     let data_dir = std::env::var("PKS_DATA_DIR").ok();
+
+    // BATCH-107：TLS 材料（env 成对提供；只给一个 = 配置错误直接退出）。
+    let tls = match (
+        std::env::var("PKS_MYWIRE_TLS_CERT").ok(),
+        std::env::var("PKS_MYWIRE_TLS_KEY").ok(),
+    ) {
+        (Some(cert_pem), Some(key_pem)) => Some(MyWireTlsMaterial { cert_pem, key_pem }),
+        (None, None) => None,
+        _ => {
+            eprintln!("PKS_MYWIRE_TLS_CERT 与 PKS_MYWIRE_TLS_KEY 必须同时设置");
+            std::process::exit(1);
+        }
+    };
 
     let db = if let Some(dir) = data_dir {
         PksDb::open_path(std::path::Path::new(&dir)).unwrap_or_else(|e| {
@@ -45,6 +61,7 @@ async fn main() -> std::io::Result<()> {
         MyWireConfig {
             addr,
             api_key,
+            tls,
             ..Default::default()
         },
     )

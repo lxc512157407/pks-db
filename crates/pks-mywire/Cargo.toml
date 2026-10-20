@@ -26,3 +26,16 @@ sha1 = "0.10"
 # caching_sha2_password fast path（SCRAM 变换校验，mywire ② 一期）
 sha2 = "0.10"
 tracing = "0.1"
+# TLS（BATCH-107）：SSLRequest 升级（rustls 环形 provider，与 pks-pgwire/tls
+# 同版本同 provider，避免同进程双 CryptoProvider 冲突）。
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"], optional = true }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"], optional = true }
+rustls-pemfile = { version = "2", optional = true }
+rustls-pki-types = { version = "1", optional = true }
+
+[features]
+default = []
+# MySQL 协议级 TLS（SSLRequest → 'S' → rustls 握手）。关掉时配置 tls = 启动
+# 报错（fail-fast），明文路径行为不变。
+tls = ["dep:tokio-rustls", "dep:rustls", "dep:rustls-pemfile", "dep:rustls-pki-types"]
+
