@@ -2386,8 +2386,27 @@ pub fn row_to_json_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionE
     // 剥元素（批 I 同款语义：len 是行数，单行时 values() 平面取）。
     let vals: Vec<serde_json::Value> = match &args[0] {
         ScalarValue::List(arr) => {
-            let keys = list_array_strings(arr);
-            keys.into_iter().map(|k| serde_json::from_str(&k).unwrap_or(serde_json::Value::String(k))).collect()
+            use datafusion::arrow::array::Array as _;
+            // plan65 S14：元素级渲染改走共享渲染器（List/Struct 递归、
+            // 非有限浮点带引号）——`row((select array_agg(x) …))` 的
+            // List<List<Int64>> 承载此前落 list_array_strings 空集（`{}`
+            // 实锚）；标量元素与旧口径一致（数字/字符串/布尔）。
+            if arr.len() == 1 {
+                let child = arr.value(0);
+                (0..child.len())
+                    .map(|j| {
+                        let sv = ScalarValue::try_from_array(child.as_ref(), j)
+                            .unwrap_or(ScalarValue::Null);
+                        let text = crate::json_value_render::render_scalar_value(&sv, false);
+                        serde_json::from_str(&text).unwrap_or(serde_json::Value::Null)
+                    })
+                    .collect()
+            } else {
+                let keys = list_array_strings(arr);
+                keys.into_iter()
+                    .map(|k| serde_json::from_str(&k).unwrap_or(serde_json::Value::String(k)))
+                    .collect()
+            }
         }
         ScalarValue::Utf8(Some(arr_text))
         | ScalarValue::LargeUtf8(Some(arr_text))
@@ -2424,6 +2443,14 @@ pub fn array_to_json_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusio
         return Err(exec_error(
             "array_to_json requires 1 or 2 arguments".to_string(),
         ));
+    }
+    // plan65 S14：List 承载（array_agg 产物 / ARRAY[...] 构造）——按元素
+    // 递归渲染（含嵌套 List 与 Struct 匿名 record）。此前只认 Utf8 → 一律
+    // NULL（`array_to_json(array_agg(x))` 空串实锚）。
+    if let ScalarValue::List(_) = &args[0] {
+        return Ok(ScalarValue::Utf8(Some(
+            crate::json_value_render::render_scalar_value(&args[0], false),
+        )));
     }
     let ScalarValue::Utf8(Some(arr_text)) = &args[0] else {
         return Ok(ScalarValue::Utf8(None));
@@ -2501,6 +2528,41 @@ pub fn row_to_json_udf() -> ScalarUDF {
     ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
         "row_to_json",
         row_to_json_impl,
+        Signature::variadic_any(Volatility::Immutable),
+    ))
+}
+
+/// `pks_row_to_json_named(names_json, v1, v2, ...)`（plan65 S14）：
+/// 子查询别名复合行折叠的内部 UDF——改写层把 `row_to_json(q)` 展开成
+/// 「列名清单 + 逐列引用」（`q` 在 DF 里无复合行绑定，`No field named q`）。
+/// 输出 json 紧凑口径 + 列序（`json.slt:386` `{"float8field":"NaN"}` 实锚）。
+#[cfg(feature = "datafusion-integration")]
+pub fn pks_row_to_json_named_impl(
+    args: &[ScalarValue],
+) -> Result<ScalarValue, DataFusionError> {
+    let Some(ScalarValue::Utf8(Some(names_text))) = args.first() else {
+        return Err(exec_error(
+            "pks_row_to_json_named requires names payload".to_string(),
+        ));
+    };
+    let names = crate::json_value_render::decode_names(names_text)
+        .map_err(exec_error)?;
+    if names.len() != args.len() - 1 {
+        return Err(exec_error(format!(
+            "pks_row_to_json_named arity mismatch: {} names vs {} values",
+            names.len(),
+            args.len() - 1
+        )));
+    }
+    let body = crate::json_value_render::render_named_object(&names, &args[1..], false);
+    Ok(ScalarValue::Utf8(Some(body)))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn pks_row_to_json_named_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+        "pks_row_to_json_named",
+        pks_row_to_json_named_impl,
         Signature::variadic_any(Volatility::Immutable),
     ))
 }

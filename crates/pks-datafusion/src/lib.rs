@@ -91,6 +91,8 @@ pub mod projection_in_subquery;
 pub mod mysql_type_bridge;
 #[cfg(feature = "sql-compat")]
 pub mod pg_json_agg;
+#[cfg(feature = "sql-compat")]
+pub mod pg_row_json;
 pub mod read_csv_table_fn;
 pub mod read_arrow_table_fn;
 pub mod read_parquet_table_fn;

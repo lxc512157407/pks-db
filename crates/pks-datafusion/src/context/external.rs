@@ -307,6 +307,11 @@ impl PksSessionContext {
         ctx.register_udf(
             crate::sql_compat::jsonb_functions::array_to_json_udf(),
         );
+        // plan65 S14：子查询别名复合行折叠的命名对象件（df_aliasrow 改写
+        // `row_to_json(q)` 时按名引用；输出 json 紧凑口径 + 列序）。
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::pks_row_to_json_named_udf(),
+        );
         // plan65 S5c：populate/to_record 族的**投影形态**
         // （`SELECT json_populate_record(base, json)`）——FROM 形态走同名
         // UDTF，标量解析面无 UDF 时 DF 报 `Invalid function`（26 条实锚）。
@@ -386,6 +391,9 @@ impl PksSessionContext {
         // plan65 S13：json[b]_object_agg 聚合（PG 语义 UDAF：插入序、NULL key
         // 跳过、json/jsonb 两种输出格式；实现见 pg_json_agg.rs 文件头）。
         crate::datafusion::pg_json_agg::register_pg_json_object_aggs(ctx);
+        // plan65 S14：子查询别名复合行的 json[b]_agg 聚合（命名对象数组，
+        // json 紧凑 / jsonb 空格两口径；实现见 pg_row_json.rs 文件头）。
+        crate::datafusion::pg_row_json::register_pg_row_json_aggs(ctx);
         ctx.register_udf(create_jsonb_pretty_udf().expect("jsonb_pretty_udf"));
         // plan63 批 H：`jsonb_path_query_tz` 拆独立 UDF（原批 D with_aliases
         // 零包装收编）——时区语境真实分叉：time↔timetz 跨型比较仅 `_tz`

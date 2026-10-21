@@ -1017,3 +1017,73 @@ JSON 透传（PG `to_json(text)` 应加引号），语料无该形态。DISTINCT
 505→378 的假回归）；PG regress pinned 语料必须带 `SLT_BOOL_STYLE=tf`
 （该开关同时把 NULL 单元格渲染为空串，缺它会连带 `pg_input_error_info`
 空列形态翻车）。后续对拍一律显式带此变量。
+
+### 2026-10-21 S14：裸别名折叠——表函数别名当标量 + 子查询别名复合行
+
+**背景**：S13 后 json/jsonb 错误榜排除全文检索族（他窗口施工面）的第二梯队即
+`Schema error: No field named x/q` 族——13 条 query + 2 条 statement（另 7 条
+`table 'rows' not found`（5 stmt + 2 query）是 CTAS 失败的级联）。两类 PG 语义在 DF 里没有绑定。
+
+**实现①表函数别名当标量**（`router/df_aliasrow.rs`）：
+`FROM generate_series(…)/range(…)/unnest(…) x` 中 `x` 在 PG 里是函数输出列名，
+DF 里是表限定符（`Valid fields are x.value`）。改写 `x` → `x.value`、`x.*` →
+`x.value`；投影位裸 `x` 保留列名（`SELECT x` → `x.value AS x`——CTAS 建出的
+`rows` 列名必须是 x/y，下游 5 条 `table 'rows' not found` 直接解锁）。
+`ROW(x.*, …)` 的限定通配是**函数实参**形态（`FunctionArgExpr::QualifiedWildcard`，
+Visitor 不回调 Expr），单独处理。
+
+**实现②子查询别名复合行**（同文件 + 新内部件）：
+`row_to_json(q)` / `json_agg(q)` / `jsonb_agg(q)` /
+`array_to_json(array_agg(q)[, false])` 中 `q` 是整行 → 按子查询投影列名展开为
+「列名 JSON 清单常量 + 逐列引用」，落到：
+- `pks_row_to_json_named`（sql-compat 标量 UDF，json 紧凑对象 + 列序；
+  `json.slt:386` `{"float8field":"NaN"}` 实锚）；
+- `pks_json_agg_named` / `pks_jsonb_agg_named`（`pg_row_json.rs` UDAF，数组
+  元素对象——json 紧凑 `{"b":1,"c":2}` / jsonb 空格 `{"b": "a1", "c": 4}`）。
+渲染统一走新共享件 `sql-compat/json_value_render.rs`：List/Struct 递归
+（匿名 record 键按位置 f1..fN，`json.slt:222` z 列实锚）、json 保原文
+（`json.slt:404` 内部空白不动）、jsonb 归一化、NaN/±Infinity 带引号。
+作用域递归覆盖派生表与表达式内标量子查询（`json.slt:292`
+`row((select array_agg(x) …))` 实锚）。
+
+**df_jsonop 三处根修**（S14 探针暴露的既有缺陷）：
+1. `ROW(…)` 实参里的 `x.*` 被 `filter_map` **静默丢弃**（z 列少字段、大查询
+   输出 `[[[1,2,3]],…]` 实锚）——还原为 `Expr::QualifiedWildcard` 交给折叠层；
+2. 数组元素里的 `ROW(…)` 此前折成 `make_array`（List）→ PG 期望的是
+   `{"f1":…,"f2":…}` **对象**——按 `make_array` 嵌套深度分流：顶层仍折
+   make_array（`row_to_json(row(1,'foo'))` 口径不变），嵌套保留 Struct
+   构造器（DF planner `struct(...)`）；
+3. `row_to_json` 的 List 承载改走共享渲染器（`row((select array_agg(x)))` 的
+   List<List<Int64>> 此前落空集 `{}` 实锚）。
+
+**效果**（v19 语料，`target/slt-ledger-s13` → `target/slt-ledger-s14d`）：
+
+| 文件 | query pass 前 | 后 |
+|:--|--:|--:|
+| json.slt | 120 / 251 | **129 / 251** |
+| jsonb.slt | 393 / 639 | **395 / 639** |
+| 合计 | 513 / 890（exec_err 89） | **524 / 890（exec_err 78）** |
+
+result_mismatch 288 前后不变（新增 0）；statements 468/28 → **470/26**
+（两条 `CREATE TEMP TABLE rows AS SELECT x, …` 由 statement error 转 ok）。
+
+**残余（2 条，均为 `pretty=true`）**：`json.slt:215` `array_to_json(…,true)` 与
+`json.slt:261` `row_to_json(q,true)`——PG 多行缩进口径；pinned 期望块是
+pg_regress 的「行内换行 + 行尾 `+`」形态，本 runner 逐行字面比对（无续行
+语义），且期望侧经 rowsort 按物理行排序，需 runner 侧配合才能对拍，挂账。
+
+**回归**：时间域五文件（timestamp/timestamptz/horology/date/interval）与 S12
+基线逐项一致；相邻面（rowtypes/json_encoding/jsonpath/jsonb_jsonpath/
+jsonpath_encoding/arrays）与 day0 基线持平或改善，S14b→S14d 两次测量逐项
+不变；jsonb_jsonpath 的 3 条 mismatch 全为 `@@` 标量比较 / `keyvalue()` 求值
+语义（与别名/ROW 折叠不相交，归他批）。
+
+**验证**：`df_aliasrow` 单测 7/7（表函数别名→value / 投影列名保留 / 三种
+复合展开 / `*` 投影不展开 / 无 json 聚合不触发）、`pg_row_json` 4/4、
+`json_value_render` 5/5；`cargo check -p pks-datafusion --lib --features
+sql-compat` 0 error。
+
+**诚实边界**：普通表别名（`jsonb_agg(q) FROM rows q`，列清单静态不可知）不
+展开；子查询投影含 `*`/未命名复杂表达式不展开；`row_to_json(q,true)` /
+`array_to_json(…,true)` 不展开（见残余）；表函数别名与真实列同名时按别名
+折叠（PG 本身歧义，语料无此形态）。

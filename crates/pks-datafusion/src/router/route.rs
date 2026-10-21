@@ -1003,6 +1003,25 @@ impl PksSqlRouter {
             None => (sql, stmt),
         };
 
+        // ===== 裸别名折叠（plan65 S14）=====
+        // 表函数别名当标量（FROM generate_series(…) x → x.value）与子查询
+        // 别名复合行展开（row_to_json(q)/json[b]_agg(q) → pks_*_named）。
+        // 置于 df_jsonop 之后：ROW 构造器已转 make_array、实参 cast 已剥，
+        // 本 pass 只做作用域内的引用折叠；无命中零开销。
+        let aliasrow_buf: Option<(String, sqlparser::ast::Statement)> = match stmt {
+            Some(s) if super::df_aliasrow::needs_aliasrow_rewrite(s) => {
+                let mut s2 = s.clone();
+                super::df_aliasrow::rewrite_aliasrow(&mut s2);
+                let text = super::df_compat::sanitize_rendered_sql(&s2.to_string());
+                Some((text, s2))
+            }
+            _ => None,
+        };
+        let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &aliasrow_buf {
+            Some((s, st)) => (s.as_str(), Some(st)),
+            None => (sql, stmt),
+        };
+
         // ===== AT TIME ZONE 改写（plan65 S1 残差，BATCH-114）=====
         // `Expr::AtTimeZone` 按左操作数是否 ::timestamptz 分派双向 UDF
         // （naive→timestamptz / tz-aware→timestamp）。AST 与文本同源

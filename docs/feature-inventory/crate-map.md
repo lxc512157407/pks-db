@@ -160,6 +160,7 @@
 | `crates/pks-sql-compat/src/functions.rs` + 函数族模块 | SQL 函数扩展主模块（类型系统配套函数面入口） |
 | `crates/pks-sql-compat/src/math_functions/` / `date_functions/` / `decimal_functions.rs` / `jsonb_functions.rs` / `array_enum_uuid_functions.rs` / `spatial_functions.rs` / `vector_sql_functions.rs` | 兼容函数族（数学/日期/Decimal/JSONB/数组枚举 UUID/空间/向量） |
 | `crates/pks-sql-compat/src/jsonpath_functions.rs` | PG jsonpath 求值器 + `jsonb_path_*` 五函数（plan63 批 C，2026-10-16；Dec 精确十进制/JVal 求值域/词法解析器/求值器/PG jsonb 文本渲染器非门控 + UDF 桥门控；代录同事 WIP——crate-map 门拦提交时按模块 //! 头注释补行） |
+| `crates/pks-sql-compat/src/json_value_render.rs` | ScalarValue → PG JSON 文本渲染（plan65 S14：json 紧凑 / jsonb 空格双口径、List/Struct 递归、json 保原文、NaN/±Infinity 带引号；供 json_agg 翻译层与 row_to_json 命名对象共用） |
 | `crates/pks-sql-compat/src/math_functions/pg_input_functions.rs` | PG 输入校验函数族 `pg_input_is_valid` / `pg_input_error_info`（BATCH-95：65 类型分派校验器 + 标量 UDF + 4 列 SRF；PG 文案逐字对齐，199 条语料钉住单测；reg*/aclitem 名称解析诚实降级） |
 | `crates/pks-sql-compat/src/lib_impl/` | lib.rs 实现域（plugin 路径 = pgwire/MCP，只有 DSQP 执行层无 DataFusion）：`ddl` / `dml_enh`（转译器表达不了的 DML 引擎原语等价编排）/ `merge`（MERGE INTO 编排）/ `update_semantics`（plan62 F-03：0 行命中 no-op + 赋值列校验）/ `plugin` / 集成测试 |
 
@@ -176,6 +177,7 @@
 | `crates/pks-datafusion/src/mysql_type_bridge/`（MySQL 类型桥，含 `text_rewrite/` 文本预处理）/ `foreign_provider.rs` / `txn_session_registry.rs` / `context/`（PksSessionContext）/ `cache.rs` / `recursive_depth_guard.rs`（递归深度护栏） | MySQL 类型桥 / 外部表 provider / 事务会话注册 / Context / 缓存 / 递归护栏 |
 | `crates/pks-datafusion/src/check_estimated_rows_table_fn.rs` | PG 回归辅助表函数 `check_estimated_rows`（plan63 批 E：SQL→(estimated, actual) 单行对拍，pg-regress 扩展统计验证用） |
 | `crates/pks-datafusion/src/pg_json_agg.rs` | PG `json_object_agg` / `jsonb_object_agg` 聚合 UDAF（plan65 S13：插入序、NULL key 跳过、json/jsonb 双输出格式、DISTINCT 自去重） |
+| `crates/pks-datafusion/src/pg_row_json.rs` | 子查询别名复合行的 JSON 聚合 UDAF（plan65 S14：`pks_json[b]_agg_named`——列名清单 + 逐列值组对象数组，json 紧凑 / jsonb 空格） |
 
 ### feature crate 一览（一行一 crate）
 

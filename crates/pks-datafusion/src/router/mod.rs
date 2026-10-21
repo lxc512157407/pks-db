@@ -184,6 +184,9 @@ mod df_compat;
 mod df_jsonop;
 /// PG `AT TIME ZONE` 双向转换改写（plan65 S1 残差，BATCH-115）。
 mod df_attimezone;
+/// 裸别名折叠（plan65 S14）：表函数别名当标量（x→x.value）+ 子查询别名
+/// 复合行展开（row_to_json(q)/json[b]_agg(q) → 命名内部函数）。
+mod df_aliasrow;
 mod df_vectorop;
 mod df_decorrelate;
 mod df_enumop;

@@ -608,13 +608,26 @@ fn left_is_json_typed(e: &Expr) -> bool {
     }
 }
 
-/// `make_array(v1, v2, ...)` 调用（批 K ROW 构造器承载；与
+/// `make_array(...)` 调用（批 K ROW 构造器承载；与
 /// rewrite_pgvector_ops 文本层改写同款函数名，DF 内置求值）。
 fn make_array_call(values: Vec<Expr>) -> Expr {
     json_call("make_array", values)
 }
 
-fn json_call(name: &str, args: Vec<Expr>) -> Expr {
+/// plan65 S14：`make_array(...)` 节点判定（数组构造器深度配平用）。
+fn is_make_array_fn(expr: &Expr) -> bool {
+    matches!(
+        expr,
+        Expr::Function(f)
+            if matches!(
+                f.name.0.as_slice(),
+                [ObjectNamePart::Identifier(id)]
+                    if id.value.eq_ignore_ascii_case("make_array")
+            )
+    )
+}
+
+pub(crate) fn json_call(name: &str, args: Vec<Expr>) -> Expr {
     Expr::Function(Function {
         name: ObjectName(vec![ObjectNamePart::Identifier(Ident::new(name))]),
         uses_odbc_syntax: false,        parameters: FunctionArguments::None,
@@ -726,9 +739,21 @@ fn array_to_path_text(right: &Expr) -> Option<Expr> {
 pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
     struct Rw {
         changed: bool,
+        /// plan65 S14：ARRAY 构造器（文本层已改写为 make_array）嵌套深度。
+        /// 顶层 ROW 照旧折 make_array；嵌套在数组里的 ROW 保留 DF 结构构造
+        /// 器 `row(...)`（→ Struct）——PG 数组元素渲染为 `{"f1":…}` 对象
+        /// （json.slt:222 z 列实锚），折成 List 会丢记录字段语义。
+        array_depth: usize,
     }
     impl VisitorMut for Rw {
         type Break = ();
+        /// plan65 S14：离开数组构造器时退深度（与 pre_visit 的递增配平）。
+        fn post_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
+            if is_make_array_fn(expr) && self.array_depth > 0 {
+                self.array_depth -= 1;
+            }
+            ControlFlow::Continue(())
+        }
         /// FROM 表函数实参内的自定义类型 cast（plan65 S5b）：
         /// `json_populate_record(NULL::jpop, …)` 的 `TableFactor::Table{args}`
         /// 不经 `Expr::Function` 分支，单独在此剥除。
@@ -742,6 +767,11 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
             ControlFlow::Continue(())
         }
         fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
+            // plan65 S14：进入数组构造器（ARRAY[...] 文本层已转 make_array）
+            // 时记深度——其内的 ROW 不折 make_array（见 array_depth 注释）。
+            if is_make_array_fn(expr) {
+                self.array_depth += 1;
+            }
             // 取出当前节点（用占位临时替换），以便把子表达式移入函数调用。
             let replaced = std::mem::replace(expr, ast_value_placeholder());
             // MySQL `v MEMBER OF(arr)`（plan65 S3-MEMBER OF，innodb 291 条
@@ -847,14 +877,22 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                 self.changed = true;
                 // 注意：visitor 随后会下降进入新函数调用的参数（即原 left/right），
                 // 若其中还含 JSON 操作符会被继续改写（自底向上嵌套正确）。
-            } else if let Expr::Struct { values, .. } = replaced {
+            } else if let Expr::Struct { values, fields } = replaced {
                 // plan63 批 K：PG `ROW(v1, v2, ...)` 构造器（sqlparser
                 // `Expr::Struct`，PksDialect 下可达）→ `make_array(v1, v2)`
                 // ——row_to_json UDF 把到达的数组文本转 `{"f1":..,"f2":..}`
                 // 匿名字段对象（json.slt:145 锚）。非 JSON 语境的 Struct
                 // 同改写无害：DF55 无原生 Struct 值语义，make_array 是唯一
                 // 可执行承载。
+                // plan65 S14：数组元素里的 ROW 保持 Struct（DF planner 的
+                // `struct(...)` 承载），PG 数组元素渲染为 `{"f1":…}` 对象
+                // （json.slt:222 z 列实锚）；折 List 会丢字段名。
+                if self.array_depth > 0 {
+                    *expr = Expr::Struct { values, fields };
+                    return ControlFlow::Continue(());
+                }
                 let arr = make_array_call(values);
+                self.array_depth += 1;
                 *expr = arr;
                 self.changed = true;
             } else if json_family_cast(&replaced) {
@@ -959,6 +997,13 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                     [ObjectNamePart::Identifier(id)]
                         if id.value.eq_ignore_ascii_case("row")
                 ) {
+                    // plan65 S14：数组元素里的 ROW 保持 DF 结构构造器
+                    // （`row(...)` → Struct），不折 make_array——PG 数组元素
+                    // 渲染为 `{"f1":…,"f2":…}` 对象（json.slt:222 实锚）。
+                    if self.array_depth > 0 {
+                        *expr = Expr::Function(f);
+                        return ControlFlow::Continue(());
+                    }
                     let fargs = match std::mem::replace(
                         &mut f.args,
                         FunctionArguments::None,
@@ -970,6 +1015,22 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                         .into_iter()
                         .filter_map(|a| match a {
                             FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => Some(e),
+                            // plan65 S14：`ROW(x.*, …)` 的限定通配是**函数实参**
+                            // 形态（FunctionArgExpr::QualifiedWildcard），此前
+                            // filter_map 静默丢弃该元素（z 列少字段实锚）。
+                            // 还原成表达式交给 df_aliasrow 折叠为 `x.value`；
+                            // 非表函数别名作用域下保持通配、DF 诚实报错。
+                            FunctionArg::Unnamed(FunctionArgExpr::QualifiedWildcard(
+                                name,
+                            )) => Some(Expr::QualifiedWildcard(
+                                name,
+                                sqlparser::ast::helpers::attached_token::AttachedToken::empty(),
+                            )),
+                            FunctionArg::Unnamed(FunctionArgExpr::Wildcard) => Some(
+                                Expr::Wildcard(
+                                    sqlparser::ast::helpers::attached_token::AttachedToken::empty(),
+                                ),
+                            ),
                             _ => None,
                         })
                         .collect();
@@ -986,6 +1047,9 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                         *expr = Expr::Value(v);
                     } else {
                         *expr = make_array_call(exprs);
+                        // 新构造的 make_array 不会再触发 pre_visit 计数，
+                        // 这里补记以与 post_visit 的递减配平。
+                        self.array_depth += 1;
                     }
                     self.changed = true;
                     return ControlFlow::Continue(());
@@ -1023,7 +1087,7 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
             ControlFlow::Continue(())
         }
     }
-    let mut v = Rw { changed: false };
+    let mut v = Rw { changed: false, array_depth: 0 };
     // VisitorMut 入口方法是 `VisitMut::visit`（区别于 Visitor 的 `visit`，见 df_compat.rs）。
     let _ = sqlparser::ast::VisitMut::visit(stmt, &mut v);
     // plan63 批 C：SELECT 投影单表达式 jsonb_path_query → FROM 表函数（SRF 多行展开）。
