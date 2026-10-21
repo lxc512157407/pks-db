@@ -264,3 +264,25 @@ t30 段 rotate@57883 旋出 9466 keys → 终检哨兵 4044。**"残留→rotate
   （定位资产）、基线 JSON——保留，B49 复用。
 - v9 转正状态：**有条件通过**——三连绿达标但 z3-4 证明残余窗口未绝；
   B49 修复后需再过五连全绿方可移入正式门禁集。
+
+## 十、终局闭环（2026-10-22，根因终获 + 修复落地）
+
+§9.5 的挂起条款于此闭环：
+
+- **根因（第二通道，与 §9.3 两刀正交）**：bitcask `drop_table__shell` 旧实现
+  仅枚举 `live_keys`——rotate 旋冷后 `live_keys` 已空 → remove 循环 0 次 →
+  引擎 ns 零回收；`ensure_namespace` 见 `namespace_id` 仍存在即复用陈旧 ns；
+  `engine.remove` 仅查 `ns.index`，对"索引已清但 DI 仍在"的 rotate 异步清理
+  竞态残留盲视。三者串联即 §9.4 起的"低频残余窗口"：竞态随机决定 live_keys
+  是否已空，故同二进制交替红绿。（§9.4 曾猜测"compaction/vlog 时序"——
+  实为 DROP 清理面，非 compaction 时序，此处更正。）
+- **修复**（`crates/pks-bitcask/src/bitcask_backend/backend_impl/ddl.rs`）：
+  枚举 `live_keys ∪ 哈希索引 ∪ DI` 全键逐键 Remove 墓碑 + 兜底显式清空 ns
+  内存态。§9.3 两刀（同步 cleanup / DROP 复核补清）与 PaxBackend
+  `table_epochs` 纪元护栏不受影响、继续有效——四层纵深防御。
+- **验证**：`b48_drop_recreate_race` 200 轮竞态全绿（A=0/B=0/C=400 三检查点
+  全过，探针版与清除版各一轮）；`pks-bitcask --lib` 1102 passed / 0 failed。
+- **诚实边界**：完整五连 SLT harness（b47_harness v9 三段）尚未在新代码点
+  复跑——本轮验证的是聚焦竞态回归（200 轮）+ 库测试全量。五连全绿复跑列为
+  后续项（代码面已稳定时可排）。
+- 提交 `23a0eb47`（ddl.rs + BATCH-49.md §8），已推送。详见 BATCH-49 §8。

@@ -47,3 +47,11 @@ e7fd317ff docs(audit): 五连绿销账（本轮）
 ## 修订
 
 - v1（2026-10-09）：初版。v11.8 两案归因 + 门禁 CI + index 雷史 + 提交清单。
+- v2（2026-10-22）：**补终局指针**——本文 §二"战役收口"之后幽灵行仍有回潮
+  （BATCH-49 §7.4 未归因非确定性窗口），根因已于 2026-10-22 终获并修复：
+  bitcask `drop_table__shell` 仅枚举 live_keys（rotate 旋冷后为空 → remove
+  0 次 → ns 零回收）+ ensure_namespace 复用陈旧 ns + engine.remove 盲视 DI
+  残留；修复=枚举全键逐键墓碑+兜底清空 ns 内存态。验证：b48_drop_recreate_race
+  200 轮全绿 + pks-bitcask lib 1102 passed。提交 `23a0eb47`（已推送）。
+  完整记载见 `docs/audit/BATCH-49.md` §8；§二"单发绿≠绝对安全"的置信边界
+  告诫依旧有效（五连 SLT harness 复跑仍列后续）。

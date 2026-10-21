@@ -4,6 +4,13 @@
 //! 旧表行被注册进【新表】= 幽灵行（重建后 count>0）。修复：table_epochs
 //! 纪元护栏（create/drop 递增 + rotate 注册前校验，不一致丢弃本轮产物）。
 //!
+//! 第二通道（2026-10-22 根因终获，BATCH-49 §8）：bitcask drop_table__shell
+//! 旧实现仅枚举 live_keys——rotate 旋冷后 live_keys 已空 → remove 0 次 →
+//! 引擎 ns 零回收；ensure_namespace 复用陈旧 ns + engine.remove 盲视 DI
+//! 竞态残留 → 同名表 CREATE 后幽灵读。修复：枚举 live_keys∪哈希索引∪DI
+//! 全键逐键墓碑 + 兜底清空 ns 内存态（DI/索引/live_keys/record_count）。
+//! 纪元护栏与本修复各自独立有效，构成本测试的纵深防御。
+//!
 //! v1 教训（诚实边界）：v1 的对账点在新世界重插之后，而幽灵键与新插键同
 //! 区间——重插去重后 count 恒=n，竞态即使发生也不可见。v2 把检查点钉在
 //! 【重建完成 → 新世界写入之前】：此窗口内任何 count>0 都是幽灵。
