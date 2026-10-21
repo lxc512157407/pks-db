@@ -229,3 +229,92 @@ fn gin_probe_eager_scan_prunes() {
         }
     }
 }
+
+/// delta 尾块（开库后写入的 buffer 行）也参与 GIN 行级剪枝。
+///
+/// 链路：open_path_lazy 后 `insert` 若干新行 → 这些行进 `buffer` →
+/// `build_lazy_stream` 物化为 delta 尾块（Compact 逐值载体，无 posting）→
+/// `next_tail` 走 `tail_keep_rows` 行级必要条件判定。
+///
+/// 锚定两向：剪掉的行必假（谓词真值行一个不丢）+ 保留的行不缺（不多留）。
+#[test]
+fn gin_probe_prunes_delta_tail_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    make_lazy_dir(dir.path(), 100); // stable：偶数行 {"a":..}、奇数行 {"b":..}
+    let mut b = PaxBackend::open_path_lazy(dir.path()).expect("open_path_lazy");
+
+    // delta 尾行：键 200..210，偶数含 "a"、奇数含 "b"（与 stable 同构）
+    for i in 200..210i64 {
+        let data = if i % 2 == 0 {
+            serde_json::json!({"a": i})
+        } else {
+            serde_json::json!({"b": i})
+        };
+        let mut row = HashMap::new();
+        row.insert("id".to_string(), serde_json::json!(i));
+        row.insert("data".to_string(), data);
+        b.insert("gin_t", i, row).unwrap();
+    }
+
+    let fields = vec!["id".to_string(), "data".to_string()];
+    let hints: HashMap<String, pks_common::storage_backend::RangeHint> = HashMap::new();
+
+    // 无探测基线：stable 100 + delta 10 = 110
+    let (full, _) = b.lazy_chunk_stream("gin_t", &fields, &hints, &[]).unwrap().unwrap();
+    let full_keys = drain(&full);
+    assert_eq!(full_keys.len(), 110, "无探测 = stable 100 + delta 10");
+    assert!(
+        full_keys.iter().any(|k| (200..210).contains(k)),
+        "delta 尾行应进入流"
+    );
+
+    // ? 'a'（all=true 必要条件）：stable 偶数 50 行 + delta 偶数 5 行
+    let probe_a = GinProbe {
+        column: "data".into(),
+        keys: vec!["a".into()],
+        all: true,
+    };
+    let (stream, _) = b
+        .lazy_chunk_stream("gin_t", &fields, &hints, &[probe_a])
+        .unwrap()
+        .unwrap();
+    let pruned = drain(&stream);
+    assert_eq!(
+        pruned,
+        full_keys
+            .iter()
+            .filter(|k| *k % 2 == 0)
+            .copied()
+            .collect::<Vec<_>>(),
+        "剪后行集 = 键 'a' 候选（stable + delta 偶数行），delta 尾行不漏剪也不误剪"
+    );
+    assert_eq!(pruned.len(), 55, "真剪了（110 → 55），含 5 个 delta 尾行");
+
+    // ?| 'a','b'（all=false 并集）：键空间对半分 → 两半都留（不多留不少留）
+    let probe_any = GinProbe {
+        column: "data".into(),
+        keys: vec!["a".into(), "b".into()],
+        all: false,
+    };
+    let (stream, _) = b
+        .lazy_chunk_stream("gin_t", &fields, &hints, &[probe_any])
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        drain(&stream),
+        full_keys,
+        "并集覆盖全部键空间 = 全量行（含 delta 尾行）"
+    );
+
+    // ?& 'a','b'（all=true 交集）：无行同时有两键 → delta 尾行也须被剪光
+    let probe_all = GinProbe {
+        column: "data".into(),
+        keys: vec!["a".into(), "b".into()],
+        all: true,
+    };
+    let (stream, _) = b
+        .lazy_chunk_stream("gin_t", &fields, &hints, &[probe_all])
+        .unwrap()
+        .unwrap();
+    assert!(drain(&stream).is_empty(), "交集空 = 0 行（delta 尾行全剪）");
+}

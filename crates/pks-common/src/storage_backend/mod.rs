@@ -5,7 +5,9 @@
 use std::collections::HashMap;
 
 pub use columns::{ChunkColumn, ColumnarChunk, NumericOrStr, RangeBound, RangeHint, SealedRegionMeta};
-pub use gin_probe::{gin_canonical_key, gin_keys_for_row, GinProbe};
+pub use gin_probe::{
+    gin_canonical_key, gin_keys_for_compact, gin_keys_for_row, gin_row_may_match, GinProbe,
+};
 pub use nullmask::NullMask;
 pub use storage_trait::{ColumnarChunkIter, StorageBackend};
 pub use varlen::VarLenBuffer;

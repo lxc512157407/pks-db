@@ -52,6 +52,9 @@ pub mod storage {
         // plan37：无锁并行流需要真实 PaxBackend（downcast）与 LazyChunkStream
         pub use pks_storage::pax_backend::pax_lazy_stream;
         pub use pks_storage::pax_backend::PaxBackend;
+        /// C-2 深化：GIN 候选率仪表快照（provider 侧取基线/终值，
+        /// EXPLAIN ANALYZE 逐 plan 归因剪枝率）。
+        pub use pks_storage::pax_backend::utils::gin_prune_snapshot;
         pub mod types {
             pub use pks_common::value::{CompactValue, Row, SmallStr};
         }

@@ -303,6 +303,15 @@ impl super::PaxTable {
                 }
                 if abandon { None } else { keep }
             };
+            // C-2 候选率仪表（eager 路径）：与 lazy 同口径——只计 GIN 必要条件，
+            // 放弃剪枝（posting 缺位）的块不计候选也不计剪掉。
+            if let Some(set) = gin_keep.as_ref() {
+                let cand = block.keys.len() as u64;
+                crate::pax_backend::utils::gin_prune_record(
+                    cand,
+                    cand.saturating_sub(set.len() as u64),
+                );
+            }
             if gin_keep.as_ref().is_some_and(|s| s.is_empty()) {
                 continue; // 零候选：整块跳过
             }

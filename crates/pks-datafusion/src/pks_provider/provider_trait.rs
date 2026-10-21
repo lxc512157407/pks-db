@@ -77,6 +77,20 @@ scan_impl(self, state, projection, filters, limit).await
                     if matches!(f, Expr::Like(_) | Expr::SimilarTo(_)) {
                         return TableProviderFilterPushDown::Inexact;
                     }
+                    // C-2 深化（2026-10-21）：JSON 包含谓词的 GIN 倒排剪枝
+                    // 依赖谓词进 `scan(filters)`（`build_inverted_index_selections`
+                    // 从中识别 `json_contains`/`jsonb_exists*` 改写产物）。这些
+                    // 谓词是 ScalarFunction 形态，`try_push_filter` 解析不出
+                    // `列 op 字面量` 三元组 → 此前一律 Unsupported，optimizer
+                    // 直接把谓词挡在 TableScan.filters 之外（与 Like 同款坑），
+                    // GIN 探测从未到达过存储层。
+                    //
+                    // 声明 Inexact = "可能应用"：我们只在存储层用它做**必要
+                    // 条件剪枝**（不真删行语义由 FilterExec 兜底终判），零
+                    // 正确性风险；收益是倒排剪枝真正生效。
+                    if is_json_gin_udf(f) {
+                        return TableProviderFilterPushDown::Inexact;
+                    }
                     return TableProviderFilterPushDown::Unsupported;
                 };
                 // 仅 $eq 点查声明 Exact——与 scan() 的 build_eq_filters 严格一致
@@ -254,3 +268,17 @@ fn json_minmax(
     }
 }
 
+/// C-2 深化：谓词是否为 JSON 包含族 UDF（`json_contains` / `jsonb_exists*`
+/// ——`@>`/`?`/`?|`/`?&` 经 `df_jsonop` 改写的产物）。
+///
+/// 声明口径与 [`crate::pks_provider::pushdown_range::InvertedIndexKind`] 的
+/// UDF 名表**同源**（复用其判定，不另立名单——两份名单漂移 = 剪枝静默失效）。
+fn is_json_gin_udf(expr: &Expr) -> bool {
+    let Expr::ScalarFunction(sf) = expr else {
+        return false;
+    };
+    matches!(
+        sf.func.name(),
+        "json_contains" | "jsonb_exists" | "jsonb_exists_any" | "jsonb_exists_all"
+    )
+}

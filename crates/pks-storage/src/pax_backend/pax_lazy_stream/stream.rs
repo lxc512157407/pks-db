@@ -375,6 +375,16 @@ impl LazyChunkStream {
                             if abandon {
                                 gin_keep = None;
                             }
+                            // C-2 候选率仪表：stable 块按**行**计量——进入
+                            // 判定的块行数 vs 被剪掉的行数。放弃剪枝的块记
+                            // 候选 = 剪掉 = 0（剪枝率口径里不计未剪的块）。
+                            if let Some(set) = gin_keep.as_ref() {
+                                let cand = block.keys.len() as u64;
+                                crate::pax_backend::utils::gin_prune_record(
+                                    cand,
+                                    cand.saturating_sub(set.len() as u64),
+                                );
+                            }
                         }
                         if projected == Some(&[] as &[usize]) {
                             // keys_only：0 列 chunk，行数由 keys 携带（delta 行级排除照常）
@@ -432,61 +442,123 @@ impl LazyChunkStream {
         };
         // 十八期修复（r22 契约 + 点查探针挖出）：delta 尾行补 key_range
         // 行级过滤——尾块不参与块级剪枝（无 zone map），但行过滤语义与
-        // stable 块一致（窗外行不产出）。此前该缺失被"空批次提前终止"
-        // bug 掩盖：流在尾块之前就断了，窗外尾行从未走到消费方。
-        let filtered = match self.key_range {
-            Some((lo, hi)) => {
-                let keep: Vec<usize> = chunk
-                    .keys
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, k)| (lo..=hi).contains(k))
-                    .map(|(i, _)| i)
-                    .collect();
-                if keep.is_empty() {
-                    return self.next_tail(); // 本尾块全在窗外 → 继续下一尾块
-                }
-                pks_common::storage_backend::ColumnarChunk {
-                    keys: keep.iter().map(|&i| chunk.keys[i]).collect(),
-                    columns: chunk
-                        .columns
-                        .iter()
-                        .map(|c| {
-                            use pks_common::storage_backend::ChunkColumn;
-                            match c {
-                                ChunkColumn::I64 { values, nulls } => ChunkColumn::I64 {
-                                    values: keep.iter().map(|&i| values[i]).collect(),
-                                    nulls: NullMaskAlias::new(mask_gather(nulls.bits(), &keep)),
-                                },
-                                ChunkColumn::SharedI64 { values, nulls } => {
-                                    ChunkColumn::SharedI64 {
-                                        values: std::sync::Arc::new(
-                                            keep.iter().map(|&i| values[i]).collect(),
-                                        ),
-                                        nulls: std::sync::Arc::new(NullMaskAlias::new(
-                                            mask_gather(nulls.bits(), &keep),
-                                        )),
-                                    }
-                                }
-                                _ => {
-                                    // 其他变体逐值 Compact 重组（尾块行数 =
-                                    // delta 行数，量级小，无热路径顾虑）
-                                    let mut out = Vec::with_capacity(keep.len());
-                                    for &i in &keep {
-                                        out.push(c.get_compact(i));
-                                    }
-                                    ChunkColumn::Compact(out)
-                                }
-                            }
-                        })
-                        .collect(),
-                    field_names: chunk.field_names.clone(),
-                }
-            }
-            None => chunk,
+        // stable 块一致（窗外行不产出）。
+        //
+        // C-2 深化：尾行补 GIN 行级必要条件剪枝（stable 块走 posting 候选集，
+        // 尾块是 Compact 逐值载体无 posting → 走 gin_row_may_match 逐行判定，
+        // 与块级 candidate_set 语义逐字一致：all=全含 / any=任含 / 无法判定保留）。
+        // 两级过滤（key_range 行窗 + GIN 行级）合成同一 keep 索引集，只重组一次。
+        let keep_rows = tail_keep_rows(
+            &chunk,
+            self.projected_cols.as_deref(),
+            &self.gin_probes,
+            self.key_range,
+        );
+        let keep_all: Vec<usize> = match keep_rows {
+            Some(k) if k.is_empty() => return self.next_tail(), // 全被剪空 → 下一尾块
+            Some(k) if k.len() == chunk.keys.len() => return Some(Ok(chunk)), // 无一行被剪
+            Some(k) => k,
+            None => return Some(Ok(chunk)), // 无过滤条件 → 零拷贝直返
         };
-        Some(Ok(filtered))
+        Some(Ok(pks_common::storage_backend::ColumnarChunk {
+            keys: keep_all.iter().map(|&i| chunk.keys[i]).collect(),
+            columns: chunk
+                .columns
+                .iter()
+                .map(|c| {
+                    use pks_common::storage_backend::ChunkColumn;
+                    match c {
+                        ChunkColumn::I64 { values, nulls } => ChunkColumn::I64 {
+                            values: keep_all.iter().map(|&i| values[i]).collect(),
+                            nulls: NullMaskAlias::new(mask_gather(nulls.bits(), &keep_all)),
+                        },
+                        ChunkColumn::SharedI64 { values, nulls } => {
+                            ChunkColumn::SharedI64 {
+                                values: std::sync::Arc::new(
+                                    keep_all.iter().map(|&i| values[i]).collect(),
+                                ),
+                                nulls: std::sync::Arc::new(NullMaskAlias::new(mask_gather(
+                                    nulls.bits(),
+                                    &keep_all,
+                                ))),
+                            }
+                        }
+                        _ => {
+                            // 其他变体逐值 Compact 重组（尾块行数 =
+                            // delta 行数，量级小，无热路径顾虑）
+                            let mut out = Vec::with_capacity(keep_all.len());
+                            for &i in &keep_all {
+                                out.push(c.get_compact(i));
+                            }
+                            ChunkColumn::Compact(out)
+                        }
+                    }
+                })
+                .collect(),
+            field_names: chunk.field_names.clone(),
+        }))
     }
+}
+
+/// delta 尾块行级过滤：key_range 行窗 + GIN 行级必要条件，返回保留行下标。
+///
+/// 返回 `None` = 无任何过滤条件（调用方零拷贝直返）；`Some(vec![])` = 全被剪空。
+///
+/// `projected_cols`：`Some(proj)` 时探测列的**实体列序**需映射到 chunk 列序
+/// （投影子集）；`None`（全列）时恒等映射。映射不到的探测在构造期已被丢弃，
+/// 此处再兜一层 `true`（保留行，方向安全：多查不少查）。
+///
+/// GIN 语义与块级 `GinPosting::candidate_set` 逐字一致：`all=true` 全含（`?&`/`@>`），
+/// `all=false` 任含（`?|`）；`gin_row_may_match` 对无法判定的值恒返回 `true`。
+fn tail_keep_rows(
+    chunk: &pks_common::storage_backend::ColumnarChunk,
+    projected_cols: Option<&[usize]>,
+    gin_probes: &[(usize, pks_common::storage_backend::GinProbe)],
+    key_range: Option<(i64, i64)>,
+) -> Option<Vec<usize>> {
+    use pks_common::storage_backend::{ChunkColumn, gin_row_may_match};
+    let probes: Vec<(usize, &pks_common::storage_backend::GinProbe)> = gin_probes
+        .iter()
+        .filter_map(|(ci, probe)| {
+            let pos = match projected_cols {
+                Some(proj) => proj.iter().position(|p| *p == *ci)?,
+                None => *ci,
+            };
+            Some((pos, probe))
+        })
+        .collect();
+    if key_range.is_none() && probes.is_empty() {
+        return None;
+    }
+    // 候选率仪表：只计 GIN 必要条件这一类剪枝，key_range 行窗剪枝不混入
+    // （两类剪枝口径互不污染）。gin_kept 单独数——只统计过了 GIN 判定的行，
+    // 避免与 key_range 剪掉的行混算。
+    let mut gin_kept = 0u64;
+    let keep: Vec<usize> = (0..chunk.keys.len())
+        .filter(|i| {
+            let i = *i;
+            if let Some((lo, hi)) = key_range
+                && !(lo..=hi).contains(&chunk.keys[i])
+            {
+                return false;
+            }
+            // 无 GIN 探测 = 无 GIN 约束 → 放行（只受 key_range 行窗约束）
+            let gin_ok = probes.is_empty()
+                || probes.iter().all(|(pos, probe)| match chunk.columns.get(*pos) {
+                    Some(c) => gin_row_may_match(&c.get_compact(i), &probe.keys, probe.all),
+                    None => true,
+                });
+            if gin_ok {
+                gin_kept += 1;
+            }
+            gin_ok
+        })
+        .collect();
+    if !probes.is_empty() {
+        let cand = chunk.keys.len() as u64;
+        crate::pax_backend::utils::gin_prune_record(cand, cand.saturating_sub(gin_kept));
+    }
+    Some(keep)
 }
 
 /// 旧 `scan_columns_iter` 接口的适配器（串行消费同一流，解码逻辑单份）。

@@ -13,6 +13,7 @@ pub mod pax_lazy;
 pub mod pax_stream;
 mod type_convert;
 mod zone_map;
+mod gin_prune;
 #[cfg(test)]
 mod zone_map_compute_tests;
 
@@ -34,6 +35,9 @@ pub use type_convert::{
     column_value_to_compact, compact_slice_to_row, json_to_column_value, values_to_row,
     vec_values_to_row,
 };
+
+// GIN 候选率仪表
+pub use gin_prune::{gin_prune_record, gin_prune_reset, gin_prune_snapshot};
 
 // Zone Map
 pub use zone_map::{

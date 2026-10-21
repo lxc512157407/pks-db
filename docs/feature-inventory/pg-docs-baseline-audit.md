@@ -325,6 +325,31 @@ MySQL 26.10 GA。**PKS-DB 证据锚点**：源码符号/语料/`feature_matrix_p
     DSQP native 与 router 两通道共用单点防口径漂移）；gin 臂同步改为透传（引擎按
     using=gin 翻转 json_gin，两通道同语义，不再映射 fulltext）。
     复验：pks-sql-compat lib 506 过（4 失败均既有挂账）。
+  - **深化三项 + 一个真缺口（已完成，2026-10-21 三轮）**：
+    - **delta 尾块行级剪枝**：尾块是 `Compact` 逐值载体无 posting → 新增
+      `gin_keys_for_compact` / `gin_row_may_match`（与建侧同键空间，无法判定恒保留），
+      `tail_keep_rows` 把行窗+GIN 合成一次重组。测试 `gin_probe_prunes_delta_tail_rows`
+      （110 → 55，红绿举证过）。
+    - **GIN 节 zstd**：新增 `GINZ` 变体（`[raw_len][comp_len][zstd流]`，512B 阈值负收益回退），
+      复用 VAR 段 `with_v5_zstd` 口径；`GIN1` 保持向后兼容。测试 +2。
+    - **EXPLAIN 候选率**：`pax_backend::utils::gin_prune`（行级 candidate/pruned 计数，
+      放弃剪枝的块与 key_range 剪枝均不混入）+ DF 原生 `PruningMetrics("gin_candidate_pruning")`
+      （provider 取扫描前基线；eager 立即回填、lazy 流尽 Once 门回填；无谓词不挂指标）。
+      测试 `gin_prune_metrics_tests` 2（pruned=2048/matched=2048；?|`pruned=0`；无谓词指标不存在）。
+    - **⚠️ 顺带修的真缺口（写候选率测试时探针计划树发现）**：`json_contains` /
+      `jsonb_exists*` 是 ScalarFunction 形态，`try_push_filter` 解析不出三元组 →
+      `supports_filters_pushdown` 返 `Unsupported` → optimizer 把谓词挡在
+      `TableScan.filters` 外（**与 Like 同款坑**）→ **GIN 探测从未到达存储层，
+      整条 C-2 剪枝链路在真实 SQL 面上是死的**（此前所有 GIN 测试都在存储层/
+      provider 识别层自造夹具，绕过了 pushdown 声明面）。修：`is_json_gin_udf` 声明
+      `Inexact`（UDF 名表与 `InvertedIndexKind::from_udf_name` 同源，不另立名单）。
+      **教训**：剪枝类能力的端到端测试必须从 SQL 谓词进（pushdown 声明 → 计划树 → 指标），
+      只在执行层测会漏掉「谓词压根没下推」这类断链。
+    - 回归：`pks-storage --lib` 1372/0（基线 1328，+44）；`pks-datafusion --lib
+      --features sql-compat` 977 passed / 5 failed，失败集经 stash 同树复跑确认为**既有基线**。
+    - 剩余挂账：①eager 共享直出在 keep 在场时整体禁用；②热区 buffer 行（eager shell
+      第 3 步）无 posting 不参与 GIN（行量级小）。
+    - 设计全文：`docs/design/json-key-gin-20261021.md` §8。
 
 ### D. PL/pgSQL 解释器（已完成，2026-10-21）
 - 现状（旧）：`procedural.rs` 自研执行器支持 SQL 体函数/过程/触发器/游标，但**无 plpgsql 解释器**

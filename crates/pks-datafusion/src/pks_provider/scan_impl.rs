@@ -232,6 +232,13 @@ pub(crate) async fn scan_impl(
     // 完成审计 §七 C-2 "索引选择"接线。纯识别 + 携带，不改既有扫描语义
     // （谓词权威仍由 DataFusion FilterExec 兜底）。
     let inv_selections = build_inverted_index_selections(filters, &provider.visible_fields);
+    // C-2 深化：GIN 候选率基线（扫描前的存储层剪枝计数）。仅在识别出
+    // 包含谓词时取——无探测则不挂指标（EXPLAIN 不出无意义的 0 行）。
+    let gin_baseline = if inv_selections.is_empty() {
+        None
+    } else {
+        Some(crate::datafusion::pks_scan_exec::current_gin_prune_snapshot())
+    };
     if std::env::var("PKS_INVINDEX_TRACE").ok().as_deref() == Some("1")
         && !inv_selections.is_empty()
     {
@@ -306,6 +313,11 @@ pub(crate) async fn scan_impl(
                 stream, out_fields, schema, predicates,
             )
             .with_inverted_index_selections(inv_selections.clone());
+            // C-2 深化：lazy 路径剪枝发生在流消费期 → 只挂基线，
+            // 由 `PksScanExec` 在流尽时结算（避免计划期读到 0 值）。
+            if let Some(baseline) = gin_baseline {
+                plan = plan.with_gin_prune_baseline(baseline);
+            }
             // 二十五期：自适应攒批——filters 含 Like/SimilarTo（含
             // negated）时注入出口攒批 65536。like kernel 逐批 matcher
             // 构建固定成本在小批下每行摊 2~4×（Q13 实测 3.2×）；非
@@ -395,6 +407,12 @@ pub(crate) async fn scan_impl(
         out_schema,
     )
     .with_inverted_index_selections(inv_selections.clone());
+    // C-2 深化：eager 路径剪枝已完成于上面的 `scan_columns_pruned_with_gin`
+    // → 立即按基线差值回填候选率（EXPLAIN ANALYZE 直读）。
+    if let Some(baseline) = gin_baseline {
+        plan = plan.with_gin_prune_baseline(baseline);
+        plan.flush_gin_prune_now();
+    }
     // plan61 P0.3-③（eager 路径同款）：全局 PK 有序 ⇒ 声明输出序免 SortExec。
     if let Some(pk_name) = pk_ordering_column(provider)
         && provider

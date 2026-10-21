@@ -90,9 +90,55 @@ payload = [entry_count u32] ([key_len u32][key][pk_count u32][pks i64 × n])*
 | DDL 语法通道 | `pks-datafusion/index_tests.rs`（建/删往返 + gist/spgist/brin 对齐） | pax of 31 |
 | C-1 映射语义更新 | `pks-sql-compat/c_index_am_tests` | 4 |
 
-## 8. 挂账（明确不做 / 后续可选）
+## 8. 深化三项（同日收口，原挂账全部落地）
 
-- eager 共享直出在 keep 在场时整体禁用（可做按列混合：keep 列 gather、其余共享——收益/复杂度比低，挂账）。
-- delta 尾块 GIN（写缓冲行量级小，FilterExec 兜底足够）。
-- GIN 节 zstd 压缩（posting 高度可压，收益待测）。
-- EXPLAIN 展示探测命中统计（候选率可观测性）。
+### 8.1 delta 尾块 GIN 行级剪枝
+
+delta 尾块是 `ColumnarChunk`（`Compact`逐值载体），**无 posting 可建** → 走行级必要条件判定。
+
+- 新增公共能力（`pks_common::storage_backend`，与建侧**同键空间**）：
+  - `gin_keys_for_compact(&CompactValue, &mut Vec<String>) -> bool`——`false` =无法判定；
+  - `gin_row_may_match(&CompactValue, keys, all) -> bool`——`all=true` 全含 / `all=false` 任含 / **无法判定恒true 保留**（方向安全：多查不少查）。
+- 接线`pax_lazy_stream/stream.rs`：新helper `tail_keep_rows`（投影列序映射 + 行窗 + GIN 合成同一 keep 索引集，只重组一次；无过滤条件时零拷贝直返）。原`next_tail` 里`key_range` 行窗过滤与 GIN 合并为一次重组。
+- 语义与块级 `GinPosting::candidate_set` **逐字一致**（all→交集、any→并集）。
+- 锚定：`gin_probe_prunes_delta_tail_rows`——110 行（stable 100 + delta 10）→ `? 'a'` 剪至 55（delta 尾行剪掉 5个）；`?|` 全留；`?&` 交集空 → delta 尾行也剪光。**红绿举证**：临时停用行级判定后该测试立即失败（delta 尾行 200..209 全漏出）。
+
+### 8.2 GIN 节 zstd（选择性压缩）
+
+复用 VAR 段同款口径（`pax_io_v5::lanes::with_v5_zstd` + `zstd::bulk::compress(data, 3)`）：
+
+- 新增块尾 magic `GINZ`（`GIN1` 裸存 / `GINZ` 压缩并存，向后兼容）；
+- 载荷布局 `[raw_len u32][comp_len u32][zstd 流]`（section_len 语义不变，仍在 `block_len` 定界内由 CRC 覆盖）；
+- 阈值 512B，负收益回退裸存（与 `try_zstd_var` 同口径）。
+- 锚定：`tail_zstd_variant_roundtrip`（大 posting 压缩往返）+ `tail_small_posting_stays_raw`（小节裸存回退）。
+- **踩坑**：`with_v5_zstd` 本身已返回 `io::Result<T>`，闭包再返 `io::Result` 时只需**一次** `?`（写 `})??;` → E0277双解包）。
+
+### 8.3 EXPLAIN 候选率统计
+
+- 新增 `pax_backend::utils::gin_prune.rs`：`gin_prune_snapshot/record/reset`，口径 = **行**（区别于 zone_map 的块）：`candidate_rows` 进入必要条件判定的行、`pruned_rows` 被剪掉的行。三个埋点同口径：lazy stable 块、delta 尾块、eager 块。放弃剪枝（posting 缺位/列投影外）的块**不计候选也不计剪掉**；key_range 行窗剪枝**不混入** GIN 剪枝率（两类剪枝互不污染）。
+- DataFusion 侧挂 `PruningMetrics("gin_candidate_pruning")`（复用 DF 55 原生类型，其 display 语义「N total → M matched」正是倒排候选率）：
+  - provider 取**扫描前基线** → eager 路径扫完立即按差值回填；lazy 路径剪枝在流消费期 → 只挂基线，由 `PksScanExec` 在**流尽时结算**（`AtomicBool` Once 门，多分区共消费一条流只回填一次）。
+  - 无包含谓词时**不挂该指标**（EXPLAIN 不出无意义的 0 行）。
+- 锚定：`gin_prune_metrics_tests.rs`——4096 行半键命中 → `pruned=2048 / matched=2048`；`?|`全覆盖 → `pruned=0`；无谓词 → 指标不存在。
+
+### 8.4 顺带修的真缺口：包含谓词从未到达存储层
+
+写候选率测试时探针计划树，发现 `inverted_index_selections` 恒空、`STORAGE SNAP=(0,0)`：JSON 包含谓词是 **ScalarFunction 形态**（`json_contains` / `jsonb_exists*`），`try_push_filter` 解析不出 `列 op 字面量` 三元组 → `supports_filters_pushdown` 一律返回 `Unsupported` → optimizer 直接把谓词挡在 `TableScan.filters` 之外（**与 Like 同款坑**，注释里记过前科）→ GIN 探测从未到达存储层，整条 C-2 剪枝链路在真实 SQL 面上是死的。
+
+修法复用既有 Inexact 范式：`is_json_gin_udf(f)`（UDF 名表与 `InvertedIndexKind::from_udf_name` **同源**，不另立名单——两份名单漂移 = 剪枝静默失效）→ 声明 `Inexact`。存储层只拿它做**必要条件剪枝**、FilterExec 兜底终判，零正确性风险。
+
+## 9. 测试锚（更新）
+
+| 面 | 文件 | 变化 |
+|---|---|---|
+| 键空间 + 行级判定 | `pks-common/storage_backend/gin_probe.rs` | +2（`gin_keys_for_compact` / `gin_row_may_match`） |
+| v5 尾节编解码 | `pax_io_v5/gin_tail.rs` | +2（zstd roundtrip / 小节裸存回退） |
+| lazy + eager 剪枝端到端 | `pax_backend/gin_stream_prune_tests.rs` | 4 → 5（+delta 尾块行级剪枝） |
+| EXPLAIN 候选率 | `pks-datafusion/pks_provider/gin_prune_metrics_tests.rs` | 新增 2 |
+
+回归：`pks-storage --lib` **1372 passed / 0 failed**（基线 1328，+44）；`pks-datafusion --lib --features sql-compat` 977 passed / 5 failed，**失败集为既有基线**（stash 后同树复跑 6 failed，含记忆已记的 `date_wide_window` / `probe_ctas_null_list`，另4 个非本轮面）。
+
+## 10. 剩余挂账
+
+- eager 共享直出在 keep 在场时整体禁用（可做按列混合：keep 列 gather、其余共享——收益/复杂度比低）。
+- 热区 buffer 行（eager shell 第 3 步）无 posting，不参与 GIN 剪枝（行量级小，FilterExec 兜底）。

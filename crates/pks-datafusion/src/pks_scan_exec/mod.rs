@@ -30,13 +30,23 @@ use datafusion::physical_plan::filter_pushdown::{
     ChildPushdownResult, FilterPushdownPhase, FilterPushdownPropagation,
     PushedDown,
 };
-use datafusion::physical_plan::metrics::{BaselineMetrics, ExecutionPlanMetricsSet, MetricsSet};
+use datafusion::physical_plan::metrics::{
+    BaselineMetrics, ExecutionPlanMetricsSet, MetricBuilder, MetricsSet,
+};
 use datafusion::physical_plan::stream::RecordBatchStreamAdapter;
 use datafusion::physical_plan::{
     DisplayAs, DisplayFormatType, ExecutionPlan, PlanProperties,
 };
 use std::fmt;
 use std::sync::{Arc, Mutex};
+
+/// C-2 深化：读取存储层 GIN 剪枝计数快照（(candidate_rows, pruned_rows)）。
+/// 存储层全局原子 + 快照口径（与 `zone_map_snapshot` 同款），provider 侧
+/// 取扫描前基线、流尽/扫完后取终值，按差值回填到本 plan 的 PruningMetrics。
+#[inline]
+pub(crate) fn current_gin_prune_snapshot() -> (u64, u64) {
+    crate::storage::pks_backend::gin_prune_snapshot()
+}
 
 /// plan36 §10.5 分区合并上限：流式扫描分区数封顶值。
 /// 选 32 = 机器核数 × 冗余度（work-stealing 吃满核），历史 29297 微分区

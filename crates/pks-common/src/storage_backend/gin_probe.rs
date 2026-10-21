@@ -80,6 +80,65 @@ pub fn gin_keys_for_row(v: &JsonValue, out: &mut Vec<String>) {
     }
 }
 
+/// `CompactValue` → GIN 键集合（尾块/热区行级剪枝用；与建侧同键空间）。
+///
+/// 返回 `false` = **无法判定**（值形态不在 GIN 服务面：非 JSON 文本 /
+/// 解析失败 / 数值标量等）——调用方须**保留该行**（方向安全：多查不少查）。
+/// 判定成功（`true`）时 `out` 装入该行的键集合，调用方按 probe 的
+/// all/any 语义与 `out` 求交/求并做必要条件剪枝。
+pub fn gin_keys_for_compact(v: &crate::value::CompactValue, out: &mut Vec<String>) -> bool {
+    use crate::value::CompactValue;
+    match v {
+        CompactValue::Json(jv) => {
+            gin_keys_for_row(jv, out);
+            true
+        }
+        CompactValue::String(s) => compact_text_keys(s, out),
+        CompactValue::SmallStr(s) => compact_text_keys(s.as_str(), out),
+        // 数值/布尔/null 标量：JSON 键服务面之外 → 无法判定（保留行）
+        _ => false,
+    }
+}
+
+/// JSON 文本 → 键集合：解析成功走 `gin_keys_for_row`；解析失败 = 无法判定
+/// （保守保留行——裸串也可能是被截断/转义过的 JSON，宁多查不少查）。
+fn compact_text_keys(s: &str, out: &mut Vec<String>) -> bool {
+    match serde_json::from_str::<JsonValue>(s) {
+        Ok(v) => {
+            gin_keys_for_row(&v, out);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+/// 行级 GIN 必要条件判定（delta 尾块 / 热区行剪枝用）。
+///
+/// `true` = 该行**可能**命中谓词（保留）；`false` = 该行**必假**（可剪）。
+///
+/// 判定口径与块级 posting 候选集**逐字一致**（同一键空间
+/// `gin_keys_for_row`）：
+/// - `all = true`（`?&` / `@>`）：行键集须**含全部**探测键——等价于
+///   posting 逐键求交；
+/// - `all = false`（`?|`）：行键集须**含任一**探测键——等价于 posting 求并。
+///
+/// 值形态无法判定（非 JSON / 解析失败）→ 恒 `true`（保守保留，方向安全：
+/// 多查不少查）。
+pub fn gin_row_may_match(v: &crate::value::CompactValue, keys: &[String], all: bool) -> bool {
+    if keys.is_empty() {
+        return true; // 无探测键 = 无约束
+    }
+    let mut row_keys = Vec::new();
+    if !gin_keys_for_compact(v, &mut row_keys) {
+        return true; // 无法判定 → 保留
+    }
+    if all {
+        keys.iter().all(|k| row_keys.iter().any(|rk| rk == k))
+    } else {
+        keys.iter().any(|k| row_keys.iter().any(|rk| rk == k))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

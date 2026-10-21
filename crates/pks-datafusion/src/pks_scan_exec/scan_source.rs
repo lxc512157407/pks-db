@@ -61,6 +61,19 @@ pub struct PksScanExec {
     /// （75% 端到端靠减法推出）——`elapsed_compute`（解码+转换 CPU）+ 
     /// `output_rows`（物化行数）按分区累计，EXPLAIN ANALYZE 直读。
     pub(crate) metrics: ExecutionPlanMetricsSet,
+    /// C-2 深化（2026-10-21）：GIN 倒排候选率仪表句柄。
+    ///
+    /// `PruningMetrics` 的原生语义 =「N total → M matched」，正是倒排
+    /// 候选率：`pruned` = 被必要条件剪掉的行、`matched` = 进入下游的行。
+    /// 挂在 plan 上而非全局计数器的原因：EXPLAIN ANALYZE 逐 plan 归因，
+    /// 全局原子计数器会把并发/多 plan 的剪枝混在一起（zone_map 那种
+    /// 全局计数只适合 bench，不能进 plan 归因）。
+    ///
+    /// `None` = 本plan 无 GIN 探测（不占指标行）。
+    pub(crate) gin_prune: Option<datafusion::physical_plan::metrics::PruningMetrics>,
+    /// C-2 深化：扫描前的存储层剪枝计数基线（(candidate, pruned)）。
+    /// lazy 流消费期才发生剪枝，故差异在流尽时才结算。
+    pub(crate) gin_prune_baseline: Option<(u64, u64)>,
 }
 
 impl PksScanExec {
@@ -91,6 +104,8 @@ impl PksScanExec {
             batch_target: 0,
             inverted_index_selections: Vec::new(),
             metrics: ExecutionPlanMetricsSet::new(),
+            gin_prune: None,
+            gin_prune_baseline: None,
         }
     }
 
@@ -128,6 +143,8 @@ impl PksScanExec {
             batch_target: 0,
             inverted_index_selections: Vec::new(),
             metrics: ExecutionPlanMetricsSet::new(),
+            gin_prune: None,
+            gin_prune_baseline: None,
         }
     }
 
@@ -155,6 +172,38 @@ impl PksScanExec {
     ) -> Self {
         self.inverted_index_selections = selections;
         self
+    }
+
+    /// C-2 深化：挂 GIN 候选率指标（EXPLAIN ANALYZE 直读剪枝率）。
+    ///
+    /// provider 侧在识别出包含谓词（GinProbe 非空）时调用，传入**扫描前**
+    /// 的存储层计数基线；eager 路径剪枝已在 `scan_columns_pruned_with_gin`
+    /// 内完成 → 立即按差值回填；lazy 路径剪枝发生在流消费期 → 只存基线，
+    /// 由 `flush_gin_prune` 在流尽时回填。
+    pub fn with_gin_prune_baseline(mut self, baseline: (u64, u64)) -> Self {
+        let m = MetricBuilder::new(&self.metrics).pruning_metrics("gin_candidate_pruning", 0);
+        self.gin_prune = Some(m.clone());
+        self.gin_prune_baseline = Some(baseline);
+        self
+    }
+
+    /// C-2 深化：lazy 流尽时回填剪枝增量（add 语义，可多次调用累加——
+    /// 但基线只在流尽时取一次故实际只调一次）。
+    pub fn flush_gin_prune(&self, now: (u64, u64)) {
+        let Some((bc, bp)) = self.gin_prune_baseline else {
+            return;
+        };
+        if let Some(m) = &self.gin_prune {
+            let pruned = now.1.saturating_sub(bp);
+            let cand = now.0.saturating_sub(bc);
+            m.add_pruned(pruned as usize);
+            m.add_matched(cand.saturating_sub(pruned) as usize);
+        }
+    }
+
+    /// C-2 深化：eager 路径立即回填（剪枝已完成于扫描调用内）。
+    pub fn flush_gin_prune_now(&self) {
+        self.flush_gin_prune(current_gin_prune_snapshot());
     }
 
     /// plan61 P0.3-③：声明输出按 PK 列升序（免 SortExec）。

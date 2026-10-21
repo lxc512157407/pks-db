@@ -74,6 +74,10 @@ impl ExecutionPlan for PksScanExec {
                 // owner 列是 hidden 列不在 Arrow schema，FilterExec 无法兜底，
                 // 必须在此裁净；裁不动 = 安全失败直接报错而非放行）
                 let owner_allowed = self.owner_allowed.clone();
+                // C-2 深化：GIN 候选率结算（流尽时一次；多分区共消费一条流，
+                // 用Once 门保证只回填一次，避免 add 语义重复计数）。
+                let exec = self.clone();
+                let gin_flushed = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 // plan39 S12：解码可观测性（每块转换计时累计）
                 let baseline = BaselineMetrics::new(&self.metrics, partition);
                 // unfold 状态 = (Option<ColumnarChunk>, Vec<RecordBatch>, usize)：
@@ -97,6 +101,8 @@ impl ExecutionPlan for PksScanExec {
                         let dyn_filters = dyn_filters.clone();
                         let owner_allowed = owner_allowed.clone();
                         let baseline = baseline.clone();
+                        let exec = exec.clone();
+                        let gin_flushed = Arc::clone(&gin_flushed);
                         async move {
                             loop {
                             let chunk = match stash_opt.take() {
@@ -112,6 +118,12 @@ impl ExecutionPlan for PksScanExec {
                                         ))
                                     }
                                     None => {
+                                        // C-2 深化：流尽 = 本plan 全部块消费完
+                                        // → 结算 GIN 候选率（Once 门，多分区
+                                        // 共消费同一条流只回填一次）。
+                                        if !gin_flushed.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                                            exec.flush_gin_prune(current_gin_prune_snapshot());
+                                        }
                                         // 流尽：冲刷攒批余量（可能空——空不产批）
                                         if batch_acc.is_empty() {
                                             return None;
