@@ -14,7 +14,7 @@ pub(crate) struct PksPrepared {
 
 pub(crate) struct PksQueryParser {
     ctx: Arc<PksSessionContext>,
-    /// BATCH-112：参数类型真推断用——查实体列类型（entity_graph）。
+    /// BATCH-113：参数类型真推断用——查实体列类型（entity_graph）。
     /// Parse 阶段拿得到（handler 持有 db），比 BATCH-111 的 AST 字面量
     /// 启发（字符串字面量对端→TEXT）准确：`name = $1` 也能正确申报 TEXT。
     db: Arc<PksDb>,
@@ -97,7 +97,7 @@ impl QueryParser for PksQueryParser {
         // pgjdbc/tokio-postgres）按此校验 Bind 参数个数，申报 0 而 Bind 带 n
         // 会被直接拒（go_e2e 发现：got 1 parameters but the statement requires 0）。
         //
-        // 类型申报（BATCH-111 起步，BATCH-112 真推断）：真实驱动按申报类型
+        // 类型申报（BATCH-111 起步，BATCH-113 真推断）：真实驱动按申报类型
         // `to_sql_checked` 校验 Rust 侧值类型——全报 TEXT 时绑 i64/f64 直接
         // 被驱动拒绝。两阶段：
         // ① 列类型真推断（本批）：`<col> OP $N` 的 col 查 entity_graph 实体
@@ -383,13 +383,13 @@ pub(crate) fn portal_dsqp_rows(
     rows
 }
 
-// ===== BATCH-111 参数类型启发 / BATCH-112 列类型真推断 =====
+// ===== BATCH-111 参数类型启发 / BATCH-113 列类型真推断 =====
 use pks_datafusion::entity::FieldType;
 
 
 /// 从骨架 AST 推断每个 `$N` 的 PG 类型（比较语境：`<col> OP $N`）。
 ///
-/// 推断优先级（BATCH-112）：
+/// 推断优先级（BATCH-113）：
 /// 1. **列类型真推断**：`<col> OP $N` 的 col 是裸标识符 → 从 FROM 表
 ///    （entity_graph）查列类型 → PG OID。
 /// 2. **字面量启发**（BATCH-111）：对端是字符串字面量 → TEXT。
