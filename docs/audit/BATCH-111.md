@@ -132,10 +132,16 @@ resp lib 196/196（含新增 `tcp_hello3_replies_map_then_serves_commands`
 |---|---|---|
 | PG lib | `cargo test -p pks-pgwire --features pg-wire --lib` | **102/102** |
 | PG 真实驱动 | `--test pgwire_real_driver_tests` | **2/2** |
+| PG 文本路径回归 | root `--test pgwire_smoke --test pgwire_scram_tests --features pg-wire` | **4/4 · 2/2** |
 | MySQL lib | `cargo test -p pks-mywire --lib`（±tls） | **45/45 · 47/47** |
 | MySQL 真实驱动 | `--test mywire_real_driver_tests`（±tls） | **1/1 · 2/2** |
 | RESP lib | `cargo test -p pks-resp --lib`（含 HELLO TCP 回归） | **196/196** |
 | RESP 真实驱动 | `--test resp_real_driver_tests` | **3/3** |
+
+> 构建阻塞的两次临时解封同样按"快照→最小补丁→跑测→md5 还原"处理：
+> ① `pks-storage/.../gin_tail.rs`（同事 `})??;` 类型错）；
+> ② root `tests/pgwire_smoke.rs`（同事 `FieldDef.json_gin` 新字段的测试
+> 字面量涟漪）。两文件还原后 md5 与原快照一致，均未进入提交。
 
 ## 五、教训
 
