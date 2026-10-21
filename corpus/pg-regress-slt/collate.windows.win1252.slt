@@ -530,14 +530,42 @@ SELECT a, b FROM collate_test3 EXCEPT SELECT a, b FROM collate_test3 WHERE a < 2
 3	bbc
 4	ABC
 
-statement ok
+statement error
 SELECT a, b FROM collate_test1 UNION ALL SELECT a, b FROM collate_test3 ORDER BY 2; -- fail
+
+query TT rowsort
 SELECT a, b FROM collate_test1 UNION ALL SELECT a, b FROM collate_test3; -- ok
+----
+1	abc
+1	abc
+2	�bc
+2	�bc
+3	bbc
+3	bbc
+4	ABC
+4	ABC
+
+statement error
 SELECT a, b FROM collate_test1 UNION SELECT a, b FROM collate_test3 ORDER BY 2; -- fail
+
+query TT rowsort
 SELECT a, b COLLATE "C" FROM collate_test1 UNION SELECT a, b FROM collate_test3 ORDER BY 2; -- ok
+----
+1	abc
+2	�bc
+3	bbc
+4	ABC
+
+statement error
 SELECT a, b FROM collate_test1 INTERSECT SELECT a, b FROM collate_test3 ORDER BY 2; -- fail
+
+statement error
 SELECT a, b FROM collate_test1 EXCEPT SELECT a, b FROM collate_test3 ORDER BY 2; -- fail
+
+statement error
 CREATE TABLE test_u AS SELECT a, b FROM collate_test1 UNION ALL SELECT a, b FROM collate_test3; -- fail
+
+statement error
 WITH RECURSIVE foo(x) AS
    (SELECT x FROM (VALUES('a' COLLATE "en_US"),('b')) t(x)
    UNION ALL
@@ -572,15 +600,6 @@ SELECT a, CAST(b AS varchar) FROM collate_test3 ORDER BY 2;
 4	ABC
 
 statement ok
-AS $$ select $1 < $2 $$;
-
-statement ok
-AS $$ select $1 < $2 limit 1 $$;
-
-statement ok
-AS $$ begin return $1 < $2; end $$;
-
-statement ok
 SELECT a.b AS a, b.b AS b, a.b < b.b AS lt,
        mylt(a.b, b.b), mylt_noninline(a.b, b.b), mylt_plpgsql(a.b, b.b)
 FROM collate_test1 a, collate_test1 b
@@ -611,10 +630,6 @@ bbc	�bc	t	t	t	t
 �bc	�bc	f	f	f	f
 
 statement ok
-declare
-  xx text := x;
-
-statement ok
 yy text := y;
 
 statement ok
@@ -624,8 +639,6 @@ begin
 statement ok
 end
 $$;
-
-statement ok
 SELECT mylt2('a', 'B' collate "en_US") as t, mylt2('a', 'B' collate "C") as f;
 
 statement ok
@@ -644,13 +657,15 @@ begin
 statement ok
 end
 $$;
-
-statement ok
 SELECT mylt2('a', 'B') as f;
 
-statement ok
+statement error
 SELECT mylt2('a', 'B' collate "C") as fail; -- conflicting collations
+
+query T rowsort
 SELECT mylt2('a', 'B' collate "POSIX") as f;
+----
+f
 
 query T rowsort
 SELECT * FROM unnest((SELECT array_agg(b ORDER BY b) FROM collate_test1)) ORDER BY 1;
@@ -675,9 +690,6 @@ ABC
 abc
 bbc
 �bc
-
-statement ok
-AS 'select $1' LANGUAGE sql;
 
 statement ok
 SELECT a, dup(b) FROM collate_test1 ORDER BY 2;
@@ -706,12 +718,23 @@ CREATE INDEX collate_test1_idx2 ON collate_test1 (b COLLATE "C");
 
 statement ok
 CREATE INDEX collate_test1_idx3 ON collate_test1 ((b COLLATE "C")); -- this is different grammatically
-CREATE INDEX collate_test1_idx4 ON collate_test1 (((b||'foo') COLLATE "POSIX"));
 
 statement ok
+CREATE INDEX collate_test1_idx4 ON collate_test1 (((b||'foo') COLLATE "POSIX"));
+
+statement error
 CREATE INDEX collate_test1_idx5 ON collate_test1 (a COLLATE "C"); -- fail
+
+statement error
 CREATE INDEX collate_test1_idx6 ON collate_test1 ((a COLLATE "C")); -- fail
+
+query TT rowsort
 SELECT relname, pg_get_indexdef(oid) FROM pg_class WHERE relname LIKE 'collate_test%_idx%' ORDER BY 1;
+----
+collate_test1_idx1	CREATE INDEX collate_test1_idx1 ON collate_tests.collate_test1 USING btree (b)
+collate_test1_idx2	CREATE INDEX collate_test1_idx2 ON collate_tests.collate_test1 USING btree (b COLLATE "C")
+collate_test1_idx3	CREATE INDEX collate_test1_idx3 ON collate_tests.collate_test1 USING btree (b COLLATE "C")
+collate_test1_idx4	CREATE INDEX collate_test1_idx4 ON collate_tests.collate_test1 USING btree (((b		'foo'::text)) COLLATE "POSIX")
 
 statement ok
 CREATE ROLE regress_test_role;
@@ -720,26 +743,10 @@ statement ok
 CREATE SCHEMA test_schema;
 
 statement ok
-BEGIN
-  EXECUTE 'CREATE COLLATION test0 (locale = ' ||
-          quote_literal((SELECT datcollate FROM pg_database WHERE datname = current_database())) || ');';
-
-statement ok
 END
 $$;
-
-statement ok
-BEGIN
-  EXECUTE 'CREATE COLLATION test1 (lc_collate = ' ||
-          quote_literal((SELECT datcollate FROM pg_database WHERE datname = current_database())) ||
-          ', lc_ctype = ' ||
-          quote_literal((SELECT datctype FROM pg_database WHERE datname = current_database())) || ');';
-
-statement ok
 END
 $$;
-
-statement ok
 SELECT collname FROM pg_collation WHERE collname LIKE 'test%' ORDER BY 1;
 
 statement ok
@@ -747,7 +754,11 @@ ALTER COLLATION test1 RENAME TO test11;
 
 statement ok
 ALTER COLLATION test0 RENAME TO test11; -- fail
+
+statement error
 ALTER COLLATION test1 RENAME TO test22; -- fail
+
+statement ok
 ALTER COLLATION test11 OWNER TO regress_test_role;
 
 statement ok
@@ -784,6 +795,9 @@ ALTER DATABASE :"datname" REFRESH COLLATION VERSION;
 
 statement ok
 CREATE TABLE collate_dep_test1 (a int, b text COLLATE test0);
+
+statement ok
+CREATE TYPE collate_dep_test2 AS (x int, y text COLLATE test0);
 
 statement ok
 CREATE VIEW collate_dep_test3 AS SELECT text 'foo' COLLATE test0 AS foo;

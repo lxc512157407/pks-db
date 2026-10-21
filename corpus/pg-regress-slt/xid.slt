@@ -376,16 +376,18 @@ SELECT pg_xact_status(:inprogress::text::xid8) AS inprogress;
 ----
 in progress
 
-statement ok
+query T rowsort
 SELECT pg_xact_status('1'::xid8); -- BootstrapTransactionId is always committed
+----
+committed
+
+query T rowsort
 SELECT pg_xact_status('2'::xid8); -- FrozenTransactionId is always committed
+----
+committed
+
+statement ok
 SELECT pg_xact_status('3'::xid8); -- in regress testing FirstNormalTransactionId will always be behind oldestXmin
-RETURNS void
-LANGUAGE plpgsql
-AS
-$$
-BEGIN
-  PERFORM pg_xact_status($1);
 
 statement ok
 RAISE EXCEPTION 'didn''t ERROR at xid in the future as expected';
@@ -397,6 +399,4 @@ EXCEPTION
 
 statement ok
 $$;
-
-statement ok
 SELECT test_future_xid_status((:inprogress + 10000)::text::xid8);

@@ -333,25 +333,13 @@ statement ok
 SELECT enum_range(NULL::rainbow, NULL);
 
 statement ok
-BEGIN
-RETURN $1::text || 'omg';
-
-statement ok
 END
 $$ LANGUAGE plpgsql;
-
-statement ok
 SELECT echo_me('red'::rainbow);
 
 statement ok
-BEGIN
-RETURN $1::text || 'wtf';
-
-statement ok
 END
 $$ LANGUAGE plpgsql;
-
-statement ok
 SELECT echo_me('red'::rainbow);
 
 statement ok
@@ -371,7 +359,11 @@ INSERT INTO enumtest_child VALUES ('red');
 
 statement ok
 INSERT INTO enumtest_child VALUES ('blue');  -- fail
+
+statement ok
 DELETE FROM enumtest_parent;  -- fail
+
+statement ok
 CREATE TABLE enumtest_bogus_child(parent bogus REFERENCES enumtest_parent);
 
 statement ok
@@ -397,19 +389,29 @@ SAVEPOINT x;
 
 statement ok
 SELECT 'new'::bogus;  -- unsafe
+
+statement ok
 ROLLBACK TO x;
 
 statement ok
 SELECT enum_first(null::bogus);  -- safe
+
+statement ok
 SELECT enum_last(null::bogus);  -- unsafe
+
+statement ok
 ROLLBACK TO x;
 
 statement ok
 SELECT enum_range(null::bogus);  -- unsafe
+
+statement ok
 ROLLBACK TO x;
 
 statement ok
 SELECT 'new'::bogus;  -- now safe
+
+statement ok
 SELECT enumlabel, enumsortorder
 FROM pg_enum
 WHERE enumtypid = 'bogus'::regtype
@@ -447,6 +449,8 @@ ALTER TYPE bogon ADD VALUE 'ugly';
 
 statement ok
 select enum_range(null::bogon);  -- fails
+
+statement ok
 DROP TABLE enumtest_child;
 
 statement ok

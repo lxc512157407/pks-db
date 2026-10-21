@@ -297,9 +297,4 @@ statement ok
 RESET search_path;
 
 statement ok
-RETURNS bool
-    AS :'regresslib'
-    LANGUAGE C;
-
-statement ok
 SELECT test_atomic_ops();

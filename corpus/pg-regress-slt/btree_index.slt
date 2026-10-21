@@ -256,11 +256,6 @@ statement ok
 CREATE UNIQUE INDEX plain_unique ON dedup_unique_test_table (a) WITH (deduplicate_items=off);
 
 statement ok
-BEGIN
-    FOR r IN 1..1350 LOOP
-        DELETE FROM dedup_unique_test_table;
-
-statement ok
 INSERT INTO dedup_unique_test_table SELECT 1;
 
 statement ok
@@ -268,8 +263,6 @@ END LOOP;
 
 statement ok
 END$$;
-
-statement ok
 DROP INDEX plain_unique;
 
 statement ok

@@ -177,13 +177,23 @@ SET custom.my_guc = 42;
 
 statement ok
 RESET custom.my_guc;  -- this makes it go to empty, not become unknown again
-SET custom.my.qualified.guc = 'foo';
 
 statement ok
+SET custom.my.qualified.guc = 'foo';
+
+statement error
 SET custom."bad-guc" = 42;  -- disallowed because -c cannot set this name
+
+statement error
 SET special."weird name" = 'foo';  -- could be allowed, but we choose not to
+
+statement ok
 SET plpgsql.extra_foo_warnings = true;  -- allowed if plpgsql is not loaded yet
+
+statement ok
 SET plpgsql.extra_foo_warnings = true;  -- now, it's an error
+
+statement ok
 CREATE TEMP TABLE reset_test ( data text ) ON COMMIT DELETE ROWS;
 
 statement ok
@@ -260,10 +270,6 @@ reset search_path;
 
 statement ok
 set work_mem = '3MB';
-
-statement ok
-$$ select current_setting($1) $$ language sql
-set work_mem = '1MB';
 
 statement ok
 select report_guc('work_mem'), current_setting('work_mem');
@@ -351,10 +357,16 @@ select myfunc(1), current_setting('work_mem');
 ----
 2MB	2MB
 
-statement ok
+statement error
 select current_setting('nosuch.setting');  -- FAIL
+
+statement error
 select current_setting('nosuch.setting', false);  -- FAIL
+
+query T rowsort
 select current_setting('nosuch.setting', true) is null;
+----
+t
 
 statement ok
 set nosuch.setting = 'nada';
@@ -373,15 +385,7 @@ select current_setting('nosuch.setting', true);
 nada
 
 statement ok
-language sql
-set default_text_search_config = no_such_config;
-
-statement ok
 set check_function_bodies = off;
-
-statement ok
-language sql
-set default_text_search_config = no_such_config;
 
 statement error
 select func_with_bad_set();

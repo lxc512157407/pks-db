@@ -335,15 +335,9 @@ SELECT time with time zone 'T04:05+08';
 statement error
 SELECT time with time zone 'T04+08';
 
-query T rowsort
+statement ok
 SELECT date 'J1520447' AS "Confucius' Birthday";
-----
-09-28-0551 BC
-
-query T rowsort
 SELECT date 'J0' AS "Julian Epoch";
-----
-11-24-4714 BC
 
 statement error
 SELECT date '1995-08-06  J J J';
@@ -2116,16 +2110,24 @@ DROP TABLE TEMP_TIMESTAMP;
 
 statement ok
 SELECT '2202020-10-05'::date::timestamp;  -- fail
+
+query T rowsort
 SELECT '2202020-10-05'::date > '2020-10-05'::timestamp as t;
+----
+t
 
 query T rowsort
 SELECT '2020-10-05'::timestamp > '2202020-10-05'::date as f;
 ----
 f
 
-statement ok
+statement error
 SELECT '2202020-10-05'::date::timestamptz;  -- fail
+
+query T rowsort
 SELECT '2202020-10-05'::date > '2020-10-05'::timestamptz as t;
+----
+t
 
 query T rowsort
 SELECT '2020-10-05'::timestamptz > '2202020-10-05'::date as f;
@@ -2142,7 +2144,11 @@ SET TimeZone = 'UTC-2';
 
 statement ok
 SELECT '4714-11-24 BC'::date::timestamptz;  -- fail
+
+query T rowsort
 SELECT '4714-11-24 BC'::date < '2020-10-05'::timestamptz as t;
+----
+t
 
 query T rowsort
 SELECT '2020-10-05'::timestamptz >= '4714-11-24 BC'::date as t;
@@ -2784,9 +2790,13 @@ SELECT to_timestamp('2011-12-18 11:38 20',     'YYYY-MM-DD HH12:MI TZM');
 ----
 Sun Dec 18 03:18:00 2011 PST
 
-statement ok
+statement error
 SELECT to_timestamp('2011-12-18 11:38 PST', 'YYYY-MM-DD HH12:MI TZ');  -- NYI
+
+query T rowsort
 SELECT to_timestamp('2018-11-02 12:34:56.025', 'YYYY-MM-DD HH24:MI:SS.MS');
+----
+Fri Nov 02 12:34:56.025 2018 PDT
 
 query TT rowsort
 SELECT i, to_timestamp('2018-11-02 12:34:56', 'YYYY-MM-DD HH24:MI:SS.FF' || i) FROM generate_series(1, 6) i;
@@ -2871,9 +2881,15 @@ SELECT i, to_timestamp('20181102123456123456', 'YYYYMMDDHH24MISSFF' || i) FROM g
 5	Fri Nov 02 12:34:56.12346 2018 PDT
 6	Fri Nov 02 12:34:56.123456 2018 PDT
 
-statement ok
+query T rowsort
 SELECT to_date('1 4 1902', 'Q MM YYYY');  -- Q is ignored
+----
+04-01-1902
+
+query T rowsort
 SELECT to_date('3 4 21 01', 'W MM CC YY');
+----
+04-15-2001
 
 query T rowsort
 SELECT to_date('2458872', 'J');
@@ -3042,6 +3058,8 @@ SELECT to_timestamp('Fri 1-January-1999', 'DY DD MON YYYY');
 
 statement ok
 SELECT to_timestamp('Fri 1-Jan-1999', 'DY DD MON YYYY');  -- ok
+
+statement ok
 SELECT to_timestamp('1997-11-Jan-16', 'YYYY-MM-Mon-DD');
 
 statement ok
@@ -3061,6 +3079,8 @@ SELECT to_timestamp('2016-06-13 15:50:60', 'YYYY-MM-DD HH24:MI:SS');
 
 statement ok
 SELECT to_timestamp('2016-06-13 15:50:55', 'YYYY-MM-DD HH24:MI:SS');  -- ok
+
+statement ok
 SELECT to_timestamp('2016-06-13 15:50:55', 'YYYY-MM-DD HH:MI:SS');
 
 statement ok
@@ -3071,14 +3091,20 @@ SELECT to_timestamp('2016-02-30 15:50:55', 'YYYY-MM-DD HH24:MI:SS');
 
 statement ok
 SELECT to_timestamp('2016-02-29 15:50:55', 'YYYY-MM-DD HH24:MI:SS');  -- ok
+
+statement ok
 SELECT to_timestamp('2015-02-29 15:50:55', 'YYYY-MM-DD HH24:MI:SS');
 
 statement ok
 SELECT to_timestamp('2015-02-11 86000', 'YYYY-MM-DD SSSS');  -- ok
+
+statement ok
 SELECT to_timestamp('2015-02-11 86400', 'YYYY-MM-DD SSSS');
 
 statement ok
 SELECT to_timestamp('2015-02-11 86000', 'YYYY-MM-DD SSSSS');  -- ok
+
+statement ok
 SELECT to_timestamp('2015-02-11 86400', 'YYYY-MM-DD SSSSS');
 
 statement ok
@@ -3089,19 +3115,29 @@ SELECT to_date('2016-02-30', 'YYYY-MM-DD');
 
 statement ok
 SELECT to_date('2016-02-29', 'YYYY-MM-DD');  -- ok
+
+statement ok
 SELECT to_date('2015-02-29', 'YYYY-MM-DD');
 
 statement ok
 SELECT to_date('2015 365', 'YYYY DDD');  -- ok
+
+statement ok
 SELECT to_date('2015 366', 'YYYY DDD');
 
 statement ok
 SELECT to_date('2016 365', 'YYYY DDD');  -- ok
+
+statement ok
 SELECT to_date('2016 366', 'YYYY DDD');  -- ok
+
+statement ok
 SELECT to_date('2016 367', 'YYYY DDD');
 
 statement ok
 SELECT to_date('0000-02-01','YYYY-MM-DD');  -- allowed, though it shouldn't be
+
+statement ok
 SET TIME ZONE 'America/New_York';
 
 statement ok

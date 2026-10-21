@@ -65,8 +65,6 @@ statement ok
 And then my heart with pleasure fills,
 And dances with the daffodils.
 ') FROM lotest_stash_values;
-
-statement ok
 SELECT lo_close(fd) FROM lotest_stash_values;
 
 statement ok

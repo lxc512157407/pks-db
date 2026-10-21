@@ -74,9 +74,13 @@ SELECT 'a:3A b:2a'::tsvector || 'ba:1234 a:1B';
 ----
 'a':3A,4B 'b':2A 'ba':1237
 
-statement ok
+statement error
 SELECT $$'' '1' '2'$$::tsvector;  -- error, empty lexeme is not allowed
+
+query TTTT rowsort
 SELECT * FROM pg_input_error_info($$''$$, 'tsvector');
+----
+syntax error in tsvector: "''"			42601
 
 query T rowsort
 SELECT '1'::tsquery;

@@ -114,12 +114,6 @@ statement ok
 ALTER TABLE vaccluster CLUSTER ON vaccluster_pkey;
 
 statement ok
-AS 'ANALYZE pg_am';
-
-statement ok
-AS 'SELECT $1 FROM do_analyze()';
-
-statement ok
 CREATE INDEX ON vaccluster(wrap_do_analyze(i));
 
 statement ok
@@ -130,10 +124,14 @@ INSERT INTO vactst SELECT generate_series(1, 300);
 
 statement ok
 DELETE FROM vactst WHERE i % 7 = 0; -- delete a few rows outside
+
+statement ok
 INSERT INTO vactst SELECT generate_series(301, 400);
 
 statement ok
 DELETE FROM vactst WHERE i % 5 <> 0; -- delete a few rows inside
+
+statement ok
 CREATE TABLE past_inh_parent ();
 
 statement ok

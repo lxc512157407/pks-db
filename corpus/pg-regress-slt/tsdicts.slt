@@ -411,8 +411,10 @@ SELECT ts_lexize('synonym', 'PoStGrEs');
 statement ok
 SELECT dictinitoption FROM pg_ts_dict WHERE dictname = 'synonym';
 
-statement ok
+statement error
 ALTER TEXT SEARCH DICTIONARY synonym (CaseSensitive = 2);  -- fail
+
+statement ok
 ALTER TEXT SEARCH DICTIONARY synonym (CaseSensitive = off);
 
 statement ok

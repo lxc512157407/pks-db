@@ -693,10 +693,14 @@ CREATE TABLE part_rev (b INT, c INT, a INT);
 
 statement ok
 ALTER TABLE part ATTACH PARTITION part_rev FOR VALUES IN (3);  -- fail
+
+statement ok
 ALTER TABLE part_rev DROP COLUMN c;
 
 statement ok
 ALTER TABLE part ATTACH PARTITION part_rev FOR VALUES IN (3);  -- now it's ok
+
+statement ok
 INSERT INTO part VALUES (-1,-1), (1,1), (2,NULL), (NULL,-2),(NULL,NULL);
 
 statement ok
@@ -1064,20 +1068,9 @@ statement ok
 drop table list_part;
 
 statement ok
-language plpgsql as
-$$
-declare
-    ln text;
-
-statement ok
 begin
     for ln in
-            $1)
-    loop
-        ln := regexp_replace(ln, 'Workers Launched: \d+', 'Workers Launched: N');
-
-statement ok
-ln := regexp_replace(ln, 'actual rows=\d+ loops=\d+', 'actual rows=N loops=N');
+        ln := regexp_replace(ln, 'actual rows=\d+ loops=\d+', 'actual rows=N loops=N');
 
 statement ok
 ln := regexp_replace(ln, 'Rows Removed by Filter: \d+', 'Rows Removed by Filter: N');
@@ -1090,8 +1083,6 @@ end loop;
 
 statement ok
 $$;
-
-statement ok
 prepare ab_q4 (int, int) as
 select avg(a) from ab where a between $1 and $2 and b < 4;
 
@@ -1236,15 +1227,6 @@ set enable_bitmapscan = 0;
 
 statement ok
 set enable_indexscan = 0;
-
-statement ok
-select * from (
-	select tableoid::regclass,a,b from ab
-union all
-	select tableoid::regclass,x,y from xy_1
-union all
-	select tableoid::regclass,a,b from ab
-) ab where a = $1 and b = (select -10);
 
 statement ok
 explain (analyze, costs off, summary off, timing off) execute ab_q6(1);
@@ -1563,13 +1545,7 @@ explain (analyze, costs off, summary off, timing off)
 select * from mc3p where a < 3 and abs(b) = 1;
 
 statement ok
-select * from mc3p where a = $1 and abs(b) < (select 3);
-
-statement ok
 explain (analyze, costs off, summary off, timing off)
-  select * from mc3p where a <= $1 and abs(b) < (select 3);
-
-statement ok
 explain (analyze, costs off, summary off, timing off)
 drop table mc3p;
 
@@ -1729,6 +1705,9 @@ statement ok
 drop table pp_enumpart;
 
 statement ok
+create type pp_rectype as (a int, b int);
+
+statement ok
 create table pp_recpart (a pp_rectype) partition by list (a);
 
 statement ok
@@ -1787,6 +1766,8 @@ set enable_partition_pruning = off;
 
 statement ok
 set constraint_exclusion = 'partition'; -- this should not affect the result.
+
+statement ok
 explain (costs off) select * from pp_lp where a = 1;
 
 statement ok
@@ -1797,6 +1778,8 @@ explain (costs off) delete from pp_lp where a = 1;
 
 statement ok
 set constraint_exclusion = 'off'; -- this should not affect the result.
+
+statement ok
 explain (costs off) select * from pp_lp where a = 1;
 
 statement ok
@@ -2008,8 +1991,6 @@ select explain_parallel_append(
 'select * from listp where a = (select 1)
   union all
 select * from listp where a = (select 2);');
-
-statement ok
 drop table listp;
 
 statement ok
@@ -2144,20 +2125,6 @@ statement ok
 \gexec
 \t off
 drop table hp_prefix_test;
-
-statement ok
-leftarg = int4,
-   rightarg = int4,
-   procedure = int4eq,
-   commutator = ===,
-   hashes
-);
-
-statement ok
-for type int4
-using hash as
-operator 1 ===,
-function 2 part_hashint4_noop(int4, int8);
 
 statement ok
 create table hp_contradict_test (a int, b int) partition by hash (a part_test_int4_ops2, b part_test_int4_ops2);

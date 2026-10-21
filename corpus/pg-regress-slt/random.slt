@@ -15,12 +15,10 @@ FROM (SELECT random() r FROM generate_series(1, 2000)) ss;
 0	t	t
 
 statement ok
-RETURNS boolean AS
-$$
-DECLARE
-  n int := 1000;        -- Number of samples
-  c float8 := 1.94947;  -- Critical value for 99.9% confidence
-  ok boolean;
+c float8 := 1.94947;  -- Critical value for 99.9% confidence
+
+statement ok
+ok boolean;
 
 statement ok
 BEGIN
@@ -66,12 +64,10 @@ GROUP BY r;
 -10	100
 
 statement ok
-RETURNS boolean AS
-$$
-DECLARE
-  n int := 1000;        -- Number of samples
-  c float8 := 1.94947;  -- Critical value for 99.9% confidence
-  ok boolean;
+c float8 := 1.94947;  -- Critical value for 99.9% confidence
+
+statement ok
+ok boolean;
 
 statement ok
 BEGIN

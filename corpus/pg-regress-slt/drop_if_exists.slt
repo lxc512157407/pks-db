@@ -71,6 +71,9 @@ statement error
 DROP SCHEMA test_schema_exists;
 
 statement ok
+CREATE type test_type_exists as (a int, b text);
+
+statement ok
 CREATE USER regress_test_u1;
 
 statement ok
@@ -160,9 +163,6 @@ statement error
 DROP TEXT SEARCH CONFIGURATION test_tsconfig_exists;
 
 statement ok
-(leftarg = int8, rightarg = int8, procedure = int8xor);
-
-statement ok
 DROP TRIGGER test_trigger_exists ON test_exists;
 
 statement ok
@@ -187,10 +187,6 @@ CREATE TRIGGER test_trigger_exists
 
 statement ok
 DROP TRIGGER test_trigger_exists ON test_exists;
-
-statement ok
-DO INSTEAD
-    INSERT INTO test_exists VALUES (NEW.a, NEW.b || NEW.a::text);
 
 statement error
 DROP FOREIGN DATA WRAPPER test_fdw_exists;

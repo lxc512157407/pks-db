@@ -37,18 +37,40 @@ CREATE TABLE trunc_d (a int REFERENCES trunc_c);
 statement ok
 CREATE TABLE trunc_e (a int REFERENCES truncate_a, b int REFERENCES trunc_c);
 
-statement ok
+statement error
 TRUNCATE TABLE truncate_a;		-- fail
+
+statement ok
 TRUNCATE TABLE truncate_a,trunc_b;		-- fail
+
+statement ok
 TRUNCATE TABLE truncate_a,trunc_b,trunc_e;	-- ok
+
+statement ok
 TRUNCATE TABLE truncate_a,trunc_e;		-- fail
+
+statement ok
 TRUNCATE TABLE trunc_c;		-- fail
+
+statement ok
 TRUNCATE TABLE trunc_c,trunc_d;		-- fail
+
+statement ok
 TRUNCATE TABLE trunc_c,trunc_d,trunc_e;	-- ok
+
+statement ok
 TRUNCATE TABLE trunc_c,trunc_d,trunc_e,truncate_a;	-- fail
+
+statement ok
 TRUNCATE TABLE trunc_c,trunc_d,trunc_e,truncate_a,trunc_b;	-- ok
+
+statement ok
 TRUNCATE TABLE truncate_a RESTRICT; -- fail
+
+statement ok
 TRUNCATE TABLE truncate_a CASCADE;  -- ok
+
+statement ok
 ALTER TABLE truncate_a ADD FOREIGN KEY (col1) REFERENCES trunc_c;
 
 statement ok
@@ -110,6 +132,8 @@ INSERT INTO trunc_e VALUES (1,1);
 
 statement ok
 TRUNCATE TABLE trunc_c CASCADE;  -- ok
+
+statement ok
 SELECT * FROM truncate_a
    UNION ALL
  SELECT * FROM trunc_c
@@ -270,9 +294,6 @@ CREATE TABLE trunc_trigger_log (tgop text, tglevel text, tgwhen text,
         tgargv text, tgtable name, rowcount bigint);
 
 statement ok
-declare c bigint;
-
-statement ok
 begin
     execute 'select count(*) from ' || quote_ident(tg_table_name) into c;
 
@@ -285,8 +306,6 @@ return null;
 
 statement ok
 $$ LANGUAGE plpgsql;
-
-statement ok
 INSERT INTO trunc_trigger_test VALUES(1, 'foo', 'bar'), (2, 'baz', 'quux');
 
 statement ok
@@ -442,6 +461,8 @@ DROP TABLE truncate_a;
 
 statement ok
 SELECT nextval('truncate_a_id1'); -- fail, seq should have been dropped
+
+statement ok
 CREATE TABLE truncparted (a int, b char) PARTITION BY LIST (a);
 
 statement ok
@@ -463,29 +484,13 @@ statement ok
 DROP TABLE truncparted;
 
 statement ok
-BEGIN
-	INSERT INTO truncprim VALUES (1), (100), (150);
-
-statement ok
 INSERT INTO truncpart VALUES (1), (100), (150);
 
 statement ok
 END
 $$;
-
-statement ok
-RETURNS SETOF record LANGUAGE plpgsql AS $$
-  BEGIN
-    RETURN QUERY SELECT
-      pk.tableoid::regclass, pk.a, fk.tableoid::regclass, fk.a
-    FROM truncprim pk FULL JOIN truncpart fk USING (a)
-    ORDER BY 2, 4;
-
-statement ok
-END
+  END
 $$;
-
-statement ok
 CREATE TABLE truncprim (a int PRIMARY KEY);
 
 statement ok
@@ -507,6 +512,8 @@ CREATE TABLE truncpart_2_d PARTITION OF truncpart_2 DEFAULT;
 
 statement ok
 TRUNCATE TABLE truncprim;	-- should fail
+
+statement ok
 select tp_ins_data();
 
 statement ok

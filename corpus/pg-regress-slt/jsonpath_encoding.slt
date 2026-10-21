@@ -1,25 +1,49 @@
 # Converted from PostgreSQL regress: jsonpath_encoding.sql
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
-statement ok
+query T rowsort
 SELECT getdatabaseencoding() NOT IN ('UTF8', 'SQL_ASCII')
        AS skip_test \gset
 \if :skip_test
 \quit
 \endif
 SELECT getdatabaseencoding();           -- just to label the results files
+----
+UTF8
+
+statement error
 SELECT '"\u"'::jsonpath;		-- ERROR, incomplete escape
+
+statement error
 SELECT '"\u00"'::jsonpath;		-- ERROR, incomplete escape
+
+statement error
 SELECT '"\u000g"'::jsonpath;	-- ERROR, g is not a hex digit
+
+statement error
 SELECT '"\u0000"'::jsonpath;	-- OK, legal escape
-SELECT '"\uaBcD"'::jsonpath;	-- OK, uppercase and lower case both OK
-select '"\ud83d\ude04\ud83d\udc36"'::jsonpath as correct_in_utf8;
 
 statement ok
+SELECT '"\uaBcD"'::jsonpath;	-- OK, uppercase and lower case both OK
+
+query T rowsort
+select '"\ud83d\ude04\ud83d\udc36"'::jsonpath as correct_in_utf8;
+----
+"😄🐶"
+
+statement error
 select '"\ud83d\ud83d"'::jsonpath; -- 2 high surrogates in a row
+
+statement ok
 select '"\ude04\ud83d"'::jsonpath; -- surrogates in wrong order
+
+statement ok
 select '"\ud83dX"'::jsonpath; -- orphan high surrogate
+
+statement ok
 select '"\ude04X"'::jsonpath; -- orphan low surrogate
+
+statement ok
 select '"the Copyright \u00a9 sign"'::jsonpath as correct_in_utf8;
 
 statement ok
@@ -36,17 +60,35 @@ select '"null \\u0000 escape"'::jsonpath as not_an_escape;
 
 statement ok
 SELECT '$."\u"'::jsonpath;		-- ERROR, incomplete escape
+
+statement ok
 SELECT '$."\u00"'::jsonpath;	-- ERROR, incomplete escape
+
+statement ok
 SELECT '$."\u000g"'::jsonpath;	-- ERROR, g is not a hex digit
+
+statement ok
 SELECT '$."\u0000"'::jsonpath;	-- OK, legal escape
+
+statement ok
 SELECT '$."\uaBcD"'::jsonpath;	-- OK, uppercase and lower case both OK
+
+statement ok
 select '$."\ud83d\ude04\ud83d\udc36"'::jsonpath as correct_in_utf8;
 
 statement ok
 select '$."\ud83d\ud83d"'::jsonpath; -- 2 high surrogates in a row
+
+statement ok
 select '$."\ude04\ud83d"'::jsonpath; -- surrogates in wrong order
+
+statement ok
 select '$."\ud83dX"'::jsonpath; -- orphan high surrogate
+
+statement ok
 select '$."\ude04X"'::jsonpath; -- orphan low surrogate
+
+statement ok
 select '$."the Copyright \u00a9 sign"'::jsonpath as correct_in_utf8;
 
 statement ok

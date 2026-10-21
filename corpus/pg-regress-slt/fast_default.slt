@@ -11,40 +11,8 @@ statement ok
 INSERT INTO m VALUES (NULL::OID);
 
 statement ok
-AS $$
-BEGIN
-  UPDATE m
-  SET id = (SELECT c.relfilenode
-            FROM pg_class AS c, pg_namespace AS s
-            WHERE c.relname = tabname
-                AND c.relnamespace = s.oid
-                AND s.nspname = 'fast_default');
-
-statement ok
 $$ LANGUAGE 'plpgsql';
-
-statement ok
-AS $$
-BEGIN
-  RETURN (SELECT CASE
-               WHEN m.id = c.relfilenode THEN 'Unchanged'
-               ELSE 'Rewritten'
-               END
-           FROM m, pg_class AS c, pg_namespace AS s
-           WHERE c.relname = 't'
-               AND c.relnamespace = s.oid
-               AND s.nspname = 'fast_default');
-
-statement ok
 $$ LANGUAGE 'plpgsql';
-
-statement ok
-LANGUAGE plpgsql as
-$func$
-declare
-   this_schema text;
-
-statement ok
 begin
     select into this_schema relnamespace::regnamespace::text
     from pg_class
@@ -62,8 +30,6 @@ end if;
 
 statement ok
 $func$;
-
-statement ok
 CREATE TABLE has_volatile AS
 SELECT * FROM generate_series(1,10) id;
 
@@ -234,9 +200,6 @@ statement ok
 RETURN res;
 
 statement ok
-CREATE TABLE T(pk INT NOT NULL PRIMARY KEY, c_int INT DEFAULT LENGTH(foo(6)));
-
-statement ok
 SELECT set('t');
 
 statement ok
@@ -312,9 +275,6 @@ statement ok
 DROP TABLE T;
 
 statement ok
-DEFAULT ('{"This", "is", "' || foo(4) || '","the", "real", "world"}')::TEXT[];
-
-statement ok
 CREATE TABLE t2 (a domain1);
 
 statement ok
@@ -376,10 +336,6 @@ ALTER TABLE T ADD COLUMN c2 TIMESTAMP DEFAULT clock_timestamp();
 
 statement ok
 SELECT comp();
-
-statement ok
-RETURNS timestamptz
-  IMMUTABLE AS 'select $1' LANGUAGE sql;
 
 statement ok
 ALTER TABLE T ADD COLUMN c3 timestamptz DEFAULT foolme();
@@ -526,13 +482,6 @@ statement ok
 DROP TABLE T;
 
 statement ok
-RETURNS trigger
-LANGUAGE plpgsql
-AS $$
-begin
-    raise notice 'old tuple: %', to_json(OLD)::text;
-
-statement ok
 if TG_OP = 'DELETE'
     then
        return OLD;
@@ -546,8 +495,6 @@ end if;
 
 statement ok
 $$;
-
-statement ok
 CREATE TABLE t (id serial PRIMARY KEY, a int, b int, c int);
 
 statement ok

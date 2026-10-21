@@ -19,14 +19,22 @@ CREATE SEQUENCE sequence_testx INCREMENT BY 1 START -10;
 statement error
 CREATE SEQUENCE sequence_testx CACHE 0;
 
-statement ok
+statement error
 CREATE SEQUENCE sequence_testx OWNED BY nobody;  -- nonsense word
+
+statement error
 CREATE SEQUENCE sequence_testx OWNED BY pg_class_oid_index.oid;  -- not a table
+
+statement ok
 CREATE SEQUENCE sequence_testx OWNED BY pg_class.relname;  -- not same schema
+
+statement ok
 CREATE TABLE sequence_test_table (a int);
 
 statement ok
 CREATE SEQUENCE sequence_testx OWNED BY sequence_test_table.b;  -- wrong column
+
+statement ok
 DROP TABLE sequence_test_table;
 
 statement ok
@@ -73,15 +81,35 @@ CREATE SEQUENCE sequence_testx AS smallint MINVALUE -100000;
 
 statement ok
 ALTER SEQUENCE sequence_test5 AS smallint;  -- success, max will be adjusted
+
+statement ok
 ALTER SEQUENCE sequence_test8 AS smallint;  -- fail, max has to be adjusted
+
+statement ok
 ALTER SEQUENCE sequence_test8 AS smallint MAXVALUE 20000;  -- ok now
+
+statement ok
 ALTER SEQUENCE sequence_test9 AS smallint;  -- success, min will be adjusted
+
+statement error
 ALTER SEQUENCE sequence_test10 AS smallint;  -- fail, min has to be adjusted
+
+statement ok
 ALTER SEQUENCE sequence_test10 AS smallint MINVALUE -20000;  -- ok now
+
+statement ok
 ALTER SEQUENCE sequence_test11 AS int;  -- max will be adjusted
+
+statement ok
 ALTER SEQUENCE sequence_test12 AS int;  -- min will be adjusted
+
+statement ok
 ALTER SEQUENCE sequence_test13 AS int;  -- min and max will be adjusted
+
+statement ok
 ALTER SEQUENCE sequence_test14 AS int;  -- min and max will be adjusted
+
+statement ok
 CREATE TABLE serialTest1 (f1 text, f2 serial);
 
 statement ok
@@ -326,6 +354,8 @@ ALTER SEQUENCE IF EXISTS sequence_test2 RESTART WITH 24
 
 statement ok
 ALTER SEQUENCE serialTest1 CYCLE;  -- error, not a sequence
+
+statement ok
 CREATE SEQUENCE sequence_test2 START WITH 32;
 
 statement ok
@@ -345,7 +375,11 @@ SELECT nextval('sequence_test2');
 
 statement ok
 ALTER SEQUENCE sequence_test2 RESTART WITH 0;  -- error
+
+statement ok
 ALTER SEQUENCE sequence_test4 RESTART WITH 40;  -- error
+
+statement ok
 ALTER SEQUENCE sequence_test2 RESTART WITH 24
   INCREMENT BY 4 MAXVALUE 36 MINVALUE 5 CYCLE;
 
@@ -363,6 +397,8 @@ SELECT nextval('sequence_test2');
 
 statement ok
 SELECT nextval('sequence_test2');  -- cycled
+
+statement ok
 ALTER SEQUENCE sequence_test2 RESTART WITH 24
   NO CYCLE;
 
@@ -380,6 +416,8 @@ SELECT nextval('sequence_test2');
 
 statement ok
 SELECT nextval('sequence_test2');  -- error
+
+statement ok
 ALTER SEQUENCE sequence_test2 RESTART WITH -24 START WITH -24
   INCREMENT BY -4 MINVALUE -36 MAXVALUE -5 CYCLE;
 
@@ -397,6 +435,8 @@ SELECT nextval('sequence_test2');
 
 statement ok
 SELECT nextval('sequence_test2');  -- cycled
+
+statement ok
 ALTER SEQUENCE sequence_test2 RESTART WITH -24
   NO CYCLE;
 
@@ -414,16 +454,24 @@ SELECT nextval('sequence_test2');
 
 statement ok
 SELECT nextval('sequence_test2');  -- error
+
+statement ok
 ALTER SEQUENCE IF EXISTS sequence_test2 RESTART WITH 32 START WITH 32
   INCREMENT BY 4 MAXVALUE 36 MINVALUE 5 CYCLE;
 
 statement ok
 SELECT setval('sequence_test2', -100);  -- error
+
+statement ok
 SELECT setval('sequence_test2', 100);  -- error
+
+statement ok
 SELECT setval('sequence_test2', 5);
 
 statement ok
 CREATE SEQUENCE sequence_test3;  -- not read from, to test is_called
+
+statement ok
 SELECT * FROM information_schema.sequences
   WHERE sequence_name ~ ANY(ARRAY['sequence_test', 'serialtest'])
   ORDER BY sequence_name ASC;
@@ -491,9 +539,17 @@ CREATE TEMPORARY SEQUENCE sequence_test_temp1;
 
 statement ok
 SELECT nextval('sequence_test_temp1');  -- ok
+
+statement ok
 SELECT nextval('sequence_test2');  -- error
+
+statement ok
 SELECT setval('sequence_test_temp1', 1);  -- ok
+
+statement ok
 SELECT setval('sequence_test2', 1);  -- error
+
+statement ok
 CREATE USER regress_seq_user;
 
 statement ok

@@ -5,19 +5,9 @@ statement ok
 \getenv libdir PG_LIBDIR
 \getenv dlsuffix PG_DLSUFFIX
 \set regresslib :libdir '/regress' :dlsuffix
-  RETURNS bytea
-  AS :'regresslib' LANGUAGE C STRICT;
-
-statement ok
-RETURNS bytea
-  AS :'regresslib' LANGUAGE C STRICT;
-
-query T rowsort
 SELECT test_pglz_decompress(test_pglz_compress(
     decode(repeat('abcd', 100), 'escape')), 400, false) =
     decode(repeat('abcd', 100), 'escape') AS roundtrip_ok;
-----
-t
 
 query T rowsort
 SELECT test_pglz_decompress(test_pglz_compress(

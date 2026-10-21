@@ -2,7 +2,13 @@
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
 statement ok
+create type complex as (r float8, i float8);
+
+statement ok
 create temp table fullname (first text, last text);
+
+statement ok
+create type quad as (c1 complex, c2 complex);
 
 query TT rowsort
 select (1.1,2.2)::complex, row((3.3,4.4),(5.5,null))::quad;
@@ -29,13 +35,27 @@ select '(Joe,"Blow,Jr")'::fullname;
 ----
 (Joe,"Blow,Jr")
 
-statement ok
+query T rowsort
 select '(Joe,)'::fullname;	-- ok, null 2nd column
+----
+(Joe,)
+
+statement error
 select '(Joe)'::fullname;	-- bad
+
+statement ok
 select '(Joe,,)'::fullname;	-- bad
+
+statement ok
 select '[]'::fullname;          -- bad
+
+statement ok
 select ' (Joe,Blow)  '::fullname;  -- ok, extra whitespace
+
+statement error
 select '(Joe,Blow) /'::fullname;  -- bad
+
+statement ok
 SELECT * FROM pg_input_error_info('(1,zed)', 'complex');
 
 statement ok
@@ -55,6 +75,8 @@ select * from quadtable;
 
 statement ok
 select f1, q.c1 from quadtable;		-- fails, q is a table reference
+
+statement ok
 select f1, (q).c1, (qq.q).c1.i from quadtable qq;
 
 statement ok
@@ -89,6 +111,8 @@ update quadtable set q.c1.r = 12 where f1 = 2;
 
 statement ok
 update quadtable set q.c1 = 12;  -- error, type mismatch
+
+statement ok
 select * from quadtable;
 
 statement ok
@@ -120,6 +144,8 @@ select ROW(1,2) < ROW(1,NULL) as null;
 
 statement ok
 select ROW(1,2,3) < ROW(1,3,NULL) as true; -- the NULL is not examined
+
+statement ok
 select ROW(11,'ABC') < ROW(11,'DEF') as true;
 
 statement ok
@@ -235,6 +261,8 @@ reset enable_sort;
 
 statement ok
 select * from int8_tbl i8 where i8 in (row(123,456));  -- fail, type mismatch
+
+statement ok
 explain (costs off)
 select * from int8_tbl i8
 where i8 in (row(123,456)::int8_tbl, '(4567890123456789,123)');
@@ -251,6 +279,8 @@ select (row(1, 2.0)).f2;
 
 statement ok
 select (row(1, 2.0)).nosuch;  -- fail
+
+statement ok
 select (row(1, 2.0)).*;
 
 statement ok
@@ -258,6 +288,8 @@ select (r).f1 from (select row(1, 2.0) as r) ss;
 
 statement ok
 select (r).f3 from (select row(1, 2.0) as r) ss;  -- fail
+
+statement ok
 select (r).* from (select row(1, 2.0) as r) ss;
 
 statement ok
@@ -279,6 +311,9 @@ statement ok
 select row(1,1.1) = any (array[ row(7,7.7), row(1,1.0), row(0,0.0) ]);
 
 statement ok
+create type cantcompare as (p point, r float8);
+
+statement ok
 create temp table cc (f1 cantcompare);
 
 statement ok
@@ -289,6 +324,11 @@ insert into cc values('("(4,5)",6)');
 
 statement ok
 select * from cc order by f1; -- fail, but should complain about cantcompare
+
+statement ok
+create type testtype1 as (a int, b int);
+
+statement ok
 select row(1, 2)::testtype1 < row(1, 3)::testtype1;
 
 statement ok
@@ -328,10 +368,16 @@ statement ok
 select row(1, -2)::testtype1 < row(1, 3)::testtype1;
 
 statement ok
+create type testtype3 as (a int, b text);
+
+statement ok
 select row(1, 2)::testtype1 < row(1, 'abc')::testtype3;
 
 statement ok
 select row(1, 2)::testtype1 <> row(1, 'abc')::testtype3;
+
+statement ok
+create type testtype5 as (a int);
 
 statement ok
 select row(1, 2)::testtype1 < row(1)::testtype5;
@@ -340,10 +386,16 @@ statement ok
 select row(1, 2)::testtype1 <> row(1)::testtype5;
 
 statement ok
+create type testtype6 as (a int, b point);
+
+statement ok
 select row(1, '(1,2)')::testtype6 < row(1, '(1,3)')::testtype6;
 
 statement ok
 select row(1, '(1,2)')::testtype6 <> row(1, '(1,3)')::testtype6;
+
+statement ok
+create type testtype1 as (a int, b int);
 
 statement ok
 select row(1, 2)::testtype1 *< row(1, 3)::testtype1;
@@ -385,6 +437,9 @@ statement ok
 select row(1, -2)::testtype1 *< row(1, 3)::testtype1;
 
 statement ok
+create type testtype2 as (a smallint, b bool);  -- byval different sizes
+
+statement ok
 select row(1, true)::testtype2 *< row(2, true)::testtype2;
 
 statement ok
@@ -395,6 +450,9 @@ select row(0, false)::testtype2 *< row(0, true)::testtype2;
 
 statement ok
 select row(0, false)::testtype2 *<> row(0, true)::testtype2;
+
+statement ok
+create type testtype3 as (a int, b text);  -- variable length
 
 statement ok
 select row(1, 'abc')::testtype3 *< row(1, 'abd')::testtype3;
@@ -409,6 +467,9 @@ statement ok
 select row(1, 'abc')::testtype3 *<> row(1, 'abd')::testtype3;
 
 statement ok
+create type testtype4 as (a int, b point);  -- by ref, fixed length
+
+statement ok
 select row(1, '(1,2)')::testtype4 *< row(1, '(1,3)')::testtype4;
 
 statement ok
@@ -421,10 +482,16 @@ statement ok
 select row(1, 2)::testtype1 *<> row(1, 'abc')::testtype3;
 
 statement ok
+create type testtype5 as (a int);
+
+statement ok
 select row(1, 2)::testtype1 *< row(1)::testtype5;
 
 statement ok
 select row(1, 2)::testtype1 *<> row(1)::testtype5;
+
+statement ok
+create type testtype6 as (a int, b point);
 
 statement ok
 select row(1, '(1,2)')::testtype6 *< row(1, '(1,3)')::testtype6;
@@ -449,24 +516,15 @@ CREATE TABLE price (
 );
 
 statement ok
-id INTEGER,
+CREATE TYPE price_input AS (
+    id INTEGER,
     price NUMERIC
 );
 
 statement ok
-id INTEGER
+CREATE TYPE price_key AS (
+    id INTEGER
 );
-
-statement ok
-SELECT $1.id
-$$ LANGUAGE SQL;
-
-statement ok
-SELECT $1.id
-$$ LANGUAGE SQL;
-
-statement ok
-insert into price values (1,false,42), (10,false,100), (11,true,17.99);
 
 statement ok
 UPDATE price
@@ -481,28 +539,10 @@ statement ok
 create temp table compos (f1 int, f2 text);
 
 statement ok
-insert into compos values (v);  -- fail
 $$ language sql;
-
-statement ok
-insert into compos values (v.*);
-
-statement ok
 $$ language sql;
-
-statement ok
-select fcompos1(v);
-
-statement ok
 $$ language sql;
-
-statement ok
-select fcompos1(fcompos3.v.*);
-
-statement ok
 $$ language sql;
-
-statement ok
 select fcompos1(row(1,'one'));
 
 statement ok
@@ -522,7 +562,11 @@ select fullname::text from fullname;
 
 statement ok
 select text(fullname) from fullname;  -- error
+
+statement ok
 select fullname.text from fullname;  -- error
+
+statement ok
 select cast (row('Jim', 'Beam') as text);
 
 statement ok
@@ -530,7 +574,11 @@ select (row('Jim', 'Beam'))::text;
 
 statement ok
 select text(row('Jim', 'Beam'));  -- error
+
+statement ok
 select (row('Jim', 'Beam')).text;  -- error
+
+statement ok
 insert into fullname values ('Joe', 'Blow');
 
 statement ok
@@ -538,9 +586,6 @@ select f.last from fullname f;
 
 statement ok
 select last(f) from fullname f;
-
-statement ok
-as $$select $1.first || ' ' || $1.last$$;
 
 statement ok
 select f.longname from fullname f;

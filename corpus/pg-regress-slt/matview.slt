@@ -306,11 +306,23 @@ CREATE TABLE mvtest_v (i int, j int);
 
 statement ok
 CREATE MATERIALIZED VIEW mvtest_mv_v (ii, jj, kk) AS SELECT i, j FROM mvtest_v; -- error
+
+statement ok
 CREATE MATERIALIZED VIEW mvtest_mv_v (ii, jj) AS SELECT i, j FROM mvtest_v; -- ok
+
+statement ok
 CREATE MATERIALIZED VIEW mvtest_mv_v_2 (ii) AS SELECT i, j FROM mvtest_v; -- ok
+
+statement ok
 CREATE MATERIALIZED VIEW mvtest_mv_v_3 (ii, jj, kk) AS SELECT i, j FROM mvtest_v WITH NO DATA; -- error
+
+statement ok
 CREATE MATERIALIZED VIEW mvtest_mv_v_3 (ii, jj) AS SELECT i, j FROM mvtest_v WITH NO DATA; -- ok
+
+statement ok
 CREATE MATERIALIZED VIEW mvtest_mv_v_4 (ii) AS SELECT i, j FROM mvtest_v WITH NO DATA; -- ok
+
+statement ok
 ALTER TABLE mvtest_v RENAME COLUMN i TO x;
 
 statement ok
@@ -368,10 +380,14 @@ DROP MATERIALIZED VIEW mv_unspecified_types;
 
 statement ok
 create materialized view mvtest_error as select 1/0 as x;  -- fail
+
+statement ok
 create materialized view mvtest_error as select 1/0 as x with no data;
 
 statement ok
 refresh materialized view mvtest_error;  -- fail here
+
+statement ok
 drop materialized view mvtest_error;
 
 statement ok
@@ -445,8 +461,6 @@ RETURN true;
 
 statement ok
 $$ LANGUAGE plpgsql;
-
-statement ok
 CREATE MATERIALIZED VIEW drop_idx_matview AS
   SELECT 1 as i WHERE mvtest_drop_the_index();
 
@@ -458,17 +472,12 @@ REFRESH MATERIALIZED VIEW CONCURRENTLY drop_idx_matview;
 
 statement ok
 DROP MATERIALIZED VIEW drop_idx_matview; -- clean up
-  RETURNS void AS $$
-BEGIN
-  CREATE MATERIALIZED VIEW mvtest1 AS SELECT 1 AS x;
 
 statement ok
 CREATE MATERIALIZED VIEW mvtest2 AS SELECT 1 AS x WITH NO DATA;
 
 statement ok
 $$ LANGUAGE plpgsql;
-
-statement ok
 SELECT mvtest_func();
 
 statement ok
@@ -524,22 +533,38 @@ CREATE MATERIALIZED VIEW matview_ine_tab AS SELECT 1;
 
 statement ok
 CREATE MATERIALIZED VIEW matview_ine_tab AS SELECT 1 / 0; -- error
+
+statement ok
 CREATE MATERIALIZED VIEW IF NOT EXISTS matview_ine_tab AS
   SELECT 1 / 0; -- ok
+
+statement ok
 CREATE MATERIALIZED VIEW matview_ine_tab AS
   SELECT 1 / 0 WITH NO DATA; -- error
+
+statement ok
 CREATE MATERIALIZED VIEW IF NOT EXISTS matview_ine_tab AS
   SELECT 1 / 0 WITH NO DATA; -- ok
+
+statement ok
 EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
   CREATE MATERIALIZED VIEW matview_ine_tab AS
     SELECT 1 / 0; -- error
+
+statement ok
 EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
   CREATE MATERIALIZED VIEW IF NOT EXISTS matview_ine_tab AS
     SELECT 1 / 0; -- ok
+
+statement ok
 EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
   CREATE MATERIALIZED VIEW matview_ine_tab AS
     SELECT 1 / 0 WITH NO DATA; -- error
+
+statement ok
 EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
   CREATE MATERIALIZED VIEW IF NOT EXISTS matview_ine_tab AS
     SELECT 1 / 0 WITH NO DATA; -- ok
+
+statement ok
 DROP MATERIALIZED VIEW matview_ine_tab;

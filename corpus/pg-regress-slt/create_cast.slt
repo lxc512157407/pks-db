@@ -2,40 +2,32 @@
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
 statement ok
-RETURNS casttesttype
-   AS 'textin'
-   LANGUAGE internal STRICT IMMUTABLE;
-
-statement ok
-RETURNS cstring
-   AS 'textout'
-   LANGUAGE internal STRICT IMMUTABLE;
-
-statement ok
-internallength = variable,
-   input = casttesttype_in,
-   output = casttesttype_out,
-   alignment = int4
-);
-
-statement ok
-$$ SELECT 1; $$;
-
-statement ok
 SELECT casttestfunc('foo'::text); -- fails, as there's no cast
+
+statement ok
 SELECT casttestfunc('foo'::text); -- doesn't work, as the cast is explicit
+
+query T rowsort
 SELECT casttestfunc('foo'::text::casttesttype); -- should work
+----
+1
+
+statement ok
 SELECT casttestfunc('foo'::text); -- Should work now
+
+statement error
 SELECT 1234::int4::casttesttype; -- No cast yet, should fail
-SELECT 1234::int4::casttesttype; -- Should work now
-$$ SELECT ('foo'::text || $1::text)::casttesttype; $$;
 
 statement ok
 SELECT 1234::int4::casttesttype; -- Should work now
-$$ SELECT ('bar'::text || $1::text); $$;
 
 statement ok
 SELECT 1234::int4::casttesttype; -- Should work now
+
+statement ok
+SELECT 1234::int4::casttesttype; -- Should work now
+
+query TTT rowsort
 SELECT pg_describe_object(classid, objid, objsubid) as obj,
        pg_describe_object(refclassid, refobjid, refobjsubid) as objref,
        deptype
@@ -45,3 +37,7 @@ WHERE classid = 'pg_cast'::regclass AND
                WHERE castsource = 'int4'::regtype
                  AND casttarget = 'casttesttype'::regtype)
 ORDER BY refclassid;
+----
+cast from integer to casttesttype	cast from text to casttesttype	n
+cast from integer to casttesttype	function bar_int4_text(integer)	n
+cast from integer to casttesttype	type casttesttype	n

@@ -48,10 +48,18 @@ statement ok
 INSERT INTO arrtest (a, b[1:2], c, d[1:2])
    VALUES ('{}', '{3,4}', '{foo,bar}', '{bar,foo}');
 
-statement ok
+statement error
 INSERT INTO arrtest (b[2]) VALUES(now());  -- error, type mismatch
+
+statement error
 INSERT INTO arrtest (b[1:2]) VALUES(now());  -- error, type mismatch
+
+query TTTTTTT rowsort
 SELECT * FROM arrtest;
+----
+{1,2,3,4,5}	{{{0,0},{1,2}}}	{}	{}	[0:1]={1.1,2.2}	{}	{}
+{11,12,23}	{{3,4},{4,5}}	{foobar}	{{elt1,elt2}}	{3.4,6.7}	{"abc  ",abcde}	{abc,abcde}
+{}	{3,4}	{foo,bar}	{bar,foo}			
 
 query TTTTT rowsort
 SELECT arrtest.a[1],
@@ -270,12 +278,16 @@ UPDATE arrtest_s SET a[:] = '{11, 12, 13, 14, 15}';
 statement ok
 SELECT * FROM arrtest_s;
 
-statement ok
+statement error
 UPDATE arrtest_s SET a[:] = '{23, 24, 25}';  -- fail, too small
+
+statement ok
 INSERT INTO arrtest_s VALUES(NULL, NULL);
 
 statement ok
 UPDATE arrtest_s SET a[:] = '{11, 12, 13, 14, 15}';  -- fail, no good with null
+
+statement ok
 CREATE TEMP TABLE point_tbl AS SELECT * FROM public.point_tbl;
 
 statement ok
@@ -559,10 +571,6 @@ SELECT array_length(array_positions(ARRAY(SELECT 'AAAAAAAAAAAAAAAAAAAAAAAAA'::te
                                   'AAAAAAAAAAAAAAAAAAAAAAAAA5'), 1);
 
 statement ok
-DECLARE
-  o int;
-
-statement ok
 a int[] := ARRAY[1,2,3,2,3,1,2];
 
 statement ok
@@ -583,8 +591,6 @@ END LOOP;
 statement ok
 END
 $$ LANGUAGE plpgsql;
-
-statement ok
 SELECT array_position('[2:4]={1,2,3}'::int[], 1);
 
 statement ok
@@ -866,25 +872,35 @@ statement ok
 insert into arr_pk_tbl(pk, f1[-2147483648:2147483647]) values (2, '{}');
 
 statement ok
-begin
-  a := '[-2147483648:-2147483647]={1,2}'::int[];
-
-statement ok
 a[2147483647] := 42;
 
 statement ok
 end $$;
-
-statement ok
 \set VERBOSITY default
 select 'foo' like any (array['%a', '%o']); -- t
+
+statement ok
 select 'foo' like any (array['%a', '%b']); -- f
+
+statement ok
 select 'foo' like all (array['f%', '%o']); -- t
+
+statement ok
 select 'foo' like all (array['f%', '%b']); -- f
+
+statement ok
 select 'foo' not like any (array['%a', '%b']); -- t
+
+statement ok
 select 'foo' not like all (array['%a', '%o']); -- f
+
+statement ok
 select 'foo' ilike any (array['%A', '%O']); -- t
+
+statement ok
 select 'foo' ilike all (array['F%', '%O']); -- t
+
+statement ok
 select '{{1,{2}},{2,3}}'::text[];
 
 statement ok
@@ -925,8 +941,6 @@ select '{
            0 second,
            @ 1 hour @ 42 minutes @ 20 seconds
          }'::interval[];
-
-statement ok
 select array[]::text[];
 
 statement ok
@@ -981,6 +995,9 @@ statement ok
 SELECT max(f1), min(f1), max(f2), min(f2), max(f3), min(f3) FROM arraggtest;
 
 statement ok
+create type comptype as (f1 int, f2 text);
+
+statement ok
 create table comptable (c1 comptype, c2 comptype[]);
 
 statement ok
@@ -1003,8 +1020,6 @@ select $1[s] from generate_subscripts($1,1) g(s);
 
 statement ok
 $$ language sql immutable;
-
-statement ok
 create or replace function unnest2(anyarray)
 returns setof anyelement as $$
 select $1[s1][s2] from generate_subscripts($1,1) g1(s1),
@@ -1012,8 +1027,6 @@ select $1[s1][s2] from generate_subscripts($1,1) g1(s1),
 
 statement ok
 $$ language sql immutable;
-
-statement ok
 select * from unnest1(array[1,2,3]);
 
 statement ok
@@ -1296,6 +1309,8 @@ select array_remove(array[1.0, 2.1, 3.3], 1);
 
 statement ok
 select array_remove('{{1,2,2},{1,4,3}}', 2); -- not allowed
+
+statement ok
 select array_remove(array['X','X','X'], 'X') = '{}';
 
 statement ok
@@ -1397,6 +1412,9 @@ create temp table src (f1 text);
 statement ok
 insert into src
   select string_agg(random()::text,'') from generate_series(1,10000);
+
+statement ok
+create type textandtext as (c1 text, c2 text);
 
 statement ok
 create temp table dest (f1 textandtext[]);
@@ -1503,8 +1521,14 @@ FROM
 
 statement ok
 SELECT trim_array(ARRAY[1, 2, 3], -1); -- fail
+
+statement ok
 SELECT trim_array(ARRAY[1, 2, 3], 10); -- fail
+
+statement ok
 SELECT trim_array(ARRAY[]::int[], 1); -- fail
+
+statement ok
 SELECT array_shuffle('{1,2,3,4,5,6}'::int[]) <@ '{1,2,3,4,5,6}';
 
 statement ok
@@ -1530,4 +1554,6 @@ SELECT array_dims(array_sample('{{{1,2},{3,NULL}},{{5,6},{7,8}},{{9,10},{11,12}}
 
 statement ok
 SELECT array_sample('{1,2,3,4,5,6}'::int[], -1); -- fail
+
+statement ok
 SELECT array_sample('{1,2,3,4,5,6}'::int[], 7); --fail

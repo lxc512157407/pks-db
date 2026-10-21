@@ -86,14 +86,66 @@ def norm(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip().rstrip(";")
 
 
-def _ends_semicolon(s: str) -> bool:
-    """去尾部行注释后判语句是否以分号结束。
+def _last_top_semicolon(s: str) -> int:
+    """最后一个顶层分号的下标（引号内分号与 `--` 行注释忽略）。
 
-    `CREATE TYPE shell;   -- fail, type already present` 这类行若按原始文本
-    判定（endswith 为 False）会误入"多行跳过"分支，把后续语句一起吞掉。
-    语料 DDL 行不存在字符串字面量内含 `--` 的形态，行注释剥离是安全的。
+    原实现 `stripped.endswith(";")` 对 `SELECT …;  -- OK` 判假——连续多条
+    带行注释的语句被合并成一个 statement 块，块内任一语句出错即整块记 err
+    （plan65 S6b 实测：json.slt:4 一个块吞十余条 SELECT）。这里做最小
+    词法扫描：单引号（'' 转义）与 `$tag$` 字符串内的分号忽略。
+    多行 dollar 字符串（函数体）所在文件在 SKIP_FILES 内，不受影响。
     """
-    return re.sub(r"--.*$", "", s).rstrip().endswith(";")
+    i, n = 0, len(s)
+    in_str = False
+    in_dollar = None
+    last = -1
+    while i < n:
+        c = s[i]
+        if in_dollar is not None:
+            if s.startswith(in_dollar, i):
+                i += len(in_dollar)
+                in_dollar = None
+            else:
+                i += 1
+            continue
+        if in_str:
+            if c == "'":
+                if i + 1 < n and s[i + 1] == "'":
+                    i += 2
+                    continue
+                in_str = False
+            i += 1
+            continue
+        if c == "'":
+            in_str = True
+            i += 1
+            continue
+        if c == "$":
+            m = re.match(r"\$[A-Za-z_0-9]*\$", s[i:])
+            if m:
+                in_dollar = m.group(0)
+                i += len(in_dollar)
+                continue
+        if c == "-" and i + 1 < n and s[i + 1] == "-":
+            # 行注释：跳到行尾（多行语句中段注释不终止扫描）
+            nl = s.find("\n", i)
+            if nl < 0:
+                break
+            i = nl + 1
+            continue
+        if c == ";":
+            last = i
+        i += 1
+    return last
+
+
+def _ends_semicolon(s: str) -> bool:
+    """语句是否以顶层分号结束（分号后允许同行注释，见 `_last_top_semicolon`）。"""
+    idx = _last_top_semicolon(s)
+    if idx < 0:
+        return False
+    tail = s[idx + 1 :].strip()
+    return tail == "" or tail.startswith("--")
 
 
 def parse_expected(out_path: Path) -> dict[str, tuple[bool, list[str] | None]]:
@@ -330,7 +382,7 @@ def convert_file(sql_path: Path, expected_map: dict[str, tuple[bool, list[str] |
                 in_skipped_stmt = True
             continue
         buf.append(line)
-        if stripped.endswith(";"):
+        if _ends_semicolon(stripped):
             flush()
     flush()
     return "\n".join(out), stmts, queries, skipped

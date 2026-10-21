@@ -9,6 +9,8 @@ SET ROLE regress_maintain;
 
 statement ok
 CREATE TEMP TABLE past_inh_db_other (); -- need 2 tables for "use_own_xacts"
+
+statement ok
 CREATE TEMP TABLE past_inh_db_parent () ON COMMIT DELETE ROWS;
 
 statement ok

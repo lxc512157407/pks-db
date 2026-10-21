@@ -765,9 +765,17 @@ CREATE TABLE FKTABLE (ftest1 int8 REFERENCES pktable);
 
 statement ok
 INSERT INTO FKTABLE VALUES(42);		-- should succeed
+
+statement ok
 INSERT INTO FKTABLE VALUES(43);		-- should fail
+
+statement ok
 UPDATE FKTABLE SET ftest1 = ftest1;	-- should succeed
+
+statement ok
 UPDATE FKTABLE SET ftest1 = ftest1 + 1;	-- should fail
+
+statement ok
 DROP TABLE FKTABLE;
 
 statement ok
@@ -787,9 +795,17 @@ CREATE TABLE FKTABLE (ftest1 int REFERENCES pktable);
 
 statement ok
 INSERT INTO FKTABLE VALUES(42);		-- should succeed
+
+statement ok
 INSERT INTO FKTABLE VALUES(43);		-- should fail
+
+statement ok
 UPDATE FKTABLE SET ftest1 = ftest1;	-- should succeed
+
+statement ok
 UPDATE FKTABLE SET ftest1 = ftest1 + 1;	-- should fail
+
+statement ok
 DROP TABLE FKTABLE;
 
 statement ok
@@ -1050,6 +1066,8 @@ INSERT INTO fktable VALUES (10, 15);
 
 statement ok
 INSERT INTO pktable VALUES (15, 0); -- make the FK insert valid
+
+statement ok
 DROP TABLE fktable, pktable;
 
 statement ok
@@ -1069,6 +1087,8 @@ INSERT INTO fktable VALUES (100, 200);
 
 statement ok
 INSERT INTO pktable VALUES (200, 500); -- make the FK insert valid
+
+statement ok
 SET CONSTRAINTS ALL IMMEDIATE;
 
 statement ok
@@ -1100,6 +1120,8 @@ SET CONSTRAINTS ALL IMMEDIATE;
 
 statement ok
 INSERT INTO pktable VALUES (2000, 3); -- too late
+
+statement ok
 DROP TABLE fktable, pktable;
 
 statement ok
@@ -1375,6 +1397,8 @@ select * from defc;
 
 statement ok
 delete from defp where f1 = 0; -- fail
+
+statement ok
 alter table defc alter column f1 set default 1;
 
 statement ok
@@ -1385,6 +1409,8 @@ select * from defc;
 
 statement ok
 delete from defp where f1 = 1; -- fail
+
+statement ok
 create temp table pp (f1 int primary key);
 
 statement ok
@@ -1407,7 +1433,11 @@ update pp set f1=f1+1;
 
 statement ok
 update pp set f1=f1+1; -- fail
+
+statement ok
 delete from pp where f1 = 13; -- fail
+
+statement ok
 drop table pp, cc;
 
 statement ok
@@ -1430,7 +1460,11 @@ insert into cc values(13);
 
 statement ok
 update pp set f1=f1+1; -- fail
+
+statement ok
 delete from pp where f1 = 13; -- fail
+
+statement ok
 drop table pp, cc;
 
 statement ok
@@ -1770,6 +1804,8 @@ INSERT INTO fk_partitioned_fk_full VALUES (1, NULL);
 
 statement ok
 ALTER TABLE fk_partitioned_fk_full ADD FOREIGN KEY (x, y) REFERENCES fk_notpartitioned_pk MATCH FULL;  -- fails
+
+statement ok
 TRUNCATE fk_partitioned_fk_full;
 
 statement ok
@@ -1777,6 +1813,8 @@ ALTER TABLE fk_partitioned_fk_full ADD FOREIGN KEY (x, y) REFERENCES fk_notparti
 
 statement ok
 INSERT INTO fk_partitioned_fk_full VALUES (1, NULL);  -- fails
+
+statement ok
 DROP TABLE fk_partitioned_fk_full;
 
 statement ok
@@ -2120,7 +2158,11 @@ INSERT INTO parted_self_fk VALUES (10, 1), (11, 2), (12, 3) RETURNING tableoid::
 
 statement ok
 INSERT INTO parted_self_fk VALUES (4, 5);	-- error: referenced doesn't exist
+
+statement ok
 DELETE FROM parted_self_fk WHERE id = 1 RETURNING *;	-- error: reference remains
+
+statement ok
 SELECT cr.relname, co.conname, co.convalidated,
        p.conname AS conparent, p.convalidated, cf.relname AS foreignrel
 FROM pg_constraint co
@@ -2136,12 +2178,20 @@ ALTER TABLE parted_self_fk DETACH PARTITION part2_self_fk;
 
 statement ok
 INSERT INTO part2_self_fk VALUES (16, 9);	-- error: referenced doesn't exist
+
+statement ok
 DELETE FROM parted_self_fk WHERE id = 2 RETURNING *;	-- error: reference remains
+
+statement ok
 ALTER TABLE parted_self_fk ATTACH PARTITION part2_self_fk FOR VALUES FROM (10) TO (20);
 
 statement ok
 INSERT INTO parted_self_fk VALUES (16, 9);	-- error: referenced doesn't exist
+
+statement ok
 DELETE FROM parted_self_fk WHERE id = 3 RETURNING *;	-- error: reference remains
+
+statement ok
 ALTER TABLE parted_self_fk DETACH PARTITION part2_self_fk;
 
 statement ok
@@ -2230,6 +2280,8 @@ alter table fkpart1.fk_part add foreign key (a) references fkpart1.pkey;
 
 statement ok
 insert into fkpart1.fk_part values (1);		-- should fail
+
+statement ok
 insert into fkpart1.pkey values (1);
 
 statement ok
@@ -2237,6 +2289,8 @@ insert into fkpart1.fk_part values (1);
 
 statement ok
 delete from fkpart1.pkey where a = 1;		-- should fail
+
+statement ok
 alter table fkpart1.fk_part detach partition fkpart1.fk_part_1;
 
 statement ok
@@ -2244,6 +2298,8 @@ create table fkpart1.fk_part_1_2 partition of fkpart1.fk_part_1 for values in (2
 
 statement ok
 insert into fkpart1.fk_part_1 values (2);	-- should fail
+
+statement ok
 delete from fkpart1.pkey where a = 1;
 
 statement ok
@@ -2258,12 +2314,20 @@ alter table fkpart2.fk_part_1 attach partition fkpart2.fk_part_1_1 for values in
 
 statement ok
 alter table fkpart2.fk_part_1 drop constraint fkey;	-- should fail
+
+statement ok
 alter table fkpart2.fk_part_1_1 drop constraint my_fkey;	-- should fail
+
+statement ok
 alter table fkpart2.fk_part detach partition fkpart2.fk_part_1;
 
 statement ok
 alter table fkpart2.fk_part_1 drop constraint fkey;	-- ok
+
+statement ok
 alter table fkpart2.fk_part_1_1 drop constraint my_fkey;	-- doesn't exist
+
+statement ok
 create schema fkpart3
   create table pkey (a int primary key)
   create table fk_part (a int, constraint fkey foreign key (a) references fkpart3.pkey deferrable initially immediate) partition by list (a)
@@ -2644,6 +2708,8 @@ CREATE TABLE fk (a int REFERENCES pk DEFERRABLE INITIALLY IMMEDIATE);
 
 statement ok
 INSERT INTO fk VALUES (1);		-- should fail
+
+statement ok
 SET CONSTRAINTS fk_a_fkey DEFERRED;
 
 statement ok
@@ -2736,6 +2802,8 @@ INSERT INTO ref VALUES(1,2,3);
 statement ok
 ALTER TABLE ref22 ALTER CONSTRAINT ref_f1_f2_fkey
   DEFERRABLE INITIALLY IMMEDIATE;	-- fails
+
+statement ok
 ALTER TABLE ref ALTER CONSTRAINT ref_f1_f2_fkey
   DEFERRABLE INITIALLY DEFERRED;
 
@@ -2811,6 +2879,8 @@ ALTER TABLE ref ADD FOREIGN KEY(f1,f2) REFERENCES pt;
 statement ok
 ALTER TABLE ref ALTER CONSTRAINT ref_f1_f2_fkey1
   DEFERRABLE INITIALLY DEFERRED;	-- fails
+
+statement ok
 ALTER TABLE ref ALTER CONSTRAINT ref_f1_f2_fkey
   DEFERRABLE INITIALLY DEFERRED;
 
@@ -3258,16 +3328,10 @@ statement ok
 DROP TABLE fkpart11.fk;
 
 statement ok
-BEGIN
-    RAISE NOTICE 'TABLE: %, OP: %, OLD: %, NEW: %', TG_RELNAME, TG_OP, OLD, NEW;
-
-statement ok
 RETURN NULL;
 
 statement ok
 $$;
-
-statement ok
 CREATE TRIGGER trig_upd_pk AFTER UPDATE ON fkpart11.pk FOR EACH ROW EXECUTE FUNCTION fkpart11.print_row();
 
 statement ok
@@ -3344,7 +3408,11 @@ ALTER TABLE fk_r DETACH PARTITION fk_r_2;
 statement ok
 \d fk_r_2
 INSERT INTO fk_r_1 (id, p_id, p_jd) VALUES (2, 1, 2); -- should fail
+
+statement ok
 DELETE FROM fk_p; -- should fail
+
+statement ok
 ALTER TABLE fk_r ATTACH PARTITION fk_r_1 FOR VALUES IN (1);
 
 statement ok
@@ -3353,6 +3421,8 @@ ALTER TABLE fk_r ATTACH PARTITION fk_r_2 FOR VALUES IN (2);
 statement ok
 \d fk_r_2
 DELETE FROM fk_p; -- should fail
+
+statement ok
 ALTER TABLE fk_r_1 DROP CONSTRAINT fk_r_p_id_p_jd_fkey;
 
 statement ok

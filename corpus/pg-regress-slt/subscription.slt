@@ -183,9 +183,6 @@ ALTER SUBSCRIPTION regress_testsub DROP PUBLICATION testpub1, testpub2 WITH (ref
 
 statement ok
 \dRs+
-       WITH (connect = false, create_slot = false, copy_data = false);
-
-statement ok
 ALTER SUBSCRIPTION regress_testsub ENABLE;
 
 statement ok
@@ -193,9 +190,6 @@ ALTER SUBSCRIPTION regress_testsub SET PUBLICATION mypub WITH (refresh = true);
 
 statement ok
 ALTER SUBSCRIPTION regress_testsub REFRESH PUBLICATION;
-
-statement ok
-$$ ALTER SUBSCRIPTION regress_testsub SET PUBLICATION mypub WITH (refresh = true) $$ LANGUAGE SQL;
 
 statement ok
 SELECT func();

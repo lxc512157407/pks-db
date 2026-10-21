@@ -109,15 +109,37 @@ SELECT '23:59:59.999999 PDT'::timetz;
 ----
 23:59:59.999999-07
 
-statement ok
+query T rowsort
 SELECT '23:59:59.9999999 PDT'::timetz;  -- rounds up
+----
+24:00:00-07
+
+query T rowsort
 SELECT '23:59:60 PDT'::timetz;  -- rounds up
+----
+24:00:00-07
+
+query T rowsort
 SELECT '24:00:00 PDT'::timetz;  -- allowed
+----
+24:00:00-07
+
+statement error
 SELECT '24:00:00.01 PDT'::timetz;  -- not allowed
+
+statement error
 SELECT '23:59:60.01 PDT'::timetz;  -- not allowed
+
+statement error
 SELECT '24:01:00 PDT'::timetz;  -- not allowed
+
+statement error
 SELECT '25:00:00 PDT'::timetz;  -- not allowed
+
+query TTTT rowsort
 SELECT * FROM pg_input_error_info('25:00:00 PDT', 'timetz');
+----
+date/time field value out of range: "25:00:00 PDT"			22008
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('15:36:39 America/New_York', 'timetz');
@@ -152,10 +174,16 @@ SELECT EXTRACT(HOUR        FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-
 ----
 13
 
-statement ok
+statement error
 SELECT EXTRACT(DAY         FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');  -- error
+
+statement error
 SELECT EXTRACT(FORTNIGHT   FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04');  -- error
+
+query T rowsort
 SELECT EXTRACT(TIMEZONE    FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04:30');
+----
+-16200
 
 query T rowsort
 SELECT EXTRACT(TIMEZONE_HOUR   FROM TIME WITH TIME ZONE '2020-05-26 13:30:25.575401-04:30');

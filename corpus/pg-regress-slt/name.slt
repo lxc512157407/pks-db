@@ -96,9 +96,6 @@ statement ok
 DROP TABLE NAME_TBL;
 
 statement ok
-DECLARE r text[];
-
-statement ok
 BEGIN
   r := parse_ident('Schemax.Tabley');
 
@@ -113,13 +110,17 @@ RAISE NOTICE '%', format('%I.%I', r[1], r[2]);
 
 statement ok
 $$;
-
-statement ok
 SELECT parse_ident('foo.boo');
 
-statement ok
+statement error
 SELECT parse_ident('foo.boo[]'); -- should fail
+
+query T rowsort
 SELECT parse_ident('foo.boo[]', strict => false); -- ok
+----
+{foo,boo}
+
+statement error
 SELECT parse_ident(' ');
 
 statement error

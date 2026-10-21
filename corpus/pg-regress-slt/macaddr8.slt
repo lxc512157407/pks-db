@@ -31,22 +31,52 @@ SELECT '    08:00:2b:01:02:03:04:05'::macaddr8;
 ----
 08:00:2b:01:02:03:04:05
 
-statement ok
+statement error
 SELECT '123    08:00:2b:01:02:03'::macaddr8; -- invalid
+
+statement error
 SELECT '08:00:2b:01:02:03  123'::macaddr8; -- invalid
+
+statement error
 SELECT '123    08:00:2b:01:02:03:04:05'::macaddr8; -- invalid
+
+statement error
 SELECT '08:00:2b:01:02:03:04:05  123'::macaddr8; -- invalid
+
+statement error
 SELECT '08:00:2b:01:02:03:04:05:06:07'::macaddr8; -- invalid
+
+statement error
 SELECT '08-00-2b-01-02-03-04-05-06-07'::macaddr8; -- invalid
+
+statement error
 SELECT '08002b:01020304050607'::macaddr8; -- invalid
+
+statement error
 SELECT '08002b01020304050607'::macaddr8; -- invalid
+
+statement error
 SELECT '0z002b0102030405'::macaddr8; -- invalid
+
+statement error
 SELECT '08002b010203xyza'::macaddr8; -- invalid
+
+statement error
 SELECT '08:00-2b:01:02:03:04:05'::macaddr8; -- invalid
+
+statement error
 SELECT '08:00-2b:01:02:03:04:05'::macaddr8; -- invalid
+
+statement error
 SELECT '08:00:2b:01.02:03:04:05'::macaddr8; -- invalid
+
+statement error
 SELECT '08:00:2b:01.02:03:04:05'::macaddr8; -- invalid
+
+query T rowsort
 SELECT macaddr8_set7bit('00:08:2b:01:02:03'::macaddr8);
+----
+02:08:2b:ff:fe:01:02:03
 
 statement ok
 CREATE TABLE macaddr8_data (a int, b macaddr8);
@@ -77,6 +107,8 @@ INSERT INTO macaddr8_data VALUES (8, '0800:2b01:0203');
 
 statement ok
 INSERT INTO macaddr8_data VALUES (9, 'not even close'); -- invalid
+
+statement ok
 INSERT INTO macaddr8_data VALUES (10, '08:00:2b:01:02:04');
 
 statement ok
@@ -166,24 +198,109 @@ SELECT a, b, trunc(b) FROM macaddr8_data ORDER BY 2, 1;
 7	08:00:2b:ff:fe:01:02:03	08:00:2b:00:00:00:00:00
 8	08:00:2b:ff:fe:01:02:03	08:00:2b:00:00:00:00:00
 
-statement ok
+query T rowsort
 SELECT b <  '08:00:2b:01:02:04' FROM macaddr8_data WHERE a = 1; -- true
+----
+t
+
+query T rowsort
 SELECT b >  '08:00:2b:ff:fe:01:02:04' FROM macaddr8_data WHERE a = 1; -- false
+----
+f
+
+query T rowsort
 SELECT b >  '08:00:2b:ff:fe:01:02:03' FROM macaddr8_data WHERE a = 1; -- false
+----
+f
+
+query T rowsort
 SELECT b::macaddr <= '08:00:2b:01:02:04' FROM macaddr8_data WHERE a = 1; -- true
+----
+t
+
+query T rowsort
 SELECT b::macaddr >= '08:00:2b:01:02:04' FROM macaddr8_data WHERE a = 1; -- false
+----
+f
+
+query T rowsort
 SELECT b =  '08:00:2b:ff:fe:01:02:03' FROM macaddr8_data WHERE a = 1; -- true
+----
+t
+
+query T rowsort
 SELECT b::macaddr <> '08:00:2b:01:02:04'::macaddr FROM macaddr8_data WHERE a = 1; -- true
+----
+t
+
+query T rowsort
 SELECT b::macaddr <> '08:00:2b:01:02:03'::macaddr FROM macaddr8_data WHERE a = 1; -- false
+----
+f
+
+query T rowsort
 SELECT b <  '08:00:2b:01:02:03:04:06' FROM macaddr8_data WHERE a = 15; -- true
+----
+t
+
+query T rowsort
 SELECT b >  '08:00:2b:01:02:03:04:06' FROM macaddr8_data WHERE a = 15; -- false
+----
+f
+
+query T rowsort
 SELECT b >  '08:00:2b:01:02:03:04:05' FROM macaddr8_data WHERE a = 15; -- false
+----
+f
+
+query T rowsort
 SELECT b <= '08:00:2b:01:02:03:04:06' FROM macaddr8_data WHERE a = 15; -- true
+----
+t
+
+query T rowsort
 SELECT b >= '08:00:2b:01:02:03:04:06' FROM macaddr8_data WHERE a = 15; -- false
+----
+f
+
+query T rowsort
 SELECT b =  '08:00:2b:01:02:03:04:05' FROM macaddr8_data WHERE a = 15; -- true
+----
+t
+
+query T rowsort
 SELECT b <> '08:00:2b:01:02:03:04:06' FROM macaddr8_data WHERE a = 15; -- true
+----
+t
+
+query T rowsort
 SELECT b <> '08:00:2b:01:02:03:04:05' FROM macaddr8_data WHERE a = 15; -- false
+----
+f
+
+query T rowsort
 SELECT ~b                       FROM macaddr8_data;
+----
+f7:ff:d3:00:01:fe:fd:fc
+f7:ff:d4:00:01:fe:fd:fb
+f7:ff:d4:00:01:fe:fd:fc
+f7:ff:d4:00:01:fe:fd:fc
+f7:ff:d4:00:01:fe:fd:fc
+f7:ff:d4:00:01:fe:fd:fc
+f7:ff:d4:00:01:fe:fd:fc
+f7:ff:d4:00:01:fe:fd:fc
+f7:ff:d4:00:01:fe:fd:fc
+f7:ff:d4:00:01:fe:fd:fc
+f7:ff:d4:00:01:fe:fd:fd
+f7:ff:d4:fe:fd:fc:fb:fa
+f7:ff:d4:fe:fd:fc:fb:fa
+f7:ff:d4:fe:fd:fc:fb:fa
+f7:ff:d4:fe:fd:fc:fb:fa
+f7:ff:d4:fe:fd:fc:fb:fa
+f7:ff:d4:fe:fd:fc:fb:fa
+f7:ff:d4:fe:fd:fc:fb:fa
+f7:ff:d5:00:01:fe:fd:fb
+f7:ff:d5:00:01:fe:fd:fc
 
 query T rowsort
 SELECT  b & '00:00:00:ff:ff:ff' FROM macaddr8_data;

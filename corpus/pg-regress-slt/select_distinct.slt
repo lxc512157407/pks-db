@@ -227,8 +227,6 @@ CREATE OR REPLACE FUNCTION distinct_func(a INT) RETURNS INT AS $$
 
 statement ok
 $$ LANGUAGE plpgsql PARALLEL UNSAFE;
-
-statement ok
 EXPLAIN (COSTS OFF)
 SELECT DISTINCT distinct_func(1) FROM tenk1;
 
@@ -239,8 +237,6 @@ CREATE OR REPLACE FUNCTION distinct_func(a INT) RETURNS INT AS $$
 
 statement ok
 $$ LANGUAGE plpgsql PARALLEL SAFE;
-
-statement ok
 EXPLAIN (COSTS OFF)
 SELECT DISTINCT distinct_func(1) FROM tenk1;
 

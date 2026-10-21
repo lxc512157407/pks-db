@@ -2,34 +2,7 @@
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
 statement ok
-leftarg = path,
-   rightarg = path,
-   function = path_inter,
-   commutator = ##
-);
-
-statement ok
-rightarg = int8,		-- prefix
-   procedure = factorial
-);
-
-statement ok
-leftarg = int8,		-- fail, postfix is no longer supported
-   procedure = factorial
-);
-
-statement ok
 SELECT @#@ 24;
-
-statement ok
-rightarg = int8,
-   procedure = factorial
-);
-
-statement ok
-rightarg = int8,
-   procedure = factorial
-);
 
 statement ok
 SELECT !=- 10;
@@ -45,21 +18,16 @@ SELECT 2 !=-- comment to be removed by psql
   1;
 
 statement ok
-declare r boolean;
-
-statement ok
 begin
     execute $e$ select 2 !=-- comment
       1 $e$ into r;
-
-statement ok
-raise info 'r = %', r;
+    raise info 'r = %', r;
 
 statement ok
 $$;
+SELECT true<>-1 BETWEEN 1 AND 1;  -- BETWEEN has prec. above <> but below Op
 
 statement ok
-SELECT true<>-1 BETWEEN 1 AND 1;  -- BETWEEN has prec. above <> but below Op
 SELECT false<>/**/1 BETWEEN 1 AND 1;
 
 statement ok
@@ -87,25 +55,10 @@ statement ok
 SET ROLE regress_rol_op1;
 
 statement ok
-rightarg = int8,
-   procedure = factorial
-);
-
-statement ok
 BEGIN TRANSACTION;
 
 statement ok
-leftarg = SETOF int8,
-   procedure = factorial
-);
-
-statement ok
 BEGIN TRANSACTION;
-
-statement ok
-rightarg = SETOF int8,
-   procedure = factorial
-);
 
 statement ok
 BEGIN TRANSACTION;
@@ -117,53 +70,14 @@ RETURNS boolean AS $$
 
 statement ok
 $$ LANGUAGE sql IMMUTABLE;
-
-statement ok
-LEFTARG = boolean,
-    RIGHTARG = boolean,
-    PROCEDURE = fn_op2,
-    COMMUTATOR = ===,
-    NEGATOR = !==,
-    RESTRICT = contsel,
-    JOIN = contjoinsel,
-    SORT1, SORT2, LTCMP, GTCMP, HASHES, MERGES
-);
-
-statement ok
-rightarg = int8,
-   procedure = factorial,
-   invalid_att = int8
-);
-
-statement ok
-procedure = factorial
-);
-
-statement ok
-rightarg = int8
-);
-
-statement ok
 BEGIN TRANSACTION;
 
 statement ok
 CREATE ROLE regress_rol_op3;
 
 statement ok
-RETURNS int8 AS $$
-    SELECT NULL::int8;
-
-statement ok
 $$ LANGUAGE sql IMMUTABLE;
-
-statement ok
 SET ROLE regress_rol_op3;
-
-statement ok
-leftarg = type_op3,
-   rightarg = int8,
-   procedure = fn_op3
-);
 
 statement ok
 BEGIN TRANSACTION;
@@ -172,20 +86,8 @@ statement ok
 CREATE ROLE regress_rol_op4;
 
 statement ok
-RETURNS int8 AS $$
-    SELECT NULL::int8;
-
-statement ok
 $$ LANGUAGE sql IMMUTABLE;
-
-statement ok
 SET ROLE regress_rol_op4;
-
-statement ok
-leftarg = int8,
-   rightarg = type_op4,
-   procedure = fn_op4
-);
 
 statement ok
 BEGIN TRANSACTION;
@@ -194,20 +96,8 @@ statement ok
 CREATE ROLE regress_rol_op5;
 
 statement ok
-RETURNS int8 AS $$
-    SELECT NULL::int8;
-
-statement ok
 $$ LANGUAGE sql IMMUTABLE;
-
-statement ok
 SET ROLE regress_rol_op5;
-
-statement ok
-leftarg = int8,
-   rightarg = int8,
-   procedure = fn_op5
-);
 
 statement ok
 BEGIN TRANSACTION;
@@ -216,30 +106,5 @@ statement ok
 CREATE ROLE regress_rol_op6;
 
 statement ok
-RETURNS type_op6 AS $$
-    SELECT NULL::type_op6;
-
-statement ok
 $$ LANGUAGE sql IMMUTABLE;
-
-statement ok
 SET ROLE regress_rol_op6;
-
-statement ok
-leftarg = int8,
-   rightarg = int8,
-   procedure = fn_op6
-);
-
-statement ok
-(
-	"Leftarg" = box,
-	"Rightarg" = box,
-	"Procedure" = area_equal_function,
-	"Commutator" = ===,
-	"Negator" = !==,
-	"Restrict" = area_restriction_function,
-	"Join" = area_join_function,
-	"Hashes",
-	"Merges"
-);

@@ -1,20 +1,17 @@
 # Converted from PostgreSQL regress: create_procedure.sql
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
-statement ok
+statement error
 CALL nonexistent();  -- error
+
+statement error
 CALL random();  -- error
+
+statement ok
 CREATE TABLE cp_test (a int, b text);
 
 statement ok
-LANGUAGE SQL
-AS $$
-INSERT INTO cp_test VALUES (1, x);
-
-statement ok
 $$;
-
-statement ok
 \df ptest1
 SELECT pg_get_functiondef('ptest1'::regproc);
 
@@ -22,15 +19,18 @@ statement ok
 \dfn public.*test*1
 \dfp public.*test*1
 SELECT ptest1('x');  -- error
-CALL ptest1('a');  -- ok
-CALL ptest1('xy' || 'zzy');  -- ok, constant-folded arg
-CALL ptest1(substring(random()::numeric(20,15)::text, 1, 1));  -- ok, volatile arg
-SELECT * FROM cp_test ORDER BY b COLLATE "C";
 
 statement ok
-LANGUAGE SQL
-BEGIN ATOMIC
-  INSERT INTO cp_test VALUES (1, x);
+CALL ptest1('a');  -- ok
+
+statement ok
+CALL ptest1('xy' || 'zzy');  -- ok, constant-folded arg
+
+statement ok
+CALL ptest1(substring(random()::numeric(20,15)::text, 1, 1));  -- ok, volatile arg
+
+statement ok
+SELECT * FROM cp_test ORDER BY b COLLATE "C";
 
 statement ok
 \df ptest1s
@@ -43,67 +43,29 @@ statement ok
 SELECT * FROM cp_test ORDER BY b COLLATE "C";
 
 statement ok
-LANGUAGE SQL
-BEGIN ATOMIC
-  CREATE TABLE x (a int);
-
-statement ok
-LANGUAGE SQL
-AS $$
-SELECT 5;
-
-statement ok
 $$;
-
-statement ok
 CALL ptest2();
 
 statement ok
 TRUNCATE cp_test;
 
 statement ok
-LANGUAGE SQL
-AS $$
-CALL ptest1(y);
-
-statement ok
 CALL ptest1($1);
 
 statement ok
 $$;
-
-statement ok
 CALL ptest3('b');
 
 statement ok
 SELECT * FROM cp_test;
 
 statement ok
-LANGUAGE SQL
-AS $$
-SELECT 1, 2;
-
-statement ok
 $$;
-
-statement ok
 CALL ptest4a(NULL, NULL);
 
 statement ok
-LANGUAGE SQL
-AS $$
-CALL ptest4a(a, b);  -- error, not supported
 $$;
-
-statement ok
-LANGUAGE SQL
-AS $$
-SELECT ROW(1, 2);
-
-statement ok
 $$;
-
-statement ok
 CALL ptest4c(NULL);
 
 statement ok
@@ -117,8 +79,6 @@ INSERT INTO cp_test VALUES(c, b);
 
 statement ok
 $$;
-
-statement ok
 TRUNCATE cp_test;
 
 statement ok
@@ -137,69 +97,35 @@ statement ok
 SELECT * FROM cp_test;
 
 statement ok
-LANGUAGE SQL
-AS $$
-SELECT NULL::int;
-
-statement ok
 $$;
-
-statement ok
 CALL ptest6(1, 2);
 
 statement ok
-LANGUAGE SQL
-AS $$
-SELECT $1, $1;
-
-statement ok
 $$;
-
-statement ok
 CALL ptest6a(1, null);
 
 statement ok
 CALL ptest6a(1.1, null);
 
 statement ok
-LANGUAGE SQL
-AS $$
-SELECT $1, array[$1];
-
-statement ok
 $$;
-
-statement ok
 CALL ptest6b(1, null, null);
 
 statement ok
 CALL ptest6b(1.1, null, null);
 
 statement ok
-LANGUAGE SQL
-AS $$
-SELECT $1, 1;
-
-statement ok
 $$;
-
-statement ok
 CALL ptest6c(1, null);
 
 statement ok
 CALL ptest6c(1.1, null);  -- fails before v13
-LANGUAGE SQL
-AS $$
-SELECT a = b;
 
 statement ok
 $$;
-
-statement ok
 CALL ptest7(least('a', 'b'), 'a');
 
 statement ok
-BEGIN ATOMIC
 \df ptest8
 SELECT pg_get_functiondef('ptest8'::regproc);
 
@@ -207,23 +133,17 @@ statement ok
 CALL ptest8('');
 
 statement ok
-LANGUAGE SQL
-AS $$
-INSERT INTO cp_test VALUES (1, 'a');
-
-statement ok
 SELECT 1;
 
 statement ok
 $$;
-
-statement ok
 CALL ptest9(NULL);
 
 statement ok
 CALL ptest9(1/0);  -- no error
+
+statement ok
 CALL ptest9(1./0.);  -- error
-LANGUAGE SQL AS $$ SELECT b - c $$;
 
 statement ok
 CALL ptest10(null, 7, 4);
@@ -241,31 +161,27 @@ statement ok
 CALL ptest10(b => 8, c => 2, a => 0);
 
 statement ok
-AS $$ SELECT b[1] + b[2] $$;
-
-statement ok
 CALL ptest11(null, 11, 12, 13);
-
-statement ok
-LANGUAGE SQL AS $$ SELECT a + b - c $$;
 
 statement ok
 \df ptest10
 \df ptest10
 \df ptest10
 CALL version();  -- error: not a procedure
-CALL sum(1);  -- error: not a procedure
-  AS $$ SELECT a[1] $$;
 
 statement ok
-AS $$ SELECT a $$;
+CALL sum(1);  -- error: not a procedure
 
 statement ok
 ALTER PROCEDURE ptest1(text) STRICT;
 
 statement ok
 ALTER FUNCTION ptest1(text) VOLATILE;  -- error: not a function
+
+statement ok
 ALTER PROCEDURE cp_testfunc1(int) VOLATILE;  -- error: not a procedure
+
+statement ok
 ALTER PROCEDURE nonexistent() VOLATILE;
 
 statement ok
@@ -276,6 +192,8 @@ SET ROLE regress_cp_user1;
 
 statement ok
 CALL ptest1('a');  -- error
+
+statement ok
 RESET ROLE;
 
 statement ok
@@ -283,6 +201,8 @@ SET ROLE regress_cp_user1;
 
 statement ok
 CALL ptest1('a');  -- ok
+
+statement ok
 RESET ROLE;
 
 statement ok

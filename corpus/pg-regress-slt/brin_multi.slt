@@ -250,10 +250,6 @@ INSERT INTO brinopers_multi VALUES
 	 '{100, 100, 1, 100, 100, 25, 100}');
 
 statement ok
-DECLARE
-	r record;
-
-statement ok
 r2 record;
 
 statement ok
@@ -315,9 +311,6 @@ statement ok
 END IF;
 
 statement ok
-INTO idx_ctids;
-
-statement ok
 SET enable_seqscan = 1;
 
 statement ok
@@ -343,9 +336,6 @@ IF NOT plan_ok THEN
 
 statement ok
 END IF;
-
-statement ok
-INTO ss_ctids;
 
 statement ok
 count := array_length(idx_ctids, 1);
@@ -393,8 +383,6 @@ END LOOP;
 
 statement ok
 $x$;
-
-statement ok
 RESET enable_seqscan;
 
 statement ok
@@ -453,9 +441,17 @@ DROP TABLE brin_test_inet;
 
 statement ok
 SELECT brin_summarize_new_values('brintest_multi'); -- error, not an index
+
+statement ok
 SELECT brin_summarize_new_values('tenk1_unique1'); -- error, not a BRIN index
+
+statement ok
 SELECT brin_summarize_new_values('brinidx_multi'); -- ok, no change expected
+
+statement ok
 SELECT brin_desummarize_range('brinidx_multi', -1); -- error, invalid range
+
+statement ok
 SELECT brin_desummarize_range('brinidx_multi', 0);
 
 statement ok
@@ -485,9 +481,6 @@ statement ok
 CREATE INDEX brin_summarize_multi_idx ON brin_summarize_multi USING brin (value) WITH (pages_per_range=2);
 
 statement ok
-DECLARE curtid tid;
-
-statement ok
 BEGIN
   LOOP
     INSERT INTO brin_summarize_multi VALUES (1) RETURNING ctid INTO curtid;
@@ -500,8 +493,6 @@ END LOOP;
 
 statement ok
 $$;
-
-statement ok
 SELECT brin_summarize_range('brin_summarize_multi_idx', 0);
 
 statement ok

@@ -2,12 +2,6 @@
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
 statement ok
-language plpgsql as
-$$
-declare
-    ln text;
-
-statement ok
 begin
     for ln in execute $1
     loop
@@ -30,15 +24,7 @@ end loop;
 
 statement ok
 $$;
-
-statement ok
-language plpgsql as
-$$
-declare
-    data text := '';
-
-statement ok
-ln text;
+    ln text;
 
 statement ok
 begin
@@ -57,8 +43,6 @@ return data::jsonb;
 
 statement ok
 $$;
-
-statement ok
 set jit = off;
 
 statement ok
@@ -167,9 +151,6 @@ select jsonb_pretty(
 
 statement ok
 create temp table t1(f1 float8);
-
-statement ok
-as 'begin return sin($1); end';
 
 statement ok
 select explain_filter('explain (verbose) select * from t1 where pg_temp.mysin(f1) < 0.5');

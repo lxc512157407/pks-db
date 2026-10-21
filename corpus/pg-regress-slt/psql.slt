@@ -65,11 +65,6 @@ SELECT
     'foo'::varchar(4) as six,
     CURRENT_DATE AS now
 \gdesc
-EXPLAIN EXECUTE test \gdesc
-SELECT 1 + \gdesc
-SELECT \gdesc
-CREATE TABLE bububu(a int) \gdesc
-TABLE bububu;  -- fail
 SELECT 1 AS x, 'Hello', 2 AS y, true AS "dirty\name"
 \gdesc
 \g
@@ -104,10 +99,6 @@ select 'drop table gexec_test', 'select ''2000-01-01''::date as party_over'
 \getenv res MYVAR
 \echo :res
 \pset
-c", array_to_string(array_agg(repeat('y',20-2*n)),E'\n') as "a
-bc" from generate_series(1,10) as n(n) group by n>1 order by n>1;
-
-statement ok
 \pset linestyle ascii
 \pset expanded off
 \pset columns 40
@@ -371,10 +362,6 @@ statement ok
 \pset tuples_only true
 \df exp
 \pset tuples_only false
-  select 'some|text' as "a|title", '        ' as "empty ", n as int
-  from generate_series(1,2) as n;
-
-statement ok
 \pset expanded off
 \pset border 0
 \pset border 1
@@ -395,11 +382,6 @@ statement ok
 \pset tuples_only true
 \df exp
 \pset tuples_only false
-  select 'some"text' as "a""title", E'  <foo>\n<bar>' as "junk",
-         '   ' as "empty", n as int
-  from generate_series(1,2) as n;
-
-statement ok
 \pset expanded off
 \pset expanded on
 \pset expanded off
@@ -436,11 +418,6 @@ statement ok
 \pset tuples_only true
 \df exp
 \pset tuples_only false
-  select 'some"text' as "a&title", E'  <foo>\n<bar>' as "junk",
-         '   ' as "empty", n as int
-  from generate_series(1,2) as n;
-
-statement ok
 \pset expanded off
 \pset border 0
 \pset border 1
@@ -463,11 +440,6 @@ statement ok
 \pset tuples_only true
 \df exp
 \pset tuples_only false
-  select 'some\more_text' as "a$title", E'  #<foo>%&^~|\n{bar}' as "junk",
-         '   ' as "empty", n as int
-  from generate_series(1,2) as n;
-
-statement ok
 \pset expanded off
 \pset border 0
 \pset border 1
@@ -490,11 +462,6 @@ statement ok
 \pset tuples_only true
 \df exp
 \pset tuples_only false
-  select 'some\more_text' as "a$title", E'  #<foo>%&^~|\n{bar}' as "junk",
-         '   ' as "empty", n as int
-  from generate_series(1,2) as n;
-
-statement ok
 \pset expanded off
 \pset border 0
 \pset border 1
@@ -521,11 +488,6 @@ statement ok
 \pset tuples_only true
 \df exp
 \pset tuples_only false
-  select 'some\text' as "a\title", E'  <foo>\n<bar>' as "junk",
-         '   ' as "empty", n as int
-  from generate_series(1,2) as n;
-
-statement ok
 \pset expanded off
 \pset border 0
 \pset border 1
@@ -717,9 +679,6 @@ statement ok
 \else
 	\echo 'should print #8-1'
 \endif
-begin atomic select $1;
-
-statement ok
 \if false
 end
 \endif
@@ -745,38 +704,20 @@ SELECT NOT :{?no_such_var} AS no_such_var_is_not_defined;
 
 statement ok
 \set SHOW_CONTEXT never
-begin
-  raise notice 'foo';
-
-statement ok
-raise exception 'bar';
+  raise exception 'bar';
 
 statement ok
 end $$;
-
-statement ok
 \set SHOW_CONTEXT errors
-begin
-  raise notice 'foo';
-
-statement ok
-raise exception 'bar';
+  raise exception 'bar';
 
 statement ok
 end $$;
-
-statement ok
 \set SHOW_CONTEXT always
-begin
-  raise notice 'foo';
-
-statement ok
-raise exception 'bar';
+  raise exception 'bar';
 
 statement ok
 end $$;
-
-statement ok
 SELECT 1;
 
 statement ok
@@ -1013,21 +954,6 @@ statement ok
 set session authorization regress_psql_user;
 
 statement ok
-returns float8
-  language internal immutable parallel safe strict
-  as 'dsin';
-
-statement ok
-returns integer
-  security definer
-  begin atomic select x + 1; end;
-
-statement ok
-returns void
-  language plpgsql
-  as $$ begin return; end; $$;
-
-statement ok
 \df+ psql_df_*
 drop role regress_psql_user;
 
@@ -1070,6 +996,8 @@ DROP TABLE ac_test;
 
 statement ok
 SELECT * FROM ac_test;  -- should be gone now
+
+statement ok
 \set ON_ERROR_ROLLBACK on
 CREATE TABLE oer_test (a int);
 
@@ -1113,14 +1041,6 @@ SELECT * FROM notexists;
 
 statement ok
 \set ECHO all
-AS $$
-  BEGIN RAISE NOTICE 'warn %', msg ; RETURN TRUE ; END
-$$;
-
-statement ok
-SELECT 1 AS one \; SELECT warn('1.5') \; SELECT 2 AS two ;
-
-statement ok
 SELECT 3 AS three \; SELECT warn('3.5') \; SELECT 4 AS four \gset
 \echo :three :four
 SELECT 5 \; SELECT 6 + \; SELECT warn('6.5') \; SELECT 7 ;
@@ -1305,19 +1225,19 @@ statement ok
 DROP TABLE foo;
 
 statement ok
-BEGIN
-    RAISE EXCEPTION 'error %', msg;
-
-statement ok
 $$ LANGUAGE plpgsql;
-
-statement ok
 \set ON_ERROR_ROLLBACK on
 \echo '# ON_ERROR_ROLLBACK:' :ON_ERROR_ROLLBACK
 \echo '# AUTOCOMMIT:' :AUTOCOMMIT
 CREATE TABLE bla(s NO_SUCH_TYPE);               -- fails
+
+statement ok
 CREATE TABLE bla(s TEXT);                       -- succeeds
+
+statement ok
 SELECT psql_error('oops!');                     -- fails
+
+statement ok
 INSERT INTO bla VALUES ('Calvin'), ('Hobbes');
 
 statement ok
@@ -1325,28 +1245,54 @@ SELECT * FROM bla ORDER BY 1;
 
 statement ok
 INSERT INTO bla VALUES ('Susie');         -- succeeds
+
+statement ok
 INSERT INTO bla VALUES ('Rosalyn') \;     -- will rollback
+
+statement ok
 SELECT 'before error' AS show \;          -- will show nevertheless!
-  SELECT psql_error('boum!') \;           -- failure
-  SELECT 'after error' AS noshow;         -- hidden by preceding error
+
+statement ok
+SELECT psql_error('boum!') \;           -- failure
+
+statement ok
+SELECT 'after error' AS noshow;         -- hidden by preceding error
+
+statement ok
 INSERT INTO bla(s) VALUES ('Moe') \;      -- will rollback
-  SELECT psql_error('bam!');
+
+statement ok
+SELECT psql_error('bam!');
 
 statement ok
 INSERT INTO bla VALUES ('Miss Wormwood'); -- succeeds
+
+statement ok
 SELECT * FROM bla ORDER BY 1;
 
 statement ok
 \set AUTOCOMMIT off
 \echo '# AUTOCOMMIT:' :AUTOCOMMIT
 INSERT INTO bla VALUES ('Dad');           -- succeeds
+
+statement ok
 SELECT psql_error('bad!');                -- implicit partial rollback
+
+statement ok
 INSERT INTO bla VALUES ('Mum') \;         -- will rollback
+
+statement ok
 SELECT COUNT(*) AS "#mum"
 FROM bla WHERE s = 'Mum' \;               -- but be counted here
+
+statement ok
 SELECT psql_error('bad!');                -- implicit partial rollback
+
+statement ok
 SELECT COUNT(*) AS "#mum"
 FROM bla WHERE s = 'Mum' \;               -- no mum here
+
+statement ok
 SELECT * FROM bla ORDER BY 1;
 
 statement ok

@@ -5,15 +5,6 @@ statement ok
 \getenv libdir PG_LIBDIR
 \getenv dlsuffix PG_DLSUFFIX
 \set regresslib :libdir '/regress' :dlsuffix
-    AS 'nosuchfile';
-
-statement ok
 \set VERBOSITY sqlstate
-    AS :'regresslib', 'nosuchsymbol';
-
-statement ok
 \set VERBOSITY default
 SELECT regexp_replace(:'LAST_ERROR_MESSAGE', 'file ".*"', 'file "..."');
-
-statement ok
-AS 'nosuch';

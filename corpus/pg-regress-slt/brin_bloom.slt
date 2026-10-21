@@ -219,10 +219,6 @@ INSERT INTO brinopers_bloom VALUES
 	 '{1, 25, 100}');
 
 statement ok
-DECLARE
-	r record;
-
-statement ok
 r2 record;
 
 statement ok
@@ -284,9 +280,6 @@ statement ok
 END IF;
 
 statement ok
-INTO idx_ctids;
-
-statement ok
 SET enable_seqscan = 1;
 
 statement ok
@@ -312,9 +305,6 @@ IF NOT plan_ok THEN
 
 statement ok
 END IF;
-
-statement ok
-INTO ss_ctids;
 
 statement ok
 count := array_length(idx_ctids, 1);
@@ -362,8 +352,6 @@ END LOOP;
 
 statement ok
 $x$;
-
-statement ok
 RESET enable_seqscan;
 
 statement ok
@@ -406,9 +394,17 @@ UPDATE brintest_bloom SET textcol = '' WHERE textcol IS NOT NULL;
 
 statement ok
 SELECT brin_summarize_new_values('brintest_bloom'); -- error, not an index
+
+statement ok
 SELECT brin_summarize_new_values('tenk1_unique1'); -- error, not a BRIN index
+
+statement ok
 SELECT brin_summarize_new_values('brinidx_bloom'); -- ok, no change expected
+
+statement ok
 SELECT brin_desummarize_range('brinidx_bloom', -1); -- error, invalid range
+
+statement ok
 SELECT brin_desummarize_range('brinidx_bloom', 0);
 
 statement ok
@@ -426,9 +422,6 @@ statement ok
 CREATE INDEX brin_summarize_bloom_idx ON brin_summarize_bloom USING brin (value) WITH (pages_per_range=2);
 
 statement ok
-DECLARE curtid tid;
-
-statement ok
 BEGIN
   LOOP
     INSERT INTO brin_summarize_bloom VALUES (1) RETURNING ctid INTO curtid;
@@ -441,8 +434,6 @@ END LOOP;
 
 statement ok
 $$;
-
-statement ok
 SELECT brin_summarize_range('brin_summarize_bloom_idx', 0);
 
 statement ok

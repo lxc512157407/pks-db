@@ -1,13 +1,25 @@
 # Converted from PostgreSQL regress: comments.sql
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
-statement ok
+query T rowsort
 SELECT 'trailing' AS first; -- trailing single line
-SELECT /* embedded single line */ 'embedded' AS second;
+----
+trailing
 
-statement ok
+query T rowsort
+SELECT /* embedded single line */ 'embedded' AS second;
+----
+embedded
+
+query T rowsort
 SELECT /* both embedded and trailing single line */ 'both' AS third; -- trailing single line
+----
+both
+
+query T rowsort
 SELECT 'before multi-line' AS fourth;
+----
+before multi-line
 
 statement ok
 /* This is an example of SQL which should not execute:
@@ -20,6 +32,8 @@ SELECT 'after multi-line' AS fifth;
 statement ok
 /*
 SELECT 'trailing' as x1; -- inside block comment
+
+statement ok
 */
 /* This block comment surrounds a query which itself has a block comment...
 SELECT /* embedded single line */ 'embedded' AS x2;

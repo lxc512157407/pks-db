@@ -188,9 +188,17 @@ EXPLAIN (COSTS OFF) SELECT * FROM document NATURAL JOIN category WHERE f_leak(dt
 
 statement ok
 INSERT INTO document VALUES (100, 44, 1, 'regress_rls_dave', 'testing sorting of policies'); -- fail
+
+statement ok
 INSERT INTO document VALUES (100, 55, 1, 'regress_rls_dave', 'testing sorting of policies'); -- fail
+
+statement ok
 ALTER POLICY p1 ON document USING (true);    --fail
+
+statement ok
 DROP POLICY p1 ON document;                  --fail
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_alice;
 
 statement ok
@@ -240,6 +248,8 @@ SELECT * FROM document d FULL OUTER JOIN category c on d.cid = c.cid ORDER BY d.
 
 statement ok
 DELETE FROM category WHERE cid = 33;    -- fails with FK violation
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_carol;
 
 statement ok
@@ -253,9 +263,17 @@ SET SESSION AUTHORIZATION regress_rls_bob;
 
 statement ok
 INSERT INTO document VALUES (8, 44, 1, 'regress_rls_bob', 'my third manga'); -- Must fail with unique violation, revealing presence of did we can't see
+
+statement ok
 SELECT * FROM document WHERE did = 8; -- and confirm we can't see it
+
+statement ok
 INSERT INTO document VALUES (8, 44, 1, 'regress_rls_carol', 'my third manga'); -- Should fail with RLS check violation, not duplicate key violation
+
+statement ok
 UPDATE document SET did = 8, dauthor = 'regress_rls_carol' WHERE did = 5; -- Should fail with RLS check violation, not duplicate key violation
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -326,6 +344,8 @@ CREATE TABLE t1 (id int not null primary key, a int, junk1 text, b text);
 
 statement ok
 ALTER TABLE t1 DROP COLUMN junk1;    -- just a disturbing factor
+
+statement ok
 COPY t1 FROM stdin WITH ;
 
 statement ok
@@ -359,7 +379,11 @@ statement ok
 303	3	zzz	Z
 \.
 CREATE POLICY p1 ON t1 FOR ALL TO PUBLIC USING (a % 2 = 0); -- be even number
+
+statement ok
 CREATE POLICY p2 ON t2 FOR ALL TO PUBLIC USING (a % 2 = 1); -- be odd number
+
+statement ok
 ALTER TABLE t1 ENABLE ROW LEVEL SECURITY;
 
 statement ok
@@ -515,9 +539,17 @@ EXPLAIN (COSTS OFF) SELECT * FROM part_document WHERE f_leak(dtitle);
 
 statement ok
 INSERT INTO part_document VALUES (100, 11, 5, 'regress_rls_dave', 'testing pp1'); -- fail
+
+statement ok
 INSERT INTO part_document VALUES (100, 99, 1, 'regress_rls_dave', 'testing pp1r'); -- fail
+
+statement ok
 INSERT INTO part_document VALUES (100, 55, 1, 'regress_rls_dave', 'testing RLS with partitions'); -- fail
+
+statement ok
 INSERT INTO part_document_satire VALUES (100, 55, 1, 'regress_rls_dave', 'testing RLS with partitions'); -- success
+
+statement ok
 SELECT * FROM part_document WHERE f_leak(dtitle) ORDER BY did;
 
 statement ok
@@ -538,6 +570,8 @@ SET SESSION AUTHORIZATION regress_rls_dave;
 
 statement ok
 INSERT INTO part_document_satire VALUES (101, 55, 1, 'regress_rls_dave', 'testing RLS with partitions'); -- fail
+
+statement ok
 SELECT * FROM part_document_satire WHERE f_leak(dtitle) ORDER BY did;
 
 statement ok
@@ -557,7 +591,11 @@ EXPLAIN (COSTS OFF) SELECT * FROM part_document WHERE f_leak(dtitle);
 
 statement ok
 ALTER POLICY pp1 ON part_document USING (true);    --fail
+
+statement ok
 DROP POLICY pp1 ON part_document;                  --fail
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_alice;
 
 statement ok
@@ -641,6 +679,8 @@ SET SESSION AUTHORIZATION regress_rls_carol;
 
 statement ok
 INSERT INTO part_document VALUES (100, 11, 5, 'regress_rls_carol', 'testing pp3'); -- fail
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_alice;
 
 statement ok
@@ -659,10 +699,14 @@ CREATE POLICY d1 ON dependent FOR ALL
 
 statement ok
 DROP TABLE dependee; -- Should fail without CASCADE due to dependency on row security qual?
+
+statement ok
 DROP TABLE dependee CASCADE;
 
 statement ok
 EXPLAIN (COSTS OFF) SELECT * FROM dependent; -- After drop, should be unqualified
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_alice;
 
 statement ok
@@ -679,6 +723,8 @@ SET SESSION AUTHORIZATION regress_rls_bob;
 
 statement ok
 SELECT * FROM rec1; -- fail, direct recursion
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_alice;
 
 statement ok
@@ -698,6 +744,8 @@ SET SESSION AUTHORIZATION regress_rls_bob;
 
 statement ok
 SELECT * FROM rec1;    -- fail, mutual recursion
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_bob;
 
 statement ok
@@ -720,6 +768,8 @@ SET SESSION AUTHORIZATION regress_rls_bob;
 
 statement ok
 SELECT * FROM rec1;    -- fail, mutual recursion via views
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_bob;
 
 statement ok
@@ -745,6 +795,8 @@ SET SESSION AUTHORIZATION regress_rls_bob;
 
 statement ok
 SELECT * FROM rec1;    -- fail, mutual recursion via s.b. views
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_alice;
 
 statement ok
@@ -782,7 +834,11 @@ CREATE VIEW v2 AS SELECT * FROM s2 WHERE y like '%af%';
 
 statement ok
 SELECT * FROM s1 WHERE f_leak(b); -- fail (infinite recursion)
+
+statement ok
 INSERT INTO s1 VALUES (1, 'foo'); -- fail (infinite recursion)
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_alice;
 
 statement ok
@@ -796,6 +852,8 @@ SET SESSION AUTHORIZATION regress_rls_bob;
 
 statement ok
 SELECT * FROM s1 WHERE f_leak(b);	-- OK
+
+statement ok
 EXPLAIN (COSTS OFF) SELECT * FROM only s1 WHERE f_leak(b);
 
 statement ok
@@ -803,10 +861,14 @@ SET SESSION AUTHORIZATION regress_rls_alice;
 
 statement ok
 ALTER POLICY p1 ON s1 USING (a in (select x from v2)); -- using VIEW in RLS policy
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_bob;
 
 statement ok
 SELECT * FROM s1 WHERE f_leak(b);	-- OK
+
+statement ok
 EXPLAIN (COSTS OFF) SELECT * FROM s1 WHERE f_leak(b);
 
 statement ok
@@ -826,6 +888,8 @@ SET SESSION AUTHORIZATION regress_rls_bob;
 
 statement ok
 SELECT * FROM s1 WHERE f_leak(b);	-- fail (infinite recursion via view)
+
+statement ok
 PREPARE p1(int) AS SELECT * FROM t1 WHERE a <= $1;
 
 statement ok
@@ -988,8 +1052,14 @@ SELECT * FROM bv1 WHERE f_leak(b);
 
 statement ok
 INSERT INTO bv1 VALUES (-1, 'xxx'); -- should fail view WCO
+
+statement ok
 INSERT INTO bv1 VALUES (11, 'xxx'); -- should fail RLS check
+
+statement ok
 INSERT INTO bv1 VALUES (12, 'xxx'); -- ok
+
+statement ok
 EXPLAIN (COSTS OFF) UPDATE bv1 SET b = 'yyy' WHERE a = 4 AND f_leak(b);
 
 statement ok
@@ -1039,6 +1109,8 @@ INSERT INTO document VALUES (2, (SELECT cid from category WHERE cname = 'novel')
 
 statement ok
 INSERT INTO document VALUES (33, 22, 1, 'regress_rls_bob', 'okay science fiction'); -- preparation for next statement
+
+statement ok
 INSERT INTO document VALUES (33, (SELECT cid from category WHERE cname = 'novel'), 1, 'regress_rls_bob', 'Some novel, replaces sci-fi') -- takes UPDATE path
     ON CONFLICT (did) DO UPDATE SET dtitle = EXCLUDED.dtitle;
 
@@ -1328,9 +1400,6 @@ statement ok
 CREATE TABLE z2 (a int, b text);
 
 statement ok
-regress_rls_bob, regress_rls_carol;
-
-statement ok
 INSERT INTO z1 VALUES
     (1, 'aba'),
     (2, 'bbb'),
@@ -1474,7 +1543,11 @@ SET SESSION AUTHORIZATION regress_rls_carol;
 
 statement ok
 SELECT * FROM rls_view; --fail - permission denied.
+
+statement ok
 EXPLAIN (COSTS OFF) SELECT * FROM rls_view; --fail - permission denied.
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_bob;
 
 statement ok
@@ -1503,12 +1576,20 @@ SET SESSION AUTHORIZATION regress_rls_bob;
 
 statement ok
 SELECT * FROM rls_view; --fail - permission denied.
+
+statement ok
 EXPLAIN (COSTS OFF) SELECT * FROM rls_view; --fail - permission denied.
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_carol;
 
 statement ok
 SELECT * FROM rls_view; --fail - permission denied.
+
+statement ok
 EXPLAIN (COSTS OFF) SELECT * FROM rls_view; --fail - permission denied.
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_alice;
 
 statement ok
@@ -1623,12 +1704,20 @@ SET SESSION AUTHORIZATION regress_rls_bob;
 
 statement ok
 SELECT * FROM rls_view; --fail - permission denied.
+
+statement ok
 EXPLAIN (COSTS OFF) SELECT * FROM rls_view; --fail - permission denied.
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_carol;
 
 statement ok
 SELECT * FROM rls_view; --fail - permission denied.
+
+statement ok
 EXPLAIN (COSTS OFF) SELECT * FROM rls_view; --fail - permission denied.
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_alice;
 
 statement ok
@@ -1645,7 +1734,11 @@ SET SESSION AUTHORIZATION regress_rls_carol;
 
 statement ok
 SELECT * FROM rls_view; --fail - permission denied.
+
+statement ok
 EXPLAIN (COSTS OFF) SELECT * FROM rls_view; --fail - permission denied.
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_alice;
 
 statement ok
@@ -1736,7 +1829,11 @@ CREATE POLICY p2 ON y1 FOR SELECT USING (a > 2);
 
 statement ok
 CREATE POLICY p1 ON y1 FOR SELECT USING (a % 2 = 1);  --fail
+
+statement ok
 CREATE POLICY p1 ON y2 FOR ALL USING (a % 2 = 0);  --OK
+
+statement ok
 ALTER TABLE y1 ENABLE ROW LEVEL SECURITY;
 
 statement ok
@@ -1884,13 +1981,23 @@ WITH cte1 AS MATERIALIZED (SELECT * FROM t1 WHERE f_leak(b)) SELECT * FROM cte1;
 
 statement ok
 WITH cte1 AS (UPDATE t1 SET a = a + 1 RETURNING *) SELECT * FROM cte1; --fail
+
+statement ok
 WITH cte1 AS (UPDATE t1 SET a = a RETURNING *) SELECT * FROM cte1; --ok
+
+statement ok
 WITH cte1 AS (INSERT INTO t1 VALUES (21, 'Fail') RETURNING *) SELECT * FROM cte1; --fail
+
+statement ok
 WITH cte1 AS (INSERT INTO t1 VALUES (20, 'Success') RETURNING *) SELECT * FROM cte1; --ok
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
 ALTER POLICY p1 ON t1 RENAME TO p1; --fail
+
+statement ok
 SELECT polname, relname
     FROM pg_policy pol
     JOIN pg_class pc ON (pc.oid = pol.polrelid)
@@ -1898,6 +2005,8 @@ SELECT polname, relname
 
 statement ok
 ALTER POLICY p1 ON t1 RENAME TO p2; --ok
+
+statement ok
 SELECT polname, relname
     FROM pg_policy pol
     JOIN pg_class pc ON (pc.oid = pol.polrelid)
@@ -2087,10 +2196,14 @@ SET row_security TO OFF;
 
 statement ok
 COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ','; --fail - would be affected by RLS
+
+statement ok
 SET row_security TO ON;
 
 statement ok
 COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ','; --ok
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_exempt_user;
 
 statement ok
@@ -2098,10 +2211,14 @@ SET row_security TO OFF;
 
 statement ok
 COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ','; --ok
+
+statement ok
 SET row_security TO ON;
 
 statement ok
 COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ','; --ok
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_carol;
 
 statement ok
@@ -2109,10 +2226,14 @@ SET row_security TO OFF;
 
 statement ok
 COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ','; --fail - would be affected by RLS
+
+statement ok
 SET row_security TO ON;
 
 statement ok
 COPY (SELECT * FROM copy_t ORDER BY a ASC) TO STDOUT WITH DELIMITER ','; --fail - permission denied
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -2153,10 +2274,14 @@ SET row_security TO OFF;
 
 statement ok
 COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --fail - would be affected by RLS
+
+statement ok
 SET row_security TO ON;
 
 statement ok
 COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --ok
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_exempt_user;
 
 statement ok
@@ -2164,10 +2289,14 @@ SET row_security TO OFF;
 
 statement ok
 COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --ok
+
+statement ok
 SET row_security TO ON;
 
 statement ok
 COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --ok
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_carol;
 
 statement ok
@@ -2175,10 +2304,14 @@ SET row_security TO OFF;
 
 statement ok
 COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --fail - permission denied
+
+statement ok
 SET row_security TO ON;
 
 statement ok
 COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --fail - permission denied
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -2213,10 +2346,14 @@ SET row_security TO OFF;
 
 statement ok
 COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --fail - would be affected by RLS
+
+statement ok
 SET row_security TO ON;
 
 statement ok
 COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --ok
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_exempt_user;
 
 statement ok
@@ -2224,10 +2361,14 @@ SET row_security TO OFF;
 
 statement ok
 COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --ok
+
+statement ok
 SET row_security TO ON;
 
 statement ok
 COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --ok
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_carol;
 
 statement ok
@@ -2235,10 +2376,14 @@ SET row_security TO OFF;
 
 statement ok
 COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --fail - permission denied
+
+statement ok
 SET row_security TO ON;
 
 statement ok
 COPY copy_rel_to TO STDOUT WITH DELIMITER ','; --fail - permission denied
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -2246,6 +2391,8 @@ SET row_security TO OFF;
 
 statement ok
 COPY copy_t FROM STDIN; --ok
+
+statement ok
 1	abc
 2	bcd
 3	cde
@@ -2255,6 +2402,8 @@ SET row_security TO ON;
 
 statement ok
 COPY copy_t FROM STDIN; --ok
+
+statement ok
 1	abc
 2	bcd
 3	cde
@@ -2267,11 +2416,15 @@ SET row_security TO OFF;
 
 statement ok
 COPY copy_t FROM STDIN; --fail - would be affected by RLS.
+
+statement ok
 \.
 SET row_security TO ON;
 
 statement ok
 COPY copy_t FROM STDIN; --fail - COPY FROM not supported by RLS.
+
+statement ok
 \.
 SET SESSION AUTHORIZATION regress_rls_exempt_user;
 
@@ -2280,6 +2433,8 @@ SET row_security TO ON;
 
 statement ok
 COPY copy_t FROM STDIN; --ok
+
+statement ok
 1	abc
 2	bcd
 3	cde
@@ -2292,11 +2447,15 @@ SET row_security TO OFF;
 
 statement ok
 COPY copy_t FROM STDIN; --fail - permission denied.
+
+statement ok
 \.
 SET row_security TO ON;
 
 statement ok
 COPY copy_t FROM STDIN; --fail - permission denied.
+
+statement ok
 \.
 RESET SESSION AUTHORIZATION;
 
@@ -2451,6 +2610,8 @@ SAVEPOINT q;
 
 statement ok
 DROP ROLE regress_rls_eve; --fails due to dependency on POLICY p
+
+statement ok
 ROLLBACK TO q;
 
 statement ok
@@ -2461,6 +2622,8 @@ SAVEPOINT q;
 
 statement ok
 DROP ROLE regress_rls_eve; --fails due to dependency on GRANT SELECT
+
+statement ok
 ROLLBACK TO q;
 
 statement ok
@@ -2468,6 +2631,8 @@ SAVEPOINT q;
 
 statement ok
 DROP ROLE regress_rls_eve; --succeeds
+
+statement ok
 ROLLBACK TO q;
 
 statement ok
@@ -2475,6 +2640,8 @@ SAVEPOINT q;
 
 statement ok
 DROP ROLE regress_rls_frank; --fails due to dependency on POLICY p
+
+statement ok
 ROLLBACK TO q;
 
 statement ok
@@ -2485,6 +2652,8 @@ SAVEPOINT q;
 
 statement ok
 DROP ROLE regress_rls_frank; -- succeeds
+
+statement ok
 ROLLBACK TO q;
 
 statement ok
@@ -2492,6 +2661,8 @@ CREATE TABLE t (c) AS VALUES ('bar'::text);
 
 statement ok
 CREATE POLICY p ON t USING (max(c)); -- fails: aggregate functions are not allowed in policy expressions
+
+statement ok
 SET SESSION AUTHORIZATION regress_rls_alice;
 
 statement ok
@@ -2538,11 +2709,23 @@ SELECT * FROM r2;
 
 statement ok
 INSERT INTO r2 VALUES (2); -- Not allowed
+
+statement ok
 UPDATE r2 SET a = 2 RETURNING *; -- Updates nothing
+
+statement ok
 DELETE FROM r2 RETURNING *; -- Deletes nothing
+
+statement ok
 INSERT INTO r1 SELECT a + 1 FROM r2 RETURNING *; -- OK
+
+statement ok
 UPDATE r1 SET a = r2.a + 2 FROM r2 WHERE r1.a = r2.a RETURNING *; -- OK
+
+statement ok
 DELETE FROM r1 USING r2 WHERE r1.a = r2.a + 2 RETURNING *; -- OK
+
+statement ok
 SELECT * FROM r1;
 
 statement ok
@@ -2912,6 +3095,8 @@ DROP OWNED BY regress_rls_dob_role1;
 
 statement ok
 DROP POLICY p1 ON dob_t1; -- should fail, already gone
+
+statement ok
 CREATE POLICY p1 ON dob_t1 TO regress_rls_dob_role1,regress_rls_dob_role2 USING (true);
 
 statement ok
@@ -2919,6 +3104,8 @@ DROP OWNED BY regress_rls_dob_role1;
 
 statement ok
 DROP POLICY p1 ON dob_t1; -- should succeed
+
+statement ok
 CREATE POLICY p1 ON dob_t1 TO regress_rls_dob_role1,regress_rls_dob_role1 USING (true);
 
 statement ok
@@ -2926,6 +3113,8 @@ DROP OWNED BY regress_rls_dob_role1;
 
 statement ok
 DROP POLICY p1 ON dob_t1; -- should fail, already gone
+
+statement ok
 CREATE POLICY p1 ON dob_t1 TO regress_rls_dob_role1,regress_rls_dob_role1,regress_rls_dob_role2 USING (true);
 
 statement ok
@@ -2933,6 +3122,8 @@ DROP OWNED BY regress_rls_dob_role1;
 
 statement ok
 DROP POLICY p1 ON dob_t1; -- should succeed
+
+statement ok
 CREATE POLICY p1 ON dob_t2 TO regress_rls_dob_role1,regress_rls_dob_role2 USING (true);
 
 statement ok
@@ -2940,6 +3131,8 @@ DROP OWNED BY regress_rls_dob_role1;
 
 statement ok
 DROP POLICY p1 ON dob_t2; -- should succeed
+
+statement ok
 DROP USER regress_rls_dob_role1;
 
 statement ok
@@ -2974,8 +3167,14 @@ SET SESSION AUTHORIZATION regress_rls_alice;
 
 statement ok
 SELECT * FROM ref_tbl; -- Permission denied
+
+statement ok
 SELECT * FROM rls_tbl; -- Permission denied
+
+statement ok
 SELECT * FROM rls_view; -- OK
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -2998,13 +3197,6 @@ ALTER TABLE rls_tbl ENABLE ROW LEVEL SECURITY;
 
 statement ok
 SET SESSION AUTHORIZATION regress_rls_alice;
-
-statement ok
-AS 'BEGIN RAISE NOTICE ''op_leak => %, %'', $1, $2; RETURN $1 < $2; END'
-    LANGUAGE plpgsql;
-
-statement ok
-restrict = scalarltsel);
 
 statement ok
 SELECT * FROM rls_tbl WHERE a <<< 1000;
@@ -3165,10 +3357,6 @@ create policy p1 on rls_t for select to regress_rls_alice using (true);
 
 statement ok
 create policy p2 on rls_t for select to regress_rls_bob using (false);
-
-statement ok
-stable language sql
-  as $$ select * from rls_t $$;
 
 statement ok
 set role regress_rls_alice;

@@ -604,6 +604,8 @@ INSERT INTO unique_tbl (t) VALUES ('six');
 
 statement ok
 INSERT INTO unique_tbl (t) VALUES ('seven');  -- error from unique_idx2
+
+statement ok
 DROP INDEX unique_idx1, unique_idx2;
 
 statement ok
@@ -611,11 +613,17 @@ INSERT INTO unique_tbl (t) VALUES ('seven');
 
 statement ok
 CREATE UNIQUE INDEX unique_idx3 ON unique_tbl (i) NULLS DISTINCT;  -- ok
+
+statement ok
 CREATE UNIQUE INDEX unique_idx4 ON unique_tbl (i) NULLS NOT DISTINCT;  -- error
+
+statement ok
 DELETE FROM unique_tbl WHERE t = 'seven';
 
 statement ok
 CREATE UNIQUE INDEX unique_idx4 ON unique_tbl (i) NULLS NOT DISTINCT;  -- ok now
+
+statement ok
 \d unique_tbl
 \d unique_idx3
 \d unique_idx4
@@ -747,16 +755,7 @@ statement ok
 CREATE INDEX CONCURRENTLY concur_index7 ON concur_heap(f1);
 
 statement ok
-LANGUAGE plpgsql AS $$
-BEGIN
-  EXECUTE 'SELECT txid_current()';
-
-statement ok
 RETURN true;
-
-statement ok
-CREATE INDEX CONCURRENTLY concur_index8 ON concur_heap (f1)
-  WHERE predicate_stable();
 
 statement ok
 DROP INDEX concur_index8;
@@ -813,7 +812,11 @@ DROP TABLE concur_temp;
 
 statement ok
 DROP INDEX CONCURRENTLY "concur_index2";				-- works
+
+statement ok
 DROP INDEX CONCURRENTLY IF EXISTS "concur_index2";		-- notice
+
+statement ok
 DROP INDEX CONCURRENTLY "concur_index2", "concur_index3";
 
 statement ok
@@ -864,14 +867,20 @@ statement ok
 \d cwi_test
 \d cwi_replaced_pkey
 DROP INDEX cwi_replaced_pkey;	-- Should fail; a constraint depends on it
+
+statement ok
 CREATE UNIQUE INDEX cwi_uniq3_idx ON cwi_test(a desc);
 
 statement ok
 ALTER TABLE cwi_test ADD UNIQUE USING INDEX cwi_uniq3_idx;  -- fail
+
+statement ok
 CREATE UNIQUE INDEX cwi_uniq4_idx ON cwi_test(b collate "POSIX");
 
 statement ok
 ALTER TABLE cwi_test ADD UNIQUE USING INDEX cwi_uniq4_idx;  -- fail
+
+statement ok
 DROP TABLE cwi_test;
 
 statement ok
@@ -1189,6 +1198,8 @@ CREATE TABLE concur_reindex_tab (c1 int);
 
 statement ok
 ALTER TABLE concur_reindex_tab ADD COLUMN c2 text; -- add toast index
+
+statement ok
 CREATE UNIQUE INDEX concur_reindex_ind1 ON concur_reindex_tab(c1);
 
 statement ok
@@ -1421,18 +1432,8 @@ CREATE OR REPLACE FUNCTION create_relfilenode_part(relname text, indname text)
   RETURNS VOID AS
   $func$
   BEGIN
-    CREATE TABLE %I AS
-      SELECT oid, relname, relfilenode, relkind, reltoastrelid
-      FROM pg_class
-      WHERE oid IN
-         (SELECT relid FROM pg_partition_tree(''%I''));',
-	 relname, indname);
-
-statement ok
-END
+  END
   $func$ LANGUAGE plpgsql;
-
-statement ok
 CREATE OR REPLACE FUNCTION compare_relfilenode_part(tabname text)
   RETURNS TABLE (relname name, relkind "char", state text) AS
   $func$
@@ -1445,12 +1446,8 @@ CREATE OR REPLACE FUNCTION compare_relfilenode_part(tabname text)
                  ELSE ''relfilenode has changed'' END
            FROM %I b JOIN pg_class a ON b.relname = a.relname
            ORDER BY 1;', tabname);
-
-statement ok
-END
+  END
   $func$ LANGUAGE plpgsql;
-
-statement ok
 SELECT create_relfilenode_part('reindex_index_status', 'concur_reindex_part_index');
 
 statement ok

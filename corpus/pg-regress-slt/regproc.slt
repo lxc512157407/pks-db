@@ -369,6 +369,8 @@ SELECT * FROM pg_input_error_info('incorrect type name syntax', 'regtype');
 
 statement ok
 SELECT * FROM pg_input_error_info('numeric(1,2,3)', 'regtype');  -- bogus typmod
+
+statement ok
 SELECT * FROM pg_input_error_info('way.too.many.names', 'regtype');
 
 statement ok

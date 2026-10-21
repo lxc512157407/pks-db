@@ -21,8 +21,14 @@ INSERT INTO LSEG_TBL VALUES (lseg(point(11, 22), point(33,44)));
 
 statement ok
 INSERT INTO LSEG_TBL VALUES ('[(-10,2),(-10,3)]');	-- vertical
+
+statement ok
 INSERT INTO LSEG_TBL VALUES ('[(0,-20),(30,-20)]');	-- horizontal
+
+statement ok
 INSERT INTO LSEG_TBL VALUES ('[(NaN,1),(NaN,90)]');	-- NaN
+
+statement error
 INSERT INTO LSEG_TBL VALUES ('(3asdf,2 ,3,4r2)');
 
 statement error

@@ -114,9 +114,6 @@ statement ok
 CREATE TEMP VIEW voo AS SELECT f1, f2 FROM foo;
 
 statement ok
-INSERT INTO foo VALUES(new.*, 57);
-
-statement ok
 INSERT INTO voo VALUES(11,'zit');
 
 statement error
@@ -187,9 +184,6 @@ statement ok
 SELECT * FROM foo;
 
 statement ok
-$$ SELECT * FROM foo OFFSET 0 $$ LANGUAGE sql STABLE;
-
-statement ok
 UPDATE foo SET f2 = foo_f.f2 FROM foo_f() WHERE foo_f.f1 = foo.f1
   RETURNING foo_f;
 
@@ -197,7 +191,7 @@ statement ok
 SELECT * FROM foo;
 
 statement ok
-$$ SELECT * FROM foo OFFSET 0 $$ LANGUAGE sql STABLE;
+CREATE TYPE foo_t AS (f1 int, f2 text, f3 int, f4 int8);
 
 statement ok
 UPDATE foo SET f2 = foo_f.f2 FROM foo_f() WHERE foo_f.f1 = foo.f1
@@ -229,11 +223,6 @@ SELECT * FROM joinview;
 2	more	42	141	12345
 
 statement ok
-UPDATE foo SET f1 = new.f1, f3 = new.f3
-    FROM joinme WHERE f2 = f2j AND f2 = old.f2
-    RETURNING foo.*, other;
-
-statement ok
 UPDATE joinview SET f1 = f1 + 1 WHERE f3 = 57 RETURNING *, other + 1;
 
 query TTTTT rowsort
@@ -250,6 +239,12 @@ SELECT * FROM voo;
 
 statement ok
 INSERT INTO foo AS bar DEFAULT VALUES RETURNING *; -- ok
+
+statement error
 INSERT INTO foo AS bar DEFAULT VALUES RETURNING foo.*; -- fails, wrong name
+
+statement ok
 INSERT INTO foo AS bar DEFAULT VALUES RETURNING bar.*; -- ok
+
+statement ok
 INSERT INTO foo AS bar DEFAULT VALUES RETURNING bar.f3; -- ok

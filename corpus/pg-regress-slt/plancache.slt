@@ -28,9 +28,6 @@ CREATE OR REPLACE TEMP VIEW pcacheview AS
   SELECT q1, q2/2 AS q2 FROM pcachetest;
 
 statement ok
-declare total int;
-
-statement ok
 begin
 	create temp table t1(f1 int);
 
@@ -58,8 +55,6 @@ return total;
 statement ok
 end
 $$ language plpgsql;
-
-statement ok
 select cache_test(1);
 
 query T rowsort
@@ -77,13 +72,7 @@ create temp view v1 as
   select 2+2 as f1;
 
 statement ok
-begin
-	return f1 from v1;
-
-statement ok
 end$$ language plpgsql;
-
-statement ok
 select cache_test_2();
 
 statement ok
@@ -119,6 +108,8 @@ select f1 from abc;
 
 statement ok
 alter table s1.abc add column f2 float8;   -- force replan
+
+statement ok
 drop schema s1 cascade;
 
 statement ok
@@ -135,9 +126,6 @@ drop sequence seq;
 
 statement ok
 create temp sequence seq;
-
-statement ok
-declare r int;
 
 statement ok
 begin
@@ -158,8 +146,6 @@ end loop;
 
 statement ok
 end$$ language plpgsql;
-
-statement ok
 select cachebug();
 
 statement ok

@@ -742,8 +742,6 @@ END IF;
 
 statement ok
 $$;
-
-statement ok
 CREATE TRIGGER merge_bsi BEFORE INSERT ON target FOR EACH STATEMENT EXECUTE PROCEDURE merge_trigfunc ();
 
 statement ok
@@ -805,17 +803,11 @@ BEGIN
 
 statement ok
 $$;
-
-statement ok
 SELECT * FROM target full outer join source on (sid = tid);
 
 statement ok
 create trigger merge_skip BEFORE INSERT OR UPDATE or DELETE
   ON target FOR EACH ROW EXECUTE FUNCTION skip_merge_op();
-
-statement ok
-DECLARE
-  result integer;
 
 statement ok
 BEGIN
@@ -845,8 +837,6 @@ RAISE NOTICE 'ROW_COUNT = %', result;
 
 statement ok
 $$;
-
-statement ok
 SELECT * FROM target FULL OUTER JOIN source ON (sid = tid);
 
 statement ok
@@ -863,8 +853,6 @@ WHEN MATCHED AND t.balance > s.delta THEN
 
 statement ok
 $$;
-
-statement ok
 MERGE INTO target t
 USING (SELECT 9 AS sid, 57 AS delta) AS s
 ON t.tid = s.sid
@@ -932,13 +920,6 @@ statement ok
 SELECT * FROM target ORDER BY tid;
 
 statement ok
-RETURNS INTEGER
-LANGUAGE plpgsql
-AS $$
-DECLARE
- result integer;
-
-statement ok
 BEGIN
 MERGE INTO target t
 USING (SELECT p_id AS sid) AS s
@@ -958,8 +939,6 @@ RETURN result;
 
 statement ok
 $$;
-
-statement ok
 SELECT merge_func(3, 4);
 
 statement ok
@@ -1091,11 +1070,6 @@ statement ok
 INSERT INTO ex_msource SELECT i, i*10 FROM generate_series(1,100,1) i;
 
 statement ok
-LANGUAGE plpgsql AS
-$$
-DECLARE ln text;
-
-statement ok
 BEGIN
     FOR ln IN
         EXECUTE 'explain (analyze, timing off, summary off, costs off) ' ||
@@ -1111,34 +1085,24 @@ END LOOP;
 
 statement ok
 $$;
-
-statement ok
 SELECT explain_merge('
 MERGE INTO ex_mtarget t USING ex_msource s ON t.a = s.a
 WHEN MATCHED THEN
 	UPDATE SET b = t.b + 1');
-
-statement ok
 SELECT explain_merge('
 MERGE INTO ex_mtarget t USING ex_msource s ON t.a = s.a
 WHEN MATCHED AND t.a < 10 THEN
 	UPDATE SET b = t.b + 1');
-
-statement ok
 SELECT explain_merge('
 MERGE INTO ex_mtarget t USING ex_msource s ON t.a = s.a
 WHEN MATCHED AND t.a < 10 THEN
 	UPDATE SET b = t.b + 1
 WHEN MATCHED AND t.a >= 10 AND t.a <= 20 THEN
 	DELETE');
-
-statement ok
 SELECT explain_merge('
 MERGE INTO ex_mtarget t USING ex_msource s ON t.a = s.a
 WHEN NOT MATCHED AND s.a < 10 THEN
 	INSERT VALUES (a, b)');
-
-statement ok
 SELECT explain_merge('
 MERGE INTO ex_mtarget t USING ex_msource s ON t.a = s.a
 WHEN MATCHED AND t.a < 10 THEN
@@ -1147,14 +1111,10 @@ WHEN MATCHED AND t.a >= 30 AND t.a <= 40 THEN
 	DELETE
 WHEN NOT MATCHED AND s.a < 20 THEN
 	INSERT VALUES (a, b)');
-
-statement ok
 SELECT explain_merge('
 MERGE INTO ex_mtarget t USING ex_msource s ON t.a = s.a AND t.a < -1000
 WHEN MATCHED AND t.a < 10 THEN
 	DO NOTHING');
-
-statement ok
 DROP TABLE ex_msource, ex_mtarget;
 
 statement ok
@@ -1267,10 +1227,6 @@ statement ok
 SELECT * FROM pa_target ORDER BY tid;
 
 statement ok
-DECLARE
-  result integer;
-
-statement ok
 BEGIN
 MERGE INTO pa_target t
   USING pa_source s
@@ -1292,8 +1248,6 @@ RETURN result;
 
 statement ok
 $$;
-
-statement ok
 SELECT merge_func();
 
 statement ok
@@ -1356,10 +1310,6 @@ statement ok
 INSERT INTO pa_target SELECT id, id * 100, 'initial' FROM generate_series(1,14,2) AS id;
 
 statement ok
-DECLARE
-  result integer;
-
-statement ok
 BEGIN
 MERGE INTO pa_target t
   USING pa_source s
@@ -1377,8 +1327,6 @@ RAISE NOTICE 'ROW_COUNT = %', result;
 
 statement ok
 $$;
-
-statement ok
 SELECT * FROM pa_target ORDER BY tid;
 
 statement ok
@@ -1395,10 +1343,6 @@ statement ok
 SELECT * FROM pa_target ORDER BY tid;
 
 statement ok
-DECLARE
-  result integer;
-
-statement ok
 BEGIN
 MERGE INTO pa_target t
   USING pa_source s
@@ -1416,22 +1360,13 @@ RAISE NOTICE 'ROW_COUNT = %', result;
 
 statement ok
 $$;
-
-statement ok
 SELECT * FROM pa_target ORDER BY tid;
-
-statement ok
-$$ BEGIN RETURN NULL; END; $$;
 
 statement ok
 CREATE TRIGGER del_trig BEFORE DELETE ON pa_target
   FOR EACH ROW EXECUTE PROCEDURE trig_fn();
 
 statement ok
-DECLARE
-  result integer;
-
-statement ok
 BEGIN
 MERGE INTO pa_target t
   USING pa_source s
@@ -1449,22 +1384,13 @@ RAISE NOTICE 'ROW_COUNT = %', result;
 
 statement ok
 $$;
-
-statement ok
 SELECT * FROM pa_target ORDER BY tid;
-
-statement ok
-$$ BEGIN RETURN NULL; END; $$;
 
 statement ok
 CREATE TRIGGER ins_trig BEFORE INSERT ON pa_target
   FOR EACH ROW EXECUTE PROCEDURE trig_fn();
 
 statement ok
-DECLARE
-  result integer;
-
-statement ok
 BEGIN
 MERGE INTO pa_target t
   USING pa_source s
@@ -1482,8 +1408,6 @@ RAISE NOTICE 'ROW_COUNT = %', result;
 
 statement ok
 $$;
-
-statement ok
 SELECT * FROM pa_target ORDER BY tid;
 
 statement ok
@@ -1810,8 +1734,6 @@ RETURN NULL;
 
 statement ok
 $$ LANGUAGE plpgsql ;
-
-statement ok
 CREATE TRIGGER insert_measurement_trigger
     BEFORE INSERT ON measurement
     FOR EACH ROW EXECUTE PROCEDURE measurement_insert_trigger();
@@ -1954,12 +1876,16 @@ MERGE INTO measurement m
 WHEN NOT MATCHED THEN INSERT
      (city_id, logdate, peaktemp, unitsales)
    VALUES (city_id - 1, logdate, NULL, 100); -- should fail
+
+statement ok
 MERGE INTO measurement m
  USING (VALUES (1, '01-17-2007'::date)) nm(city_id, logdate) ON
       (m.city_id = nm.city_id and m.logdate=nm.logdate)
 WHEN NOT MATCHED THEN INSERT
      (city_id, logdate, peaktemp, unitsales)
    VALUES (city_id - 1, logdate, 25, 100); -- ok
+
+statement ok
 SELECT * FROM ONLY measurement ORDER BY city_id, logdate;
 
 statement ok

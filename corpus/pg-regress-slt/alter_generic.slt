@@ -5,11 +5,6 @@ statement ok
 \getenv libdir PG_LIBDIR
 \getenv dlsuffix PG_DLSUFFIX
 \set regresslib :libdir '/regress' :dlsuffix
-    RETURNS void
-    AS :'regresslib', 'test_opclass_options_func'
-    LANGUAGE C;
-
-statement ok
 DROP ROLE IF EXISTS regress_alter_generic_user1;
 
 statement ok
@@ -40,63 +35,87 @@ statement ok
 SET SESSION AUTHORIZATION regress_alter_generic_user1;
 
 statement ok
-AS 'SELECT $1 + 1';
-
-statement ok
-AS 'SELECT $1 - 1';
-
-statement ok
-sfunc1 = int4pl, basetype = int4, stype1 = int4, initcond = 0
-);
-
-statement ok
-sfunc1 = int4mi, basetype = int4, stype1 = int4, initcond = 0
-);
-
-statement ok
 ALTER AGGREGATE alt_func1(int) RENAME TO alt_func3;  -- failed (not aggregate)
+
+statement error
 ALTER AGGREGATE alt_func1(int) OWNER TO regress_alter_generic_user3;  -- failed (not aggregate)
+
+statement error
 ALTER AGGREGATE alt_func1(int) SET SCHEMA alt_nsp2;  -- failed (not aggregate)
+
+statement error
 ALTER FUNCTION alt_func1(int) RENAME TO alt_func2;  -- failed (name conflict)
+
+statement ok
 ALTER FUNCTION alt_func1(int) RENAME TO alt_func3;  -- OK
+
+statement ok
 ALTER FUNCTION alt_func2(int) OWNER TO regress_alter_generic_user2;  -- failed (no role membership)
+
+statement ok
 ALTER FUNCTION alt_func2(int) OWNER TO regress_alter_generic_user3;  -- OK
+
+statement ok
 ALTER FUNCTION alt_func2(int) SET SCHEMA alt_nsp1;  -- OK, already there
+
+statement ok
 ALTER FUNCTION alt_func2(int) SET SCHEMA alt_nsp2;  -- OK
+
+statement ok
 ALTER AGGREGATE alt_agg1(int) RENAME TO alt_agg2;   -- failed (name conflict)
+
+statement ok
 ALTER AGGREGATE alt_agg1(int) RENAME TO alt_agg3;   -- OK
+
+statement ok
 ALTER AGGREGATE alt_agg2(int) OWNER TO regress_alter_generic_user2;  -- failed (no role membership)
+
+statement ok
 ALTER AGGREGATE alt_agg2(int) OWNER TO regress_alter_generic_user3;  -- OK
+
+statement ok
 ALTER AGGREGATE alt_agg2(int) SET SCHEMA alt_nsp2;  -- OK
+
+statement ok
 SET SESSION AUTHORIZATION regress_alter_generic_user2;
 
 statement ok
-AS 'SELECT $1 + 2';
-
-statement ok
-AS 'SELECT $1 - 2';
-
-statement ok
-sfunc1 = int4pl, basetype = int4, stype1 = int4, initcond = 100
-);
-
-statement ok
-sfunc1 = int4mi, basetype = int4, stype1 = int4, initcond = -100
-);
-
-statement ok
 ALTER FUNCTION alt_func3(int) RENAME TO alt_func4;	-- failed (not owner)
+
+statement ok
 ALTER FUNCTION alt_func1(int) RENAME TO alt_func4;	-- OK
+
+statement ok
 ALTER FUNCTION alt_func3(int) OWNER TO regress_alter_generic_user2;	-- failed (not owner)
+
+statement error
 ALTER FUNCTION alt_func2(int) OWNER TO regress_alter_generic_user3;	-- failed (no role membership)
+
+statement error
 ALTER FUNCTION alt_func3(int) SET SCHEMA alt_nsp2;      -- failed (not owner)
+
+statement error
 ALTER FUNCTION alt_func2(int) SET SCHEMA alt_nsp2;	-- failed (name conflicts)
+
+statement error
 ALTER AGGREGATE alt_agg3(int) RENAME TO alt_agg4;   -- failed (not owner)
+
+statement ok
 ALTER AGGREGATE alt_agg1(int) RENAME TO alt_agg4;   -- OK
+
+statement ok
 ALTER AGGREGATE alt_agg3(int) OWNER TO regress_alter_generic_user2;  -- failed (not owner)
+
+statement error
 ALTER AGGREGATE alt_agg2(int) OWNER TO regress_alter_generic_user3;  -- failed (no role membership)
+
+statement error
 ALTER AGGREGATE alt_agg3(int) SET SCHEMA alt_nsp2;  -- failed (not owner)
+
+statement error
 ALTER AGGREGATE alt_agg2(int) SET SCHEMA alt_nsp2;  -- failed (name conflict)
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -117,10 +136,20 @@ CREATE CONVERSION alt_conv2 FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8;
 
 statement ok
 ALTER CONVERSION alt_conv1 RENAME TO alt_conv2;  -- failed (name conflict)
+
+statement ok
 ALTER CONVERSION alt_conv1 RENAME TO alt_conv3;  -- OK
+
+statement ok
 ALTER CONVERSION alt_conv2 OWNER TO regress_alter_generic_user2;  -- failed (no role membership)
+
+statement ok
 ALTER CONVERSION alt_conv2 OWNER TO regress_alter_generic_user3;  -- OK
+
+statement ok
 ALTER CONVERSION alt_conv2 SET SCHEMA alt_nsp2;  -- OK
+
+statement ok
 SET SESSION AUTHORIZATION regress_alter_generic_user2;
 
 statement ok
@@ -131,11 +160,23 @@ CREATE CONVERSION alt_conv2 FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8;
 
 statement ok
 ALTER CONVERSION alt_conv3 RENAME TO alt_conv4;  -- failed (not owner)
+
+statement ok
 ALTER CONVERSION alt_conv1 RENAME TO alt_conv4;  -- OK
+
+statement ok
 ALTER CONVERSION alt_conv3 OWNER TO regress_alter_generic_user2;  -- failed (not owner)
+
+statement error
 ALTER CONVERSION alt_conv2 OWNER TO regress_alter_generic_user3;  -- failed (no role membership)
+
+statement error
 ALTER CONVERSION alt_conv3 SET SCHEMA alt_nsp2;  -- failed (not owner)
+
+statement error
 ALTER CONVERSION alt_conv2 SET SCHEMA alt_nsp2;  -- failed (name conflict)
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -157,11 +198,19 @@ CREATE SERVER alt_fserv1 FOREIGN DATA WRAPPER alt_fdw1;
 statement ok
 CREATE SERVER alt_fserv2 FOREIGN DATA WRAPPER alt_fdw2;
 
-statement ok
+statement error
 ALTER FOREIGN DATA WRAPPER alt_fdw1 RENAME TO alt_fdw2;  -- failed (name conflict)
+
+statement ok
 ALTER FOREIGN DATA WRAPPER alt_fdw1 RENAME TO alt_fdw3;  -- OK
+
+statement ok
 ALTER SERVER alt_fserv1 RENAME TO alt_fserv2;   -- failed (name conflict)
+
+statement ok
 ALTER SERVER alt_fserv1 RENAME TO alt_fserv3;   -- OK
+
+statement ok
 SELECT fdwname FROM pg_foreign_data_wrapper WHERE fdwname like 'alt_fdw%';
 
 query T rowsort
@@ -172,16 +221,32 @@ alt_fserv3
 
 statement ok
 ALTER LANGUAGE alt_lang1 OWNER TO regress_alter_generic_user1;  -- OK
+
+statement ok
 ALTER LANGUAGE alt_lang2 OWNER TO regress_alter_generic_user2;  -- OK
+
+statement ok
 SET SESSION AUTHORIZATION regress_alter_generic_user1;
 
 statement ok
 ALTER LANGUAGE alt_lang1 RENAME TO alt_lang2;   -- failed (name conflict)
+
+statement error
 ALTER LANGUAGE alt_lang2 RENAME TO alt_lang3;   -- failed (not owner)
+
+statement ok
 ALTER LANGUAGE alt_lang1 RENAME TO alt_lang3;   -- OK
+
+statement ok
 ALTER LANGUAGE alt_lang2 OWNER TO regress_alter_generic_user3;  -- failed (not owner)
+
+statement error
 ALTER LANGUAGE alt_lang3 OWNER TO regress_alter_generic_user2;  -- failed (no role membership)
+
+statement ok
 ALTER LANGUAGE alt_lang3 OWNER TO regress_alter_generic_user3;  -- OK
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 query TT rowsort
@@ -198,14 +263,26 @@ SET SESSION AUTHORIZATION regress_alter_generic_user1;
 
 statement ok
 ALTER OPERATOR @+@(int4, int4) OWNER TO regress_alter_generic_user2;  -- failed (no role membership)
-ALTER OPERATOR @+@(int4, int4) OWNER TO regress_alter_generic_user3;  -- OK
-ALTER OPERATOR @-@(int4, int4) SET SCHEMA alt_nsp2;           -- OK
-SET SESSION AUTHORIZATION regress_alter_generic_user2;
 
 statement ok
+ALTER OPERATOR @+@(int4, int4) OWNER TO regress_alter_generic_user3;  -- OK
+
+statement ok
+ALTER OPERATOR @-@(int4, int4) SET SCHEMA alt_nsp2;           -- OK
+
+statement ok
+SET SESSION AUTHORIZATION regress_alter_generic_user2;
+
+statement error
 ALTER OPERATOR @+@(int4, int4) OWNER TO regress_alter_generic_user2;  -- failed (not owner)
+
+statement error
 ALTER OPERATOR @-@(int4, int4) OWNER TO regress_alter_generic_user3;  -- failed (no role membership)
+
+statement error
 ALTER OPERATOR @+@(int4, int4) SET SCHEMA alt_nsp2;   -- failed (not owner)
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -233,15 +310,35 @@ SET SESSION AUTHORIZATION regress_alter_generic_user1;
 
 statement ok
 ALTER OPERATOR FAMILY alt_opf1 USING hash RENAME TO alt_opf2;  -- failed (name conflict)
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf1 USING hash RENAME TO alt_opf3;  -- OK
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf2 USING hash OWNER TO regress_alter_generic_user2;  -- failed (no role membership)
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf2 USING hash OWNER TO regress_alter_generic_user3;  -- OK
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf2 USING hash SET SCHEMA alt_nsp2;  -- OK
+
+statement error
 ALTER OPERATOR CLASS alt_opc1 USING hash RENAME TO alt_opc2;  -- failed (name conflict)
+
+statement ok
 ALTER OPERATOR CLASS alt_opc1 USING hash RENAME TO alt_opc3;  -- OK
+
+statement ok
 ALTER OPERATOR CLASS alt_opc2 USING hash OWNER TO regress_alter_generic_user2;  -- failed (no role membership)
+
+statement ok
 ALTER OPERATOR CLASS alt_opc2 USING hash OWNER TO regress_alter_generic_user3;  -- OK
+
+statement ok
 ALTER OPERATOR CLASS alt_opc2 USING hash SET SCHEMA alt_nsp2;  -- OK
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -259,19 +356,43 @@ ALTER OPERATOR CLASS alt_opc2 USING hash OWNER TO regress_alter_generic_user2;
 statement ok
 SET SESSION AUTHORIZATION regress_alter_generic_user2;
 
-statement ok
+statement error
 ALTER OPERATOR FAMILY alt_opf3 USING hash RENAME TO alt_opf4;	-- failed (not owner)
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf1 USING hash RENAME TO alt_opf4;  -- OK
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf3 USING hash OWNER TO regress_alter_generic_user2;  -- failed (not owner)
+
+statement error
 ALTER OPERATOR FAMILY alt_opf2 USING hash OWNER TO regress_alter_generic_user3;  -- failed (no role membership)
+
+statement error
 ALTER OPERATOR FAMILY alt_opf3 USING hash SET SCHEMA alt_nsp2;  -- failed (not owner)
+
+statement error
 ALTER OPERATOR FAMILY alt_opf2 USING hash SET SCHEMA alt_nsp2;  -- failed (name conflict)
+
+statement error
 ALTER OPERATOR CLASS alt_opc3 USING hash RENAME TO alt_opc4;	-- failed (not owner)
+
+statement ok
 ALTER OPERATOR CLASS alt_opc1 USING hash RENAME TO alt_opc4;  -- OK
+
+statement ok
 ALTER OPERATOR CLASS alt_opc3 USING hash OWNER TO regress_alter_generic_user2;  -- failed (not owner)
+
+statement error
 ALTER OPERATOR CLASS alt_opc2 USING hash OWNER TO regress_alter_generic_user3;  -- failed (no role membership)
+
+statement error
 ALTER OPERATOR CLASS alt_opc3 USING hash SET SCHEMA alt_nsp2;  -- failed (not owner)
+
+statement error
 ALTER OPERATOR CLASS alt_opc2 USING hash SET SCHEMA alt_nsp2;  -- failed (name conflict)
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -317,12 +438,26 @@ ALTER OPERATOR FAMILY alt_opf4 USING btree DROP
 
 statement ok
 ALTER OPERATOR FAMILY alt_opf4 USING invalid_index_method ADD  OPERATOR 1 < (int4, int2); -- invalid indexing_method
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf4 USING btree ADD OPERATOR 6 < (int4, int2); -- operator number should be between 1 and 5
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf4 USING btree ADD OPERATOR 0 < (int4, int2); -- operator number should be between 1 and 5
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf4 USING btree ADD OPERATOR 1 < ; -- operator without argument types
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf4 USING btree ADD FUNCTION 0 btint42cmp(int4, int2); -- invalid options parsing function
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf4 USING btree ADD FUNCTION 6 btint42cmp(int4, int2); -- function number should be between 1 and 5
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf4 USING btree ADD STORAGE invalid_storage; -- Ensure STORAGE is not a part of ALTER OPERATOR FAMILY
+
+statement ok
 BEGIN TRANSACTION;
 
 statement ok
@@ -402,8 +537,14 @@ ALTER OPERATOR FAMILY alt_opf16 USING gist ADD FUNCTION 1 btint42cmp(int4, int2)
 
 statement ok
 ALTER OPERATOR FAMILY alt_opf17 USING btree ADD OPERATOR 1 < (int4, int4), OPERATOR 1 < (int4, int4); -- operator # appears twice in same statement
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf17 USING btree ADD OPERATOR 1 < (int4, int4); -- operator 1 requested first-time
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf17 USING btree ADD OPERATOR 1 < (int4, int4); -- operator 1 requested again in separate statement
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf17 USING btree ADD
   OPERATOR 1 < (int4, int2) ,
   OPERATOR 2 <= (int4, int2) ,
@@ -412,6 +553,8 @@ ALTER OPERATOR FAMILY alt_opf17 USING btree ADD
   OPERATOR 5 > (int4, int2) ,
   FUNCTION 1 btint42cmp(int4, int2) ,
   FUNCTION 1 btint42cmp(int4, int2);    -- procedure 1 appears twice in same statement
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf17 USING btree ADD
   OPERATOR 1 < (int4, int2) ,
   OPERATOR 2 <= (int4, int2) ,
@@ -419,6 +562,8 @@ ALTER OPERATOR FAMILY alt_opf17 USING btree ADD
   OPERATOR 4 >= (int4, int2) ,
   OPERATOR 5 > (int4, int2) ,
   FUNCTION 1 btint42cmp(int4, int2);    -- procedure 1 appears first time
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf17 USING btree ADD
   OPERATOR 1 < (int4, int2) ,
   OPERATOR 2 <= (int4, int2) ,
@@ -426,6 +571,8 @@ ALTER OPERATOR FAMILY alt_opf17 USING btree ADD
   OPERATOR 4 >= (int4, int2) ,
   OPERATOR 5 > (int4, int2) ,
   FUNCTION 1 btint42cmp(int4, int2);    -- procedure 1 requested again in separate statement
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf18 USING btree DROP OPERATOR 1 (int4, int4);
 
 statement ok
@@ -455,6 +602,8 @@ ALTER OPERATOR FAMILY alt_opf19 USING btree ADD FUNCTION 5 (int4, int2) btint42c
 
 statement ok
 ALTER OPERATOR FAMILY alt_opf19 USING btree ADD FUNCTION 5 (int4) test_opclass_options_func(internal); -- Ok
+
+statement ok
 ALTER OPERATOR FAMILY alt_opf19 USING btree DROP FUNCTION 5 (int4, int4);
 
 statement ok
@@ -471,10 +620,20 @@ CREATE STATISTICS alt_stat2 ON a, b FROM alt_regress_1;
 
 statement ok
 ALTER STATISTICS alt_stat1 RENAME TO alt_stat2;   -- failed (name conflict)
+
+statement ok
 ALTER STATISTICS alt_stat1 RENAME TO alt_stat3;   -- OK
+
+statement ok
 ALTER STATISTICS alt_stat2 OWNER TO regress_alter_generic_user2;  -- failed (no role membership)
+
+statement ok
 ALTER STATISTICS alt_stat2 OWNER TO regress_alter_generic_user3;  -- OK
+
+statement ok
 ALTER STATISTICS alt_stat2 SET SCHEMA alt_nsp2;    -- OK
+
+statement ok
 SET SESSION AUTHORIZATION regress_alter_generic_user2;
 
 statement ok
@@ -488,11 +647,23 @@ CREATE STATISTICS alt_stat2 ON a, b FROM alt_regress_2;
 
 statement ok
 ALTER STATISTICS alt_stat3 RENAME TO alt_stat4;    -- failed (not owner)
+
+statement ok
 ALTER STATISTICS alt_stat1 RENAME TO alt_stat4;    -- OK
+
+statement ok
 ALTER STATISTICS alt_stat3 OWNER TO regress_alter_generic_user2; -- failed (not owner)
+
+statement ok
 ALTER STATISTICS alt_stat2 OWNER TO regress_alter_generic_user3; -- failed (no role membership)
+
+statement ok
 ALTER STATISTICS alt_stat3 SET SCHEMA alt_nsp2;		-- failed (not owner)
+
+statement ok
 ALTER STATISTICS alt_stat2 SET SCHEMA alt_nsp2;		-- failed (name conflict)
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -513,10 +684,20 @@ CREATE TEXT SEARCH DICTIONARY alt_ts_dict2 (template=simple);
 
 statement ok
 ALTER TEXT SEARCH DICTIONARY alt_ts_dict1 RENAME TO alt_ts_dict2;  -- failed (name conflict)
+
+statement ok
 ALTER TEXT SEARCH DICTIONARY alt_ts_dict1 RENAME TO alt_ts_dict3;  -- OK
+
+statement ok
 ALTER TEXT SEARCH DICTIONARY alt_ts_dict2 OWNER TO regress_alter_generic_user2;  -- failed (no role membership)
+
+statement ok
 ALTER TEXT SEARCH DICTIONARY alt_ts_dict2 OWNER TO regress_alter_generic_user3;  -- OK
+
+statement ok
 ALTER TEXT SEARCH DICTIONARY alt_ts_dict2 SET SCHEMA alt_nsp2;  -- OK
+
+statement ok
 SET SESSION AUTHORIZATION regress_alter_generic_user2;
 
 statement ok
@@ -527,11 +708,23 @@ CREATE TEXT SEARCH DICTIONARY alt_ts_dict2 (template=simple);
 
 statement ok
 ALTER TEXT SEARCH DICTIONARY alt_ts_dict3 RENAME TO alt_ts_dict4;  -- failed (not owner)
+
+statement ok
 ALTER TEXT SEARCH DICTIONARY alt_ts_dict1 RENAME TO alt_ts_dict4;  -- OK
+
+statement ok
 ALTER TEXT SEARCH DICTIONARY alt_ts_dict3 OWNER TO regress_alter_generic_user2;  -- failed (not owner)
+
+statement ok
 ALTER TEXT SEARCH DICTIONARY alt_ts_dict2 OWNER TO regress_alter_generic_user3;  -- failed (no role membership)
+
+statement ok
 ALTER TEXT SEARCH DICTIONARY alt_ts_dict3 SET SCHEMA alt_nsp2;  -- failed (not owner)
+
+statement ok
 ALTER TEXT SEARCH DICTIONARY alt_ts_dict2 SET SCHEMA alt_nsp2;  -- failed (name conflict)
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -552,10 +745,20 @@ CREATE TEXT SEARCH CONFIGURATION alt_ts_conf2 (copy=english);
 
 statement ok
 ALTER TEXT SEARCH CONFIGURATION alt_ts_conf1 RENAME TO alt_ts_conf2;  -- failed (name conflict)
+
+statement ok
 ALTER TEXT SEARCH CONFIGURATION alt_ts_conf1 RENAME TO alt_ts_conf3;  -- OK
+
+statement ok
 ALTER TEXT SEARCH CONFIGURATION alt_ts_conf2 OWNER TO regress_alter_generic_user2;  -- failed (no role membership)
+
+statement ok
 ALTER TEXT SEARCH CONFIGURATION alt_ts_conf2 OWNER TO regress_alter_generic_user3;  -- OK
+
+statement ok
 ALTER TEXT SEARCH CONFIGURATION alt_ts_conf2 SET SCHEMA alt_nsp2;  -- OK
+
+statement ok
 SET SESSION AUTHORIZATION regress_alter_generic_user2;
 
 statement ok
@@ -566,11 +769,23 @@ CREATE TEXT SEARCH CONFIGURATION alt_ts_conf2 (copy=english);
 
 statement ok
 ALTER TEXT SEARCH CONFIGURATION alt_ts_conf3 RENAME TO alt_ts_conf4;  -- failed (not owner)
+
+statement ok
 ALTER TEXT SEARCH CONFIGURATION alt_ts_conf1 RENAME TO alt_ts_conf4;  -- OK
+
+statement ok
 ALTER TEXT SEARCH CONFIGURATION alt_ts_conf3 OWNER TO regress_alter_generic_user2;  -- failed (not owner)
+
+statement ok
 ALTER TEXT SEARCH CONFIGURATION alt_ts_conf2 OWNER TO regress_alter_generic_user3;  -- failed (no role membership)
+
+statement ok
 ALTER TEXT SEARCH CONFIGURATION alt_ts_conf3 SET SCHEMA alt_nsp2;  -- failed (not owner)
+
+statement ok
 ALTER TEXT SEARCH CONFIGURATION alt_ts_conf2 SET SCHEMA alt_nsp2;  -- failed (name conflict)
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -588,12 +803,20 @@ CREATE TEXT SEARCH TEMPLATE alt_ts_temp2 (lexize=dsimple_lexize);
 
 statement ok
 ALTER TEXT SEARCH TEMPLATE alt_ts_temp1 RENAME TO alt_ts_temp2; -- failed (name conflict)
+
+statement ok
 ALTER TEXT SEARCH TEMPLATE alt_ts_temp1 RENAME TO alt_ts_temp3; -- OK
+
+statement ok
 ALTER TEXT SEARCH TEMPLATE alt_ts_temp2 SET SCHEMA alt_nsp2;    -- OK
+
+statement ok
 CREATE TEXT SEARCH TEMPLATE alt_ts_temp2 (lexize=dsimple_lexize);
 
 statement ok
 ALTER TEXT SEARCH TEMPLATE alt_ts_temp2 SET SCHEMA alt_nsp2;    -- failed (name conflict)
+
+statement ok
 CREATE TEXT SEARCH TEMPLATE tstemp_case ("Init" = init_function);
 
 statement ok
@@ -612,13 +835,21 @@ CREATE TEXT SEARCH PARSER alt_ts_prs2
 
 statement ok
 ALTER TEXT SEARCH PARSER alt_ts_prs1 RENAME TO alt_ts_prs2; -- failed (name conflict)
+
+statement ok
 ALTER TEXT SEARCH PARSER alt_ts_prs1 RENAME TO alt_ts_prs3; -- OK
+
+statement ok
 ALTER TEXT SEARCH PARSER alt_ts_prs2 SET SCHEMA alt_nsp2;   -- OK
+
+statement ok
 CREATE TEXT SEARCH PARSER alt_ts_prs2
     (start = prsd_start, gettoken = prsd_nexttoken, end = prsd_end, lextypes = prsd_lextype);
 
 statement ok
 ALTER TEXT SEARCH PARSER alt_ts_prs2 SET SCHEMA alt_nsp2;   -- failed (name conflict)
+
+statement ok
 CREATE TEXT SEARCH PARSER tspars_case ("Start" = start_function);
 
 statement ok

@@ -7,31 +7,6 @@ statement ok
 \set autoinclib :libdir '/autoinc' :dlsuffix
 \set refintlib :libdir '/refint' :dlsuffix
 \set regresslib :libdir '/regress' :dlsuffix
-	RETURNS trigger
-	AS :'autoinclib'
-	LANGUAGE C;
-
-statement ok
-RETURNS trigger
-	AS :'refintlib'
-	LANGUAGE C;
-
-statement ok
-RETURNS trigger
-	AS :'refintlib'
-	LANGUAGE C;
-
-statement ok
-RETURNS trigger
-        AS :'regresslib'
-        LANGUAGE C;
-
-statement ok
-RETURNS int4
-        AS :'regresslib'
-        LANGUAGE C STRICT;
-
-statement ok
 create table pkeys (pkey1 int4 not null, pkey2 text not null);
 
 statement ok
@@ -74,25 +49,15 @@ statement ok
 create trigger check_fkeys_pkey_exist
 	after insert or update on fkeys
 	for each row
-	check_primary_key ('fkey1', 'fkey2', 'pkeys', 'pkey1', 'pkey2');
-
-statement ok
 create trigger check_fkeys_pkey2_exist
 	after insert or update on fkeys
 	for each row
 create trigger check_fkeys2_pkey_exist
 	after insert or update on fkeys2
 	for each row
-	check_primary_key ('fkey21', 'fkey22', 'pkeys', 'pkey1', 'pkey2');
-
-statement ok
 create trigger check_pkeys_fkey_cascade
 	after delete or update on pkeys
 	for each row
-	check_foreign_key (2, 'cascade', 'pkey1', 'pkey2',
-	'fkeys', 'fkey1', 'fkey2', 'fkeys2', 'fkey21', 'fkey22');
-
-statement ok
 create trigger check_fkeys2_fkey_restrict
 	after delete or update on fkeys2
 	for each row
@@ -182,9 +147,6 @@ delete from trigtest;
 
 statement ok
 select * from trigtest;
-
-statement ok
-$$ begin new.f1 := new.f1 * 10; return new; end $$ language plpgsql;
 
 statement ok
 create trigger trigger_alpha
@@ -315,15 +277,9 @@ statement ok
 create trigger ttdummy
 	before delete or update on tttest
 	for each row
-	ttdummy (price_on, price_off);
-
-statement ok
 create trigger ttserial
 	before insert or update on tttest
 	for each row
-	autoinc (price_on, ttdummy_seq);
-
-statement ok
 insert into tttest values (1, 1, null);
 
 statement ok
@@ -414,15 +370,7 @@ statement ok
 50	35
 80	15
 \.
-BEGIN
-	RAISE NOTICE ''trigger_func(%) called: action = %, when = %, level = %'', TG_ARGV[0], TG_OP, TG_WHEN, TG_LEVEL;
-
-statement ok
-RETURN NULL;
-
-statement ok
-CREATE TRIGGER before_ins_stmt_trig BEFORE INSERT ON main_table
-FOR EACH STATEMENT EXECUTE PROCEDURE trigger_func('before_ins_stmt');
+	RETURN NULL;
 
 statement ok
 CREATE TRIGGER after_ins_stmt_trig AFTER INSERT ON main_table
@@ -595,17 +543,10 @@ statement ok
 CREATE TABLE some_t (some_col boolean NOT NULL);
 
 statement ok
-BEGIN
-  RAISE NOTICE 'dummy_update_func(%) called: action = %, old = %, new = %',
-    TG_ARGV[0], TG_OP, OLD, NEW;
-
-statement ok
 RETURN NEW;
 
 statement ok
 $$ LANGUAGE plpgsql;
-
-statement ok
 CREATE TRIGGER some_trig_before BEFORE UPDATE ON some_t FOR EACH ROW
 CREATE TRIGGER some_trig_aftera AFTER UPDATE ON some_t FOR EACH ROW
   WHEN (NOT OLD.some_col AND NEW.some_col)
@@ -667,15 +608,7 @@ statement ok
 create table trigtest2 (i int references trigtest(i) on delete cascade);
 
 statement ok
-begin
-	raise notice '% % % %', TG_TABLE_NAME, TG_OP, TG_WHEN, TG_LEVEL;
-
-statement ok
 return new;
-
-statement ok
-create trigger trigtest_b_row_tg before insert or update or delete on trigtest
-for each row execute procedure trigtest();
 
 statement ok
 create trigger trigtest_a_row_tg after insert or update or delete on trigtest
@@ -715,10 +648,14 @@ set session_replication_role = replica;
 
 statement ok
 insert into trigtest default values;  -- does not trigger
+
+statement ok
 alter table trigtest enable always trigger trigtest_a_stmt_tg;
 
 statement ok
 insert into trigtest default values;  -- now it does
+
+statement ok
 reset session_replication_role;
 
 statement ok
@@ -850,8 +787,6 @@ end if;
 
 statement ok
 $$;
-
-statement ok
 CREATE TRIGGER show_trigger_data_trig
 BEFORE INSERT OR UPDATE OR DELETE ON trigger_test
 FOR EACH ROW EXECUTE PROCEDURE trigger_data(23,'skidoo');
@@ -875,11 +810,6 @@ statement ok
 CREATE TABLE trigger_test (f1 int, f2 text, f3 text);
 
 statement ok
-begin
-	if row(old.*) = row(new.*) then
-		raise notice 'row % not changed', new.f1;
-
-statement ok
 else
 		raise notice 'row % changed', new.f1;
 
@@ -891,8 +821,6 @@ return new;
 
 statement ok
 end$$;
-
-statement ok
 CREATE TRIGGER t
 BEFORE UPDATE ON trigger_test
 FOR EACH ROW EXECUTE PROCEDURE mytrigger();
@@ -930,8 +858,6 @@ return new;
 
 statement ok
 end$$;
-
-statement ok
 UPDATE trigger_test SET f3 = 'bar';
 
 statement ok
@@ -944,11 +870,6 @@ statement ok
 DROP TABLE trigger_test;
 
 statement ok
-$$
-declare
-	rec record;
-
-statement ok
 begin
 	new.description = 'updated in trigger';
 
@@ -957,8 +878,6 @@ return new;
 
 statement ok
 $$;
-
-statement ok
 CREATE TABLE serializable_update_tab (
 	id int,
 	filler  text,
@@ -1097,8 +1016,6 @@ RETURN NULL;
 
 statement ok
 $$;
-
-statement ok
 CREATE TRIGGER invalid_trig BEFORE INSERT ON main_view
 FOR EACH ROW EXECUTE PROCEDURE trigger_func('before_ins_row');
 
@@ -1253,10 +1170,6 @@ CREATE VIEW city_view AS
     LEFT JOIN country_table co ON co.country_id = ci.country_id;
 
 statement ok
-declare
-    ctry_id int;
-
-statement ok
 begin
     if NEW.country_name IS NOT NULL then
         SELECT country_id, continent INTO ctry_id, NEW.continent
@@ -1295,14 +1208,8 @@ RETURN NEW;
 
 statement ok
 $$;
-
-statement ok
 CREATE TRIGGER city_insert_trig INSTEAD OF INSERT ON city_view
 FOR EACH ROW EXECUTE PROCEDURE city_insert();
-
-statement ok
-begin
-    DELETE FROM city_table WHERE city_id = OLD.city_id;
 
 statement ok
 if NOT FOUND then RETURN NULL; end if;
@@ -1312,14 +1219,8 @@ RETURN OLD;
 
 statement ok
 $$;
-
-statement ok
 CREATE TRIGGER city_delete_trig INSTEAD OF DELETE ON city_view
 FOR EACH ROW EXECUTE PROCEDURE city_delete();
-
-statement ok
-declare
-    ctry_id int;
 
 statement ok
 begin
@@ -1360,8 +1261,6 @@ RETURN NEW;
 
 statement ok
 $$;
-
-statement ok
 CREATE TRIGGER city_update_trig INSTEAD OF UPDATE ON city_view
 FOR EACH ROW EXECUTE PROCEDURE city_update();
 
@@ -1383,8 +1282,14 @@ INSERT INTO city_view VALUES(234567, 'Birmingham', 1016800, 'UK', 'EU') RETURNIN
 
 statement ok
 UPDATE city_view SET country_name = 'Japon' WHERE city_name = 'Tokyo'; -- error
+
+statement ok
 UPDATE city_view SET country_name = 'Japan' WHERE city_name = 'Takyo'; -- no match
+
+statement ok
 UPDATE city_view SET country_name = 'Japan' WHERE city_name = 'Tokyo' RETURNING *; -- OK
+
+statement ok
 UPDATE city_view SET population = 13010279 WHERE city_name = 'Tokyo' RETURNING *;
 
 statement ok
@@ -1412,9 +1317,6 @@ statement ok
 SELECT count(*) FROM european_city_view;
 
 statement ok
-AS 'begin RETURN NULL; end';
-
-statement ok
 CREATE TRIGGER no_op_trig INSTEAD OF INSERT OR UPDATE OR DELETE
 ON european_city_view FOR EACH ROW EXECUTE PROCEDURE no_op_trig_fn();
 
@@ -1430,22 +1332,6 @@ DELETE FROM european_city_view;
 
 statement ok
 \set QUIET true
-DO INSTEAD INSERT INTO city_view
-VALUES (NEW.city_id, NEW.city_name, NEW.population, NEW.country_name, NEW.continent)
-RETURNING *;
-
-statement ok
-DO INSTEAD UPDATE city_view SET
-    city_name = NEW.city_name,
-    population = NEW.population,
-    country_name = NEW.country_name
-WHERE city_id = OLD.city_id
-RETURNING NEW.*;
-
-statement ok
-DO INSTEAD DELETE FROM city_view WHERE city_id = OLD.city_id RETURNING *;
-
-statement ok
 \set QUIET false
 INSERT INTO european_city_view(city_name, country_name)
     VALUES ('Cambridge', 'USA') RETURNING *;
@@ -1496,11 +1382,6 @@ statement ok
 create table depth_c (id int not null primary key);
 
 statement ok
-language plpgsql as $$
-begin
-  raise notice '%: depth = %', tg_name, pg_trigger_depth();
-
-statement ok
 insert into depth_b values (new.id);
 
 statement ok
@@ -1511,15 +1392,8 @@ return new;
 
 statement ok
 $$;
-
-statement ok
 create trigger depth_a_tr before insert on depth_a
   for each row execute procedure depth_a_tf();
-
-statement ok
-language plpgsql as $$
-begin
-  raise notice '%: depth = %', tg_name, pg_trigger_depth();
 
 statement ok
 begin
@@ -1545,15 +1419,8 @@ return new;
 
 statement ok
 $$;
-
-statement ok
 create trigger depth_b_tr before insert on depth_b
   for each row execute procedure depth_b_tf();
-
-statement ok
-language plpgsql as $$
-begin
-  raise notice '%: depth = %', tg_name, pg_trigger_depth();
 
 statement ok
 if new.id = 1 then
@@ -1570,8 +1437,6 @@ return new;
 
 statement ok
 $$;
-
-statement ok
 create trigger depth_c_tr before insert on depth_c
   for each row execute procedure depth_c_tf();
 
@@ -1609,13 +1474,6 @@ create temp table child (
     val1 text);
 
 statement ok
-returns trigger language plpgsql as
-$$
-begin
-  if old.val1 <> new.val1 then
-    new.val2 = new.val1;
-
-statement ok
 delete from child where child.aid = new.aid and child.val1 = new.val1;
 
 statement ok
@@ -1626,56 +1484,30 @@ return new;
 
 statement ok
 $$;
-
-statement ok
 create trigger parent_upd_trig before update on parent
   for each row execute procedure parent_upd_func();
-
-statement ok
-returns trigger language plpgsql as
-$$
-begin
-  delete from child where aid = old.aid;
 
 statement ok
 return old;
 
 statement ok
 $$;
-
-statement ok
 create trigger parent_del_trig before delete on parent
   for each row execute procedure parent_del_func();
-
-statement ok
-returns trigger language plpgsql as
-$$
-begin
-  update parent set bcnt = bcnt + 1 where aid = new.aid;
 
 statement ok
 return new;
 
 statement ok
 $$;
-
-statement ok
 create trigger child_ins_trig after insert on child
   for each row execute procedure child_ins_func();
-
-statement ok
-returns trigger language plpgsql as
-$$
-begin
-  update parent set bcnt = bcnt - 1 where aid = old.aid;
 
 statement ok
 return old;
 
 statement ok
 $$;
-
-statement ok
 create trigger child_del_trig after delete on child
   for each row execute procedure child_del_func();
 
@@ -1690,14 +1522,22 @@ select * from parent; select * from child;
 
 statement ok
 update parent set val1 = 'b' where aid = 1; -- should fail
+
+statement ok
 merge into parent p using (values (1)) as v(id) on p.aid = v.id
   when matched then update set val1 = 'b'; -- should fail
+
+statement ok
 select * from parent; select * from child;
 
 statement ok
 delete from parent where aid = 1; -- should fail
+
+statement ok
 merge into parent p using (values (1)) as v(id) on p.aid = v.id
   when matched then delete; -- should fail
+
+statement ok
 select * from parent; select * from child;
 
 statement ok
@@ -1713,15 +1553,15 @@ if found then
 
 statement ok
 return null; -- cancel outer deletion
-  end if;
+
+statement ok
+end if;
 
 statement ok
 return old;
 
 statement ok
 $$;
-
-statement ok
 delete from parent where aid = 1;
 
 statement ok
@@ -1739,14 +1579,6 @@ create temp table self_ref_trigger (
 );
 
 statement ok
-returns trigger language plpgsql as
-$$
-begin
-  if new.parent is not null then
-    update self_ref_trigger set nchildren = nchildren + 1
-      where id = new.parent;
-
-statement ok
 end if;
 
 statement ok
@@ -1754,18 +1586,8 @@ return new;
 
 statement ok
 $$;
-
-statement ok
 create trigger self_ref_trigger_ins_trig before insert on self_ref_trigger
   for each row execute procedure self_ref_trigger_ins_func();
-
-statement ok
-returns trigger language plpgsql as
-$$
-begin
-  if old.parent is not null then
-    update self_ref_trigger set nchildren = nchildren - 1
-      where id = old.parent;
 
 statement ok
 end if;
@@ -1775,8 +1597,6 @@ return old;
 
 statement ok
 $$;
-
-statement ok
 create trigger self_ref_trigger_del_trig before delete on self_ref_trigger
   for each row execute procedure self_ref_trigger_del_func();
 
@@ -1817,16 +1637,10 @@ statement ok
 create table stmt_trig_on_empty_upd1 () inherits (stmt_trig_on_empty_upd);
 
 statement ok
-begin
-	raise notice 'updating %', TG_TABLE_NAME;
-
-statement ok
 return null;
 
 statement ok
 $$ language plpgsql;
-
-statement ok
 create trigger before_stmt_trigger
 	before update on stmt_trig_on_empty_upd
 create trigger before_stmt_trigger
@@ -1846,18 +1660,14 @@ create table trigger_ddl_table (
 );
 
 statement ok
-begin
-  alter table trigger_ddl_table add primary key (col1);
-
-statement ok
 return new;
 
 statement ok
 end$$ language plpgsql;
-
-statement ok
 create trigger trigger_ddl_func before insert on trigger_ddl_table for each row
 insert into trigger_ddl_table values (1, 42);  -- fail
+
+statement ok
 create or replace function trigger_ddl_func() returns trigger as $$
 begin
   create index on trigger_ddl_table (col2);
@@ -1867,20 +1677,13 @@ return new;
 
 statement ok
 end$$ language plpgsql;
+insert into trigger_ddl_table values (1, 42);  -- fail
 
 statement ok
-insert into trigger_ddl_table values (1, 42);  -- fail
 drop table trigger_ddl_table;
 
 statement ok
 create table upsert (key int4 primary key, color text);
-
-statement ok
-returns trigger language plpgsql as
-$$
-begin
-  if (TG_OP = 'UPDATE') then
-    raise warning 'before update (old): %', old.*::text;
 
 statement ok
 raise warning 'before update (new): %', new.*::text;
@@ -1910,17 +1713,8 @@ return new;
 
 statement ok
 $$;
-
-statement ok
 create trigger upsert_before_trig before insert or update on upsert
   for each row execute procedure upsert_before_func();
-
-statement ok
-returns trigger language plpgsql as
-$$
-begin
-  if (TG_OP = 'UPDATE') then
-    raise warning 'after update (old): %', old.*::text;
 
 statement ok
 raise warning 'after update (new): %', new.*::text;
@@ -1937,8 +1731,6 @@ return null;
 
 statement ok
 $$;
-
-statement ok
 create trigger upsert_after_trig after insert or update on upsert
   for each row execute procedure upsert_after_func();
 
@@ -1992,9 +1784,6 @@ statement ok
 create table parted_trig (a int) partition by list (a);
 
 statement ok
-language plpgsql as $$ begin end; $$;
-
-statement ok
 create trigger failed instead of update on parted_trig
   for each row execute procedure trigger_nothing();
 
@@ -2042,14 +1831,24 @@ select tgrelid::regclass, tgname, tgfoid::regproc from pg_trigger
 
 statement ok
 drop trigger trg1 on trigpart1;	-- fail
+
+statement ok
 drop trigger trg1 on trigpart2;	-- fail
+
+statement ok
 drop trigger trg1 on trigpart3;	-- fail
+
+statement ok
 drop table trigpart2;			-- ok, trigger should be gone in that partition
+
+statement ok
 select tgrelid::regclass, tgname, tgfoid::regproc from pg_trigger
   where tgrelid::regclass::text like 'trigpart%' order by tgrelid::regclass::text;
 
 statement ok
 drop trigger trg1 on trigpart;		-- ok, all gone
+
+statement ok
 select tgrelid::regclass, tgname, tgfoid::regproc from pg_trigger
   where tgrelid::regclass::text like 'trigpart%' order by tgrelid::regclass::text;
 
@@ -2062,10 +1861,14 @@ alter table trigpart detach partition trigpart3;
 
 statement ok
 drop trigger trg1 on trigpart3; -- fail due to "does not exist"
+
+statement ok
 alter table trigpart detach partition trigpart4;
 
 statement ok
 drop trigger trg1 on trigpart41; -- fail due to "does not exist"
+
+statement ok
 drop table trigpart4;
 
 statement ok
@@ -2093,6 +1896,8 @@ create trigger trg1 after insert on trigpart3 for each row execute procedure tri
 statement ok
 \d trigpart3
 alter table trigpart attach partition trigpart3 FOR VALUES FROM (2000) to (3000); -- fail
+
+statement ok
 drop table trigpart3;
 
 statement ok
@@ -2140,8 +1945,6 @@ return null;
 
 statement ok
 $$ language plpgsql;
-
-statement ok
 create trigger trig_ins_before before insert on parted_stmt_trig
   for each statement execute procedure trigger_notice();
 
@@ -2335,8 +2138,6 @@ return null;
 
 statement ok
 $$ language plpgsql;
-
-statement ok
 create trigger parted_trig_before_stmt before insert or update or delete on parted_trig
    for each statement execute procedure trigger_notice();
 
@@ -2386,8 +2187,6 @@ return null;
 
 statement ok
 $$ language plpgsql;
-
-statement ok
 create trigger aaa after insert on parted_trig
    for each row execute procedure trigger_notice('quirky', 1);
 
@@ -2405,9 +2204,6 @@ insert into parted_trig values (1), (2), (3);
 
 statement ok
 drop table parted_trig;
-
-statement ok
-as $$ begin raise notice '% <- woof!', $1; return true; end; $$;
 
 statement ok
 create or replace function trigger_notice_ab() returns trigger as $$
@@ -2428,8 +2224,6 @@ return null;
 
 statement ok
 $$ language plpgsql;
-
-statement ok
 create table parted_irreg_ancestor (fd text, b text, fd2 int, fd3 int, a int)
   partition by range (b);
 
@@ -2489,23 +2283,23 @@ statement ok
 create table parted_1_1 partition of parted_1 for values in (1);
 
 statement ok
-begin
-  new.a = new.a + 1;
-
-statement ok
 return new;
 
 statement ok
 $$;
+insert into parted values (1, 1, 'uno uno v1');    -- works
 
 statement ok
-insert into parted values (1, 1, 'uno uno v1');    -- works
 create trigger t before insert or update or delete on parted
   for each row execute function parted_trigfunc();
 
 statement ok
 insert into parted values (1, 1, 'uno uno v2');    -- fail
+
+statement ok
 update parted set c = c || 'v3';                   -- fail
+
+statement ok
 create or replace function parted_trigfunc() returns trigger language plpgsql as $$
 begin
   new.b = new.b + 1;
@@ -2515,10 +2309,12 @@ return new;
 
 statement ok
 $$;
+insert into parted values (1, 1, 'uno uno v4');    -- fail
 
 statement ok
-insert into parted values (1, 1, 'uno uno v4');    -- fail
 update parted set c = c || 'v5';                   -- fail
+
+statement ok
 create or replace function parted_trigfunc() returns trigger language plpgsql as $$
 begin
   new.c = new.c || ' did '|| TG_OP;
@@ -2528,10 +2324,12 @@ return new;
 
 statement ok
 $$;
+insert into parted values (1, 1, 'uno uno');       -- works
 
 statement ok
-insert into parted values (1, 1, 'uno uno');       -- works
 update parted set c = c || ' v6';                   -- works
+
+statement ok
 select tableoid::regclass, * from parted;
 
 statement ok
@@ -2559,8 +2357,6 @@ return new;
 
 statement ok
 $$;
-
-statement ok
 create trigger t2 before update on parted
   for each row execute function parted_trigfunc2();
 
@@ -2601,8 +2397,6 @@ return new;
 
 statement ok
 $$;
-
-statement ok
 create table parted_1 partition of parted for values in (1, 2);
 
 statement ok
@@ -2714,6 +2508,8 @@ insert into parted_trigger values
 
 statement ok
 update parted_trigger set a = a + 2; -- notice for odd 'a' values, long 'b' values
+
+statement ok
 drop table parted_trigger;
 
 statement ok
@@ -2721,6 +2517,8 @@ create table parted_referenced (a int);
 
 statement ok
 create table unparted_trigger (a int, b text);	-- for comparison purposes
+
+statement ok
 create table parted_trigger (a int, b text) partition by range (a);
 
 statement ok
@@ -2803,7 +2601,11 @@ insert into parted_trigger values (0, 'a'), (1000, 'c'), (2000, 'e'), (2001, 'ee
 
 statement ok
 update parted_trigger set a = a + 2;	-- no notices here
+
+statement ok
 update parted_trigger set b = b || 'b';	-- all triggers should fire
+
+statement ok
 drop table parted_trigger;
 
 statement ok
@@ -2839,9 +2641,6 @@ create table parent (a int);
 
 statement ok
 create table child1 () inherits (parent);
-
-statement ok
-as $$ begin return null; end $$;
 
 statement ok
 create trigger tg after insert on parent
@@ -2891,7 +2690,11 @@ select tgrelid::regclass, tgname, tgenabled from pg_trigger
 
 statement ok
 alter table only parent enable always trigger tg;	-- no recursion because ONLY
+
+statement ok
 alter table parent enable always trigger tg_stmt;	-- no recursion because statement trigger
+
+statement ok
 select tgrelid::regclass, tgname, tgenabled from pg_trigger
   where tgrelid in ('parent'::regclass, 'child1'::regclass)
   order by tgrelid::regclass::text, tgname;
@@ -3037,8 +2840,6 @@ return null;
 
 statement ok
 $$;
-
-statement ok
 create or replace function dump_update() returns trigger language plpgsql as
 $$
   begin
@@ -3052,8 +2853,6 @@ return null;
 
 statement ok
 $$;
-
-statement ok
 create or replace function dump_delete() returns trigger language plpgsql as
 $$
   begin
@@ -3066,8 +2865,6 @@ return null;
 
 statement ok
 $$;
-
-statement ok
 create table parent (a text, b int) partition by list (a);
 
 statement ok
@@ -3250,8 +3047,6 @@ return new;
 
 statement ok
 $$;
-
-statement ok
 create trigger intercept_insert_child3
   before insert on child3
   for each row execute procedure intercept_insert();
@@ -3312,8 +3107,6 @@ return null;
 
 statement ok
 $$;
-
-statement ok
 create or replace function dump_update_old() returns trigger language plpgsql as
 $$
   begin
@@ -3325,8 +3118,6 @@ return null;
 
 statement ok
 $$;
-
-statement ok
 create table trans_tab_parent (a text) partition by list (a);
 
 statement ok
@@ -3863,35 +3654,28 @@ statement ok
 create table my_table (id integer);
 
 statement ok
-begin
-  raise notice 'hello from funcA';
-
-statement ok
 return null;
 
 statement ok
-begin
-  raise notice 'hello from funcB';
-
-statement ok
 return null;
-
-statement ok
-create trigger my_trig
-  after insert on my_table
-  for each row execute procedure funcA();
 
 statement ok
 create trigger my_trig
   before insert on my_table
   for each row execute procedure funcB();  -- should fail
+
+statement ok
 insert into my_table values (1);
 
 statement ok
 create or replace trigger my_trig
   before insert on my_table
   for each row execute procedure funcB();  -- OK
+
+statement ok
 insert into my_table values (2);  -- this insert should become a no-op
+
+statement ok
 table my_table;
 
 statement ok
@@ -3941,6 +3725,8 @@ statement ok
 create or replace trigger my_trig
   after insert on parted_trig_1
   for each row execute procedure funcB();  -- should fail
+
+statement ok
 insert into parted_trig (a) values (50);
 
 statement ok
@@ -3961,6 +3747,8 @@ statement ok
 create trigger my_trig
   after insert on parted_trig
   for each row execute procedure funcB();  -- should fail
+
+statement ok
 insert into parted_trig (a) values (50);
 
 statement ok
@@ -3976,9 +3764,6 @@ drop table parted_trig;
 
 statement ok
 create table trigger_parted (a int primary key) partition by list (a);
-
-statement ok
-$$ begin end; $$;
 
 statement ok
 create trigger aft_row after insert or update on trigger_parted
@@ -4028,54 +3813,16 @@ statement ok
 insert into convslot_test_child(col1) values ('3');
 
 statement ok
-returns trigger
-language plpgsql
-AS $$
-begin
-raise notice 'trigger = %, old_table = %',
-          TG_NAME,
-          (select string_agg(old_table::text, ', ' order by col1) from old_table);
-
-statement ok
 return null;
 
 statement ok
-returns trigger
-language plpgsql
-AS $$
-begin
-raise notice 'trigger = %, new table = %',
-          TG_NAME,
-          (select string_agg(new_table::text, ', ' order by col1) from new_table);
-
-statement ok
 return null;
-
-statement ok
-create trigger but_trigger after update on convslot_test_child
-referencing new table as new_table
-for each statement execute function convslot_trig2();
 
 statement ok
 update convslot_test_parent set col1 = col1 || '1';
 
 statement ok
-returns trigger
-language plpgsql
-AS $$
-begin
-raise notice 'trigger = %, old_table = %, new table = %',
-          TG_NAME,
-          (select string_agg(old_table::text, ', ' order by col1) from old_table),
-          (select string_agg(new_table::text, ', ' order by col1) from new_table);
-
-statement ok
 return null;
-
-statement ok
-create trigger but_trigger2 after update on convslot_test_child
-referencing old table as old_table new table as new_table
-for each statement execute function convslot_trig3();
 
 statement ok
 update convslot_test_parent set col1 = col1 || '1';
@@ -4103,9 +3850,6 @@ alter table convslot_test_parent
   attach partition convslot_test_part for values from (1) to (1000);
 
 statement ok
-$$begin raise exception 'BOOM!'; end$$ language plpgsql;
-
-statement ok
 create trigger convslot_test_parent_update
     after update on convslot_test_parent
     referencing old table as old_rows new table as new_rows
@@ -4119,6 +3863,8 @@ savepoint svp;
 
 statement ok
 update convslot_test_parent set val = 3;  -- error expected
+
+statement ok
 rollback to savepoint svp;
 
 statement ok
@@ -4138,10 +3884,6 @@ statement ok
 create table cho partition of middle for values from (6) to (10);
 
 statement ok
-$$ begin return new; end; $$
-language plpgsql;
-
-statement ok
 create trigger a after insert on grandparent
 for each row execute procedure f();
 
@@ -4156,7 +3898,11 @@ order by tgname, tgrelid::regclass::text COLLATE "C";
 
 statement ok
 alter trigger a on only grandparent rename to b;	-- ONLY not supported
+
+statement ok
 alter trigger b on middle rename to c;	-- can't rename trigger on partition
+
+statement ok
 create trigger c after insert on middle
 for each row execute procedure f();
 

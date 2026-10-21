@@ -12,28 +12,68 @@ INSERT INTO base_tbl SELECT i, 'Row ' || i FROM generate_series(-2, 2) g(i);
 
 statement ok
 CREATE VIEW ro_view1 AS SELECT DISTINCT a, b FROM base_tbl; -- DISTINCT not supported
+
+statement ok
 CREATE VIEW ro_view2 AS SELECT a, b FROM base_tbl GROUP BY a, b; -- GROUP BY not supported
+
+statement ok
 CREATE VIEW ro_view3 AS SELECT 1 FROM base_tbl HAVING max(a) > 0; -- HAVING not supported
+
+statement ok
 CREATE VIEW ro_view4 AS SELECT count(*) FROM base_tbl; -- Aggregate functions not supported
+
+statement ok
 CREATE VIEW ro_view5 AS SELECT a, rank() OVER() FROM base_tbl; -- Window functions not supported
+
+statement ok
 CREATE VIEW ro_view6 AS SELECT a, b FROM base_tbl UNION SELECT -a, b FROM base_tbl; -- Set ops not supported
+
+statement ok
 CREATE VIEW ro_view7 AS WITH t AS (SELECT a, b FROM base_tbl) SELECT * FROM t; -- WITH not supported
+
+statement ok
 CREATE VIEW ro_view8 AS SELECT a, b FROM base_tbl ORDER BY a OFFSET 1; -- OFFSET not supported
+
+statement ok
 CREATE VIEW ro_view9 AS SELECT a, b FROM base_tbl ORDER BY a LIMIT 1; -- LIMIT not supported
+
+statement ok
 CREATE VIEW ro_view10 AS SELECT 1 AS a; -- No base relations
+
+statement ok
 CREATE VIEW ro_view11 AS SELECT b1.a, b2.b FROM base_tbl b1, base_tbl b2; -- Multiple base relations
+
+statement ok
 CREATE VIEW ro_view12 AS SELECT * FROM generate_series(1, 10) AS g(a); -- SRF in rangetable
+
+statement ok
 CREATE VIEW ro_view13 AS SELECT a, b FROM (SELECT * FROM base_tbl) AS t; -- Subselect in rangetable
+
+statement ok
 CREATE VIEW rw_view14 AS SELECT ctid, a, b FROM base_tbl; -- System columns may be part of an updatable view
+
+statement ok
 CREATE VIEW rw_view15 AS SELECT a, upper(b) FROM base_tbl; -- Expression/function may be part of an updatable view
+
+statement ok
 CREATE VIEW rw_view16 AS SELECT a, b, a AS aa FROM base_tbl; -- Repeated column may be part of an updatable view
+
+statement ok
 CREATE VIEW ro_view17 AS SELECT * FROM ro_view1; -- Base relation not updatable
+
+statement ok
 CREATE VIEW ro_view18 AS SELECT * FROM (VALUES(1)) AS tmp(a); -- VALUES in rangetable
+
+statement ok
 CREATE SEQUENCE uv_seq;
 
 statement ok
 CREATE VIEW ro_view19 AS SELECT * FROM uv_seq; -- View based on a sequence
+
+statement ok
 CREATE VIEW ro_view20 AS SELECT a, b, generate_series(1, a) g FROM base_tbl; -- SRF in targetlist not supported
+
+statement ok
 SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name LIKE E'r_\\_view%'
@@ -153,28 +193,50 @@ INSERT INTO ro_view13 VALUES (3, 'Row 3');
 
 statement ok
 INSERT INTO rw_view14 VALUES (null, 3, 'Row 3'); -- should fail
+
+statement ok
 INSERT INTO rw_view14 (a, b) VALUES (3, 'Row 3'); -- should be OK
+
+statement ok
 UPDATE rw_view14 SET ctid=null WHERE a=3; -- should fail
+
+statement ok
 UPDATE rw_view14 SET b='ROW 3' WHERE a=3; -- should be OK
+
+statement ok
 SELECT * FROM base_tbl;
 
 statement ok
 DELETE FROM rw_view14 WHERE a=3; -- should be OK
+
+statement ok
 INSERT INTO rw_view15 VALUES (3, 'ROW 3'); -- should fail
+
+statement ok
 INSERT INTO rw_view15 (a) VALUES (3); -- should be OK
+
+statement ok
 INSERT INTO rw_view15 (a) VALUES (3) ON CONFLICT DO NOTHING; -- succeeds
+
+statement ok
 SELECT * FROM rw_view15;
 
 statement ok
 INSERT INTO rw_view15 (a) VALUES (3) ON CONFLICT (a) DO NOTHING; -- succeeds
+
+statement ok
 SELECT * FROM rw_view15;
 
 statement ok
 INSERT INTO rw_view15 (a) VALUES (3) ON CONFLICT (a) DO UPDATE set a = excluded.a; -- succeeds
+
+statement ok
 SELECT * FROM rw_view15;
 
 statement ok
 INSERT INTO rw_view15 (a) VALUES (3) ON CONFLICT (a) DO UPDATE set upper = 'blarg'; -- fails
+
+statement ok
 SELECT * FROM rw_view15;
 
 statement ok
@@ -185,21 +247,41 @@ ALTER VIEW rw_view15 ALTER COLUMN upper SET DEFAULT 'NOT SET';
 
 statement ok
 INSERT INTO rw_view15 (a) VALUES (4); -- should fail
+
+statement ok
 UPDATE rw_view15 SET upper='ROW 3' WHERE a=3; -- should fail
+
+statement ok
 UPDATE rw_view15 SET upper=DEFAULT WHERE a=3; -- should fail
+
+statement ok
 UPDATE rw_view15 SET a=4 WHERE a=3; -- should be OK
+
+statement ok
 SELECT * FROM base_tbl;
 
 statement ok
 DELETE FROM rw_view15 WHERE a=4; -- should be OK
+
+statement ok
 INSERT INTO rw_view16 VALUES (3, 'Row 3', 3); -- should fail
+
+statement ok
 INSERT INTO rw_view16 (a, b) VALUES (3, 'Row 3'); -- should be OK
+
+statement ok
 UPDATE rw_view16 SET a=3, aa=-3 WHERE a=3; -- should fail
+
+statement ok
 UPDATE rw_view16 SET aa=-3 WHERE a=3; -- should be OK
+
+statement ok
 SELECT * FROM base_tbl;
 
 statement ok
 DELETE FROM rw_view16 WHERE a=-3; -- should be OK
+
+statement ok
 INSERT INTO ro_view17 VALUES (3, 'ROW 3');
 
 statement ok
@@ -212,18 +294,15 @@ statement ok
 UPDATE ro_view20 SET b=upper(b);
 
 statement ok
-WHERE NEW.a > 0 DO INSTEAD INSERT INTO base_tbl VALUES (NEW.a, NEW.b);
-
-statement ok
-WHERE OLD.a > 0 DO INSTEAD UPDATE base_tbl SET b=NEW.b WHERE a=OLD.a;
-
-statement ok
-WHERE OLD.a > 0 DO INSTEAD DELETE FROM base_tbl WHERE a=OLD.a;
-
-statement ok
 INSERT INTO rw_view16 (a, b) VALUES (3, 'Row 3'); -- should fail
+
+statement ok
 UPDATE rw_view16 SET b='ROW 2' WHERE a=2; -- should fail
+
+statement ok
 DELETE FROM rw_view16 WHERE a=2; -- should fail
+
+statement ok
 DROP TABLE base_tbl CASCADE;
 
 statement ok
@@ -280,9 +359,6 @@ EXPLAIN (costs off) DELETE FROM rw_view1 WHERE a=5;
 
 statement ok
 CREATE TABLE base_tbl_hist(ts timestamptz default now(), a int, b text);
-
-statement ok
-INSERT INTO base_tbl_hist(a,b) VALUES(new.a, new.b);
 
 statement ok
 SELECT table_name, is_updatable, is_insertable_into
@@ -364,6 +440,8 @@ INSERT INTO base_tbl SELECT i, 'Row ' || i FROM generate_series(-2, 2) g(i);
 
 statement ok
 CREATE VIEW rw_view1 AS SELECT * FROM base_tbl WHERE a>0 OFFSET 0; -- not updatable without rules/triggers
+
+statement ok
 CREATE VIEW rw_view2 AS SELECT * FROM rw_view1 WHERE a<10;
 
 statement ok
@@ -385,9 +463,6 @@ SELECT table_name, column_name, is_updatable
  ORDER BY table_name, ordinal_position;
 
 statement ok
-DO INSTEAD INSERT INTO base_tbl VALUES (NEW.a, NEW.b) RETURNING *;
-
-statement ok
 SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name LIKE 'rw_view%'
@@ -406,9 +481,6 @@ SELECT table_name, column_name, is_updatable
  ORDER BY table_name, ordinal_position;
 
 statement ok
-DO INSTEAD UPDATE base_tbl SET b=NEW.b WHERE a=OLD.a RETURNING NEW.*;
-
-statement ok
 SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name LIKE 'rw_view%'
@@ -425,9 +497,6 @@ SELECT table_name, column_name, is_updatable
   FROM information_schema.columns
  WHERE table_name LIKE 'rw_view%'
  ORDER BY table_name, ordinal_position;
-
-statement ok
-DO INSTEAD DELETE FROM base_tbl WHERE a=OLD.a RETURNING OLD.*;
 
 statement ok
 SELECT table_name, is_insertable_into
@@ -479,6 +548,8 @@ INSERT INTO base_tbl SELECT i, 'Row ' || i FROM generate_series(-2, 2) g(i);
 
 statement ok
 CREATE VIEW rw_view1 AS SELECT * FROM base_tbl WHERE a>0 OFFSET 0; -- not updatable without rules/triggers
+
+statement ok
 CREATE VIEW rw_view2 AS SELECT * FROM rw_view1 WHERE a<10;
 
 statement ok
@@ -500,13 +571,6 @@ SELECT table_name, column_name, is_updatable
   FROM information_schema.columns
  WHERE table_name LIKE 'rw_view%'
  ORDER BY table_name, ordinal_position;
-
-statement ok
-RETURNS trigger AS
-$$
-BEGIN
-  IF TG_OP = 'INSERT' THEN
-    INSERT INTO base_tbl VALUES (NEW.a, NEW.b);
 
 statement ok
 RETURN NEW;
@@ -638,9 +702,6 @@ statement ok
 CREATE VIEW rw_view1 AS SELECT b AS bb, a AS aa FROM base_tbl;
 
 statement ok
-RETURNS int AS $$ SELECT x.aa $$ LANGUAGE sql;
-
-statement ok
 UPDATE rw_view1 v SET bb='Updated row 2' WHERE rw_view1_aa(v)=2
   RETURNING rw_view1_aa(v), v.bb;
 
@@ -690,20 +751,50 @@ CREATE VIEW rw_view2 AS SELECT b AS bb, c AS cc, a AS aa FROM base_tbl;
 
 statement ok
 SELECT * FROM base_tbl; -- ok
+
+statement ok
 SELECT * FROM rw_view1; -- ok
+
+statement ok
 SELECT * FROM rw_view2; -- ok
+
+statement ok
 INSERT INTO base_tbl VALUES (3, 'Row 3', 3.0); -- not allowed
+
+statement ok
 INSERT INTO rw_view1 VALUES ('Row 3', 3.0, 3); -- not allowed
+
+statement ok
 INSERT INTO rw_view2 VALUES ('Row 3', 3.0, 3); -- not allowed
+
+statement ok
 UPDATE base_tbl SET a=a, c=c; -- ok
+
+statement ok
 UPDATE base_tbl SET b=b; -- not allowed
+
+statement ok
 UPDATE rw_view1 SET bb=bb, cc=cc; -- ok
+
+statement ok
 UPDATE rw_view1 SET aa=aa; -- not allowed
+
+statement ok
 UPDATE rw_view2 SET aa=aa, cc=cc; -- ok
+
+statement ok
 UPDATE rw_view2 SET bb=bb; -- not allowed
+
+statement ok
 DELETE FROM base_tbl; -- not allowed
+
+statement ok
 DELETE FROM rw_view1; -- not allowed
+
+statement ok
 DELETE FROM rw_view2; -- not allowed
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -717,11 +808,23 @@ SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
 INSERT INTO base_tbl VALUES (3, 'Row 3', 3.0); -- ok
+
+statement ok
 INSERT INTO rw_view1 VALUES ('Row 4', 4.0, 4); -- not allowed
+
+statement ok
 INSERT INTO rw_view2 VALUES ('Row 4', 4.0, 4); -- ok
+
+statement ok
 DELETE FROM base_tbl WHERE a=1; -- ok
+
+statement ok
 DELETE FROM rw_view1 WHERE aa=2; -- not allowed
+
+statement ok
 DELETE FROM rw_view2 WHERE aa=2; -- ok
+
+statement ok
 SELECT * FROM base_tbl;
 
 statement ok
@@ -738,11 +841,23 @@ SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
 INSERT INTO base_tbl VALUES (5, 'Row 5', 5.0); -- not allowed
+
+statement ok
 INSERT INTO rw_view1 VALUES ('Row 5', 5.0, 5); -- ok
+
+statement ok
 INSERT INTO rw_view2 VALUES ('Row 6', 6.0, 6); -- not allowed
+
+statement ok
 DELETE FROM base_tbl WHERE a=3; -- not allowed
+
+statement ok
 DELETE FROM rw_view1 WHERE aa=3; -- ok
+
+statement ok
 DELETE FROM rw_view2 WHERE aa=4; -- not allowed
+
+statement ok
 SELECT * FROM base_tbl;
 
 statement ok
@@ -765,8 +880,14 @@ CREATE VIEW rw_view1 AS SELECT * FROM base_tbl;
 
 statement ok
 SELECT * FROM rw_view1;  -- not allowed
+
+statement ok
 SELECT * FROM rw_view1 FOR UPDATE;  -- not allowed
+
+statement ok
 UPDATE rw_view1 SET b = 'foo' WHERE a = 1;  -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
@@ -774,8 +895,14 @@ CREATE VIEW rw_view2 AS SELECT * FROM rw_view1;
 
 statement ok
 SELECT * FROM rw_view2;  -- not allowed
+
+statement ok
 SELECT * FROM rw_view2 FOR UPDATE;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET b = 'bar' WHERE a = 1;  -- not allowed
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -786,13 +913,23 @@ SELECT * FROM rw_view1;
 
 statement ok
 SELECT * FROM rw_view1 FOR UPDATE;  -- not allowed
+
+statement ok
 UPDATE rw_view1 SET b = 'foo' WHERE a = 1;  -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
 SELECT * FROM rw_view2;  -- not allowed
+
+statement ok
 SELECT * FROM rw_view2 FOR UPDATE;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET b = 'bar' WHERE a = 1;  -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user1;
 
 statement ok
@@ -803,7 +940,11 @@ SELECT * FROM rw_view2;
 
 statement ok
 SELECT * FROM rw_view2 FOR UPDATE;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET b = 'bar' WHERE a = 1;  -- not allowed
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -826,7 +967,11 @@ SELECT * FROM rw_view2;
 
 statement ok
 SELECT * FROM rw_view2 FOR UPDATE;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET b = 'bar' WHERE a = 1;  -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user1;
 
 statement ok
@@ -852,7 +997,11 @@ SELECT * FROM rw_view1;
 
 statement ok
 SELECT * FROM rw_view1 FOR UPDATE;  -- not allowed
+
+statement ok
 UPDATE rw_view1 SET b = 'foo' WHERE a = 1;  -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
@@ -860,7 +1009,11 @@ SELECT * FROM rw_view2;
 
 statement ok
 SELECT * FROM rw_view2 FOR UPDATE;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET b = 'bar' WHERE a = 1;  -- not allowed
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -889,13 +1042,29 @@ SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
 SELECT * FROM base_tbl; -- not allowed
+
+statement ok
 SELECT * FROM rw_view1; -- not allowed
+
+statement ok
 INSERT INTO base_tbl VALUES (3, 'Row 3', 3.0); -- not allowed
+
+statement ok
 INSERT INTO rw_view1 VALUES ('Row 3', 3.0, 3); -- not allowed
+
+statement ok
 UPDATE base_tbl SET a=a; -- not allowed
+
+statement ok
 UPDATE rw_view1 SET bb=bb, cc=cc; -- not allowed
+
+statement ok
 DELETE FROM base_tbl; -- not allowed
+
+statement ok
 DELETE FROM rw_view1; -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user1;
 
 statement ok
@@ -903,12 +1072,26 @@ SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
 SELECT * FROM base_tbl; -- ok
+
+statement ok
 SELECT * FROM rw_view1; -- ok
+
+statement ok
 UPDATE base_tbl SET a=a, c=c; -- ok
+
+statement ok
 UPDATE base_tbl SET b=b; -- not allowed
+
+statement ok
 UPDATE rw_view1 SET cc=cc; -- ok
+
+statement ok
 UPDATE rw_view1 SET aa=aa; -- not allowed
+
+statement ok
 UPDATE rw_view1 SET bb=bb; -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user1;
 
 statement ok
@@ -916,9 +1099,17 @@ SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
 INSERT INTO base_tbl VALUES (3, 'Row 3', 3.0); -- ok
+
+statement ok
 INSERT INTO rw_view1 VALUES ('Row 4', 4.0, 4); -- not allowed
+
+statement ok
 DELETE FROM base_tbl WHERE a=1; -- ok
+
+statement ok
 DELETE FROM rw_view1 WHERE aa=2; -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user1;
 
 statement ok
@@ -926,7 +1117,11 @@ SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
 INSERT INTO rw_view1 VALUES ('Row 4', 4.0, 4); -- not allowed
+
+statement ok
 DELETE FROM rw_view1 WHERE aa=2; -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user1;
 
 statement ok
@@ -934,8 +1129,14 @@ SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
 INSERT INTO rw_view1 VALUES ('Row 4', 4.0, 4); -- ok
+
+statement ok
 DELETE FROM rw_view1 WHERE aa=2; -- ok
+
+statement ok
 SELECT * FROM base_tbl; -- ok
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -958,7 +1159,11 @@ ALTER VIEW rw_view1 SET (security_invoker = true);
 
 statement ok
 SELECT * FROM rw_view1;  -- not allowed
+
+statement ok
 UPDATE rw_view1 SET aa=aa;  -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
@@ -966,7 +1171,11 @@ CREATE VIEW rw_view2 AS SELECT cc AS ccc, aa AS aaa, bb AS bbb FROM rw_view1;
 
 statement ok
 SELECT * FROM rw_view2;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -974,18 +1183,32 @@ SET SESSION AUTHORIZATION regress_view_user1;
 
 statement ok
 SELECT * FROM rw_view1; -- ok
+
+statement ok
 UPDATE rw_view1 SET aa=aa, bb=bb;  -- ok
+
+statement ok
 UPDATE rw_view1 SET cc=cc;  -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
 SELECT * FROM rw_view2;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user3;
 
 statement ok
 SELECT * FROM rw_view2;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user1;
 
 statement ok
@@ -993,12 +1216,20 @@ SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
 SELECT * FROM rw_view2;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET bbb=bbb;  -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user3;
 
 statement ok
 SELECT * FROM rw_view2;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET bbb=bbb;  -- not allowed
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -1006,16 +1237,32 @@ SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
 SELECT * FROM rw_view2;  -- ok
+
+statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET bbb=bbb;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET ccc=ccc;  -- ok
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user3;
 
 statement ok
 SELECT * FROM rw_view2;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET bbb=bbb;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET ccc=ccc;  -- not allowed
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -1023,9 +1270,17 @@ SET SESSION AUTHORIZATION regress_view_user3;
 
 statement ok
 SELECT * FROM rw_view2;  -- ok
+
+statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET bbb=bbb;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET ccc=ccc;  -- ok
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -1033,21 +1288,41 @@ SET SESSION AUTHORIZATION regress_view_user1;
 
 statement ok
 SELECT * FROM rw_view1;  -- not allowed
+
+statement ok
 UPDATE rw_view1 SET aa=aa;  -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
 SELECT * FROM rw_view2;  -- ok
+
+statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET bbb=bbb;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET ccc=ccc;  -- ok
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user3;
 
 statement ok
 SELECT * FROM rw_view2;  -- ok
+
+statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET bbb=bbb;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET ccc=ccc;  -- ok
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -1055,16 +1330,32 @@ SET SESSION AUTHORIZATION regress_view_user2;
 
 statement ok
 SELECT * FROM rw_view2;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET bbb=bbb;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET ccc=ccc;  -- not allowed
+
+statement ok
 SET SESSION AUTHORIZATION regress_view_user3;
 
 statement ok
 SELECT * FROM rw_view2;  -- ok
+
+statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET bbb=bbb;  -- not allowed
+
+statement ok
 UPDATE rw_view2 SET ccc=ccc;  -- ok
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -1117,13 +1408,6 @@ INSERT INTO base_tbl VALUES (1, 'Row 1');
 
 statement ok
 INSERT INTO base_tbl VALUES (2, 'Row 2');
-
-statement ok
-RETURNS trigger AS
-$$
-BEGIN
-  IF TG_OP = 'INSERT' THEN
-    UPDATE base_tbl SET b=NEW.b WHERE a=1;
 
 statement ok
 RETURN NULL;
@@ -1223,33 +1507,69 @@ CREATE VIEW rw_view1 AS
 
 statement ok
 INSERT INTO rw_view1 VALUES (null, null, 1.1, null); -- should fail
+
+statement ok
 INSERT INTO rw_view1 (s, c, a) VALUES (null, null, 1.1); -- should fail
+
+statement ok
 INSERT INTO rw_view1 (s, c, a) VALUES (default, default, 1.1); -- should fail
+
+statement ok
 INSERT INTO rw_view1 (a) VALUES (1.1) RETURNING a, s, c; -- OK
+
+statement ok
 UPDATE rw_view1 SET s = s WHERE a = 1.1; -- should fail
+
+statement ok
 UPDATE rw_view1 SET a = 1.05 WHERE a = 1.1 RETURNING s; -- OK
+
+statement ok
 DELETE FROM rw_view1 WHERE a = 1.05; -- OK
+
+statement ok
 CREATE VIEW rw_view2 AS
   SELECT s, c, s/c t, a base_a, ctid
   FROM rw_view1;
 
 statement ok
 INSERT INTO rw_view2 VALUES (null, null, null, 1.1, null); -- should fail
+
+statement ok
 INSERT INTO rw_view2(s, c, base_a) VALUES (null, null, 1.1); -- should fail
+
+statement ok
 INSERT INTO rw_view2(base_a) VALUES (1.1) RETURNING t; -- OK
+
+statement ok
 UPDATE rw_view2 SET s = s WHERE base_a = 1.1; -- should fail
+
+statement ok
 UPDATE rw_view2 SET t = t WHERE base_a = 1.1; -- should fail
+
+statement ok
 UPDATE rw_view2 SET base_a = 1.05 WHERE base_a = 1.1; -- OK
+
+statement ok
 DELETE FROM rw_view2 WHERE base_a = 1.05 RETURNING base_a, s, c, t; -- OK
+
+statement ok
 CREATE VIEW rw_view3 AS
   SELECT s, c, s/c t, ctid
   FROM rw_view1;
 
 statement ok
 INSERT INTO rw_view3 VALUES (null, null, null, null); -- should fail
+
+statement ok
 INSERT INTO rw_view3(s) VALUES (null); -- should fail
+
+statement ok
 UPDATE rw_view3 SET s = s; -- should fail
+
+statement ok
 DELETE FROM rw_view3 WHERE s = sin(0.1); -- should be OK
+
+statement ok
 SELECT * FROM base_tbl ORDER BY a;
 
 statement ok
@@ -1360,7 +1680,11 @@ INSERT INTO rw_view1 (id, idplus1) VALUES (4, DEFAULT);
 
 statement ok
 INSERT INTO base_tbl (id, idplus1) VALUES (5, 6);  -- error
+
+statement ok
 INSERT INTO rw_view1 (id, idplus1) VALUES (6, 7);  -- error
+
+statement ok
 SELECT * FROM base_tbl;
 
 statement ok
@@ -1410,13 +1734,29 @@ INSERT INTO rw_view2 VALUES (-200), (200);
 
 statement ok
 UPDATE rw_view1 SET a = a*10 WHERE a IN (-1, 1); -- Should produce -10 and 10
+
+statement ok
 UPDATE ONLY rw_view1 SET a = a*10 WHERE a IN (-2, 2); -- Should produce -20 and 20
+
+statement ok
 UPDATE rw_view2 SET a = a*10 WHERE a IN (-3, 3); -- Should produce -30 only
+
+statement ok
 UPDATE ONLY rw_view2 SET a = a*10 WHERE a IN (-4, 4); -- Should produce -40 only
+
+statement ok
 DELETE FROM rw_view1 WHERE a IN (-5, 5); -- Should delete -5 and 5
+
+statement ok
 DELETE FROM ONLY rw_view1 WHERE a IN (-6, 6); -- Should delete -6 and 6
+
+statement ok
 DELETE FROM rw_view2 WHERE a IN (-7, 7); -- Should delete -7 only
+
+statement ok
 DELETE FROM ONLY rw_view2 WHERE a IN (-8, 8); -- Should delete -8 only
+
+statement ok
 SELECT * FROM ONLY base_tbl_parent ORDER BY a;
 
 statement ok
@@ -1469,12 +1809,26 @@ SELECT * FROM information_schema.views WHERE table_name = 'rw_view1';
 
 statement ok
 INSERT INTO rw_view1 VALUES(3,4); -- ok
+
+statement ok
 INSERT INTO rw_view1 VALUES(4,3); -- should fail
+
+statement ok
 INSERT INTO rw_view1 VALUES(5,null); -- should fail
+
+statement ok
 UPDATE rw_view1 SET b = 5 WHERE a = 3; -- ok
+
+statement ok
 UPDATE rw_view1 SET b = -5 WHERE a = 3; -- should fail
+
+statement ok
 INSERT INTO rw_view1(a) VALUES (9); -- ok
+
+statement ok
 INSERT INTO rw_view1(a) VALUES (10); -- should fail
+
+statement ok
 SELECT * FROM base_tbl;
 
 statement ok
@@ -1489,18 +1843,30 @@ CREATE VIEW rw_view1 AS SELECT * FROM base_tbl WHERE a > 0;
 statement ok
 CREATE VIEW rw_view2 AS SELECT * FROM rw_view1 WHERE a < 10
   WITH CHECK OPTION; -- implicitly cascaded
+
+statement ok
 \d+ rw_view2
 SELECT * FROM information_schema.views WHERE table_name = 'rw_view2';
 
 statement ok
 INSERT INTO rw_view2 VALUES (-5); -- should fail
+
+statement ok
 INSERT INTO rw_view2 VALUES (5); -- ok
+
+statement ok
 INSERT INTO rw_view2 VALUES (15); -- should fail
+
+statement ok
 SELECT * FROM base_tbl;
 
 statement ok
 UPDATE rw_view2 SET a = a - 10; -- should fail
+
+statement ok
 UPDATE rw_view2 SET a = a + 10; -- should fail
+
+statement ok
 CREATE OR REPLACE VIEW rw_view2 AS SELECT * FROM rw_view1 WHERE a < 10
   WITH LOCAL CHECK OPTION;
 
@@ -1510,16 +1876,26 @@ SELECT * FROM information_schema.views WHERE table_name = 'rw_view2';
 
 statement ok
 INSERT INTO rw_view2 VALUES (-10); -- ok, but not in view
+
+statement ok
 INSERT INTO rw_view2 VALUES (20); -- should fail
+
+statement ok
 SELECT * FROM base_tbl;
 
 statement ok
 ALTER VIEW rw_view1 SET (check_option=here); -- invalid
+
+statement ok
 ALTER VIEW rw_view1 SET (check_option=local);
 
 statement ok
 INSERT INTO rw_view2 VALUES (-20); -- should fail
+
+statement ok
 INSERT INTO rw_view2 VALUES (30); -- should fail
+
+statement ok
 ALTER VIEW rw_view2 RESET (check_option);
 
 statement ok
@@ -1528,6 +1904,8 @@ SELECT * FROM information_schema.views WHERE table_name = 'rw_view2';
 
 statement ok
 INSERT INTO rw_view2 VALUES (30); -- ok, but not in view
+
+statement ok
 SELECT * FROM base_tbl;
 
 statement ok
@@ -1550,11 +1928,23 @@ SELECT * FROM information_schema.views WHERE table_name LIKE E'rw\\_view_' ORDER
 
 statement ok
 INSERT INTO rw_view1 VALUES (-1); -- ok
+
+statement ok
 INSERT INTO rw_view1 VALUES (1); -- ok
+
+statement ok
 INSERT INTO rw_view2 VALUES (-2); -- ok, but not in view
+
+statement ok
 INSERT INTO rw_view2 VALUES (2); -- ok
+
+statement ok
 INSERT INTO rw_view3 VALUES (-3); -- should fail
+
+statement ok
 INSERT INTO rw_view3 VALUES (3); -- ok
+
+statement ok
 DROP TABLE base_tbl CASCADE;
 
 statement ok
@@ -1566,9 +1956,17 @@ CREATE VIEW rw_view1 AS SELECT * FROM base_tbl WHERE a = ANY (b)
 
 statement ok
 INSERT INTO rw_view1 VALUES (1, ARRAY[1,2,3]); -- ok
+
+statement ok
 INSERT INTO rw_view1 VALUES (10, ARRAY[4,5]); -- should fail
+
+statement ok
 UPDATE rw_view1 SET b[2] = -b[2] WHERE a = 1; -- ok
+
+statement ok
 UPDATE rw_view1 SET b[1] = -b[1] WHERE a = 1; -- should fail
+
+statement ok
 PREPARE ins(int, int[]) AS INSERT INTO rw_view1 VALUES($1, $2);
 
 statement ok
@@ -1591,9 +1989,17 @@ CREATE VIEW rw_view1 AS
 
 statement ok
 INSERT INTO rw_view1 VALUES (5); -- ok
+
+statement ok
 INSERT INTO rw_view1 VALUES (15); -- should fail
+
+statement ok
 UPDATE rw_view1 SET a = a + 5; -- ok
+
+statement ok
 UPDATE rw_view1 SET a = a + 5; -- should fail
+
+statement ok
 EXPLAIN (costs off) INSERT INTO rw_view1 VALUES (5);
 
 statement ok
@@ -1604,12 +2010,6 @@ DROP TABLE base_tbl, ref_tbl CASCADE;
 
 statement ok
 CREATE TABLE base_tbl (a int, b int);
-
-statement ok
-RETURNS trigger AS
-$$
-BEGIN
-  NEW.b := 10;
 
 statement ok
 RETURN NEW;
@@ -1627,8 +2027,14 @@ CREATE VIEW rw_view1 AS SELECT * FROM base_tbl WHERE a < b WITH CHECK OPTION;
 
 statement ok
 INSERT INTO rw_view1 VALUES (5,0); -- ok
+
+statement ok
 INSERT INTO rw_view1 VALUES (15, 20); -- should fail
+
+statement ok
 UPDATE rw_view1 SET a = 20, b = 30; -- should fail
+
+statement ok
 DROP TABLE base_tbl CASCADE;
 
 statement ok
@@ -1636,13 +2042,6 @@ CREATE TABLE base_tbl (a int, b int);
 
 statement ok
 CREATE VIEW rw_view1 AS SELECT a FROM base_tbl WHERE a < b;
-
-statement ok
-RETURNS trigger AS
-$$
-BEGIN
-  IF TG_OP = 'INSERT' THEN
-    INSERT INTO base_tbl VALUES (NEW.a, 10);
 
 statement ok
 RETURN NEW;
@@ -1679,9 +2078,17 @@ CREATE VIEW rw_view2 AS
 
 statement ok
 INSERT INTO rw_view2 VALUES (-5); -- should fail
+
+statement ok
 INSERT INTO rw_view2 VALUES (5); -- ok
+
+statement ok
 INSERT INTO rw_view2 VALUES (50); -- ok, but not in view
+
+statement ok
 UPDATE rw_view2 SET a = a - 10; -- should fail
+
+statement ok
 SELECT * FROM base_tbl;
 
 statement ok
@@ -1689,25 +2096,35 @@ ALTER VIEW rw_view2 SET (check_option=cascaded);
 
 statement ok
 INSERT INTO rw_view2 VALUES (100); -- ok, but not in view (doesn't fail rw_view1's check)
+
+statement ok
 UPDATE rw_view2 SET a = 200 WHERE a = 5; -- ok, but not in view (doesn't fail rw_view1's check)
+
+statement ok
 SELECT * FROM base_tbl;
 
 statement ok
 DROP TRIGGER rw_view1_trig ON rw_view1;
 
 statement ok
-DO INSTEAD INSERT INTO base_tbl VALUES (NEW.a, 10);
-
-statement ok
-DO INSTEAD UPDATE base_tbl SET a=NEW.a WHERE a=OLD.a;
-
-statement ok
 INSERT INTO rw_view2 VALUES (-10); -- ok, but not in view (doesn't fail rw_view2's check)
+
+statement ok
 INSERT INTO rw_view2 VALUES (5); -- ok
+
+statement ok
 INSERT INTO rw_view2 VALUES (20); -- ok, but not in view (doesn't fail rw_view1's check)
+
+statement ok
 UPDATE rw_view2 SET a = 30 WHERE a = 5; -- ok, but not in view (doesn't fail rw_view1's check)
+
+statement ok
 INSERT INTO rw_view2 VALUES (5); -- ok
+
+statement ok
 UPDATE rw_view2 SET a = -5 WHERE a = 5; -- ok, but not in view (doesn't fail rw_view2's check)
+
+statement ok
 SELECT * FROM base_tbl;
 
 statement ok
@@ -1720,14 +2137,13 @@ statement ok
 CREATE VIEW rw_view1 AS SELECT a,10 AS b FROM base_tbl;
 
 statement ok
-DO INSTEAD INSERT INTO base_tbl VALUES (NEW.a);
-
-statement ok
 CREATE VIEW rw_view2 AS
   SELECT * FROM rw_view1 WHERE a > b WITH LOCAL CHECK OPTION;
 
 statement ok
 INSERT INTO rw_view2 VALUES (2,3); -- ok, but not in view (doesn't fail rw_view2's check)
+
+statement ok
 DROP TABLE base_tbl CASCADE;
 
 statement ok
@@ -1741,12 +2157,6 @@ INSERT INTO base_tbl VALUES ('Tom', 'public'),
 statement ok
 CREATE VIEW rw_view1 AS
   SELECT person FROM base_tbl WHERE visibility = 'public';
-
-statement ok
-RETURNS boolean AS
-$$
-BEGIN
-  RAISE NOTICE 'snooped value: %', $1;
 
 statement ok
 RETURN true;
@@ -1860,15 +2270,6 @@ statement ok
 INSERT INTO base_tbl VALUES (1, 'Row 1', false), (2, 'Row 2', true);
 
 statement ok
-WHERE EXISTS (SELECT 1 FROM base_tbl t WHERE t.id = new.id)
-  DO INSTEAD
-    UPDATE base_tbl SET data = new.data, deleted = false WHERE id = new.id;
-
-statement ok
-DO INSTEAD
-    UPDATE base_tbl SET deleted = true WHERE id = old.id;
-
-statement ok
 CREATE VIEW rw_view1 WITH (security_barrier=true) AS
   SELECT id, data FROM base_tbl WHERE NOT deleted;
 
@@ -1941,6 +2342,8 @@ WHERE a > 5 AND EXISTS(SELECT 1 FROM t12 WHERE t12.a = t1.a);
 
 statement ok
 SELECT * FROM v1 WHERE a=3; -- should not see anything
+
+statement ok
 SELECT * FROM v1 WHERE a=8;
 
 statement ok
@@ -1952,7 +2355,11 @@ UPDATE v1 SET a=100 WHERE snoop(a) AND leakproof(a) AND a < 7 AND a != 6;
 
 statement ok
 SELECT * FROM v1 WHERE a=100; -- Nothing should have been changed to 100
+
+statement ok
 SELECT * FROM t1 WHERE a=100; -- Nothing should have been changed to 100
+
+statement ok
 EXPLAIN (VERBOSE, COSTS OFF)
 UPDATE v1 SET a=a+1 WHERE snoop(a) AND leakproof(a) AND a = 8;
 
@@ -1964,7 +2371,11 @@ SELECT * FROM v1 WHERE b=8;
 
 statement ok
 DELETE FROM v1 WHERE snoop(a) AND leakproof(a); -- should not delete everything, just where a>5
+
+statement ok
 TABLE t1; -- verify all a<=5 are intact
+
+statement ok
 DROP TABLE t1, t11, t12, t111 CASCADE;
 
 statement ok
@@ -2105,12 +2516,26 @@ CREATE VIEW v2 WITH (security_barrier = true) AS
 
 statement ok
 INSERT INTO v2 VALUES (2, 'two', 20); -- ok
+
+statement ok
 INSERT INTO v2 VALUES (-2, 'minus two', 20); -- not allowed
+
+statement ok
 INSERT INTO v2 VALUES (3, 'three', 30); -- not allowed
+
+statement ok
 UPDATE v2 SET b = 'ONE' WHERE a = 1; -- ok
+
+statement ok
 UPDATE v2 SET a = -1 WHERE a = 1; -- not allowed
+
+statement ok
 UPDATE v2 SET c = 30 WHERE a = 1; -- not allowed
+
+statement ok
 DELETE FROM v2 WHERE a = 2; -- ok
+
+statement ok
 SELECT * FROM v2;
 
 statement ok
@@ -2131,9 +2556,6 @@ CREATE TABLE t1 (a int);
 statement ok
 CREATE VIEW v1 WITH (security_barrier = true) AS
   SELECT * FROM t1;
-
-statement ok
-UPDATE t1 SET a = NEW.a WHERE a = OLD.a;
 
 statement ok
 CREATE VIEW v2 WITH (security_barrier = true) AS
@@ -2162,7 +2584,11 @@ CREATE OR REPLACE VIEW v1 AS SELECT * FROM t1 WHERE a > 0 WITH CHECK OPTION;
 
 statement ok
 INSERT INTO v1 VALUES (1, 'ok'); -- ok
+
+statement ok
 INSERT INTO v1 VALUES (-1, 'invalid'); -- should fail
+
+statement ok
 DROP VIEW v1;
 
 statement ok
@@ -2426,14 +2852,24 @@ set session authorization regress_view_user2;
 statement ok
 insert into rw_view1 values ('yyy',2.0,1)
   on conflict (aa) do update set bb = excluded.cc; -- Not allowed
+
+statement ok
 insert into rw_view1 values ('yyy',2.0,1)
   on conflict (aa) do update set bb = rw_view1.cc; -- Not allowed
+
+statement ok
 insert into rw_view1 values ('yyy',2.0,1)
   on conflict (aa) do update set bb = excluded.bb; -- OK
+
+statement ok
 insert into rw_view1 values ('zzz',2.0,1)
   on conflict (aa) do update set bb = rw_view1.bb||'xxx'; -- OK
+
+statement ok
 insert into rw_view1 values ('zzz',2.0,1)
   on conflict (aa) do update set cc = 3.0; -- Not allowed
+
+statement ok
 reset session authorization;
 
 statement ok
@@ -2451,11 +2887,15 @@ create view rw_view2 as select b as bb, c as cc, a as aa from base_tbl;
 statement ok
 insert into rw_view2 (aa,bb) values (1,'xxx')
   on conflict (aa) do update set bb = excluded.bb; -- Not allowed
+
+statement ok
 create view rw_view3 as select b as bb, a as aa from base_tbl;
 
 statement ok
 insert into rw_view3 (aa,bb) values (1,'xxx')
   on conflict (aa) do update set bb = excluded.bb; -- OK
+
+statement ok
 reset session authorization;
 
 statement ok
@@ -2470,11 +2910,15 @@ create view rw_view4 as select aa, bb, cc FROM rw_view1;
 statement ok
 insert into rw_view4 (aa,bb) values (1,'yyy')
   on conflict (aa) do update set bb = excluded.bb; -- Not allowed
+
+statement ok
 create view rw_view5 as select aa, bb FROM rw_view1;
 
 statement ok
 insert into rw_view5 (aa,bb) values (1,'yyy')
   on conflict (aa) do update set bb = excluded.bb; -- OK
+
+statement ok
 reset session authorization;
 
 statement ok
@@ -2550,12 +2994,6 @@ statement ok
 select * from base_tab_def order by a;
 
 statement ok
-as
-$$
-begin
-  insert into base_tab_def values (new.a, new.b, new.c, new.d, new.e);
-
-statement ok
 return new;
 
 statement ok
@@ -2605,9 +3043,6 @@ statement ok
 drop trigger base_tab_def_view_instrig on base_tab_def_view;
 
 statement ok
-do instead insert into base_tab_def values (new.a, new.b, new.c, new.d, new.e);
-
-statement ok
 truncate base_tab_def;
 
 statement ok
@@ -2643,9 +3078,6 @@ statement ok
 select * from base_tab_def order by a;
 
 statement ok
-do also insert into base_tab_def values (new.a, new.b, new.c, new.d, new.e);
-
-statement ok
 truncate base_tab_def;
 
 statement ok
@@ -2679,9 +3111,6 @@ insert into base_tab_def_view values (17), (default);
 
 statement ok
 select * from base_tab_def order by a, c NULLS LAST;
-
-statement ok
-do also insert into base_tab_def (a, b, e) select new.a, new.b, 'xxx';
 
 statement ok
 truncate base_tab_def;

@@ -605,9 +605,13 @@ SELECT regexp_like('abc', ' a . c ', 'x');
 ----
 t
 
-statement ok
+statement error
 SELECT regexp_like('abc', 'a.c', 'g');  -- error
+
+query T rowsort
 SELECT regexp_instr('abcdefghi', 'd.f');
+----
+4
 
 query T rowsort
 SELECT regexp_instr('abcdefghi', 'd.q');
@@ -1411,18 +1415,26 @@ SELECT get_bit('\x1234567890abcdef00'::bytea, 43);
 
 statement ok
 SELECT get_bit('\x1234567890abcdef00'::bytea, 99);  -- error
+
+statement ok
 SELECT set_bit('\x1234567890abcdef00'::bytea, 43, 0);
 
 statement ok
 SELECT set_bit('\x1234567890abcdef00'::bytea, 99, 0);  -- error
+
+statement ok
 SELECT get_byte('\x1234567890abcdef00'::bytea, 3);
 
 statement ok
 SELECT get_byte('\x1234567890abcdef00'::bytea, 99);  -- error
+
+statement ok
 SELECT set_byte('\x1234567890abcdef00'::bytea, 7, 11);
 
 statement ok
 SELECT set_byte('\x1234567890abcdef00'::bytea, 99, 11);  -- error
+
+statement ok
 set escape_string_warning = off;
 
 statement ok
@@ -1433,8 +1445,6 @@ select 'a\bcd' as f1, 'a\b''cd' as f2, 'a\b''''cd' as f3, 'abcd\'   as f4, 'ab\'
 
 statement ok
 select 'a\\bcd' as f1, 'a\\b\'cd' as f2, 'a\\b\'''cd' as f3, 'abcd\\'   as f4, 'ab\\\'cd' as f5, '\\\\' as f6;
-
-statement ok
 set escape_string_warning = off;
 
 statement ok
@@ -1442,8 +1452,6 @@ select 'a\bcd' as f1, 'a\b''cd' as f2, 'a\b''''cd' as f3, 'abcd\'   as f4, 'ab\'
 
 statement ok
 select 'a\\bcd' as f1, 'a\\b\'cd' as f2, 'a\\b\'''cd' as f3, 'abcd\\'   as f4, 'ab\\\'cd' as f5, '\\\\' as f6;
-
-statement ok
 reset standard_conforming_strings;
 
 statement ok

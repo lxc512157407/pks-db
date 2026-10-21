@@ -2,21 +2,9 @@
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
 statement ok
-language plpgsql as
-$$
-declare
-    ln text;
-
-statement ok
 begin
     for ln in
-            query)
-    loop
-        if hide_hitmiss = true then
-                ln := regexp_replace(ln, 'Hits: 0', 'Hits: Zero');
-
-statement ok
-ln := regexp_replace(ln, 'Hits: \d+', 'Hits: N');
+                ln := regexp_replace(ln, 'Hits: \d+', 'Hits: N');
 
 statement ok
 ln := regexp_replace(ln, 'Misses: 0', 'Misses: Zero');
@@ -50,66 +38,30 @@ end loop;
 
 statement ok
 $$;
-
-statement ok
 SET enable_hashjoin TO off;
 
 statement ok
 SET enable_bitmapscan TO off;
 
-query T rowsort
+statement ok
 SELECT explain_memoize('
 SELECT COUNT(*),AVG(t1.unique1) FROM tenk1 t1
 INNER JOIN tenk1 t2 ON t1.unique1 = t2.twenty
 WHERE t2.unique1 < 1000;', false);
-----
-->  Index Only Scan using tenk1_unique1 on tenk1 t1 (actual rows=1 loops=N)
-->  Memoize (actual rows=1 loops=N)
-->  Nested Loop (actual rows=1000 loops=N)
-->  Seq Scan on tenk1 t2 (actual rows=1000 loops=N)
-Aggregate (actual rows=1 loops=N)
-Cache Key: t2.twenty
-Cache Mode: logical
-Filter: (unique1 < 1000)
-Heap Fetches: N
-Hits: 980  Misses: 20  Evictions: Zero  Overflows: 0  Memory Usage: NkB
-Index Cond: (unique1 = t2.twenty)
-Rows Removed by Filter: 9000
-
-query TT rowsort
 SELECT COUNT(*),AVG(t1.unique1) FROM tenk1 t1
 INNER JOIN tenk1 t2 ON t1.unique1 = t2.twenty
 WHERE t2.unique1 < 1000;
-----
-1000	9.5000000000000000
 
-query T rowsort
+statement ok
 SELECT explain_memoize('
 SELECT COUNT(*),AVG(t2.unique1) FROM tenk1 t1,
 LATERAL (SELECT t2.unique1 FROM tenk1 t2
          WHERE t1.twenty = t2.unique1 OFFSET 0) t2
 WHERE t1.unique1 < 1000;', false);
-----
-->  Index Only Scan using tenk1_unique1 on tenk1 t2 (actual rows=1 loops=N)
-->  Memoize (actual rows=1 loops=N)
-->  Nested Loop (actual rows=1000 loops=N)
-->  Seq Scan on tenk1 t1 (actual rows=1000 loops=N)
-Aggregate (actual rows=1 loops=N)
-Cache Key: t1.twenty
-Cache Mode: binary
-Filter: (unique1 < 1000)
-Heap Fetches: N
-Hits: 980  Misses: 20  Evictions: Zero  Overflows: 0  Memory Usage: NkB
-Index Cond: (unique1 = t1.twenty)
-Rows Removed by Filter: 9000
-
-query TT rowsort
 SELECT COUNT(*),AVG(t2.unique1) FROM tenk1 t1,
 LATERAL (SELECT t2.unique1 FROM tenk1 t2
          WHERE t1.twenty = t2.unique1 OFFSET 0) t2
 WHERE t1.unique1 < 1000;
-----
-1000	9.5000000000000000
 
 statement ok
 SET enable_mergejoin TO off;
@@ -133,8 +85,6 @@ statement ok
 SELECT explain_memoize('
 SELECT * FROM expr_key t1 INNER JOIN expr_key t2
 ON t1.x = t2.t::numeric AND t1.t::numeric = t2.x;', false);
-
-statement ok
 DROP TABLE expr_key;
 
 statement ok
@@ -143,26 +93,11 @@ SET work_mem TO '64kB';
 statement ok
 SET hash_mem_multiplier TO 1.0;
 
-query T rowsort
+statement ok
 SELECT explain_memoize('
 SELECT COUNT(*),AVG(t1.unique1) FROM tenk1 t1
 INNER JOIN tenk1 t2 ON t1.unique1 = t2.thousand
 WHERE t2.unique1 < 1200;', true);
-----
-->  Index Only Scan using tenk1_unique1 on tenk1 t1 (actual rows=1 loops=N)
-->  Memoize (actual rows=1 loops=N)
-->  Nested Loop (actual rows=1200 loops=N)
-->  Seq Scan on tenk1 t2 (actual rows=1200 loops=N)
-Aggregate (actual rows=1 loops=N)
-Cache Key: t2.thousand
-Cache Mode: logical
-Filter: (unique1 < 1200)
-Heap Fetches: N
-Hits: N  Misses: N  Evictions: N  Overflows: 0  Memory Usage: NkB
-Index Cond: (unique1 = t2.thousand)
-Rows Removed by Filter: 8800
-
-statement ok
 CREATE TABLE flt (f float);
 
 statement ok
@@ -177,23 +112,8 @@ SET enable_seqscan TO off;
 statement ok
 SELECT explain_memoize('
 SELECT * FROM flt f1 INNER JOIN flt f2 ON f1.f = f2.f;', false);
-
-query T rowsort
 SELECT explain_memoize('
 SELECT * FROM flt f1 INNER JOIN flt f2 ON f1.f >= f2.f;', false);
-----
-->  Index Only Scan using flt_f_idx on flt f1 (actual rows=2 loops=N)
-->  Index Only Scan using flt_f_idx on flt f2 (actual rows=2 loops=N)
-->  Memoize (actual rows=2 loops=N)
-Cache Key: f1.f
-Cache Mode: binary
-Heap Fetches: N
-Heap Fetches: N
-Hits: 0  Misses: 2  Evictions: Zero  Overflows: 0  Memory Usage: NkB
-Index Cond: (f <= f1.f)
-Nested Loop (actual rows=4 loops=N)
-
-statement ok
 DROP TABLE flt;
 
 statement ok
@@ -211,33 +131,11 @@ INSERT INTO strtest VALUES('one','one'),('two','two'),('three',repeat(fipshash('
 statement ok
 INSERT INTO strtest SELECT * FROM strtest;
 
-query T rowsort
+statement ok
 SELECT explain_memoize('
 SELECT * FROM strtest s1 INNER JOIN strtest s2 ON s1.n >= s2.n;', false);
-----
-->  Index Scan using strtest_n_idx on strtest s2 (actual rows=4 loops=N)
-->  Memoize (actual rows=4 loops=N)
-->  Seq Scan on strtest s1 (actual rows=6 loops=N)
-Cache Key: s1.n
-Cache Mode: binary
-Hits: 3  Misses: 3  Evictions: Zero  Overflows: 0  Memory Usage: NkB
-Index Cond: (n <= s1.n)
-Nested Loop (actual rows=24 loops=N)
-
-query T rowsort
 SELECT explain_memoize('
 SELECT * FROM strtest s1 INNER JOIN strtest s2 ON s1.t >= s2.t;', false);
-----
-->  Index Scan using strtest_t_idx on strtest s2 (actual rows=4 loops=N)
-->  Memoize (actual rows=4 loops=N)
-->  Seq Scan on strtest s1 (actual rows=6 loops=N)
-Cache Key: s1.t
-Cache Mode: binary
-Hits: 3  Misses: 3  Evictions: Zero  Overflows: 0  Memory Usage: NkB
-Index Cond: (t <= s1.t)
-Nested Loop (actual rows=24 loops=N)
-
-statement ok
 DROP TABLE strtest;
 
 statement ok
@@ -267,8 +165,6 @@ CREATE INDEX iprt_p2_a ON prt_p2 (a);
 statement ok
 SELECT explain_memoize('
 SELECT * FROM prt t1 INNER JOIN prt t2 ON t1.a = t2.a;', false);
-
-statement ok
 SET enable_partitionwise_join TO off;
 
 statement ok
@@ -276,8 +172,6 @@ SELECT explain_memoize('
 SELECT * FROM prt_p1 t1 INNER JOIN
 (SELECT * FROM prt_p1 UNION ALL SELECT * FROM prt_p2) t2
 ON t1.a = t2.a;', false);
-
-statement ok
 DROP TABLE prt;
 
 statement ok

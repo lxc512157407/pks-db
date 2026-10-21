@@ -2,12 +2,6 @@
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
 statement ok
-language plpgsql as
-$$
-declare
-    ln text;
-
-statement ok
 tmp text[];
 
 statement ok
@@ -16,12 +10,7 @@ first_row bool := true;
 statement ok
 begin
     for ln in
-    loop
-        if first_row then
-            first_row := false;
-
-statement ok
-tmp := regexp_match(ln, 'rows=(\d*) .* rows=(\d*)');
+            tmp := regexp_match(ln, 'rows=(\d*) .* rows=(\d*)');
 
 statement ok
 return query select tmp[1]::int, tmp[2]::int;
@@ -34,8 +23,6 @@ end loop;
 
 statement ok
 $$;
-
-statement ok
 CREATE TABLE ext_stats_test (x text, y int, z int);
 
 statement ok
@@ -93,18 +80,19 @@ statement error
 CREATE STATISTICS tst ON a FROM XMLTABLE('foo' PASSING 'bar' COLUMNS a text);
 
 statement ok
-SELECT $1, $1+i FROM generate_series(1,5) g(i);
-
-statement ok
 $$ LANGUAGE sql IMMUTABLE STRICT;
-
-statement error
 CREATE STATISTICS alt_stat2 ON a FROM tftest(1);
 
 statement ok
 CREATE STATISTICS tst ON (y) FROM ext_stats_test; -- single column reference
+
+statement error
 CREATE STATISTICS tst ON y + z FROM ext_stats_test; -- missing parentheses
+
+statement error
 CREATE STATISTICS tst ON (x, y) FROM ext_stats_test; -- tuple expression
+
+statement ok
 DROP TABLE ext_stats_test;
 
 statement ok
@@ -141,8 +129,10 @@ SELECT regexp_replace(pg_describe_object(tableoid, oid, 0),
   FROM pg_statistic_ext
  WHERE stxname = 'stats_ext_temp';
 
-statement ok
+statement error
 DROP STATISTICS stats_ext_temp;  -- shall fail
+
+statement ok
 DROP STATISTICS pg_temp.stats_ext_temp;
 
 statement ok
@@ -338,6 +328,9 @@ statement ok
 CREATE MATERIALIZED VIEW tststats.mv AS SELECT * FROM tststats.t;
 
 statement ok
+CREATE TYPE tststats.ty AS (a int, b int, c text);
+
+statement ok
 CREATE FOREIGN DATA WRAPPER extstats_dummy_fdw;
 
 statement ok
@@ -380,10 +373,6 @@ statement ok
 CREATE STATISTICS tststats.s9 ON a, b FROM tststats.pt1;
 
 statement ok
-DECLARE
-	relname text := reltoastrelid::regclass FROM pg_class WHERE oid = 'tststats.t'::regclass;
-
-statement ok
 BEGIN
 	EXECUTE 'CREATE STATISTICS tststats.s10 ON a, b FROM ' || relname;
 
@@ -393,8 +382,6 @@ EXCEPTION WHEN wrong_object_type THEN
 
 statement ok
 $$;
-
-statement ok
 DROP SCHEMA tststats CASCADE;
 
 statement ok
@@ -1064,28 +1051,22 @@ SET SESSION AUTHORIZATION regress_stats_user1;
 
 statement ok
 SELECT * FROM tststats.priv_test_tbl; -- Permission denied
+
+statement ok
 SELECT * FROM tststats.priv_test_tbl
   WHERE a = 1 and tststats.priv_test_tbl.* > (1, 1) is not null;
 
 statement ok
-AS 'BEGIN RAISE NOTICE ''op_leak => %, %'', $1, $2; RETURN $1 < $2; END'
-    LANGUAGE plpgsql;
-
-statement ok
-restrict = scalarltsel);
-
-statement ok
-AS 'BEGIN RAISE NOTICE ''op_leak => %, %'', $1, $2; RETURN $1 < $2; END'
-    LANGUAGE plpgsql;
-
-statement ok
-restrict = scalarltsel);
-
-statement ok
 SELECT * FROM tststats.priv_test_tbl WHERE a <<< 0 AND b <<< 0; -- Permission denied
+
+statement ok
 SELECT * FROM tststats.priv_test_tbl t
  WHERE a <<< 0 AND (b <<< 0 OR t.* <<< (1, 1) IS NOT NULL); -- Permission denied
+
+statement ok
 DELETE FROM tststats.priv_test_tbl WHERE a <<< 0 AND b <<< 0; -- Permission denied
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -1097,9 +1078,15 @@ SET SESSION AUTHORIZATION regress_stats_user1;
 
 statement ok
 SELECT * FROM tststats.priv_test_view WHERE a <<< 0 AND b <<< 0; -- Should not leak
+
+statement ok
 SELECT * FROM tststats.priv_test_view t
  WHERE a <<< 0 AND (b <<< 0 OR t.* <<< (1, 1) IS NOT NULL); -- Should not leak
+
+statement ok
 DELETE FROM tststats.priv_test_view WHERE a <<< 0 AND b <<< 0; -- Should not leak
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -1113,9 +1100,15 @@ SET SESSION AUTHORIZATION regress_stats_user1;
 
 statement ok
 SELECT * FROM tststats.priv_test_tbl WHERE a <<< 0 AND b <<< 0; -- Should not leak
+
+statement ok
 SELECT * FROM tststats.priv_test_tbl t
  WHERE a <<< 0 AND (b <<< 0 OR t.* <<< (1, 1) IS NOT NULL); -- Should not leak
+
+statement ok
 DELETE FROM tststats.priv_test_tbl WHERE a <<< 0 AND b <<< 0; -- Should not leak
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -1129,9 +1122,15 @@ SET SESSION AUTHORIZATION regress_stats_user1;
 
 statement ok
 SELECT * FROM tststats.priv_test_parent_tbl WHERE a <<< 0 AND b <<< 0; -- Permission denied
+
+statement ok
 SELECT * FROM tststats.priv_test_parent_tbl t
  WHERE a <<< 0 AND (b <<< 0 OR t.* <<< (1, 1) IS NOT NULL); -- Permission denied
+
+statement ok
 DELETE FROM tststats.priv_test_parent_tbl WHERE a <<< 0 AND b <<< 0; -- Permission denied
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -1145,9 +1144,15 @@ SET SESSION AUTHORIZATION regress_stats_user1;
 
 statement ok
 SELECT * FROM tststats.priv_test_parent_tbl WHERE a <<< 0 AND b <<< 0; -- Should not leak
+
+statement ok
 SELECT * FROM tststats.priv_test_parent_tbl t
  WHERE a <<< 0 AND (b <<< 0 OR t.* <<< (1, 1) IS NOT NULL); -- Should not leak
+
+statement ok
 DELETE FROM tststats.priv_test_parent_tbl WHERE a <<< 0 AND b <<< 0; -- Should not leak
+
+statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok

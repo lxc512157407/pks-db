@@ -19,9 +19,16 @@ select * from rngfunct(1) with ordinality as z(a,b,ord);
 1	11	1
 1	111	2
 
-statement ok
+query TTT rowsort
 select * from rngfunct(1) with ordinality as z(a,b,ord) where b > 100;   -- ordinal 2, not 1
+----
+1	111	2
+
+query TTT rowsort
 select a,b,ord from rngfunct(1) with ordinality as z(a,b,ord);
+----
+1	11	1
+1	111	2
 
 query TT rowsort
 select a,ord from unnest(array['a','b']) with ordinality as z(a,ord);
@@ -533,6 +540,9 @@ CREATE TEMPORARY SEQUENCE rngfunc_rescan_seq1;
 
 statement ok
 CREATE TEMPORARY SEQUENCE rngfunc_rescan_seq2;
+
+statement ok
+CREATE TYPE rngfunc_rescan_t AS (i integer, s bigint);
 
 query TT rowsort
 SELECT setval('rngfunc_rescan_seq1',1,false),setval('rngfunc_rescan_seq2',1,false);
@@ -1194,9 +1204,6 @@ DROP SEQUENCE rngfunc_rescan_seq1;
 statement ok
 DROP SEQUENCE rngfunc_rescan_seq2;
 
-statement error
-AS 'select $1+1' LANGUAGE sql;
-
 statement ok
 SELECT rngfunc(42);
 
@@ -1261,15 +1268,16 @@ SELECT * FROM rngfuncb(42, 99) AS p(a,b);
 ----
 98	42z
 
-statement error
-AS 'select $1, array[$1,$1]' LANGUAGE sql;
-
 statement ok
 SELECT dup(22);
 
-statement ok
+statement error
 SELECT dup('xyz');	-- fails
+
+query T rowsort
 SELECT dup('xyz'::text);
+----
+(xyz,"{xyz,xyz}")
 
 query TT rowsort
 SELECT * FROM dup('xyz'::text);
@@ -1286,12 +1294,6 @@ AS 'select $1, array[$1,$1]' LANGUAGE sql;
 
 statement ok
 SELECT dup(22);
-
-statement error
-AS 'select $1, array[$1,$1]' LANGUAGE sql;
-
-statement ok
-AS 'select $1, $2' LANGUAGE sql;
 
 statement ok
 SELECT dup(22, array[44]);
@@ -1312,9 +1314,6 @@ SELECT *, pg_typeof(f3), pg_typeof(f4) FROM dup(22, array[44::bigint]);
 22	{44}	bigint	bigint[]
 
 statement ok
-AS 'select lower($1), array[lower($1), upper($1)], $1' LANGUAGE sql;
-
-statement ok
 SELECT dup(int4range(4,7));
 
 query T rowsort
@@ -1326,9 +1325,6 @@ query T rowsort
 SELECT dup(textrange('aaa', 'bbb'));
 ----
 (aaa,"{aaa,bbb}","[aaa,bbb)")
-
-statement error
-AS 'select $1, array[$1,$1]' LANGUAGE sql;
 
 statement ok
 CREATE OR REPLACE FUNCTION rngfunc()
@@ -1344,8 +1340,6 @@ RETURNS TABLE(a int, b int)
 AS $$ SELECT a, b
          FROM generate_series(1,$1) a(a),
               generate_series(1,$1) b(b) $$ LANGUAGE sql;
-
-statement ok
 SELECT * FROM rngfunc(3);
 
 statement ok
@@ -1358,10 +1352,6 @@ SELECT * FROM rngfunc() GROUP BY 1;
 
 statement ok
 create temp table tt(f1 serial, data text);
-
-statement ok
-$$ insert into tt(data) values($1) returning f1 $$
-language sql;
 
 statement ok
 select insert_tt('foo');
@@ -1404,16 +1394,10 @@ statement ok
 select * from tt;
 
 statement ok
-begin
-  raise notice 'noticetrigger % %', new.f1, new.data;
-
-statement ok
 return null;
 
 statement ok
 end $$ language plpgsql;
-
-statement ok
 create trigger tnoticetrigger after insert on tt for each row
 select insert_tt2('foolme','barme') limit 1;
 
@@ -1424,9 +1408,6 @@ statement ok
 create temp table tt_log(f1 int, data text);
 
 statement ok
-insert into tt_log values(new.*);
-
-statement ok
 select insert_tt2('foollog','barlog') limit 1;
 
 statement ok
@@ -1434,11 +1415,6 @@ select * from tt;
 
 statement ok
 select * from tt_log;
-
-statement ok
-returns setof record
-  language sql
-  as $$ select 'foo ' || i, 'bar ' || i from generate_series(1,$1) i $$;
 
 statement ok
 set work_mem='64kB';
@@ -1453,17 +1429,12 @@ statement ok
 select t.a, t, t.a from rngfunc1(10000) t limit 1;
 
 statement ok
-select i AS "index", $1[i] AS "value" from generate_subscripts($1, 1) i
-$$ language sql strict immutable;
-
-statement ok
-select array_to_set(array['one', 'two']);
-
-statement ok
 select * from array_to_set(array['one', 'two']) as t(f1 int,f2 text);
 
 statement ok
 select * from array_to_set(array['one', 'two']); -- fail
+
+statement ok
 select * from array_to_set(array['one', 'two']) as t(f1 numeric(4,2),f2 text);
 
 statement ok
@@ -1477,8 +1448,6 @@ statement ok
 create or replace function array_to_set(anyarray) returns setof record as $$
   select i AS "index", $1[i] AS "value" from generate_subscripts($1, 1) i
 $$ language sql immutable;
-
-statement ok
 select array_to_set(array['one', 'two']);
 
 statement ok
@@ -1498,12 +1467,7 @@ statement ok
 create temp table rngfunc(f1 int8, f2 int8);
 
 statement ok
-insert into rngfunc values (1,2) returning *;
-
-statement ok
 $$ language sql;
-
-statement ok
 select testrngfunc();
 
 statement ok
@@ -1511,12 +1475,9 @@ select * from testrngfunc() as t(f1 int8,f2 int8);
 
 statement ok
 select * from testrngfunc(); -- fail
-  insert into rngfunc values (1,2), (3,4) returning *;
 
 statement ok
 $$ language sql;
-
-statement ok
 select testrngfunc();
 
 statement ok
@@ -1524,12 +1485,12 @@ select * from testrngfunc() as t(f1 int8,f2 int8);
 
 statement ok
 select * from testrngfunc(); -- fail
-  select 7.136178319899999964, 7.136178319899999964;
+
+statement ok
+create type rngfunc_type as (f1 numeric(35,6), f2 numeric(35,2));
 
 statement ok
 $$ language sql immutable;
-
-statement ok
 explain (verbose, costs off)
 select testrngfunc();
 
@@ -1549,8 +1510,6 @@ create or replace function testrngfunc() returns rngfunc_type as $$
 
 statement ok
 $$ language sql volatile;
-
-statement ok
 explain (verbose, costs off)
 select testrngfunc();
 
@@ -1563,14 +1522,9 @@ select * from testrngfunc();
 
 statement ok
 select * from testrngfunc();
-
-statement ok
-select 7.136178319899999964, 7.136178319899999964;
 
 statement ok
 $$ language sql immutable;
-
-statement ok
 explain (verbose, costs off)
 select testrngfunc();
 
@@ -1590,8 +1544,6 @@ create or replace function testrngfunc() returns setof rngfunc_type as $$
 
 statement ok
 $$ language sql volatile;
-
-statement ok
 explain (verbose, costs off)
 select testrngfunc();
 
@@ -1611,8 +1563,6 @@ create or replace function testrngfunc() returns setof rngfunc_type as $$
 
 statement ok
 $$ language sql immutable;
-
-statement ok
 explain (verbose, costs off)
 select testrngfunc();
 
@@ -1628,8 +1578,14 @@ select * from testrngfunc();
 
 statement ok
 select * from testrngfunc() as t(f1 int8,f2 int8);  -- fail, composite result
+
+statement ok
 select * from pg_get_keywords() as t(f1 int8,f2 int8);  -- fail, OUT params
+
+statement ok
 select * from sin(3) as t(f1 int8,f2 int8);  -- fail, scalar result type
+
+statement ok
 create temp table users (userid text, seq int, email text, todrop bool, moredrop int, enabled bool);
 
 statement ok
@@ -1665,6 +1621,8 @@ SELECT * FROM get_users();
 
 statement ok
 SELECT * FROM get_users() WITH ORDINALITY;   -- make sure ordinality copes
+
+statement ok
 SELECT * FROM ROWS FROM(generate_series(10,11), get_users()) WITH ORDINALITY;
 
 statement ok
@@ -1685,6 +1643,8 @@ select * from usersview;
 
 statement ok
 alter table users drop column moredrop;  -- fail, view has reference
+
+statement ok
 delete from pg_depend where
   objid = (select oid from pg_rewrite
            where ev_class = 'usersview'::regclass and rulename = '_RETURN')
@@ -1698,7 +1658,11 @@ alter table users drop column moredrop;
 
 statement ok
 select * from usersview;  -- expect clean failure
+
+statement ok
 alter table users alter column seq type numeric;  -- fail, view has reference
+
+statement ok
 delete from pg_depend where
   objid = (select oid from pg_rewrite
            where ev_class = 'usersview'::regclass and rulename = '_RETURN')
@@ -1712,6 +1676,8 @@ alter table users alter column seq type numeric;
 
 statement ok
 select * from usersview;  -- expect clean failure
+
+statement ok
 drop view usersview;
 
 statement ok
@@ -1744,42 +1710,25 @@ $$ select (1, 2) $$ language sql;
 
 statement ok
 select * from rngfuncbar();  -- fail
+
+statement ok
 create or replace function rngfuncbar(out integer, out numeric) as
 $$ select (1, 2.1, 3) $$ language sql;
 
 statement ok
 select * from rngfuncbar();  -- fail
-  select t.q2
-$$ language sql immutable;
-
-statement ok
-explain (verbose, costs off)
-select x from int8_tbl, extractq2(int8_tbl) f(x);
 
 statement ok
 select x from int8_tbl, extractq2(int8_tbl) f(x);
 
 statement ok
-select extractq2(t) offset 0
-$$ language sql immutable;
-
-statement ok
-explain (verbose, costs off)
 select x from int8_tbl, extractq2_2(int8_tbl) f(x);
 
 statement ok
-select x from int8_tbl, extractq2_2(int8_tbl) f(x);
-
-statement ok
-select extractq2(t)
-$$ language sql immutable;
-
-statement ok
-explain (verbose, costs off)
 select x from int8_tbl, extractq2_2_opt(int8_tbl) f(x);
 
 statement ok
-select x from int8_tbl, extractq2_2_opt(int8_tbl) f(x);
+create type rngfunc2 as (a integer, b text);
 
 statement ok
 select *, row_to_json(u) from unnest(array[(1,'foo')::rngfunc2, null::rngfunc2]) u;
@@ -1811,8 +1760,14 @@ select * from
 statement ok
 with a(b) as (values (row(1,2,3)))
 select * from a, coalesce(b) as c(d int, e int);  -- fail
+
+statement ok
 with a(b) as (values (row(1,2,3)))
 select * from a, coalesce(b) as c(d int, e int, f int, g int);  -- fail
+
+statement ok
 with a(b) as (values (row(1,2,3)))
 select * from a, coalesce(b) as c(d int, e int, f float);  -- fail
+
+statement ok
 select * from int8_tbl, coalesce(row(1)) as (a int, b int);  -- fail

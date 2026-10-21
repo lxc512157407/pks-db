@@ -78,6 +78,9 @@ statement ok
 DROP TABLE large_tuple_test;
 
 statement ok
+create type insert_test_type as (if1 int, if2 text[]);
+
+statement ok
 create table inserttest (f1 int, f2 int[],
                          f3 insert_test_type, f4 insert_test_type[]);
 
@@ -92,6 +95,8 @@ insert into inserttest (f2[1], f2[2]) select 7,8;
 
 statement ok
 insert into inserttest (f2[1], f2[2]) values (1,default);  -- not supported
+
+statement ok
 insert into inserttest (f3.if1, f3.if2) values (1,array['foo']);
 
 statement ok
@@ -102,6 +107,8 @@ insert into inserttest (f3.if1, f3.if2) select 3, '{baz,quux}';
 
 statement ok
 insert into inserttest (f3.if1, f3.if2) values (1,default);  -- not supported
+
+statement ok
 insert into inserttest (f3.if2[1], f3.if2[2]) values ('foo', 'bar');
 
 statement ok
@@ -126,26 +133,11 @@ statement ok
 create table inserttest2 (f1 bigint, f2 text);
 
 statement ok
-insert into inserttest (f3.if2[1], f3.if2[2])
-  values (new.f1,new.f2);
-
-statement ok
-insert into inserttest (f4[1].if1, f4[1].if2[2])
-  values (1,'fool'),(new.f1,new.f2);
-
-statement ok
-insert into inserttest (f4[1].if1, f4[1].if2[2])
-  select new.f1, new.f2;
-
-statement ok
 \d+ inserttest2
 drop table inserttest2;
 
 statement ok
 drop table inserttest;
-
-statement ok
-check ((value).if2[1] is not null);
 
 statement ok
 create table inserttesta (f1 int, f2 insert_pos_ints);
@@ -164,6 +156,8 @@ insert into inserttesta (f2[1], f2[2]) select 7,8;
 
 statement ok
 insert into inserttesta (f2[1], f2[2]) values (1,default);  -- not supported
+
+statement ok
 insert into inserttesta (f2[1], f2[2]) values (0,2);
 
 statement ok
@@ -183,6 +177,8 @@ insert into inserttestb (f3.if1, f3.if2) select 3, '{baz,quux}';
 
 statement ok
 insert into inserttestb (f3.if1, f3.if2) values (1,default);  -- not supported
+
+statement ok
 insert into inserttestb (f3.if1, f3.if2) values (1,array[null]);
 
 statement ok
@@ -219,18 +215,6 @@ statement ok
 create table inserttest2 (f1 bigint, f2 text);
 
 statement ok
-insert into inserttestb (f3.if2[1], f3.if2[2])
-  values (new.f1,new.f2);
-
-statement ok
-insert into inserttestb (f4[1].if1, f4[1].if2[2])
-  values (1,'fool'),(new.f1,new.f2);
-
-statement ok
-insert into inserttestb (f4[1].if1, f4[1].if2[2])
-  select new.f1, new.f2;
-
-statement ok
 \d+ inserttest2
 drop table inserttest2;
 
@@ -241,16 +225,12 @@ statement ok
 drop table inserttestb;
 
 statement ok
-check (value[1] is not null and value[2] is not null);
-
-statement ok
-check ((value).if1 is not null and (value).if2 is not null);
-
-statement ok
 create table inserttesta (f1 insert_nnarray);
 
 statement ok
 insert into inserttesta (f1[1]) values (1);  -- fail
+
+statement ok
 insert into inserttesta (f1[1], f1[2]) values (1, 2);
 
 statement ok
@@ -258,6 +238,8 @@ create table inserttestb (f1 insert_test_domain);
 
 statement ok
 insert into inserttestb (f1.if1) values (1);  -- fail
+
+statement ok
 insert into inserttestb (f1.if1, f1.if2) values (1, '{foo}');
 
 statement ok
@@ -641,12 +623,6 @@ statement ok
 alter table mlparted add constraint check_b check (b = 3);
 
 statement ok
-returns trigger AS
-$$
-begin
-  NEW.b := 4;
-
-statement ok
 return NEW;
 
 statement ok
@@ -814,9 +790,17 @@ insert into mlparted values (1, 2, 'a', 1);
 
 statement ok
 insert into mlparted values (1, 40, 'a', 1);  -- goes to mlparted5_a
+
+statement ok
 insert into mlparted values (1, 45, 'b', 1);  -- goes to mlparted5_b
+
+statement ok
 insert into mlparted values (1, 45, 'c', 1);  -- goes to mlparted5_cd, fails
+
+statement ok
 insert into mlparted values (1, 45, 'f', 1);  -- goes to mlparted5, fails
+
+statement ok
 select tableoid::regclass, * from mlparted order by a, b, c, d;
 
 statement ok
@@ -836,9 +820,17 @@ insert into mlparted values (1, 2, 'a', 1);
 
 statement ok
 insert into mlparted values (1, 40, 'a', 1);  -- goes to mlparted5_a
+
+statement ok
 insert into mlparted values (1, 45, 'b', 1);  -- goes to mlparted5_b
+
+statement ok
 insert into mlparted values (1, 45, 'c', 1);  -- goes to mlparted5_cd, fails
+
+statement ok
 insert into mlparted values (1, 45, 'f', 1);  -- goes to mlparted5, fails
+
+statement ok
 select tableoid::regclass, * from mlparted order by a, b, c, d;
 
 statement ok
@@ -966,6 +958,8 @@ insert into mcrparted5 values (30, 21, 20);
 
 statement ok
 insert into mcrparted4 values (30, 21, 20);	-- error
+
+statement ok
 select tableoid::regclass::text, * from mcrparted order by 1;
 
 statement ok

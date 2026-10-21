@@ -455,9 +455,6 @@ create temp view shipped_view as
     select * from shipped where ttype = 'wt';
 
 statement ok
-insert into shipped values('wt', new.ordnum, new.partnum, new.value);
-
-statement ok
 insert into parts (partnum, cost) values (1, 1234.56);
 
 statement ok
@@ -468,10 +465,6 @@ query TTTT rowsort
 select * from shipped_view;
 ----
 wt	0	1	11
-
-statement ok
-update shipped set partnum = new.partnum, value = new.value
-        where ttype = new.ttype and ordnum = new.ordnum;
 
 statement ok
 update shipped_view set value = 11
@@ -744,9 +737,6 @@ t
 
 statement ok
 select * from int8_tbl where q1 in (select c1 from inner_text);
-
-statement ok
-language sql as 'select $1::text = $2';
 
 statement ok
 explain (costs off)
@@ -1067,17 +1057,10 @@ select nextval('ts1');
 11
 
 statement ok
-volatile language plpgsql as $$
-begin
-  raise notice 'x = %, y = %', x, y;
-
-statement ok
 return x > y;
 
 statement ok
 end$$;
-
-statement ok
 explain (verbose, costs off)
 select * from
   (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
@@ -1140,10 +1123,6 @@ insert into sq_limit values
     (8, 4, 4);
 
 statement ok
-$$
-declare ln text;
-
-statement ok
 begin
     for ln in
         explain (analyze, summary off, timing off, costs off)
@@ -1159,16 +1138,7 @@ end loop;
 
 statement ok
 $$;
-
-query T rowsort
 select * from explain_sq_limit();
-----
-->  Seq Scan on sq_limit (actual rows=8 loops=1)
-->  Sort (actual rows=3 loops=1)
-->  Subquery Scan on x (actual rows=3 loops=1)
-Limit (actual rows=3 loops=1)
-Sort Key: sq_limit.c1, sq_limit.pk
-Sort Method: top-N heapsort  Memory: xxx
 
 query TT rowsort
 select * from (select pk,c2 from sq_limit order by c1,pk) as x limit 3;

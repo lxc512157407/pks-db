@@ -233,10 +233,6 @@ SELECT 1_000.5e0_1;
 10005
 
 statement ok
-DECLARE
-  i int;
-
-statement ok
 BEGIN
   FOR i IN 1_001..1_003 LOOP
     RAISE NOTICE 'i = %', i;
@@ -246,8 +242,6 @@ END LOOP;
 
 statement ok
 END $$;
-
-statement error
 SELECT _100;
 
 statement error

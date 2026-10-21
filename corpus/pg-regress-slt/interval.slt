@@ -456,15 +456,35 @@ SELECT '3 days 5 milliseconds'::interval;
 ----
 3 days 00:00:00.005
 
-statement ok
+statement error
 SELECT '1 second 2 seconds'::interval;              -- error
+
+statement error
 SELECT '10 milliseconds 20 milliseconds'::interval; -- error
+
+statement error
 SELECT '5.5 seconds 3 milliseconds'::interval;      -- error
+
+statement error
 SELECT '1:20:05 5 microseconds'::interval;          -- error
+
+statement error
 SELECT '1 day 1 day'::interval;                     -- error
+
+query T rowsort
 SELECT interval '1-2';  -- SQL year-month literal
+----
+1 year 2 mons
+
+query T rowsort
 SELECT interval '999' second;  -- oversize leading field is ok
+----
+00:16:39
+
+query T rowsort
 SELECT interval '999' minute;
+----
+16:39:00
 
 query T rowsort
 SELECT interval '999' hour;
@@ -621,21 +641,39 @@ SELECT interval '1 -2:03:04' minute to second;
 ----
 1 day -02:03:04
 
-statement ok
+query T rowsort
 SELECT interval '123 11' day to hour; -- ok
+----
+123 days 11:00:00
+
+statement error
 SELECT interval '123 11' day; -- not ok
+
+statement error
 SELECT interval '123 11'; -- not ok, too ambiguous
+
+statement error
 SELECT interval '123 2:03 -2:04'; -- not ok, redundant hh:mm fields
+
+query T rowsort
 SELECT interval(0) '1 day 01:23:45.6789';
+----
+1 day 01:23:46
 
 query T rowsort
 SELECT interval(2) '1 day 01:23:45.6789';
 ----
 1 day 01:23:45.68
 
-statement ok
+query T rowsort
 SELECT interval '12:34.5678' minute to second(2);  -- per SQL spec
+----
+00:12:34.57
+
+query T rowsort
 SELECT interval '1.234' second;
+----
+00:00:01.234
 
 query T rowsort
 SELECT interval '1.234' second(2);
@@ -733,8 +771,10 @@ SELECT  interval '-23 hours 45 min 12.34 sec',
         interval '-1 year 2 months 1 day 23 hours 45 min 12.34 sec',
         interval '-1 year 2 months 1 day 23 hours 45 min +12.34 sec';
 
-statement ok
+statement error
 SELECT  interval '';  -- error
+
+statement ok
 select  interval '0'                                AS "zero",
         interval '1-2'                              AS "a year 2 months",
         interval '1 2:03:04'                        AS "a bit over a day",
@@ -793,9 +833,15 @@ select interval 'P.1Y0M3DT4H5M6S';
 ----
 1 mon 3 days 04:05:06
 
-statement ok
+query T rowsort
 select interval 'P10.5e4Y';  -- not per spec, but we've historically taken it
+----
+105000 years
+
+statement error
 select interval 'P.Y0M3DT4H5M6S';  -- error
+
+statement ok
 select interval '-10 mons -3 days +03:55:06.70';
 
 query T rowsort
@@ -1338,10 +1384,16 @@ SELECT f1,
 @ 5 mons 12 hours	0	0.000	0.000000	0	12	0	5	2	0	0	0	0	13003200.000000
 @ 6 years	0	0.000	0.000000	0	0	0	0	1	6	0	0	0	189345600.000000
 
-statement ok
+statement error
 SELECT EXTRACT(FORTNIGHT FROM INTERVAL '2 days');  -- error
+
+statement error
 SELECT EXTRACT(TIMEZONE FROM INTERVAL '2 days');  -- error
+
+query T rowsort
 SELECT EXTRACT(DECADE FROM INTERVAL '100 y');
+----
+10
 
 query T rowsort
 SELECT EXTRACT(DECADE FROM INTERVAL '99 y');

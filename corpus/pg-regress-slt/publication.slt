@@ -572,6 +572,8 @@ ALTER PUBLICATION testpub_fortable ADD TABLE testpub_tbl5 (a, c);
 
 statement ok
 ALTER TABLE testpub_tbl5 DROP COLUMN c;		-- no dice
+
+statement ok
 ALTER PUBLICATION testpub_fortable_insert ADD TABLE testpub_tbl5 (b, c);
 
 statement ok
@@ -605,6 +607,8 @@ RESET client_min_messages;
 
 statement ok
 ALTER PUBLICATION testpub_table_ins ADD TABLE testpub_tbl5 (a);		-- ok
+
+statement ok
 \dRp+ testpub_table_ins
 CREATE TABLE testpub_tbl6 (a int, b text, c text);
 
@@ -622,6 +626,8 @@ ALTER PUBLICATION testpub_fortable DROP TABLE testpub_tbl6;
 
 statement ok
 ALTER PUBLICATION testpub_fortable ADD TABLE testpub_tbl6; -- ok
+
+statement ok
 UPDATE testpub_tbl6 SET a = 1;
 
 statement ok
@@ -1092,7 +1098,11 @@ RESET client_min_messages;
 
 statement ok
 ALTER PUBLICATION testpub2 ADD TABLE testpub_tbl1;  -- fail
+
+statement ok
 ALTER PUBLICATION testpub3 ADD TABLES IN SCHEMA pub_test;  -- fail
+
+statement ok
 SET ROLE regress_publication_user;
 
 statement ok
@@ -1100,6 +1110,8 @@ SET ROLE regress_publication_user2;
 
 statement ok
 ALTER PUBLICATION testpub2 ADD TABLE testpub_tbl1;  -- ok
+
+statement ok
 SET ROLE regress_publication_user;
 
 statement ok
@@ -1116,7 +1128,11 @@ SET ROLE regress_publication_user3;
 
 statement ok
 ALTER PUBLICATION testpub4 owner to regress_publication_user2; -- fail
+
+statement ok
 ALTER PUBLICATION testpub4 owner to regress_publication_user; -- ok
+
+statement ok
 SET ROLE regress_publication_user;
 
 statement ok
@@ -1499,27 +1515,6 @@ CREATE SCHEMA pubme CREATE TABLE t0 (c int, d int) CREATE TABLE t1 (c int);
 
 statement ok
 CREATE SCHEMA pubme2 CREATE TABLE t0 (c int, d int);
-
-statement ok
-TABLE ONLY pubme.t0 (c, d) WHERE (c > 0);
-
-statement ok
-TABLE ONLY pubme.t0 (c) WHERE (c > 0),
-  TABLE ONLY pubme.t1 (c);
-
-statement ok
-TABLES IN SCHEMA pubme;
-
-statement ok
-TABLES IN SCHEMA pubme,
-  TABLES IN SCHEMA pubme2;
-
-statement ok
-TABLE ONLY pubme.t0,
-  TABLE ONLY pubme.t1 WHERE (c < 0),
-  TABLES IN SCHEMA pubme,
-  TABLES IN SCHEMA pubme2
-  WITH (publish_via_partition_root = true);
 
 statement ok
 RESET client_min_messages;

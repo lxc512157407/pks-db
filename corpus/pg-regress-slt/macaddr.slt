@@ -25,9 +25,13 @@ INSERT INTO macaddr_data VALUES (6, '0800-2b01-0203');
 statement ok
 INSERT INTO macaddr_data VALUES (7, '08002b010203');
 
-statement ok
+statement error
 INSERT INTO macaddr_data VALUES (8, '0800:2b01:0203'); -- invalid
+
+statement error
 INSERT INTO macaddr_data VALUES (9, 'not even close'); -- invalid
+
+statement ok
 INSERT INTO macaddr_data VALUES (10, '08:00:2b:01:02:04');
 
 statement ok
@@ -67,16 +71,61 @@ SELECT a, b, trunc(b) FROM macaddr_data ORDER BY 2, 1;
 6	08:00:2b:01:02:03	08:00:2b:00:00:00
 7	08:00:2b:01:02:03	08:00:2b:00:00:00
 
-statement ok
+query T rowsort
 SELECT b <  '08:00:2b:01:02:04' FROM macaddr_data WHERE a = 1; -- true
+----
+t
+
+query T rowsort
 SELECT b >  '08:00:2b:01:02:04' FROM macaddr_data WHERE a = 1; -- false
+----
+f
+
+query T rowsort
 SELECT b >  '08:00:2b:01:02:03' FROM macaddr_data WHERE a = 1; -- false
+----
+f
+
+query T rowsort
 SELECT b <= '08:00:2b:01:02:04' FROM macaddr_data WHERE a = 1; -- true
+----
+t
+
+query T rowsort
 SELECT b >= '08:00:2b:01:02:04' FROM macaddr_data WHERE a = 1; -- false
+----
+f
+
+query T rowsort
 SELECT b =  '08:00:2b:01:02:03' FROM macaddr_data WHERE a = 1; -- true
+----
+t
+
+query T rowsort
 SELECT b <> '08:00:2b:01:02:04' FROM macaddr_data WHERE a = 1; -- true
+----
+t
+
+query T rowsort
 SELECT b <> '08:00:2b:01:02:03' FROM macaddr_data WHERE a = 1; -- false
+----
+f
+
+query T rowsort
 SELECT ~b                       FROM macaddr_data;
+----
+f7:ff:d3:fe:fd:fc
+f7:ff:d4:fe:fd:fb
+f7:ff:d4:fe:fd:fc
+f7:ff:d4:fe:fd:fc
+f7:ff:d4:fe:fd:fc
+f7:ff:d4:fe:fd:fc
+f7:ff:d4:fe:fd:fc
+f7:ff:d4:fe:fd:fc
+f7:ff:d4:fe:fd:fc
+f7:ff:d4:fe:fd:fd
+f7:ff:d5:fe:fd:fb
+f7:ff:d5:fe:fd:fc
 
 query T rowsort
 SELECT  b & '00:00:00:ff:ff:ff' FROM macaddr_data;

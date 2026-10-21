@@ -4,24 +4,11 @@
 statement ok
 create event trigger regress_event_trigger
    on ddl_command_start
-BEGIN
-    RAISE NOTICE 'test_event_trigger: % %', tg_event, tg_tag;
-
-statement ok
 END
 $$ language plpgsql;
-
-statement error
 SELECT test_event_trigger();
 
 statement ok
-returns event_trigger as $$ BEGIN RETURN 1; END $$ language plpgsql;
-
-statement ok
-SELECT 1 $$ language sql;
-
-statement ok
-create event trigger regress_event_trigger on elephant_bootstrap
 create event trigger regress_event_trigger on ddl_command_start
 create event trigger regress_event_trigger_end on ddl_command_end
 create event trigger regress_event_trigger2 on ddl_command_start
@@ -86,37 +73,14 @@ statement ok
 create table event_trigger_fire5 (a int);
 
 statement ok
-language plpgsql
-as $$
-begin
-  create table event_trigger_fire6 (a int);
-
-statement ok
 return 0;
 
 statement ok
 end $$;
-
-query T rowsort
 select f1();
-----
-----
-0
-NOTICE:  test_event_trigger: ddl_command_end CREATE TABLE
-NOTICE:  test_event_trigger: ddl_command_start CREATE TABLE
-NOTICE:  test_event_trigger: ddl_command_start CREATE TABLE
-f1
-
-statement ok
-language plpgsql
-as $$
-begin
-  create table event_trigger_fire7 (a int);
 
 statement ok
 end $$;
-
-statement ok
 call p1();
 
 statement ok
@@ -212,9 +176,6 @@ CREATE OR REPLACE FUNCTION schema_two.add(int, int) RETURNS int LANGUAGE plpgsql
   AS $$ BEGIN RETURN coalesce($1,0) + coalesce($2,0); END; $$;
 
 statement ok
-(BASETYPE = int, SFUNC = schema_two.add, STYPE = int);
-
-statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
@@ -274,8 +235,6 @@ END LOOP;
 
 statement ok
 $$;
-
-statement ok
 CREATE EVENT TRIGGER undroppable ON sql_drop
 CREATE OR REPLACE FUNCTION test_evtrig_dropped_objects() RETURNS event_trigger
 LANGUAGE plpgsql AS $$
@@ -287,10 +246,7 @@ BEGIN
     FOR obj IN SELECT * FROM pg_event_trigger_dropped_objects()
     LOOP
         IF obj.object_type = 'table' THEN
-					format('%s_%s', obj.schema_name, obj.object_name));
-
-statement ok
-END IF;
+        END IF;
 
 statement ok
 INSERT INTO dropped_objects
@@ -307,8 +263,6 @@ END LOOP;
 statement ok
 END
 $$;
-
-statement ok
 CREATE EVENT TRIGGER regress_event_trigger_drop_objects ON sql_drop
 	WHEN TAG IN ('drop table', 'drop function', 'drop view',
 		'drop owned', 'drop schema', 'alter table')
@@ -375,7 +329,6 @@ statement ok
 END LOOP;
 
 statement ok
-CREATE EVENT TRIGGER regress_event_trigger_report_dropped ON sql_drop
 CREATE OR REPLACE FUNCTION event_trigger_report_end()
  RETURNS event_trigger
  LANGUAGE plpgsql
@@ -393,7 +346,6 @@ statement ok
 END LOOP;
 
 statement ok
-CREATE EVENT TRIGGER regress_event_trigger_report_end ON ddl_command_end
 CREATE SCHEMA evttrig
 	CREATE TABLE one (col_a SERIAL PRIMARY KEY, col_b text DEFAULT 'forty two', col_c SERIAL)
 	CREATE INDEX one_idx ON one (col_b)
@@ -469,16 +421,6 @@ statement ok
 END LOOP;
 
 statement ok
-RETURNS trigger
- LANGUAGE plpgsql
-AS $$
-BEGIN
-    RETURN new;
-
-statement ok
-CREATE TABLE evtrg_nontemp_table (f1 int primary key, f2 int default 42);
-
-statement ok
 CREATE TRIGGER evtrg_nontemp_trig
   BEFORE INSERT ON evtrg_nontemp_table
 CREATE POLICY evtrg_nontemp_pol ON evtrg_nontemp_table USING (f2 > 0);
@@ -514,8 +456,6 @@ BEGIN
 
 statement ok
 $$;
-
-statement ok
 create event trigger no_rewrite_allowed on table_rewrite
 create table rewriteme (id serial primary key, foo float, bar timestamptz);
 
@@ -539,8 +479,6 @@ BEGIN
 
 statement ok
 $$;
-
-statement ok
 alter table rewriteme
  add column onemore int default 0,
  add column another int default -1,
@@ -575,6 +513,8 @@ set timezone to 'Europe/London';
 
 statement ok
 alter table rewriteme alter column bar type timestamp; -- does rewrite
+
+statement ok
 CREATE OR REPLACE FUNCTION test_evtrig_no_rewrite() RETURNS event_trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -583,6 +523,7 @@ BEGIN
 
 statement ok
 $$;
+create type rewritetype as (a int);
 
 statement ok
 create table rewritemetoo1 of rewritetype;
@@ -619,8 +560,6 @@ RAISE NOTICE '% - ddl_command_start', tg_tag;
 
 statement ok
 $$ LANGUAGE plpgsql;
-
-statement ok
 CREATE OR REPLACE FUNCTION end_command()
 RETURNS event_trigger AS $$
 BEGIN
@@ -628,8 +567,6 @@ RAISE NOTICE '% - ddl_command_end', tg_tag;
 
 statement ok
 $$ LANGUAGE plpgsql;
-
-statement ok
 CREATE OR REPLACE FUNCTION drop_sql_command()
 RETURNS event_trigger AS $$
 BEGIN
@@ -637,8 +574,6 @@ RAISE NOTICE '% - sql_drop', tg_tag;
 
 statement ok
 $$ LANGUAGE plpgsql;
-
-statement ok
 CREATE EVENT TRIGGER start_rls_command ON ddl_command_start
     WHEN TAG IN ('CREATE POLICY', 'ALTER POLICY', 'DROP POLICY') EXECUTE PROCEDURE start_command();
 

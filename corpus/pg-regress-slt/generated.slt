@@ -78,11 +78,23 @@ INSERT INTO gtest1 VALUES (1);
 
 statement ok
 INSERT INTO gtest1 VALUES (2, DEFAULT);  -- ok
+
+statement ok
 INSERT INTO gtest1 VALUES (3, 33);  -- error
+
+statement ok
 INSERT INTO gtest1 VALUES (3, 33), (4, 44);  -- error
+
+statement ok
 INSERT INTO gtest1 VALUES (3, DEFAULT), (4, 44);  -- error
+
+statement ok
 INSERT INTO gtest1 VALUES (3, 33), (4, DEFAULT);  -- error
+
+statement ok
 INSERT INTO gtest1 VALUES (3, DEFAULT), (4, DEFAULT);  -- ok
+
+statement ok
 SELECT * FROM gtest1 ORDER BY a;
 
 statement ok
@@ -93,6 +105,8 @@ UPDATE gtest1 SET b = DEFAULT WHERE a = 1;
 
 statement ok
 UPDATE gtest1 SET b = 11 WHERE a = 1;  -- error
+
+statement ok
 SELECT * FROM gtest1 ORDER BY a;
 
 statement ok
@@ -168,16 +182,32 @@ SELECT * FROM gtest1v;
 
 statement ok
 INSERT INTO gtest1v VALUES (4, 8);  -- error
+
+statement ok
 INSERT INTO gtest1v VALUES (5, DEFAULT);  -- ok
+
+statement ok
 INSERT INTO gtest1v VALUES (6, 66), (7, 77);  -- error
+
+statement ok
 INSERT INTO gtest1v VALUES (6, DEFAULT), (7, 77);  -- error
+
+statement ok
 INSERT INTO gtest1v VALUES (6, 66), (7, DEFAULT);  -- error
+
+statement ok
 INSERT INTO gtest1v VALUES (6, DEFAULT), (7, DEFAULT);  -- ok
+
+statement ok
 ALTER VIEW gtest1v ALTER COLUMN b SET DEFAULT 100;
 
 statement ok
 INSERT INTO gtest1v VALUES (8, DEFAULT);  -- error
+
+statement ok
 INSERT INTO gtest1v VALUES (8, DEFAULT), (9, DEFAULT);  -- error
+
+statement ok
 SELECT * FROM gtest1v;
 
 statement ok
@@ -210,33 +240,51 @@ CREATE TABLE gtest_normal (a int, b int);
 
 statement ok
 CREATE TABLE gtest_normal_child (a int, b int GENERATED ALWAYS AS (a * 2) STORED) INHERITS (gtest_normal);  -- error
+
+statement ok
 CREATE TABLE gtest_normal_child (a int, b int GENERATED ALWAYS AS (a * 2) STORED);
 
 statement ok
 ALTER TABLE gtest_normal_child INHERIT gtest_normal;  -- error
+
+statement ok
 DROP TABLE gtest_normal, gtest_normal_child;
 
 statement ok
 CREATE TABLE gtestx (x int, b int DEFAULT 10) INHERITS (gtest1);  -- error
+
+statement ok
 CREATE TABLE gtestx (x int, b int GENERATED ALWAYS AS IDENTITY) INHERITS (gtest1);  -- error
+
+statement ok
 CREATE TABLE gtestx (x int, b int GENERATED ALWAYS AS (a * 22) STORED) INHERITS (gtest1);  -- ok, overrides parent
+
+statement ok
 \d+ gtestx
 CREATE TABLE gtestxx_1 (a int NOT NULL, b int);
 
 statement ok
 ALTER TABLE gtestxx_1 INHERIT gtest1;  -- error
+
+statement ok
 CREATE TABLE gtestxx_3 (a int NOT NULL, b int GENERATED ALWAYS AS (a * 2) STORED);
 
 statement ok
 ALTER TABLE gtestxx_3 INHERIT gtest1;  -- ok
+
+statement ok
 CREATE TABLE gtestxx_4 (b int GENERATED ALWAYS AS (a * 2) STORED, a int NOT NULL);
 
 statement ok
 ALTER TABLE gtestxx_4 INHERIT gtest1;  -- ok
+
+statement ok
 CREATE TABLE gtesty (x int, b int DEFAULT 55);
 
 statement ok
 CREATE TABLE gtest1_y () INHERITS (gtest0, gtesty);  -- error
+
+statement ok
 DROP TABLE gtesty;
 
 statement ok
@@ -244,6 +292,8 @@ CREATE TABLE gtesty (x int, b int);
 
 statement ok
 CREATE TABLE gtest1_y () INHERITS (gtest1, gtesty);  -- error
+
+statement ok
 DROP TABLE gtesty;
 
 statement ok
@@ -251,7 +301,11 @@ CREATE TABLE gtesty (x int, b int GENERATED ALWAYS AS (x * 22) STORED);
 
 statement ok
 CREATE TABLE gtest1_y () INHERITS (gtest1, gtesty);  -- error
+
+statement ok
 CREATE TABLE gtest1_y (b int GENERATED ALWAYS AS (x + 1) STORED) INHERITS (gtest1, gtesty);  -- ok
+
+statement ok
 \d gtest1_y
 CREATE TABLE gtestp (f1 int);
 
@@ -386,6 +440,9 @@ statement ok
 DROP TABLE gtest_varlena;
 
 statement ok
+CREATE TYPE double_int as (a int, b int);
+
+statement ok
 CREATE TABLE gtest4 (
     a int,
     b double_int GENERATED ALWAYS AS ((a * 2, a * 3)) STORED
@@ -421,7 +478,11 @@ CREATE TABLE gtest10 (a int PRIMARY KEY, b int, c int GENERATED ALWAYS AS (b * 2
 
 statement ok
 ALTER TABLE gtest10 DROP COLUMN b;  -- fails
+
+statement ok
 ALTER TABLE gtest10 DROP COLUMN b CASCADE;  -- drops c too
+
+statement ok
 \d gtest10
 CREATE TABLE gtest10a (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED);
 
@@ -451,9 +512,17 @@ SET ROLE regress_user11;
 
 statement ok
 SELECT a, b FROM gtest11s;  -- not allowed
+
+statement ok
 SELECT a, c FROM gtest11s;  -- allowed
+
+statement ok
 SELECT gf1(10);  -- not allowed
+
+statement ok
 SELECT a, c FROM gtest12s;  -- allowed
+
+statement ok
 RESET ROLE;
 
 statement ok
@@ -467,7 +536,11 @@ CREATE TABLE gtest20 (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORE
 
 statement ok
 INSERT INTO gtest20 (a) VALUES (10);  -- ok
+
+statement ok
 INSERT INTO gtest20 (a) VALUES (30);  -- violates constraint
+
+statement ok
 CREATE TABLE gtest20a (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED);
 
 statement ok
@@ -478,6 +551,8 @@ INSERT INTO gtest20a (a) VALUES (30);
 
 statement ok
 ALTER TABLE gtest20a ADD CHECK (b < 50);  -- fails on existing row
+
+statement ok
 CREATE TABLE gtest20b (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED);
 
 statement ok
@@ -491,11 +566,17 @@ ALTER TABLE gtest20b ADD CONSTRAINT chk CHECK (b < 50) NOT VALID;
 
 statement ok
 ALTER TABLE gtest20b VALIDATE CONSTRAINT chk;  -- fails on existing row
+
+statement ok
 CREATE TABLE gtest21a (a int PRIMARY KEY, b int GENERATED ALWAYS AS (nullif(a, 0)) STORED NOT NULL);
 
 statement ok
 INSERT INTO gtest21a (a) VALUES (1);  -- ok
+
+statement ok
 INSERT INTO gtest21a (a) VALUES (0);  -- violates constraint
+
+statement ok
 CREATE TABLE gtest21b (a int PRIMARY KEY, b int GENERATED ALWAYS AS (nullif(a, 0)) STORED);
 
 statement ok
@@ -503,11 +584,17 @@ ALTER TABLE gtest21b ALTER COLUMN b SET NOT NULL;
 
 statement ok
 INSERT INTO gtest21b (a) VALUES (1);  -- ok
+
+statement ok
 INSERT INTO gtest21b (a) VALUES (0);  -- violates constraint
+
+statement ok
 ALTER TABLE gtest21b ALTER COLUMN b DROP NOT NULL;
 
 statement ok
 INSERT INTO gtest21b (a) VALUES (0);  -- ok now
+
+statement ok
 CREATE TABLE gtest22a (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a / 2) STORED UNIQUE);
 
 statement ok
@@ -582,13 +669,21 @@ INSERT INTO gtest23a VALUES (1, 11), (2, 22), (3, 33);
 
 statement ok
 CREATE TABLE gtest23x (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED REFERENCES gtest23a (x) ON UPDATE CASCADE);  -- error
+
+statement ok
 CREATE TABLE gtest23x (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED REFERENCES gtest23a (x) ON DELETE SET NULL);  -- error
+
+statement ok
 CREATE TABLE gtest23b (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED REFERENCES gtest23a (x));
 
 statement ok
 \d gtest23b
 INSERT INTO gtest23b VALUES (1);  -- ok
+
+statement ok
 INSERT INTO gtest23b VALUES (5);  -- error
+
+statement ok
 DROP TABLE gtest23b;
 
 statement ok
@@ -605,17 +700,32 @@ CREATE TABLE gtest23q (a int PRIMARY KEY, b int REFERENCES gtest23p (y));
 
 statement ok
 INSERT INTO gtest23q VALUES (1, 2);  -- ok
+
+statement ok
 INSERT INTO gtest23q VALUES (2, 5);  -- error
+
+statement ok
 CREATE TABLE gtest24 (a int PRIMARY KEY, b gtestdomain1 GENERATED ALWAYS AS (a * 2) STORED);
 
 statement ok
 INSERT INTO gtest24 (a) VALUES (4);  -- ok
+
+statement ok
 INSERT INTO gtest24 (a) VALUES (6);  -- error
+
+statement ok
 CREATE TABLE gtest24nn (a int, b gtestdomainnn GENERATED ALWAYS AS (a * 2) STORED);
 
 statement ok
 INSERT INTO gtest24nn (a) VALUES (4);  -- ok
+
+statement ok
 INSERT INTO gtest24nn (a) VALUES (NULL);  -- error
+
+statement ok
+CREATE TYPE gtest_type AS (f1 integer, f2 text, f3 bigint);
+
+statement ok
 CREATE TABLE gtest28 OF gtest_type (f1 WITH OPTIONS GENERATED ALWAYS AS (f2 *2) STORED);
 
 statement ok
@@ -625,10 +735,14 @@ statement ok
 CREATE TABLE gtest_child PARTITION OF gtest_parent (
     f3 WITH OPTIONS GENERATED ALWAYS AS (f2 * 2) STORED
 ) FOR VALUES FROM ('2016-07-01') TO ('2016-08-01'); -- error
+
+statement ok
 CREATE TABLE gtest_child (f1 date NOT NULL, f2 bigint, f3 bigint GENERATED ALWAYS AS (f2 * 2) STORED);
 
 statement ok
 ALTER TABLE gtest_parent ATTACH PARTITION gtest_child FOR VALUES FROM ('2016-07-01') TO ('2016-08-01'); -- error
+
+statement ok
 DROP TABLE gtest_parent, gtest_child;
 
 statement ok
@@ -637,6 +751,8 @@ CREATE TABLE gtest_parent (f1 date NOT NULL, f2 bigint, f3 bigint GENERATED ALWA
 statement ok
 CREATE TABLE gtest_child PARTITION OF gtest_parent
   FOR VALUES FROM ('2016-07-01') TO ('2016-08-01');  -- inherits gen expr
+
+statement ok
 CREATE TABLE gtest_child2 PARTITION OF gtest_parent (
     f3 WITH OPTIONS GENERATED ALWAYS AS (f2 * 22) STORED  -- overrides gen expr
 ) FOR VALUES FROM ('2016-08-01') TO ('2016-09-01');
@@ -656,6 +772,8 @@ CREATE TABLE gtest_child3 (f1 date NOT NULL, f2 bigint, f3 bigint);
 
 statement ok
 ALTER TABLE gtest_parent ATTACH PARTITION gtest_child3 FOR VALUES FROM ('2016-09-01') TO ('2016-10-01'); -- error
+
+statement ok
 DROP TABLE gtest_child3;
 
 statement ok
@@ -663,6 +781,8 @@ CREATE TABLE gtest_child3 (f1 date NOT NULL, f2 bigint, f3 bigint DEFAULT 42);
 
 statement ok
 ALTER TABLE gtest_parent ATTACH PARTITION gtest_child3 FOR VALUES FROM ('2016-09-01') TO ('2016-10-01'); -- error
+
+statement ok
 DROP TABLE gtest_child3;
 
 statement ok
@@ -670,6 +790,8 @@ CREATE TABLE gtest_child3 (f1 date NOT NULL, f2 bigint, f3 bigint GENERATED ALWA
 
 statement ok
 ALTER TABLE gtest_parent ATTACH PARTITION gtest_child3 FOR VALUES FROM ('2016-09-01') TO ('2016-10-01'); -- error
+
+statement ok
 DROP TABLE gtest_child3;
 
 statement ok
@@ -728,7 +850,11 @@ SELECT * FROM gtest25 ORDER BY a;
 
 statement ok
 ALTER TABLE gtest25 ADD COLUMN x int GENERATED ALWAYS AS (b * 4) STORED;  -- error
+
+statement ok
 ALTER TABLE gtest25 ADD COLUMN x int GENERATED ALWAYS AS (z * 4) STORED;  -- error
+
+statement ok
 ALTER TABLE gtest25 ADD COLUMN c int DEFAULT 42,
   ADD COLUMN x int GENERATED ALWAYS AS (c * 4) STORED;
 
@@ -755,6 +881,8 @@ INSERT INTO gtest27 (a, b) VALUES (3, 7), (4, 11);
 
 statement ok
 ALTER TABLE gtest27 ALTER COLUMN a TYPE text;  -- error
+
+statement ok
 ALTER TABLE gtest27 ALTER COLUMN x TYPE numeric;
 
 statement ok
@@ -763,7 +891,11 @@ SELECT * FROM gtest27;
 
 statement ok
 ALTER TABLE gtest27 ALTER COLUMN x TYPE boolean USING x <> 0;  -- error
+
+statement ok
 ALTER TABLE gtest27 ALTER COLUMN x DROP DEFAULT;  -- error
+
+statement ok
 ALTER TABLE gtest27
   DROP COLUMN x,
   ALTER COLUMN a TYPE bigint,
@@ -775,6 +907,8 @@ statement ok
 ALTER TABLE gtest27
   ALTER COLUMN a TYPE float8,
   ALTER COLUMN b TYPE float8;  -- error
+
+statement ok
 \d gtest27
 SELECT * FROM gtest27;
 
@@ -789,7 +923,11 @@ INSERT INTO gtest29 (a) VALUES (3), (4);
 
 statement ok
 ALTER TABLE gtest29 ALTER COLUMN a DROP EXPRESSION;  -- error
+
+statement ok
 ALTER TABLE gtest29 ALTER COLUMN a DROP EXPRESSION IF EXISTS;  -- notice
+
+statement ok
 ALTER TABLE gtest29 ALTER COLUMN b DROP EXPRESSION;
 
 statement ok
@@ -804,6 +942,8 @@ SELECT * FROM gtest29;
 statement ok
 \d gtest29
 ALTER TABLE gtest29 DROP COLUMN a;  -- should not drop b
+
+statement ok
 \d gtest29
 CREATE TABLE gtest30 (
     a int,
@@ -832,9 +972,13 @@ CREATE TABLE gtest30_1 () INHERITS (gtest30);
 
 statement ok
 ALTER TABLE ONLY gtest30 ALTER COLUMN b DROP EXPRESSION;  -- error
+
+statement ok
 \d gtest30
 \d gtest30_1
 ALTER TABLE gtest30_1 ALTER COLUMN b DROP EXPRESSION;  -- error
+
+statement ok
 CREATE TABLE gtest30_1_1 () INHERITS (gtest30_1);
 
 statement ok
@@ -852,7 +996,11 @@ CREATE TABLE gtest_leaf PARTITION OF gtest_node FOR VALUES IN (1);
 
 statement ok
 ALTER TABLE gtest_node ALTER COLUMN c DROP EXPRESSION;  -- fails
+
+statement ok
 ALTER TABLE ONLY gtest_root ALTER COLUMN c DROP EXPRESSION;  -- fails
+
+statement ok
 ALTER TABLE gtest_root ALTER COLUMN c DROP EXPRESSION;
 
 statement ok
@@ -864,13 +1012,6 @@ CREATE TABLE gtest26 (
     a int PRIMARY KEY,
     b int GENERATED ALWAYS AS (a * 2) STORED
 );
-
-statement ok
-LANGUAGE plpgsql
-AS $$
-BEGIN
-  IF tg_op IN ('DELETE', 'UPDATE') THEN
-    RAISE INFO '%: %: old = %', TG_NAME, TG_WHEN, OLD;
 
 statement ok
 END IF;
@@ -896,8 +1037,6 @@ END IF;
 statement ok
 END
 $$;
-
-statement ok
 CREATE TRIGGER gtest1 BEFORE DELETE OR UPDATE ON gtest26
   FOR EACH ROW
   WHEN (OLD.b < 0)  -- ok
@@ -943,19 +1082,11 @@ statement ok
 DROP TRIGGER gtest3 ON gtest26;
 
 statement ok
-LANGUAGE plpgsql
-AS $$
-BEGIN
-  RAISE NOTICE 'OK';
-
-statement ok
 RETURN NEW;
 
 statement ok
 END
 $$;
-
-statement ok
 CREATE TRIGGER gtest11 BEFORE UPDATE OF b ON gtest26
   FOR EACH ROW
 UPDATE gtest26 SET a = 1 WHERE a = 0;
@@ -967,12 +1098,6 @@ statement ok
 TRUNCATE gtest26;
 
 statement ok
-LANGUAGE plpgsql
-AS $$
-BEGIN
-  NEW.a = 10;
-
-statement ok
 NEW.b = 300;
 
 statement ok
@@ -980,8 +1105,6 @@ RETURN NEW;
 
 statement ok
 $$;
-
-statement ok
 CREATE TRIGGER gtest12_01 BEFORE UPDATE ON gtest26
   FOR EACH ROW
 CREATE TRIGGER gtest12_02 BEFORE UPDATE ON gtest26
@@ -1018,12 +1141,6 @@ statement ok
 CREATE TABLE gtest_rule_log (op text, old_b int, new_b int);
 
 statement ok
-DO ALSO INSERT INTO gtest_rule_log VALUES ('UPD', OLD.b, NEW.b);
-
-statement ok
-DO ALSO INSERT INTO gtest_rule_log VALUES ('INS', NULL, NEW.b);
-
-statement ok
 INSERT INTO gtest_rule (a) VALUES (1);
 
 statement ok
@@ -1037,9 +1154,6 @@ SELECT * FROM gtest_rule_log;
 
 statement ok
 DROP TABLE gtest_rule_log;
-
-statement ok
-DO INSTEAD NOTHING;
 
 statement ok
 UPDATE gtest_rule SET a = 100;

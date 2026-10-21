@@ -1,103 +1,20 @@
 # Converted from PostgreSQL regress: polymorphism.sql
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
-statement ok
-select x + 1
-$$ language sql;
-
-statement ok
-select polyf(42) as int, polyf(4.5) as num;
-
-statement ok
+statement error
 select polyf(point(3,4));  -- fail for lack of + operator
-  select array[x + 1, x + 2]
-$$ language sql;
 
-statement ok
-select polyf(42) as int, polyf(4.5) as num;
-
-statement ok
-select x[1]
-$$ language sql;
-
-statement ok
-select polyf(array[2,4]) as int, polyf(array[4.5, 7.7]) as num;
-
-statement ok
+statement error
 select polyf(stavalues1) from pg_statistic;  -- fail, can't infer element type
-  select x
-$$ language sql;
 
-statement ok
-select polyf(array[2,4]) as int, polyf(array[4.5, 7.7]) as num;
-
-statement ok
+statement error
 select polyf(stavalues1) from pg_statistic;  -- fail, can't infer element type
-  select array[x + 1, x + 2]
-$$ language sql;
 
-statement ok
-select array[lower(x), upper(x)]
-$$ language sql;
-
-statement ok
-select polyf(int4range(42, 49)) as int, polyf(float8range(4.5, 7.8)) as num;
-
-statement ok
-select array[x, y]
-$$ language sql;
-
-statement ok
-select polyf(2, 4) as int, polyf(2, 4.5) as num;
-
-statement ok
-select array[lower(x), upper(x), y, z]
-$$ language sql;
-
-statement ok
-select polyf(int4range(42, 49), 11, 2::smallint) as int, polyf(float8range(4.5, 7.8), 7.8, 11::real) as num;
-
-statement ok
+statement error
 select polyf(int4range(42, 49), 11, 4.5) as fail;  -- range type doesn't fit
-  select array[lower(x), upper(x), y, z]
-$$ language sql;
 
-statement ok
-select polyf(multirange(int4range(42, 49)), 11, 2::smallint) as int, polyf(multirange(float8range(4.5, 7.8)), 7.8, 11::real) as num;
-
-statement ok
+statement error
 select polyf(multirange(int4range(42, 49)), 11, 4.5) as fail;  -- range type doesn't fit
-  select array[x + 1, x + 2]
-$$ language sql;
-
-statement ok
-select x
-$$ language sql;
-
-statement ok
-select polyf(int4range(42, 49), array[11]) as int, polyf(float8range(4.5, 7.8), array[7]) as num;
-
-statement ok
-select array[x + 1, x + 2]
-$$ language sql;
-
-statement ok
-select x
-$$ language sql;
-
-statement ok
-select polyf(multirange(int4range(42, 49)), array[11]) as int, polyf(multirange(float8range(4.5, 7.8)), array[7]) as num;
-
-statement ok
-c anycompatible, d anycompatible,
-                      OUT x anyarray, OUT y anycompatiblearray)
-as $$
-  select a || b, array[c, d]
-$$ language sql;
-
-statement ok
-select x, pg_typeof(x), y, pg_typeof(y)
-  from polyf(11, array[1, 2], 42, 34.5);
 
 query TTTT rowsort
 select x, pg_typeof(x), y, pg_typeof(y)
@@ -111,13 +28,9 @@ select x, pg_typeof(x), y, pg_typeof(y)
 ----
 {11,1,2}	integer[]	{"(1,2)","(3,4)"}	point[]
 
-statement ok
+statement error
 select x, pg_typeof(x), y, pg_typeof(y)
   from polyf(11, array[1, 2.2], 42, 34.5);  -- fail
-                    c anycompatible, d anycompatible);
-
-statement ok
-as 'select multirange($1);' language sql;
 
 statement ok
 select polyf(int4range(1,10));
@@ -126,16 +39,10 @@ statement error
 select polyf(null);
 
 statement ok
-as 'select lower($1);' language sql;
-
-statement ok
 select polyf(int4multirange(int4range(1,10), int4range(20,30)));
 
 statement error
 select polyf(null);
-
-statement ok
-as 'select multirange($1);' language sql;
 
 statement ok
 select polyf(int4range(1,10));
@@ -144,7 +51,10 @@ statement error
 select polyf(null);
 
 statement ok
-as 'select range_merge($1);' language sql;
+select polyf(int4multirange(int4range(1,10), int4range(20,30)));
+
+statement error
+select polyf(null);
 
 statement ok
 select polyf(int4multirange(int4range(1,10), int4range(20,30)));
@@ -153,232 +63,10 @@ statement error
 select polyf(null);
 
 statement ok
-as 'select range_merge($1);' language sql;
-
-statement ok
 select polyf(int4multirange(int4range(1,10), int4range(20,30)));
 
 statement error
 select polyf(null);
-
-statement ok
-as 'select lower($1);' language sql;
-
-statement ok
-select polyf(int4multirange(int4range(1,10), int4range(20,30)));
-
-statement error
-select polyf(null);
-
-statement ok
-'select $1' LANGUAGE SQL;
-
-statement ok
-'select $1' LANGUAGE SQL;
-
-statement ok
-'select $1 || $2' LANGUAGE SQL;
-
-statement ok
-'select $1 || $2' LANGUAGE SQL;
-
-statement ok
-'select $1' LANGUAGE SQL;
-
-statement ok
-'select $1' LANGUAGE SQL;
-
-statement ok
-'select $1+$2+$3' language sql strict;
-
-statement ok
-'select $1' LANGUAGE SQL;
-
-statement ok
-'select $1' LANGUAGE SQL;
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-STYPE = anyarray, FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-STYPE = anyarray, FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-STYPE = anyarray, FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-STYPE = anyarray, INITCOND = '{}');
-
-statement ok
-STYPE = anyarray, FINALFUNC = ffp, INITCOND = '{}');
-
-statement ok
-STYPE = anyarray, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-INITCOND = '{}');
-
-statement ok
-STYPE = anyarray, FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-STYPE = anyarray, INITCOND = '{}');
-
-statement ok
-STYPE = anyarray, FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-STYPE = anyarray, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-STYPE = anyarray, FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-STYPE = anyarray, FINALFUNC = ffnp, INITCOND = '{}');
-
-statement ok
-STYPE = anyelement, INITCOND = '0');
 
 statement ok
 create temp table t(f1 int, f2 int[], f3 text);
@@ -480,30 +168,11 @@ statement ok
 select mysum2(f1, f1 + 1) from t;
 
 statement ok
-begin
-  raise notice 'bleat %', $1;
-
-statement ok
 return $1;
 
 statement ok
 end$$ language plpgsql;
-
-statement ok
-select case when $1 then $2 else $3 end $$ language sql;
-
-statement ok
-select f1, sql_if(f1 > 0, bleat(f1), bleat(f1 + 1)) from int4_tbl;
-
-statement ok
 select q2, sql_if(q2 > 0, q2, q2 + 1) from int8_tbl;
-
-statement ok
-(
-    sfunc = array_larger,
-    stype = anyarray,
-    initcond = '{}'
-);
 
 statement ok
 SELECT array_larger_accum(i)
@@ -512,13 +181,6 @@ FROM (VALUES (ARRAY[1,2]), (ARRAY[3,4])) as t(i);
 statement ok
 SELECT array_larger_accum(i)
 FROM (VALUES (ARRAY[row(1,2),row(3,4)]), (ARRAY[row(5,6),row(7,8)])) as t(i);
-
-statement ok
-returns anyarray
-  as $$
-begin
-  if grp is null then
-    return array[ad];
 
 statement ok
 end if;
@@ -538,40 +200,7 @@ $$
   language plpgsql immutable;
 
 statement ok
-SFUNC = add_group,
-  STYPE = anyarray
-);
-
-statement ok
 select build_group(q1,3) from int8_tbl;
-
-statement ok
-SFUNC = add_group,
-  STYPE = int2[]
-);
-
-statement ok
-SFUNC = add_group,
-  STYPE = int8[]
-);
-
-statement ok
-'select $1 || $2' language sql immutable;
-
-statement ok
-'select $1[1]' language sql strict immutable;
-
-statement ok
-SFUNC = array_append,
-  STYPE = float8[],
-  FINALFUNC = first_el
-);
-
-statement ok
-SFUNC = first_el_transfn,
-  STYPE = anyarray,
-  FINALFUNC = first_el
-);
 
 statement ok
 select first_el_agg_f8(x::float8) from generate_series(1,10) x;
@@ -594,15 +223,12 @@ select max(histogram_bounds) from pg_stats where tablename = 'pg_am';
 
 statement ok
 select array_in('{1,2,3}','int4'::regtype,-1);  -- this has historically worked
+
+statement ok
 select * from array_in('{1,2,3}','int4'::regtype,-1);  -- this not
+
+statement ok
 select anyrange_in('[10,20)','int4range'::regtype,-1);
-
-statement ok
-select min($1[i]) from generate_subscripts($1,1) g(i)
-$$ language sql immutable strict;
-
-statement ok
-select myleast(10, 1, 20, 33);
 
 statement ok
 select myleast(1.1, 0.22, 0.55);
@@ -612,6 +238,8 @@ select myleast('z'::text);
 
 statement ok
 select myleast(); -- fail
+
+statement ok
 select myleast(variadic array[1,2,3,4,-1]);
 
 statement ok
@@ -621,12 +249,7 @@ statement ok
 select myleast(variadic array[]::int[]);
 
 statement ok
-select array_to_string($2, $1);
-
-statement ok
 $$ language sql immutable strict;
-
-statement ok
 select concat('%', 1, 2, 3, 4, 5);
 
 statement ok
@@ -639,12 +262,7 @@ statement ok
 select concat('|', variadic array[]::int[]);
 
 statement ok
-select array_prepend($1, $2);
-
-statement ok
 $$ language sql immutable strict;
-
-statement ok
 select formarray(1,2,3,4,5);
 
 statement ok
@@ -652,23 +270,42 @@ select formarray(1.1, variadic array[1.2,55.5]);
 
 statement ok
 select formarray(1.1, array[1.2,55.5]); -- fail without variadic
+
+statement ok
 select formarray(1, 'x'::text); -- fail, type mismatch
+
+statement ok
 select formarray(1, variadic array['x'::text]); -- fail, type mismatch
+
+statement ok
 select pg_typeof(null);           -- unknown
+
+statement ok
 select pg_typeof(0);              -- integer
+
+statement ok
 select pg_typeof(0.0);            -- numeric
+
+statement ok
 select pg_typeof(1+1 = 2);        -- boolean
+
+statement ok
 select pg_typeof('x');            -- unknown
+
+statement ok
 select pg_typeof('' || '');       -- text
+
+statement ok
 select pg_typeof(pg_typeof(0));   -- regtype
+
+statement ok
 select pg_typeof(array[1.2,55.5]); -- numeric[]
+
+statement ok
 select pg_typeof(myleast(10, 1, 20, 33));  -- polymorphic input
-  select $1 + $2;
 
 statement ok
 $$ language sql;
-
-statement ok
 select dfunc();
 
 statement ok
@@ -679,71 +316,53 @@ select dfunc(10, 20);
 
 statement ok
 select dfunc(10, 20, 30);  -- fail
-  select $1 + $2;
 
 statement ok
 $$ language sql;
-
-statement ok
-select $1 + $2;
-
-statement ok
 $$ language sql;
-
-statement ok
 select dfunc();
 
 statement ok
 \df dfunc
-  select $1 + $2;
-
-statement ok
 $$ language sql;
-
-statement ok
 select dfunc();
 
 statement ok
-select $1 || ', ' || $2;
-
-statement ok
 $$ language sql;
-
-statement ok
 select dfunc();  -- fail: which dfunc should be called? int or text
+
+statement ok
 select dfunc('Hi');  -- ok
+
+statement ok
 select dfunc('Hi', 'City');  -- ok
+
+statement ok
 select dfunc(0);  -- ok
+
+statement ok
 select dfunc(10, 20);  -- ok
-  select 2;
 
 statement ok
 $$ language sql;
-
-statement ok
-select 4;
-
-statement ok
 $$ language sql;
-
-statement ok
 select dfunc();  -- fail
+
+statement ok
 select dfunc(1);  -- fail
+
+statement ok
 select dfunc(1, 2);  -- fail
+
+statement ok
 select dfunc(1, 2, 3);  -- ok
+
+statement ok
 select dfunc(1, 2, 3, 4);  -- ok
-  select 1;
 
 statement ok
 $$ language sql;
-
-statement ok
-select 'Hello, ' || $1::text;
-
-statement ok
 $$ language sql;
-
-statement ok
 select dfunc();
 
 statement ok
@@ -756,10 +375,9 @@ statement ok
 select dfunc('City'::text);
 
 statement ok
-$$ select array_upper($1, 1) $$ language sql;
+select dfunc();  -- fail
 
 statement ok
-select dfunc();  -- fail
 select dfunc(10);
 
 statement ok
@@ -771,6 +389,8 @@ $$ select array_upper($1, 1) $$ language sql;
 
 statement ok
 select dfunc();  -- now ok
+
+statement ok
 select dfunc(10);
 
 statement ok
@@ -782,35 +402,16 @@ $$ select array_upper($1, 1) $$ language sql;
 
 statement ok
 \df dfunc
-  select 3;
-
-statement ok
 $$ language sql;
-
-statement ok
-select 2;
-
-statement ok
 $$ language sql;
-
-statement ok
-select $1;
-
-statement ok
 $$ language sql;
-
-statement ok
 select dfunc(1);  -- fail
+
+statement ok
 select dfunc('Hi');
 
 statement ok
-returns table (a int, b int, c int, d int) as $$
-  select $1, $2, $3, $4;
-
-statement ok
 $$ language sql;
-
-statement ok
 select (dfunc(10,20,30)).*;
 
 statement ok
@@ -824,6 +425,8 @@ select * from dfunc(b := 10, a := 20);
 
 statement ok
 select * from dfunc(0);  -- fail
+
+statement ok
 select * from dfunc(1,2);
 
 statement ok
@@ -834,17 +437,21 @@ select * from dfunc(1,2,d := 3);
 
 statement ok
 select * from dfunc(x := 20, b := 10, x := 30);  -- fail, duplicate name
+
+statement ok
 select * from dfunc(10, b := 20, 30);  -- fail, named args must be last
+
+statement ok
 select * from dfunc(x := 10, b := 20, c := 30);  -- fail, unknown param
+
+statement ok
 select * from dfunc(10, 10, a := 20);  -- fail, a overlaps positional parameter
+
+statement ok
 select * from dfunc(1,c := 2,d := 3); -- fail, no value for b
-  returns table (a varchar, b numeric, c date) as $$
-  select $1, $2, $3;
 
 statement ok
 $$ language sql;
-
-statement ok
 select (dfunc('Hello World', 20, '2009-07-25'::date)).*;
 
 statement ok
@@ -861,13 +468,9 @@ select * from dfunc('Hello World', c := '2009-07-25'::date, b := 20);
 
 statement ok
 select * from dfunc('Hello World', c := 20, b := '2009-07-25'::date);  -- fail
-returns record as $$
-  select $1, $2;
 
 statement ok
 $$ language sql;
-
-statement ok
 select (dfunc()).*;
 
 statement ok
@@ -898,33 +501,25 @@ returns record as $$
 
 statement ok
 $$ language sql;
-
-statement ok
 create or replace function dfunc(a varchar = 'def a', out _a varchar, numeric = NULL, out _c numeric)
 returns record as $$
   select $1, $2;
 
 statement ok
 $$ language sql;
-
-statement ok
 select testpolym(37);
 
 statement ok
 select * from testpolym(37);
 
 statement ok
-returns anyelement as $$
-  select case when $3 then $1 else $2 end;
-
-statement ok
 $$ language sql;
-
-statement ok
 select dfunc(1,2);
 
 statement ok
 select dfunc('a'::text, 'b'); -- positional notation with default
+
+statement ok
 select dfunc(a := 1, b := 2);
 
 statement ok
@@ -932,14 +527,32 @@ select dfunc(a := 'a'::text, b := 'b');
 
 statement ok
 select dfunc(a := 'a'::text, b := 'b', flag := false); -- named notation
+
+statement ok
 select dfunc(b := 'b'::text, a := 'a'); -- named notation with default
+
+statement ok
 select dfunc(a := 'a'::text, flag := true); -- named notation with default
+
+statement ok
 select dfunc(a := 'a'::text, flag := false); -- named notation with default
+
+statement ok
 select dfunc(b := 'b'::text, a := 'a', flag := true); -- named notation
+
+statement ok
 select dfunc('a'::text, 'b', false); -- full positional notation
+
+statement ok
 select dfunc('a'::text, 'b', flag := false); -- mixed notation
+
+statement ok
 select dfunc('a'::text, 'b', true); -- full positional notation
+
+statement ok
 select dfunc('a'::text, 'b', flag := true); -- mixed notation
+
+statement ok
 select dfunc(a => 1, b => 2);
 
 statement ok
@@ -947,14 +560,32 @@ select dfunc(a => 'a'::text, b => 'b');
 
 statement ok
 select dfunc(a => 'a'::text, b => 'b', flag => false); -- named notation
+
+statement ok
 select dfunc(b => 'b'::text, a => 'a'); -- named notation with default
+
+statement ok
 select dfunc(a => 'a'::text, flag => true); -- named notation with default
+
+statement ok
 select dfunc(a => 'a'::text, flag => false); -- named notation with default
+
+statement ok
 select dfunc(b => 'b'::text, a => 'a', flag => true); -- named notation
+
+statement ok
 select dfunc('a'::text, 'b', false); -- full positional notation
+
+statement ok
 select dfunc('a'::text, 'b', flag => false); -- mixed notation
+
+statement ok
 select dfunc('a'::text, 'b', true); -- full positional notation
+
+statement ok
 select dfunc('a'::text, 'b', flag => true); -- mixed notation
+
+statement ok
 select dfunc(a =>-1);
 
 statement ok
@@ -968,9 +599,6 @@ select dfunc(a =>--comment to be removed by psql
   1);
 
 statement ok
-declare r integer;
-
-statement ok
 begin
     select dfunc(a=>-- comment
       1) into r;
@@ -980,8 +608,6 @@ raise info 'r = %', r;
 
 statement ok
 $$;
-
-statement ok
 CREATE VIEW dfview AS
    SELECT q1, q2,
      dfunc(q1,q2, flag := q1>q2) as c3,
@@ -996,37 +622,19 @@ statement ok
 drop view dfview;
 
 statement ok
-returns anycompatible as $$
-  select greatest($1, $2)
-$$ language sql;
-
-statement ok
-select x, pg_typeof(x) from anyctest(11, 12) x;
-
-statement ok
 select x, pg_typeof(x) from anyctest(11, 12.3) x;
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, point(1,2)) x;  -- fail
-select x, pg_typeof(x) from anyctest('11', '12.3') x;  -- defaults to text
-returns anycompatiblearray as $$
-  select array[$1, $2]
-$$ language sql;
 
 statement ok
-select x, pg_typeof(x) from anyctest(11, 12) x;
+select x, pg_typeof(x) from anyctest('11', '12.3') x;  -- defaults to text
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, 12.3) x;
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, array[1,2]) x;  -- fail
-returns anycompatiblearray as $$
-  select array[$1] || $2
-$$ language sql;
-
-statement ok
-select x, pg_typeof(x) from anyctest(11, array[12]) x;
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, array[12.3]) x;
@@ -1039,82 +647,45 @@ select x, pg_typeof(x) from anyctest(12.3, '{13,14.4}') x;
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, array[point(1,2)]) x;  -- fail
-select x, pg_typeof(x) from anyctest(11, 12) x;  -- fail
-returns anycompatiblerange as $$
-  select $2
-$$ language sql;
 
 statement ok
-select x, pg_typeof(x) from anyctest(11, int4range(4,7)) x;
+select x, pg_typeof(x) from anyctest(11, 12) x;  -- fail
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, numrange(4,7)) x;
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, 12) x;  -- fail
-select x, pg_typeof(x) from anyctest(11.2, int4range(4,7)) x;  -- fail
-select x, pg_typeof(x) from anyctest(11.2, '[4,7)') x;  -- fail
-returns anycompatible as $$
-  select lower($1) + upper($2)
-$$ language sql;
 
 statement ok
-select x, pg_typeof(x) from anyctest(int4range(11,12), int4range(4,7)) x;
+select x, pg_typeof(x) from anyctest(11.2, int4range(4,7)) x;  -- fail
+
+statement ok
+select x, pg_typeof(x) from anyctest(11.2, '[4,7)') x;  -- fail
 
 statement ok
 select x, pg_typeof(x) from anyctest(int4range(11,12), numrange(4,7)) x; -- fail
-returns anycompatiblerange as $$
-  select $1
-$$ language sql;
-
-statement ok
-returns anycompatiblemultirange as $$
-  select $2
-$$ language sql;
-
-statement ok
-select x, pg_typeof(x) from anyctest(11, multirange(int4range(4,7))) x;
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, multirange(numrange(4,7))) x;
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, 12) x;  -- fail
-select x, pg_typeof(x) from anyctest(11.2, multirange(int4range(4,7))) x;  -- fail
-select x, pg_typeof(x) from anyctest(11.2, '{[4,7)}') x;  -- fail
-returns anycompatible as $$
-  select lower($1) + upper($2)
-$$ language sql;
 
 statement ok
-select x, pg_typeof(x) from anyctest(multirange(int4range(11,12)), multirange(int4range(4,7))) x;
+select x, pg_typeof(x) from anyctest(11.2, multirange(int4range(4,7))) x;  -- fail
+
+statement ok
+select x, pg_typeof(x) from anyctest(11.2, '{[4,7)}') x;  -- fail
 
 statement ok
 select x, pg_typeof(x) from anyctest(multirange(int4range(11,12)), multirange(numrange(4,7))) x; -- fail
-returns anycompatiblemultirange as $$
-  select $1
-$$ language sql;
-
-statement ok
-returns anycompatiblearray as $$
-  select array[$1, $2]
-$$ language sql;
-
-statement ok
-select x, pg_typeof(x) from anyctest(11, 12) x;
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, 12.3) x;
 
 statement ok
 select x, pg_typeof(x) from anyctest(array[11], array[1,2]) x;  -- fail
-                         c anycompatible, d anycompatible)
-returns anycompatiblearray as $$
-  select array[c, d]
-$$ language sql;
-
-statement ok
-select x, pg_typeof(x) from anyctest(11, array[1, 2], 42, 34.5) x;
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, array[1, 2], point(1,2), point(3,4)) x;
@@ -1124,15 +695,6 @@ select x, pg_typeof(x) from anyctest(11, '{1,2}', point(1,2), '(3,4)') x;
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, array[1, 2.2], 42, 34.5) x;  -- fail
-                       c anycompatible, d anycompatible);
-
-statement ok
-returns anycompatiblearray as $$
-  select $1
-$$ language sql;
-
-statement ok
-select x, pg_typeof(x) from anyctest(11, 12) x;
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, 12.2) x;
@@ -1142,6 +704,8 @@ select x, pg_typeof(x) from anyctest(11, '12') x;
 
 statement ok
 select x, pg_typeof(x) from anyctest(11, '12.2') x;  -- fail
+
+statement ok
 select x, pg_typeof(x) from anyctest(variadic array[11, 12]) x;
 
 statement ok

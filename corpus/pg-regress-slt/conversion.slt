@@ -5,15 +5,7 @@ statement ok
 \getenv libdir PG_LIBDIR
 \getenv dlsuffix PG_DLSUFFIX
 \set regresslib :libdir '/regress' :dlsuffix
-    AS :'regresslib', 'test_enc_setup'
-    LANGUAGE C STRICT;
-
-statement ok
 SELECT FROM test_enc_setup();
-
-statement ok
-AS :'regresslib', 'test_enc_conversion'
-    LANGUAGE C STRICT;
 
 statement ok
 CREATE USER regress_conversion_user WITH NOCREATEDB NOCREATEROLE;
@@ -84,8 +76,6 @@ return;
 
 statement ok
 $$;
-
-statement ok
 CREATE TABLE utf8_verification_inputs (inbytes bytea, description text PRIMARY KEY);
 
 statement ok

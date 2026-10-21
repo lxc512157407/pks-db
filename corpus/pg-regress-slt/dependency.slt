@@ -97,9 +97,6 @@ statement ok
 CREATE TABLE deptest (a serial primary key, b text);
 
 statement ok
-AS $$ BEGIN END; $$;
-
-statement ok
 CREATE TABLE deptest2 (f1 int);
 
 statement ok
@@ -110,6 +107,9 @@ ALTER TABLE deptest2 ALTER f1 SET DEFAULT nextval('ss1');
 
 statement ok
 ALTER SEQUENCE ss1 OWNED BY deptest2.f1;
+
+statement ok
+CREATE TYPE deptest_t AS (a int);
 
 statement ok
 SELECT typowner = relowner

@@ -21,14 +21,7 @@ INSERT INTO clean_aborted_self (key, data) VALUES (-1, 'just to allocate metapag
 
 statement ok
 SELECT pg_relation_size('clean_aborted_self_key') AS clean_aborted_self_key_before \gset
-BEGIN
-    FOR i IN 1..100 LOOP
-        BEGIN
-            IF EXISTS(SELECT * FROM clean_aborted_self WHERE key > 0 AND key < 100) THEN
-	        RAISE data_corrupted USING MESSAGE = 'these rows should not exist';
-
-statement ok
-END IF;
+            END IF;
 
 statement ok
 INSERT INTO clean_aborted_self SELECT g.i, 'rolling back in a sec' FROM generate_series(1, 100) g(i);
@@ -41,7 +34,3 @@ EXCEPTION WHEN reading_sql_data_not_permitted THEN END;
 
 statement ok
 END LOOP;
-
-statement ok
-SELECT :clean_aborted_self_key_before AS size_before, pg_relation_size('clean_aborted_self_key') size_after
-WHERE :clean_aborted_self_key_before != pg_relation_size('clean_aborted_self_key');

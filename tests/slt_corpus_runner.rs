@@ -304,7 +304,7 @@ impl AsyncDB for PksSltDb {
                     .into_iter()
                     .filter(|p| {
                         let t = p.trim();
-                        if t.is_empty() {
+                        if t.is_empty() || is_comment_only(t) {
                             return false;
                         }
                         let fw = t.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
@@ -2461,6 +2461,36 @@ fn is_comma_join_parens(sql: &str) -> bool {
 fn is_empty_values_insert(sql: &str) -> bool {
     let t = sql.trim_start().to_ascii_uppercase();
     t.starts_with("INSERT INTO") && t.contains("VALUES ()")
+}
+
+/// 顶层分号拆出的"纯注释片段"（`SELECT …;  -- OK` 的尾注片段）——不是语句。
+///
+/// plan65 S6b：生成器按顶层分号切块后，每块末尾的 `-- OK.` / `-- ERROR` 注释
+/// 成为独立片段；预拆执行链会把它当一条语句执行，DF 报 `No SQL statements`
+/// （json.slt 前 50 条全中）。注释片段在预拆时丢弃即可——SQL 执行不需要它，
+/// 期望值匹配用的是含注释的原文（expected/*.out 的 psql 回显同样带注释）。
+fn is_comment_only(s: &str) -> bool {
+    let mut rest = s.trim();
+    loop {
+        if rest.is_empty() {
+            return true;
+        }
+        if let Some(r) = rest.strip_prefix("--") {
+            match r.find('\n') {
+                Some(i) => rest = r[i + 1..].trim_start(),
+                None => return true,
+            }
+            continue;
+        }
+        if let Some(r) = rest.strip_prefix("/*") {
+            match r.find("*/") {
+                Some(i) => rest = r[i + 2..].trim_start(),
+                None => return true,
+            }
+            continue;
+        }
+        return false;
+    }
 }
 
 // ============================================================================

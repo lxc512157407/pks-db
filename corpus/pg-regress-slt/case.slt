@@ -280,9 +280,6 @@ UPDATE CASE_TBL
 statement ok
 SELECT * FROM CASE_TBL;
 
-statement ok
-'begin return $1; end' language plpgsql volatile;
-
 query T rowsort
 SELECT CASE
   (CASE vol('bar')
@@ -296,40 +293,16 @@ SELECT CASE
 ----
 bar recognized
 
-statement ok
-'begin return $1::foodomain; end' language plpgsql volatile;
-
-statement ok
-'SELECT CASE $2::text WHEN $1::text THEN true ELSE false END' language sql;
-
-statement ok
-leftarg = foodomain, rightarg = foodomain);
-
 query T rowsort
 SELECT CASE volfoo('bar') WHEN 'foo'::foodomain THEN 'is foo' ELSE 'is not foo' END;
 ----
 is not foo
 
 statement ok
-'declare x arrdomain;
-
-statement ok
-begin
-     x := array[$1,$2];
-
-statement ok
 return x;
 
 statement ok
 end' language plpgsql volatile;
-
-statement ok
-'begin return array_eq($1, $2); end' language plpgsql;
-
-statement ok
-leftarg = arrdomain, rightarg = arrdomain);
-
-statement ok
 SELECT CASE make_ad(1,2)
   WHEN array[2,4]::arrdomain THEN 'wrong'
   WHEN array[2,5]::arrdomain THEN 'still wrong'

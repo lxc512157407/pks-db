@@ -10,24 +10,6 @@ SELECT getdatabaseencoding() <> 'UTF8' AS skip_test \gset
 \getenv libdir PG_LIBDIR
 \getenv dlsuffix PG_DLSUFFIX
 \set regresslib :libdir '/regress' :dlsuffix
-    AS :'regresslib' LANGUAGE C STRICT;
-
-statement ok
-AS :'regresslib' LANGUAGE C STRICT;
-
-statement ok
-AS :'regresslib' LANGUAGE C STRICT;
-
-statement ok
-AS :'regresslib' LANGUAGE C STRICT;
-
-statement ok
-AS :'regresslib' LANGUAGE C STRICT;
-
-statement ok
-AS :'regresslib' LANGUAGE C STRICT;
-
-statement ok
 CREATE TABLE regress_encoding(good text, truncated text, with_nul text, truncated_with_nul text);
 
 statement ok
@@ -184,12 +166,6 @@ statement ok
 DROP TABLE regress_encoding;
 
 statement ok
-RETURNS VOID LANGUAGE plpgsql AS
-$$
-DECLARE
-	prefix text;
-
-statement ok
 len int;
 
 statement ok
@@ -235,8 +211,6 @@ END IF;
 
 statement ok
 $$;
-
-statement ok
 CREATE TABLE encoding_tests (encoding text, description text, input bytea);
 
 statement ok

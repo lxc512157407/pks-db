@@ -91,9 +91,13 @@ select regexp_match('abc', '(B)(c)', 'i');
 ----
 {b,c}
 
-statement ok
+statement error
 select regexp_match('abc', 'Bd', 'ig'); -- error
+
+query T rowsort
 select regexp_matches('ab', 'a(?=b)b*');
+----
+{ab}
 
 statement ok
 select regexp_matches('a', 'a(?=b)b*');
@@ -464,8 +468,10 @@ select regexp_match('foo', '(?:.|){99}');
 ----
 {foo}
 
-statement ok
+statement error
 select 'xyz' ~ 'x(\w)(?=\1)';  -- no backrefs in LACONs
+
+statement error
 select 'xyz' ~ 'x(\w)(?=(\1))';
 
 statement error

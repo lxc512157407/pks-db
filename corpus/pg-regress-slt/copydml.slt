@@ -86,11 +86,6 @@ statement error
 copy (insert into copydml_test default values) to stdout;
 
 statement ok
-begin
-if tg_op in ('INSERT', 'UPDATE') then
-    raise notice '% % %', tg_when, tg_op, new.id;
-
-statement ok
 return new;
 
 statement ok
@@ -106,8 +101,6 @@ end if;
 statement ok
 end
 $$ language plpgsql;
-
-statement ok
 create trigger qqqbef before insert or update or delete on copydml_test
     for each row execute procedure qqq_trig();
 

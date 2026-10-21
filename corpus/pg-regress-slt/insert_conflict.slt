@@ -135,8 +135,14 @@ insert into insertconflicttest values (6, 'Passionfruit') on conflict (lower(fru
 
 statement ok
 insert into insertconflicttest AS ict values (6, 'Passionfruit') on conflict (key) do update set fruit = excluded.fruit; -- ok, no reference to target table
+
+statement ok
 insert into insertconflicttest AS ict values (6, 'Passionfruit') on conflict (key) do update set fruit = ict.fruit; -- ok, alias
+
+statement ok
 insert into insertconflicttest AS ict values (6, 'Passionfruit') on conflict (key) do update set fruit = insertconflicttest.fruit; -- error, references aliased away name
+
+statement ok
 drop index key_index;
 
 statement ok
@@ -537,11 +543,19 @@ insert into twoconstraints values(1, '((0,0),(1,1))');
 
 statement ok
 insert into twoconstraints values(1, '((2,2),(3,3))');  -- fail on f1
+
+statement ok
 insert into twoconstraints values(2, '((0,0),(1,2))');  -- fail on f2
+
+statement ok
 insert into twoconstraints values(2, '((0,0),(1,2))')
   on conflict on constraint twoconstraints_f1_key do nothing;  -- fail on f2
+
+statement ok
 insert into twoconstraints values(2, '((0,0),(1,2))')
   on conflict on constraint twoconstraints_f2_excl do nothing;  -- do nothing
+
+statement ok
 select * from twoconstraints;
 
 statement ok
@@ -786,8 +800,6 @@ return new;
 
 statement ok
 $$ language plpgsql;
-
-statement ok
 create trigger parted_conflict_update
     after update on parted_conflict
     referencing new table as inserted

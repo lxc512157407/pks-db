@@ -6,6 +6,8 @@ CREATE TABLE BIT_TABLE(b BIT(11));
 
 statement ok
 INSERT INTO BIT_TABLE VALUES (B'10'); -- too short
+
+statement ok
 INSERT INTO BIT_TABLE VALUES (B'00000000000');
 
 statement ok
@@ -16,7 +18,13 @@ INSERT INTO BIT_TABLE VALUES (B'01010101010');
 
 statement ok
 INSERT INTO BIT_TABLE VALUES (B'101011111010'); -- too long
+
+query T rowsort
 SELECT * FROM BIT_TABLE;
+----
+00000000000
+01010101010
+11011000000
 
 statement ok
 CREATE TABLE VARBIT_TABLE(v BIT VARYING(11));
@@ -35,6 +43,8 @@ INSERT INTO VARBIT_TABLE VALUES (B'01010101010');
 
 statement ok
 INSERT INTO VARBIT_TABLE VALUES (B'101011111010'); -- too long
+
+statement ok
 SELECT * FROM VARBIT_TABLE;
 
 statement error
@@ -254,45 +264,197 @@ select B'0111' | B'011';
 statement error
 select B'0010' # B'011101';
 
-statement ok
+query T rowsort
 SELECT POSITION(B'1010' IN B'0000101');   -- 0
+----
+0
+
+query T rowsort
 SELECT POSITION(B'1010' IN B'00001010');  -- 5
+----
+5
+
+query T rowsort
 SELECT POSITION(B'1010' IN B'00000101');  -- 0
+----
+0
+
+query T rowsort
 SELECT POSITION(B'1010' IN B'000001010');  -- 6
+----
+6
+
+query T rowsort
 SELECT POSITION(B'' IN B'00001010');  -- 1
+----
+1
+
+query T rowsort
 SELECT POSITION(B'0' IN B'');  -- 0
+----
+0
+
+query T rowsort
 SELECT POSITION(B'' IN B'');  -- 0
+----
+0
+
+query T rowsort
 SELECT POSITION(B'101101' IN B'001011011011011000');  -- 3
+----
+3
+
+query T rowsort
 SELECT POSITION(B'10110110' IN B'001011011011010');  -- 3
+----
+3
+
+query T rowsort
 SELECT POSITION(B'1011011011011' IN B'001011011011011');  -- 3
+----
+3
+
+query T rowsort
 SELECT POSITION(B'1011011011011' IN B'00001011011011011');  -- 5
+----
+5
+
+query T rowsort
 SELECT POSITION(B'11101011' IN B'11101011'); -- 1
+----
+1
+
+query T rowsort
 SELECT POSITION(B'11101011' IN B'011101011'); -- 2
+----
+2
+
+query T rowsort
 SELECT POSITION(B'11101011' IN B'00011101011'); -- 4
+----
+4
+
+query T rowsort
 SELECT POSITION(B'11101011' IN B'0000011101011'); -- 6
+----
+6
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'111010110'); -- 1
+----
+1
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'0111010110'); -- 2
+----
+2
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'000111010110'); -- 4
+----
+4
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'00000111010110'); -- 6
+----
+6
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'11101011'); -- 0
+----
+0
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'011101011'); -- 0
+----
+0
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'00011101011'); -- 0
+----
+0
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'0000011101011'); -- 0
+----
+0
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'111010110'); -- 1
+----
+1
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'0111010110'); -- 2
+----
+2
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'000111010110'); -- 4
+----
+4
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'00000111010110'); -- 6
+----
+6
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'000001110101111101011'); -- 0
+----
+0
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'0000001110101111101011'); -- 0
+----
+0
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'000000001110101111101011'); -- 0
+----
+0
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'00000000001110101111101011'); -- 0
+----
+0
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'0000011101011111010110'); -- 14
+----
+14
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'00000011101011111010110'); -- 15
+----
+15
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'0000000011101011111010110'); -- 17
+----
+17
+
+query T rowsort
 SELECT POSITION(B'111010110' IN B'000000000011101011111010110'); -- 19
+----
+19
+
+query T rowsort
 SELECT POSITION(B'000000000011101011111010110' IN B'000000000011101011111010110'); -- 1
+----
+1
+
+query T rowsort
 SELECT POSITION(B'00000000011101011111010110' IN B'000000000011101011111010110'); -- 2
+----
+2
+
+query T rowsort
 SELECT POSITION(B'0000000000011101011111010110' IN B'000000000011101011111010110'); -- 0
+----
+0
+
+statement ok
 CREATE TABLE BIT_SHIFT_TABLE(b BIT(16));
 
 statement ok
@@ -516,9 +678,13 @@ SELECT set_bit(B'0101011000100100', 15, 1);
 ----
 0101011000100101
 
-statement ok
+statement error
 SELECT set_bit(B'0101011000100100', 16, 1);	-- fail
+
+query T rowsort
 SELECT overlay(B'0101011100' placing '001' from 2 for 3);
+----
+0001011100
 
 query T rowsort
 SELECT overlay(B'0101011100' placing '101' from 6);

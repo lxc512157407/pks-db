@@ -237,6 +237,8 @@ CREATE TEMP TABLE z (b TEXT, PRIMARY KEY(aa, b)) inherits (a);
 
 statement ok
 INSERT INTO z VALUES (NULL, 'text'); -- should fail
+
+statement ok
 create table some_tab (f1 int, f2 int, f3 int, check (f1 < 10) no inherit);
 
 statement ok
@@ -247,10 +249,6 @@ insert into some_tab_child select i, i+1, 0 from generate_series(1,1000) i;
 
 statement ok
 create index on some_tab_child(f1, f2);
-
-statement ok
-$$begin raise notice 'updating some_tab'; return NULL; end;$$
-language plpgsql;
 
 statement ok
 create trigger some_tab_stmt_trig
@@ -460,12 +458,18 @@ CREATE TABLE secondparent (tomorrow date default  now() :: date  +  1);
 
 statement ok
 CREATE TABLE jointchild () INHERITS (firstparent, secondparent);  -- ok
+
+statement ok
 CREATE TABLE thirdparent (tomorrow date default now()::date - 1);
 
 statement ok
 CREATE TABLE otherchild () INHERITS (firstparent, thirdparent);  -- not ok
+
+statement ok
 CREATE TABLE otherchild (tomorrow date default now())
   INHERITS (firstparent, thirdparent);  -- ok, child resolves ambiguous default
+
+statement ok
 DROP TABLE firstparent, secondparent, jointchild, thirdparent, otherchild;
 
 statement ok
@@ -488,7 +492,11 @@ create temp table childtab(f4 int) inherits(parent1, parent2);
 
 statement ok
 alter table parent1 alter column f1 type bigint;  -- fail, conflict w/parent2
+
+statement ok
 alter table parent1 alter column f2 type bigint;  -- ok
+
+statement ok
 create table p1(ff1 int);
 
 statement ok
@@ -507,6 +515,8 @@ statement ok
 \d p1
 \d c1
 create table c2 (constraint p2chk check (ff1 > 10) no inherit) inherits (p1);	--fails
+
+statement ok
 drop table p1 cascade;
 
 statement ok
@@ -586,6 +596,8 @@ insert into bc (aa) values (NULL);
 
 statement ok
 alter table bc drop constraint ac_check;  -- fail, disallowed
+
+statement ok
 alter table ac drop constraint ac_check;
 
 statement ok
@@ -605,6 +617,8 @@ insert into bc (aa) values (NULL);
 
 statement ok
 alter table bc drop constraint ac_aa_check;  -- fail, disallowed
+
+statement ok
 alter table ac drop constraint ac_aa_check;
 
 statement ok
@@ -693,7 +707,11 @@ insert into c1 values(1,-1,2);
 
 statement ok
 alter table p2 add constraint cc check (f2>0);  -- fail
+
+statement ok
 alter table p2 add check (f2>0);  -- check it without a name, too
+
+statement ok
 delete from c1;
 
 statement ok
@@ -704,6 +722,8 @@ alter table p2 add check (f2>0);
 
 statement ok
 insert into c1 values(1,-1,2);  -- fail
+
+statement ok
 create table c2(f3 int) inherits(p1,p2);
 
 statement ok
@@ -752,7 +772,11 @@ ALTER TABLE inht1 RENAME a TO aa;
 
 statement ok
 ALTER TABLE inht1 RENAME b TO bb;                -- to be failed
+
+statement ok
 ALTER TABLE inhts RENAME aa TO aaa;      -- to be failed
+
+statement ok
 ALTER TABLE inhts RENAME d TO dd;
 
 statement ok
@@ -800,6 +824,8 @@ ALTER TABLE inht1 RENAME aaa TO aaaa;
 
 statement ok
 ALTER TABLE inht1 RENAME b TO bb;                -- to be failed
+
+statement ok
 \d+ inhts
 WITH RECURSIVE r AS (
   SELECT 'inht1'::regclass AS inhrelid
@@ -946,6 +972,8 @@ alter table invalid_check_con_child add constraint inh_check_constraint check(f1
 
 statement ok
 alter table invalid_check_con add constraint inh_check_constraint check(f1 > 0); -- fail
+
+statement ok
 alter table invalid_check_con_child drop constraint inh_check_constraint;
 
 statement ok
@@ -959,7 +987,11 @@ alter table invalid_check_con add constraint inh_check_constraint check(f1 > 0) 
 
 statement ok
 insert into invalid_check_con values(0); -- fail
+
+statement ok
 insert into invalid_check_con_child values(0); -- fail
+
+statement ok
 select conrelid::regclass::text as relname, conname,
        convalidated, conislocal, coninhcount, connoinherit
 from pg_constraint where conname like 'inh\_check\_constraint%'
@@ -1053,6 +1085,8 @@ insert into matest3 (name) values ('Test 6');
 
 statement ok
 set enable_indexscan = off;  -- force use of seqscan/sort, so no merge
+
+statement ok
 explain (verbose, costs off) select * from matest0 order by 1-id;
 
 statement ok
@@ -1069,7 +1103,11 @@ reset enable_indexscan;
 
 statement ok
 set enable_seqscan = off;  -- plan with fewest seqscans should be merge
+
+statement ok
 set enable_parallel_append = off; -- Don't let parallel-append interfere
+
+statement ok
 explain (verbose, costs off) select * from matest0 order by 1-id;
 
 statement ok
@@ -1115,6 +1153,8 @@ create index matest1i on matest1 (b, c);
 
 statement ok
 set enable_nestloop = off;  -- we want a plan with two MergeAppends
+
+statement ok
 explain (costs off)
 select t1.* from matest0 t1, matest0 t2
 where t1.b = t2.b and t2.c = t2.d
@@ -1270,6 +1310,8 @@ insert into inhpar as i values (3), (7) on conflict (f1)
 
 statement ok
 select * from inhpar order by f1;  -- tuple order might be unstable here
+
+statement ok
 drop table inhpar cascade;
 
 statement ok
@@ -1304,8 +1346,14 @@ create temp table inh_temp_parent (a1 int);
 
 statement ok
 create temp table inh_temp_child () inherits (inh_perm_parent); -- ok
+
+statement ok
 create table inh_perm_child () inherits (inh_temp_parent); -- error
+
+statement ok
 create temp table inh_temp_child_2 () inherits (inh_temp_parent); -- ok
+
+statement ok
 insert into inh_perm_parent values (1);
 
 statement ok
@@ -1464,12 +1512,26 @@ create table mcrparted5 partition of mcrparted for values from (20, 20, 20) to (
 
 statement ok
 explain (costs off) select * from mcrparted where a = 0;	-- scans mcrparted0, mcrparted_def
+
+statement ok
 explain (costs off) select * from mcrparted where a = 10 and abs(b) < 5;	-- scans mcrparted1, mcrparted_def
+
+statement ok
 explain (costs off) select * from mcrparted where a = 10 and abs(b) = 5;	-- scans mcrparted1, mcrparted2, mcrparted_def
+
+statement ok
 explain (costs off) select * from mcrparted where abs(b) = 5;	-- scans all partitions
+
+statement ok
 explain (costs off) select * from mcrparted where a > -1;	-- scans all partitions
+
+statement ok
 explain (costs off) select * from mcrparted where a = 20 and abs(b) = 10 and c > 10;	-- scans mcrparted4
+
+statement ok
 explain (costs off) select * from mcrparted where a = 20 and c > 20; -- scans mcrparted3, mcrparte4, mcrparte5, mcrparted_def
+
+statement ok
 create table parted_minmax (a int, b varchar(16)) partition by range (a);
 
 statement ok

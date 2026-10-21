@@ -136,6 +136,8 @@ SELECT few.id FROM few ORDER BY id, generate_series(1,3) DESC;
 
 statement ok
 SET enable_hashagg TO 0; -- stable output order
+
+statement ok
 SELECT few.dataa, count(*), min(id), max(id), unnest('{1,1,3}'::int[]) FROM few WHERE few.id = 1 GROUP BY few.dataa;
 
 query TTTTT rowsort

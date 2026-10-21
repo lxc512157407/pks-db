@@ -80,5 +80,7 @@ INSERT INTO ctv_data SELECT 1, x, '*' || x FROM generate_series(1,10) x;
 statement ok
 SELECT * FROM ctv_data \crosstabview
 INSERT INTO ctv_data VALUES (1, 10, '*'); -- duplicate data to cause error
+
+statement ok
 SELECT * FROM ctv_data \crosstabview
 DROP TABLE ctv_data;

@@ -2,10 +2,6 @@
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
 statement ok
-declare
-  fk record;
-
-statement ok
 nkeys integer;
 
 statement ok

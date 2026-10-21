@@ -33,13 +33,29 @@ ALTER TABLE seclabel_tbl2 OWNER TO regress_seclabel_user2;
 
 statement ok
 SECURITY LABEL ON TABLE seclabel_tbl1 IS 'classified';			-- fail
+
+statement error
 SECURITY LABEL FOR 'dummy' ON TABLE seclabel_tbl1 IS 'classified';		-- fail
+
+statement error
 SECURITY LABEL ON TABLE seclabel_tbl1 IS '...invalid label...';		-- fail
+
+statement error
 SECURITY LABEL ON TABLE seclabel_tbl3 IS 'unclassified';			-- fail
+
+statement error
 SECURITY LABEL ON ROLE regress_seclabel_user1 IS 'classified';			-- fail
+
+statement error
 SECURITY LABEL FOR 'dummy' ON ROLE regress_seclabel_user1 IS 'classified';		-- fail
+
+statement error
 SECURITY LABEL ON ROLE regress_seclabel_user1 IS '...invalid label...';		-- fail
+
+statement error
 SECURITY LABEL ON ROLE regress_seclabel_user3 IS 'unclassified';			-- fail
+
+statement ok
 DROP VIEW seclabel_view1;
 
 statement ok

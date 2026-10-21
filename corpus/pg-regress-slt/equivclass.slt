@@ -2,101 +2,24 @@
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
 statement ok
-strict immutable language internal as 'int8in';
-
-statement ok
-strict immutable language internal as 'int8out';
-
-statement ok
-input = int8alias1in,
-    output = int8alias1out,
-    like = int8
-);
-
-statement ok
-strict immutable language internal as 'int8in';
-
-statement ok
-strict immutable language internal as 'int8out';
-
-statement ok
-input = int8alias2in,
-    output = int8alias2out,
-    like = int8
-);
-
-statement ok
-strict immutable language internal as 'int8eq';
-
-statement ok
-procedure = int8alias1eq,
-    leftarg = int8alias1, rightarg = int8alias1,
-    commutator = =,
-    restrict = eqsel, join = eqjoinsel,
-    merges
-);
-
-statement ok
 alter operator family integer_ops using btree add
   operator 3 = (int8alias1, int8alias1);
-
-statement ok
-strict immutable language internal as 'int8eq';
-
-statement ok
-procedure = int8alias2eq,
-    leftarg = int8alias2, rightarg = int8alias2,
-    commutator = =,
-    restrict = eqsel, join = eqjoinsel,
-    merges
-);
 
 statement ok
 alter operator family integer_ops using btree add
   operator 3 = (int8alias2, int8alias2);
 
 statement ok
-strict immutable language internal as 'int8eq';
-
-statement ok
-procedure = int8alias1eq,
-    leftarg = int8, rightarg = int8alias1,
-    restrict = eqsel, join = eqjoinsel,
-    merges
-);
-
-statement ok
 alter operator family integer_ops using btree add
   operator 3 = (int8, int8alias1);
-
-statement ok
-strict immutable language internal as 'int8eq';
-
-statement ok
-procedure = int8alias1eq,
-    leftarg = int8alias1, rightarg = int8alias2,
-    restrict = eqsel, join = eqjoinsel,
-    merges
-);
 
 statement ok
 alter operator family integer_ops using btree add
   operator 3 = (int8alias1, int8alias2);
 
 statement ok
-strict immutable language internal as 'int8lt';
-
-statement ok
-procedure = int8alias1lt,
-    leftarg = int8alias1, rightarg = int8alias1
-);
-
-statement ok
 alter operator family integer_ops using btree add
   operator 1 < (int8alias1, int8alias1);
-
-statement ok
-strict immutable language internal as 'btint8cmp';
 
 statement ok
 alter operator family integer_ops using btree add

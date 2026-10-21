@@ -304,20 +304,34 @@ SELECT (-2147483648)::int4 % (-1)::int2;
 ----
 0
 
-statement ok
+query T rowsort
 SELECT to_char(2, '9V999999999'); -- 10^9
+----
+2000000000
+
+statement error
 SELECT to_char(3, '9V999999999'); -- 10^9
+
+query T rowsort
 SELECT to_char(214748364, '999999999V9');
+----
+2147483640
 
 statement error
 SELECT to_char(2147483647, '9V9');
 
-statement ok
+query T rowsort
 SELECT to_char(-2, '9V999999999'); -- 10^9
+----
+-2000000000
+
+statement error
 SELECT to_char((-2147483648)::int4, '9V9');
 
-statement ok
+statement error
 SELECT to_char(1, '9V9999999999'); -- 10^10
+
+query TT rowsort
 SELECT x, x::int4 AS int4_value
 FROM (VALUES (-2.5::float8),
              (-1.5::float8),
@@ -326,6 +340,14 @@ FROM (VALUES (-2.5::float8),
              (0.5::float8),
              (1.5::float8),
              (2.5::float8)) t(x);
+----
+-0.5	0
+-1.5	-2
+-2.5	-2
+0	0
+0.5	0
+1.5	2
+2.5	2
 
 query TT rowsort
 SELECT x, x::int4 AS int4_value
@@ -363,9 +385,13 @@ FROM (VALUES (0::int4, 0::int4),
 0	6410818	6410818	6410818	6410818	6410818
 61866666	6410818	1466	1466	1466	1466
 
-statement ok
+statement error
 SELECT gcd((-2147483648)::int4, 0::int4); -- overflow
+
+statement error
 SELECT gcd((-2147483648)::int4, (-2147483648)::int4); -- overflow
+
+query TTTTTT rowsort
 SELECT a, b, lcm(a, b), lcm(a, -b), lcm(b, a), lcm(-b, a)
 FROM (VALUES (0::int4, 0::int4),
              (0::int4, 42::int4),
@@ -373,11 +399,24 @@ FROM (VALUES (0::int4, 0::int4),
              (330::int4, 462::int4),
              (-330::int4, 462::int4),
              ((-2147483648)::int4, 0::int4)) AS v(a, b);
+----
+-2147483648	0	0	0	0	0
+-330	462	2310	2310	2310	2310
+0	0	0	0	0	0
+0	42	0	0	0	0
+330	462	2310	2310	2310	2310
+42	42	42	42	42	42
 
-statement ok
+statement error
 SELECT lcm((-2147483648)::int4, 1::int4); -- overflow
+
+statement error
 SELECT lcm(2147483647::int4, 2147483646::int4); -- overflow
+
+query T rowsort
 SELECT int4 '0b100101';
+----
+37
 
 query T rowsort
 SELECT int4 '0o273';

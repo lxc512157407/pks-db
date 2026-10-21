@@ -613,20 +613,9 @@ statement ok
 SELECT NULL::int IS JSON;
 
 statement ok
-AS 'textin' LANGUAGE internal IMMUTABLE STRICT;
-
-statement ok
-AS 'textout' LANGUAGE internal IMMUTABLE STRICT;
-
-statement ok
-INPUT = sqljson_mystr_in,
-	OUTPUT = sqljson_mystr_out,
-	LIKE = text,
-	CATEGORY = 'S'
-);
-
-statement ok
 SELECT '{"a":1}'::sqljson_mystr IS JSON;                -- error
+
+statement ok
 SELECT '{"a":1}'::sqljson_mystr IS JSON;
 
 statement ok

@@ -164,8 +164,10 @@ SELECT pg_size_bytes('1e100');
 statement error
 SELECT pg_size_bytes('1e1000000000000000000');
 
-statement ok
+statement error
 SELECT pg_size_bytes('1 byte');  -- the singular "byte" is not supported
+
+statement ok
 SELECT pg_size_bytes('');
 
 statement error

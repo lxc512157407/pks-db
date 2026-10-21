@@ -158,7 +158,11 @@ GROUP BY a.id, aic.category_id, aic.article_id;
 
 statement ok
 ALTER TABLE articles DROP CONSTRAINT articles_pkey RESTRICT; -- fail
+
+statement ok
 ALTER TABLE articles_in_category DROP CONSTRAINT articles_in_category_pkey RESTRICT; --fail
+
+statement ok
 DROP VIEW fdv2;
 
 statement ok
@@ -173,6 +177,8 @@ GROUP BY id;
 
 statement ok
 ALTER TABLE articles DROP CONSTRAINT articles_pkey RESTRICT; -- fail
+
+statement ok
 DROP VIEW fdv3;
 
 statement ok
@@ -181,12 +187,9 @@ SELECT * FROM articles WHERE title IN (SELECT title FROM articles GROUP BY id);
 
 statement ok
 ALTER TABLE articles DROP CONSTRAINT articles_pkey RESTRICT; -- fail
-DROP VIEW fdv4;
 
 statement ok
-SELECT id, keywords, title, body, created
-  FROM articles
-  GROUP BY id;
+DROP VIEW fdv4;
 
 statement ok
 ALTER TABLE articles DROP CONSTRAINT articles_pkey RESTRICT;

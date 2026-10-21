@@ -2,23 +2,6 @@
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
 statement ok
-RETURNS boolean AS $$ SELECT NULL::BOOLEAN; $$ LANGUAGE sql IMMUTABLE;
-
-statement ok
-RETURNS float8 AS 'contsel' LANGUAGE internal STABLE STRICT;
-
-statement ok
-LEFTARG = boolean,
-    RIGHTARG = boolean,
-    PROCEDURE = alter_op_test_fn,
-    COMMUTATOR = ===,
-    NEGATOR = !==,
-    RESTRICT = customcontsel,
-    JOIN = contjoinsel,
-    HASHES, MERGES
-);
-
-statement ok
 SELECT pg_describe_object(refclassid,refobjid,refobjsubid) as ref, deptype
 FROM pg_depend
 WHERE classid = 'pg_operator'::regclass AND

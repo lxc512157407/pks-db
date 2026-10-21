@@ -7,16 +7,6 @@ statement ok
 \getenv libdir PG_LIBDIR
 \getenv dlsuffix PG_DLSUFFIX
 \set regresslib :libdir '/regress' :dlsuffix
-   RETURNS bool
-   AS :'regresslib'
-   LANGUAGE C STRICT;
-
-statement ok
-RETURNS name
-   AS :'regresslib'
-   LANGUAGE C STRICT;
-
-statement ok
 UPDATE onek
    SET unique1 = onek.unique1 + 1;
 
@@ -118,61 +108,6 @@ INSERT INTO equipment_r (name, hobby) VALUES ('hightops', 'basketball');
 
 statement ok
 INSERT INTO equipment_r (name, hobby) VALUES ('guts', 'skywalking');
-
-statement ok
-RETURNS setof hobbies_r
-   AS 'select * from hobbies_r where person = $1.name'
-   LANGUAGE SQL;
-
-statement ok
-RETURNS hobbies_r
-   AS 'select $1 as name, $2 as hobby'
-   LANGUAGE SQL;
-
-statement ok
-RETURNS hobbies_r
-   AS 'select name, hobby'
-   LANGUAGE SQL;
-
-statement ok
-RETURNS hobbies_r.person%TYPE
-   AS 'select person from hobbies_r where name = $1'
-   LANGUAGE SQL;
-
-statement ok
-RETURNS setof equipment_r
-   AS 'select * from equipment_r where hobby = $1.name'
-   LANGUAGE SQL;
-
-statement ok
-RETURNS setof equipment_r
-   AS 'select * from equipment_r where equipment_r.hobby = equipment_named.hobby.name'
-   LANGUAGE SQL;
-
-statement ok
-RETURNS setof equipment_r
-   AS 'select * from equipment_r where hobby = equipment_named_ambiguous_1a.hobby.name'
-   LANGUAGE SQL;
-
-statement ok
-RETURNS setof equipment_r
-   AS 'select * from equipment_r where equipment_r.hobby = hobby.name'
-   LANGUAGE SQL;
-
-statement ok
-RETURNS setof equipment_r
-   AS 'select * from equipment_r where hobby = hobby.name'
-   LANGUAGE SQL;
-
-statement ok
-RETURNS setof equipment_r
-   AS 'select * from equipment_r where hobby = equipment_named_ambiguous_2a.hobby'
-   LANGUAGE SQL;
-
-statement ok
-RETURNS setof equipment_r
-   AS 'select * from equipment_r where equipment_r.hobby = hobby'
-   LANGUAGE SQL;
 
 query TT rowsort
 SELECT p.name, name(p.hobbies) FROM ONLY person p;

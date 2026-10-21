@@ -177,9 +177,13 @@ SELECT true::boolean::text AS true, false::boolean::text AS false;
 ----
 true	false
 
-statement ok
+statement error
 SELECT '  tru e '::text::boolean AS invalid;    -- error
+
+statement error
 SELECT ''::text::boolean AS invalid;            -- error
+
+statement ok
 CREATE TABLE BOOLTBL1 (f1 bool);
 
 statement ok

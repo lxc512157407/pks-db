@@ -488,6 +488,9 @@ select x from (values (row(100::money)), (row(200::money))) _(x) union select x 
 ($300.00)
 
 statement ok
+create type ct1 as (f1 money);
+
+statement ok
 explain (costs off)
 select x from (values (row(100::money)::ct1), (row(200::money)::ct1)) _(x) union select x from (values (row(100::money)::ct1), (row(300::money)::ct1)) _(x);
 
@@ -881,10 +884,6 @@ select distinct q1 from
    union all
    select distinct * from int8_tbl i82) ss
 where -q1 = q2;
-
-statement ok
-language plpgsql immutable strict cost 10000
-as $$begin return $1; end$$;
 
 statement ok
 create temp table t3 as select generate_series(-1000,1000) as x;

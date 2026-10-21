@@ -137,20 +137,8 @@ statement ok
 select '(0,0)'::point in ('(0,0,0,0)'::box, point(0,0));
 
 statement ok
-begin
-	return $1;
-
-statement ok
 $$ language plpgsql stable;
-
-statement ok
-begin
-	return $1;
-
-statement ok
 $$ language plpgsql stable;
-
-statement ok
 select return_int_input(1) in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1);
 
 statement ok
@@ -196,20 +184,6 @@ statement ok
 select return_text_input('a') not in ('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j');
 
 statement ok
-internal as 'int4in';
-
-statement ok
-internal as 'int4out';
-
-statement ok
-internal as 'hashint4';
-
-statement ok
-begin
-  if $1 is null and $2 is null then
-    return true;
-
-statement ok
 else
     return $1::int = $2::int;
 
@@ -218,42 +192,7 @@ end if;
 
 statement ok
 $$ language plpgsql immutable;
-
-statement ok
-begin
-  return not myinteq($1, $2);
-
-statement ok
 $$ language plpgsql immutable;
-
-statement ok
-leftarg    = myint,
-  rightarg   = myint,
-  commutator = =,
-  negator    = <>,
-  procedure  = myinteq,
-  restrict   = eqsel,
-  join       = eqjoinsel,
-  merges
-);
-
-statement ok
-leftarg    = myint,
-  rightarg   = myint,
-  commutator = <>,
-  negator    = =,
-  procedure  = myintne,
-  restrict   = eqsel,
-  join       = eqjoinsel,
-  merges
-);
-
-statement ok
-default for type myint using hash as
-  operator    1   =  (myint, myint),
-  function    1   myinthash(myint);
-
-statement ok
 create table inttest (a myint);
 
 statement ok
@@ -302,8 +241,6 @@ end if;
 
 statement ok
 $$ language plpgsql immutable;
-
-statement ok
 select
   a,
   a in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
@@ -346,8 +283,6 @@ end if;
 
 statement ok
 $$ language plpgsql immutable;
-
-statement ok
 select
   a,
   a in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,

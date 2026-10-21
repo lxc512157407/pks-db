@@ -52,16 +52,10 @@ statement ok
 create temp table gstest_empty (a integer, b integer, v integer);
 
 statement ok
-returns setof record
-  as $f$
-    begin
-      return query select v, i from generate_series(1,3) i;
-
-statement ok
 $f$ language plpgsql;
+set enable_hashagg = false;  -- test hashing explicitly later
 
 statement ok
-set enable_hashagg = false;  -- test hashing explicitly later
 select a, b, grouping(a,b), sum(v), count(*), max(v)
   from gstest1 group by rollup (a,b);
 

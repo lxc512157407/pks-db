@@ -57,6 +57,8 @@ SELECT * FROM collate_test1 WHERE b COLLATE "C" >= 'abc' COLLATE "C";
 
 statement ok
 SELECT * FROM collate_test1 WHERE b COLLATE "C" >= 'bbc' COLLATE "POSIX"; -- fail
+
+statement ok
 CREATE TABLE collate_test4 (
     a int,
     b testdomain_p
@@ -192,6 +194,8 @@ SELECT array_agg(b ORDER BY b) FROM collate_test2;
 
 statement ok
 SELECT string_agg(x COLLATE "C", y COLLATE "POSIX") FROM collate_test10;  -- fail
+
+statement ok
 SELECT array_agg(x COLLATE "C" ORDER BY y COLLATE "POSIX") FROM collate_test10;
 
 statement ok
@@ -199,6 +203,8 @@ SELECT array_agg(a ORDER BY x COLLATE "C", y COLLATE "POSIX") FROM collate_test1
 
 statement ok
 SELECT array_agg(a ORDER BY x||y) FROM collate_test10;  -- fail
+
+statement ok
 SELECT a, b FROM collate_test1 UNION ALL SELECT a, b FROM collate_test1 ORDER BY 2;
 
 statement ok
@@ -212,15 +218,35 @@ SELECT a, b FROM collate_test2 EXCEPT SELECT a, b FROM collate_test2 WHERE a < 2
 
 statement ok
 SELECT a, b FROM collate_test1 UNION ALL SELECT a, b FROM collate_test2 ORDER BY 2; -- fail
+
+statement ok
 SELECT a, b FROM collate_test1 UNION ALL SELECT a, b FROM collate_test2; -- ok
+
+statement ok
 SELECT a, b FROM collate_test1 UNION SELECT a, b FROM collate_test2 ORDER BY 2; -- fail
+
+statement ok
 SELECT a, b COLLATE "C" FROM collate_test1 UNION SELECT a, b FROM collate_test2 ORDER BY 2; -- ok
+
+statement ok
 SELECT a, b FROM collate_test1 INTERSECT SELECT a, b FROM collate_test2 ORDER BY 2; -- fail
+
+statement ok
 SELECT a, b FROM collate_test1 EXCEPT SELECT a, b FROM collate_test2 ORDER BY 2; -- fail
+
+statement ok
 CREATE TABLE test_u AS SELECT a, b FROM collate_test1 UNION ALL SELECT a, b FROM collate_test2; -- fail
+
+statement ok
 select x < y from collate_test10; -- fail
+
+statement ok
 select x || y from collate_test10; -- ok, because || is not collation aware
+
+statement ok
 select x, y from collate_test10 order by x || y; -- not so ok
+
+statement ok
 WITH RECURSIVE foo(x) AS
    (SELECT x FROM (VALUES('a' COLLATE "C"),('b')) t(x)
    UNION ALL
@@ -250,9 +276,6 @@ statement ok
 SELECT a, CAST(b AS varchar) FROM collate_test2 ORDER BY 2;
 
 statement ok
-AS 'select $1::varchar';
-
-statement ok
 SELECT a, b FROM collate_test1 ORDER BY a, vc(b);
 
 statement ok
@@ -260,9 +283,6 @@ SELECT * FROM unnest((SELECT array_agg(b ORDER BY b) FROM collate_test1)) ORDER 
 
 statement ok
 SELECT * FROM unnest((SELECT array_agg(b ORDER BY b) FROM collate_test2)) ORDER BY 1;
-
-statement ok
-AS 'select $1' LANGUAGE sql;
 
 statement ok
 SELECT a, dup(b) FROM collate_test1 ORDER BY 2;
@@ -278,11 +298,17 @@ CREATE INDEX collate_test1_idx2 ON collate_test1 (b COLLATE "POSIX");
 
 statement ok
 CREATE INDEX collate_test1_idx3 ON collate_test1 ((b COLLATE "POSIX")); -- this is different grammatically
+
+statement ok
 CREATE INDEX collate_test1_idx4 ON collate_test1 (((b||'foo') COLLATE "POSIX"));
 
 statement ok
 CREATE INDEX collate_test1_idx5 ON collate_test1 (a COLLATE "POSIX"); -- fail
+
+statement ok
 CREATE INDEX collate_test1_idx6 ON collate_test1 ((a COLLATE "POSIX")); -- fail
+
+statement ok
 SELECT relname, pg_get_indexdef(oid) FROM pg_class WHERE relname LIKE 'collate_test%_idx%' ORDER BY 1;
 
 statement ok
@@ -308,6 +334,8 @@ INSERT INTO collate_test21 VALUES ('foo'), ('bar');
 
 statement ok
 INSERT INTO collate_test21 VALUES ('baz'); -- fail
+
+statement ok
 CREATE TABLE collate_test22 (f2 text COLLATE "POSIX");
 
 statement ok
@@ -315,6 +343,8 @@ INSERT INTO collate_test22 VALUES ('foo'), ('bar'), ('baz');
 
 statement ok
 ALTER TABLE collate_test22 ADD FOREIGN KEY (f2) REFERENCES collate_test20; -- fail
+
+statement ok
 DELETE FROM collate_test22 WHERE f2 = 'baz';
 
 statement ok
@@ -348,10 +378,14 @@ INSERT INTO vctable VALUES ('foo' COLLATE "C");
 
 statement ok
 SELECT collation for ('foo'); -- unknown type - null
+
+statement ok
 SELECT collation for ('foo'::text);
 
 statement ok
 SELECT collation for ((SELECT a FROM collate_test1 LIMIT 1)); -- non-collatable type - error
+
+statement ok
 SELECT collation for ((SELECT b FROM collate_test1 LIMIT 1));
 
 statement ok

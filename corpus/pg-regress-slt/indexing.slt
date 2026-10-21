@@ -178,8 +178,14 @@ create table idxpart1 partition of idxpart for values from (0) to (10);
 
 statement ok
 drop index idxpart1_a_idx;	-- no way
+
+statement ok
 drop index concurrently idxpart_a_idx;	-- unsupported
+
+statement ok
 drop index idxpart_a_idx;	-- both indexes go away
+
+statement ok
 select relname, relkind from pg_class
   where relname like 'idxpart%' order by relname;
 
@@ -188,6 +194,8 @@ create index on idxpart (a);
 
 statement ok
 drop table idxpart1;		-- the index on partition goes away too
+
+statement ok
 select relname, relkind from pg_class
   where relname like 'idxpart%' order by relname;
 
@@ -206,6 +214,8 @@ create temp table idxpart1_temp partition of idxpart_temp
 
 statement ok
 drop index idxpart1_temp_a_idx; -- error
+
+statement ok
 drop index concurrently idxpart_temp_a_idx;
 
 statement ok
@@ -262,6 +272,8 @@ alter index idxpart_a_b_idx attach partition idxpart1_a_b_idx;
 
 statement ok
 alter index idxpart_a_b_idx attach partition idxpart1_a_b_idx; -- quiet
+
+statement ok
 create index idxpart1_2_a_b on idxpart1 (a, b);
 
 statement ok
@@ -841,12 +853,20 @@ create index idxpart1_2c_idx on idxpart1 ((b + a)) where b > 1;
 
 statement ok
 alter index idxpart_1_idx attach partition idxpart1_1b_idx;	-- fail
+
+statement ok
 alter index idxpart_1_idx attach partition idxpart1_1_idx;
 
 statement ok
 alter index idxpart_2_idx attach partition idxpart1_2b_idx;	-- fail
+
+statement ok
 alter index idxpart_2_idx attach partition idxpart1_2c_idx;	-- fail
+
+statement ok
 alter index idxpart_2_idx attach partition idxpart1_2_idx;	-- ok
+
+statement ok
 select relname as child, inhparent::regclass as parent, pg_get_indexdef as childdef
   from pg_class left join pg_inherits on inhrelid = oid,
   lateral pg_get_indexdef(pg_class.oid)
@@ -1092,7 +1112,11 @@ create table idxpart (a int, b int, c text) partition by range (a, b);
 
 statement ok
 alter table idxpart add primary key (a);	-- not an incomplete one though
+
+statement ok
 alter table idxpart add primary key (a, b);	-- this works
+
+statement ok
 \d idxpart
 create table idxpart1 partition of idxpart for values from (0, 0) to (1000, 1000);
 
@@ -1105,7 +1129,11 @@ create table idxpart (a int, b int) partition by range (a, b);
 
 statement ok
 alter table idxpart add unique (a);			-- not an incomplete one though
+
+statement ok
 alter table idxpart add unique (b, a);		-- this works
+
+statement ok
 \d idxpart
 drop table idxpart;
 
@@ -1154,6 +1182,8 @@ create table idxpart (a int, b int, primary key (a)) partition by range (a);
 statement ok
 create table idxpart2 partition of idxpart
 for values from (0) to (1000) partition by range (b); -- fail
+
+statement ok
 drop table idxpart;
 
 statement ok
@@ -1211,10 +1241,20 @@ select indrelid::regclass, indexrelid::regclass, inhparent::regclass, indisvalid
 
 statement ok
 drop index idxpart0_pkey;								-- fail
+
+statement ok
 drop index idxpart1_pkey;								-- fail
+
+statement ok
 alter table idxpart0 drop constraint idxpart0_pkey;		-- fail
+
+statement ok
 alter table idxpart1 drop constraint idxpart1_pkey;		-- fail
+
+statement ok
 alter table idxpart drop constraint idxpart_pkey;		-- ok
+
+statement ok
 select indrelid::regclass, indexrelid::regclass, inhparent::regclass, indisvalid,
   conname, conislocal, coninhcount, connoinherit, convalidated
   from pg_index idx left join pg_inherits inh on (idx.indexrelid = inh.inhrelid)
@@ -1309,11 +1349,17 @@ alter table idxpart attach partition idxpart0 default;
 
 statement ok
 alter table only idxpart add primary key (a);  -- fail, no NOT NULL constraint
+
+statement ok
 alter table idxpart0 alter column a set not null;
 
 statement ok
 alter table only idxpart add primary key (a);  -- now it works
+
+statement ok
 alter table idxpart0 alter column a drop not null;  -- fail, pkey needs it
+
+statement ok
 drop table idxpart;
 
 statement ok
@@ -1359,6 +1405,8 @@ alter table only idxpart add primary key (a);
 
 statement ok
 alter index idxpart_pkey attach partition idxpart1_a_idx;	-- fail
+
+statement ok
 drop table idxpart;
 
 statement ok
@@ -1598,6 +1646,8 @@ insert into covidxpart values (4, 1);
 
 statement ok
 create unique index on covidxpart (b) include (a); -- should fail
+
+statement ok
 create table parted_pk_detach_test (a int primary key) partition by list (a);
 
 statement ok
@@ -1605,6 +1655,8 @@ create table parted_pk_detach_test1 partition of parted_pk_detach_test for value
 
 statement ok
 alter table parted_pk_detach_test1 drop constraint parted_pk_detach_test1_pkey;	-- should fail
+
+statement ok
 alter table parted_pk_detach_test detach partition parted_pk_detach_test1;
 
 statement ok
@@ -1621,6 +1673,8 @@ create table parted_uniq_detach_test1 partition of parted_uniq_detach_test for v
 
 statement ok
 alter table parted_uniq_detach_test1 drop constraint parted_uniq_detach_test1_a_key;	-- should fail
+
+statement ok
 alter table parted_uniq_detach_test detach partition parted_uniq_detach_test1;
 
 statement ok

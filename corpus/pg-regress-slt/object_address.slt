@@ -50,6 +50,9 @@ statement ok
 CREATE MATERIALIZED VIEW addr_nsp.genmatview AS SELECT * FROM addr_nsp.gentable;
 
 statement ok
+CREATE TYPE addr_nsp.gencomptype AS (a int);
+
+statement ok
 CREATE FOREIGN TABLE addr_nsp.genftable (a int) SERVER addr_fserv;
 
 statement ok
@@ -70,10 +73,6 @@ CREATE TRANSFORM FOR int LANGUAGE SQL (
     TO SQL WITH FUNCTION int4recv(internal));
 
 statement ok
-AS 'select $1 + 1'
-TRANSFORM FOR TYPE int;
-
-statement ok
 RESET client_min_messages;
 
 statement ok
@@ -87,10 +86,6 @@ SELECT pg_get_object_address('table', '{}', '{}');
 
 statement error
 SELECT pg_get_object_address('table', '{NULL}', '{}');
-
-statement ok
-DECLARE
-    objtype text;
 
 statement ok
 BEGIN
@@ -109,8 +104,6 @@ END LOOP;
 
 statement ok
 $$;
-
-statement error
 select * from pg_get_object_address('operator of access method', '{btree,integer_ops,1}', '{int4,bool}');
 
 statement error
@@ -121,10 +114,6 @@ select * from pg_get_object_address('function of access method', '{btree,integer
 
 statement error
 select * from pg_get_object_address('function of access method', '{btree,integer_ops,99}', '{int4,int4}');
-
-statement ok
-DECLARE
-    objtype text;
 
 statement ok
 names   text[];
@@ -169,8 +158,6 @@ END LOOP;
 
 statement ok
 $$;
-
-statement error
 SELECT pg_get_object_address('language', '{one}', '{}');
 
 statement error

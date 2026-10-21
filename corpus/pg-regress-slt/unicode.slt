@@ -43,9 +43,13 @@ SELECT normalize(U&'\00E4\24D1c', NFKD) = U&'\0061\0308bc' COLLATE "C" AS test_n
 ----
 t
 
-statement ok
+statement error
 SELECT "normalize"('abc', 'def');  -- run-time error
+
+query T rowsort
 SELECT U&'\00E4\24D1c' IS NORMALIZED AS test_default;
+----
+t
 
 query T rowsort
 SELECT U&'\00E4\24D1c' IS NFC NORMALIZED AS test_nfc;
@@ -72,9 +76,13 @@ ORDER BY num;
 4	äⓑc	f	t	f	f
 5		t	t	t	t
 
-statement ok
+statement error
 SELECT is_normalized('abc', 'def');  -- run-time error
+
+query T rowsort
 SELECT normalize(U&'\1100\1161', NFC) = U&'\AC00' COLLATE "C" AS hangul_lv_first;
+----
+t
 
 query T rowsort
 SELECT normalize(U&'\1112\1175', NFC) = U&'\D788' COLLATE "C" AS hangul_lv_last;

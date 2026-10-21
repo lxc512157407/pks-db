@@ -154,9 +154,15 @@ select '$.foo\x50\u0067\u{53}\u{051}\u{00004C}\t\"bar'::jsonpath;
 ----
 $."fooPgSQL\t\"bar"
 
-statement ok
+query T rowsort
 select '"\z"'::jsonpath;  -- unrecognized escape is just the literal char
+----
+"z"
+
+query T rowsort
 select '$.g ? ($.a == 1)'::jsonpath;
+----
+$."g"?($."a" == 1)
 
 query T rowsort
 select '$.g ? (@ == 1)'::jsonpath;

@@ -1086,9 +1086,6 @@ statement ok
 CREATE TEMPORARY TABLE x (n integer);
 
 statement ok
-WITH t AS (SELECT OLD.*) UPDATE y SET a = t.n FROM t;
-
-statement ok
 with cte(foo) as ( values(42) ) values((select foo from cte));
 
 statement ok
@@ -1288,9 +1285,6 @@ statement ok
 SELECT * FROM y;
 
 statement ok
-INSERT INTO y VALUES(42) RETURNING *;
-
-statement ok
 WITH t AS (
 	DELETE FROM y RETURNING *
 )
@@ -1317,10 +1311,6 @@ statement ok
 CREATE TEMP TABLE bug6051_2 (i int);
 
 statement ok
-INSERT INTO bug6051_2
- VALUES(NEW.i);
-
-statement ok
 WITH t1 AS ( DELETE FROM bug6051 RETURNING * )
 INSERT INTO bug6051 SELECT * FROM t1;
 
@@ -1344,9 +1334,6 @@ CREATE TEMP TABLE bug6051_3 AS
   SELECT a FROM generate_series(11,13) AS a;
 
 statement ok
-SELECT i FROM bug6051_2;
-
-statement ok
 WITH t1 AS ( DELETE FROM bug6051_3 RETURNING * )
   INSERT INTO bug6051_3 SELECT * FROM t1;
 
@@ -1364,10 +1351,6 @@ CREATE TEMP VIEW id_alw2_view AS SELECT * FROM id_alw2;
 
 statement ok
 CREATE TEMP TABLE id_alw3 (i int GENERATED ALWAYS AS IDENTITY);
-
-statement ok
-WITH t1 AS (INSERT INTO id_alw1 DEFAULT VALUES RETURNING i)
-    INSERT INTO id_alw2_view DEFAULT VALUES RETURNING i;
 
 statement ok
 CREATE TEMP VIEW id_alw3_view AS SELECT * FROM id_alw3;
@@ -1631,16 +1614,10 @@ statement ok
 INSERT INTO y SELECT generate_series(1, 10);
 
 statement ok
-begin
-  raise notice 'y_trigger: a = %', new.a;
-
-statement ok
 return new;
 
 statement ok
 $$ LANGUAGE plpgsql;
-
-statement ok
 CREATE TRIGGER y_trig BEFORE INSERT ON y FOR EACH ROW
 WITH t AS (
     INSERT INTO y
@@ -1686,8 +1663,6 @@ return null;
 
 statement ok
 $$ LANGUAGE plpgsql;
-
-statement ok
 CREATE TRIGGER y_trig AFTER INSERT ON y FOR EACH STATEMENT
 WITH t AS (
     INSERT INTO y
@@ -1820,7 +1795,11 @@ VALUES(FALSE);
 
 statement ok
 create table foo (with baz);  -- fail, WITH is a reserved word
+
+statement ok
 create table foo (with ordinality);  -- fail, WITH is a reserved word
+
+statement ok
 with ordinality as (select 1 as x) select * from ordinality;
 
 statement ok

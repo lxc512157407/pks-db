@@ -91,15 +91,37 @@ SELECT '23:59:59.999999'::time;
 ----
 23:59:59.999999
 
-statement ok
+query T rowsort
 SELECT '23:59:59.9999999'::time;  -- rounds up
+----
+24:00:00
+
+query T rowsort
 SELECT '23:59:60'::time;  -- rounds up
+----
+24:00:00
+
+query T rowsort
 SELECT '24:00:00'::time;  -- allowed
+----
+24:00:00
+
+statement error
 SELECT '24:00:00.01'::time;  -- not allowed
+
+statement error
 SELECT '23:59:60.01'::time;  -- not allowed
+
+statement error
 SELECT '24:01:00'::time;  -- not allowed
+
+statement error
 SELECT '25:00:00'::time;  -- not allowed
+
+query TTTT rowsort
 SELECT * FROM pg_input_error_info('25:00:00', 'time');
+----
+date/time field value out of range: "25:00:00"			22008
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('15:36:39 America/New_York', 'time');
@@ -134,11 +156,19 @@ SELECT EXTRACT(HOUR        FROM TIME '2020-05-26 13:30:25.575401');
 ----
 13
 
-statement ok
+statement error
 SELECT EXTRACT(DAY         FROM TIME '2020-05-26 13:30:25.575401');  -- error
+
+statement error
 SELECT EXTRACT(FORTNIGHT   FROM TIME '2020-05-26 13:30:25.575401');  -- error
+
+statement error
 SELECT EXTRACT(TIMEZONE    FROM TIME '2020-05-26 13:30:25.575401');  -- error
+
+query T rowsort
 SELECT EXTRACT(EPOCH       FROM TIME '2020-05-26 13:30:25.575401');
+----
+48625.575401
 
 query T rowsort
 SELECT date_part('microsecond', TIME '2020-05-26 13:30:25.575401');

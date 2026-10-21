@@ -1,15 +1,25 @@
 # Converted from PostgreSQL regress: tablespace.sql
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
-statement ok
+statement error
 CREATE TABLESPACE regress_tblspace LOCATION 'relative'; -- fail
+
+statement error
 CREATE TABLESPACE regress_tblspace LOCATION ''; -- fail
+
+statement ok
 SET allow_in_place_tablespaces = true;
 
 statement ok
 CREATE TABLESPACE regress_tblspacewith LOCATION '' WITH (some_nonexistent_parameter = true); -- fail
+
+statement ok
 CREATE TABLESPACE regress_tblspacewith LOCATION '' WITH (random_page_cost = 3.0); -- ok
+
+query T rowsort
 SELECT spcoptions FROM pg_tablespace WHERE spcname = 'regress_tblspacewith';
+----
+{random_page_cost=3.0}
 
 statement ok
 DROP TABLESPACE regress_tblspacewith;
@@ -23,8 +33,14 @@ ALTER TABLESPACE regress_tblspace SET (random_page_cost = 1.0, seq_page_cost = 1
 
 statement ok
 ALTER TABLESPACE regress_tblspace SET (some_nonexistent_parameter = true);  -- fail
+
+statement error
 ALTER TABLESPACE regress_tblspace RESET (random_page_cost = 2.0); -- fail
+
+statement ok
 ALTER TABLESPACE regress_tblspace RESET (random_page_cost, effective_io_concurrency); -- ok
+
+statement ok
 CREATE TABLE regress_tblspace_test_tbl (num1 bigint, num2 double precision, t text);
 
 statement ok
@@ -562,8 +578,14 @@ ALTER INDEX testschema.part_a_idx SET TABLESPACE regress_tblspace;
 
 statement ok
 INSERT INTO testschema.atable VALUES(3);	-- ok
+
+statement ok
 INSERT INTO testschema.atable VALUES(1);	-- fail (checks index)
+
+statement ok
 SELECT COUNT(*) FROM testschema.atable;		-- checks heap
+
+statement ok
 CREATE MATERIALIZED VIEW testschema.amv AS SELECT * FROM testschema.atable;
 
 statement ok
@@ -614,6 +636,8 @@ SET SESSION ROLE regress_tablespace_user2;
 
 statement ok
 CREATE TABLE tablespace_table (i int) TABLESPACE regress_tblspace; -- fail
+
+statement ok
 ALTER TABLE testschema.tablespace_acl ALTER c TYPE bigint;
 
 statement ok

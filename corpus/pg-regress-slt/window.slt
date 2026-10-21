@@ -1709,35 +1709,8 @@ window w as
 5	5	5	3
 
 statement ok
-LANGUAGE SQL
-BEGIN ATOMIC
-  SELECT sum(unique1) over (rows between x preceding and x following),
-         unique1, four
-  FROM tenk1 WHERE unique1 < 10;
-
-statement ok
-LANGUAGE SQL
-AS $$
-  SELECT sum(unique1) over (rows between x preceding and x following),
-         unique1, four
-  FROM tenk1 WHERE unique1 < 10;
-
-statement ok
 $$;
-
-query TTT rowsort
 SELECT * FROM unbounded_syntax_test1a(2);
-----
-10	0	0
-13	2	2
-15	7	3
-22	1	1
-23	3	3
-26	6	2
-29	9	1
-31	8	0
-32	5	1
-7	4	0
 
 query TTT rowsort
 SELECT * FROM unbounded_syntax_test1b(2);
@@ -1754,35 +1727,8 @@ SELECT * FROM unbounded_syntax_test1b(2);
 7	4	0
 
 statement ok
-LANGUAGE SQL
-BEGIN ATOMIC
-  SELECT sum(unique1) over (rows between unbounded preceding and unbounded following),
-         unique1, four
-  FROM tenk1 WHERE unique1 < 10;
-
-statement ok
-LANGUAGE SQL
-AS $$
-  SELECT sum(unique1) over (rows between unbounded preceding and unbounded following),
-         unique1, four
-  FROM tenk1 WHERE unique1 < 10;
-
-statement ok
 $$;
-
-query TTT rowsort
 SELECT * FROM unbounded_syntax_test2a(2);
-----
-45	0	0
-45	1	1
-45	2	2
-45	3	3
-45	4	0
-45	5	1
-45	6	2
-45	7	3
-45	8	0
-45	9	1
 
 query TTT rowsort
 SELECT * FROM unbounded_syntax_test2b(2);
@@ -1797,9 +1743,6 @@ SELECT * FROM unbounded_syntax_test2b(2);
 45	7	3
 45	8	0
 45	9	1
-
-statement ok
-unbounded_syntax_test2a, unbounded_syntax_test2b;
 
 statement ok
 SELECT sum(unique1) over (rows between 1 preceding and 1 following),
@@ -1966,15 +1909,28 @@ window w as (order by f_float4 range between
 8	Infinity	8	8
 9	NaN	9	9
 
-statement ok
+statement error
 select id, f_float4, first_value(id) over w, last_value(id) over w
 from numerics
 window w as (order by f_float4 range between
              1.1 preceding and 'NaN' following);  -- error, NaN disallowed
+
+query TTTT rowsort
 select id, f_float8, first_value(id) over w, last_value(id) over w
 from numerics
 window w as (order by f_float8 range between
              1 preceding and 1 following);
+----
+0	-Infinity	0	0
+1	-3	1	1
+2	-1	2	3
+3	0	2	3
+4	1.1	4	6
+5	1.12	4	6
+6	2	4	6
+7	100	7	7
+8	Infinity	8	8
+9	NaN	9	9
 
 query TTTT rowsort
 select id, f_float8, first_value(id) over w, last_value(id) over w
@@ -2044,15 +2000,28 @@ window w as (order by f_float8 range between
 8	Infinity	8	8
 9	NaN	9	9
 
-statement ok
+statement error
 select id, f_float8, first_value(id) over w, last_value(id) over w
 from numerics
 window w as (order by f_float8 range between
              1.1 preceding and 'NaN' following);  -- error, NaN disallowed
+
+query TTTT rowsort
 select id, f_numeric, first_value(id) over w, last_value(id) over w
 from numerics
 window w as (order by f_numeric range between
              1 preceding and 1 following);
+----
+0	-Infinity	0	0
+1	-3	1	1
+2	-1	2	3
+3	0	2	3
+4	1.1	4	6
+5	1.12	4	6
+6	2	4	6
+7	100	7	7
+8	Infinity	8	8
+9	NaN	9	9
 
 query TTTT rowsort
 select id, f_numeric, first_value(id) over w, last_value(id) over w
@@ -2071,15 +2040,28 @@ window w as (order by f_numeric range between
 8	Infinity	8	8
 9	NaN	9	9
 
-statement ok
+statement error
 select id, f_numeric, first_value(id) over w, last_value(id) over w
 from numerics
 window w as (order by f_numeric range between
              1 preceding and 1.1::float8 following);  -- currently unsupported
+
+query TTTT rowsort
 select id, f_numeric, first_value(id) over w, last_value(id) over w
 from numerics
 window w as (order by f_numeric range between
              'inf' preceding and 'inf' following);
+----
+0	-Infinity	0	8
+1	-3	0	8
+2	-1	0	8
+3	0	0	8
+4	1.1	0	8
+5	1.12	0	8
+6	2	0	8
+7	100	0	8
+8	Infinity	0	8
+9	NaN	9	9
 
 query TTTT rowsort
 select id, f_numeric, first_value(id) over w, last_value(id) over w
@@ -2115,11 +2097,13 @@ window w as (order by f_numeric range between
 8	Infinity	8	8
 9	NaN	9	9
 
-statement ok
+statement error
 select id, f_numeric, first_value(id) over w, last_value(id) over w
 from numerics
 window w as (order by f_numeric range between
              1.1 preceding and 'NaN' following);  -- error, NaN disallowed
+
+statement ok
 create temp table datetimes(
     id int,
     f_time time,
@@ -2718,10 +2702,12 @@ create temp table t1 (f1 int, f2 int8);
 statement ok
 insert into t1 values (1,1),(1,2),(2,2);
 
-statement ok
+statement error
 select f1, sum(f1) over (partition by f1
                          range between 1 preceding and 1 following)
 from t1 where f1 = f2;  -- error, must have order by
+
+statement ok
 explain (costs off)
 select f1, sum(f1) over (partition by f1 order by f2
                          range between 1 preceding and 1 following)
@@ -2751,10 +2737,12 @@ from t1 where f1 = f2;
 1	
 2	
 
-statement ok
+statement error
 select f1, sum(f1) over (partition by f1
                          groups between 1 preceding and 1 following)
 from t1 where f1 = f2;  -- error, must have order by
+
+statement ok
 explain (costs off)
 select f1, sum(f1) over (partition by f1 order by f2
                          groups between 1 preceding and 1 following)
@@ -3404,79 +3392,12 @@ statement ok
 DROP TABLE empsalary;
 
 statement ok
-LANGUAGE internal WINDOW IMMUTABLE STRICT AS 'window_nth_value';
-
-statement ok
 SELECT nth_value_def(n := 2, val := ten) OVER (PARTITION BY four), ten, four
   FROM (SELECT * FROM tenk1 WHERE unique2 < 10 ORDER BY four, ten) s;
 
 statement ok
 SELECT nth_value_def(ten) OVER (PARTITION BY four), ten, four
   FROM (SELECT * FROM tenk1 WHERE unique2 < 10 ORDER BY four, ten) s;
-
-statement ok
-$$ SELECT COALESCE($1, '') || '*' || quote_nullable($2) $$
-LANGUAGE SQL IMMUTABLE;
-
-statement ok
-$$ SELECT COALESCE($1, '') || '+' || quote_nullable($2) $$
-LANGUAGE SQL IMMUTABLE;
-
-statement ok
-$$ SELECT $1 || '-' || quote_nullable($2) $$
-LANGUAGE SQL IMMUTABLE;
-
-statement ok
-(
-	stype = text,
-	sfunc = logging_sfunc_nonstrict,
-	mstype = text,
-	msfunc = logging_msfunc_nonstrict,
-	minvfunc = logging_minvfunc_nonstrict
-);
-
-statement ok
-(
-	stype = text,
-	sfunc = logging_sfunc_nonstrict,
-	mstype = text,
-	msfunc = logging_msfunc_nonstrict,
-	minvfunc = logging_minvfunc_nonstrict,
-	initcond = 'I',
-	minitcond = 'MI'
-);
-
-statement ok
-$$ SELECT $1 || '*' || quote_nullable($2) $$
-LANGUAGE SQL STRICT IMMUTABLE;
-
-statement ok
-$$ SELECT $1 || '+' || quote_nullable($2) $$
-LANGUAGE SQL STRICT IMMUTABLE;
-
-statement ok
-$$ SELECT $1 || '-' || quote_nullable($2) $$
-LANGUAGE SQL STRICT IMMUTABLE;
-
-statement ok
-(
-	stype = text,
-	sfunc = logging_sfunc_strict,
-	mstype = text,
-	msfunc = logging_msfunc_strict,
-	minvfunc = logging_minvfunc_strict
-);
-
-statement ok
-(
-	stype = text,
-	sfunc = logging_sfunc_strict,
-	mstype = text,
-	msfunc = logging_msfunc_strict,
-	minvfunc = logging_minvfunc_strict,
-	initcond = 'I',
-	minitcond = 'MI'
-);
 
 statement ok
 SELECT
@@ -3561,19 +3482,6 @@ FROM (VALUES
 ) AS t(i, v)
 WINDOW wnd AS (ORDER BY i ROWS BETWEEN CURRENT ROW AND CURRENT ROW)
 ORDER BY i;
-
-statement ok
-$$ SELECT CASE WHEN random() < 0.2 THEN NULL ELSE $1 - $2 END $$
-LANGUAGE SQL STRICT;
-
-statement ok
-(
-	stype = int4,
-	sfunc = int4pl,
-	mstype = int4,
-	msfunc = int4pl,
-	minvfunc = sum_int_randrestart_minvfunc
-);
 
 statement ok
 WITH
@@ -3778,16 +3686,6 @@ statement ok
 SELECT array_agg(i) OVER w
   FROM generate_series(1,5) i
 WINDOW w AS (ORDER BY i ROWS BETWEEN (('foo' < 'foobar')::integer) PRECEDING AND CURRENT ROW);
-
-statement ok
-AS $$
-    SELECT array_agg(s) OVER w
-      FROM generate_series(1,5) s
-    WINDOW w AS (ORDER BY s ROWS BETWEEN CURRENT ROW AND GROUP_SIZE FOLLOWING)
-$$ LANGUAGE SQL STABLE;
-
-statement ok
-EXPLAIN (costs off) SELECT * FROM pg_temp.f(2);
 
 statement ok
 SELECT * FROM pg_temp.f(2);

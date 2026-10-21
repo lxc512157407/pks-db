@@ -88,13 +88,21 @@ SELECT 'FFFFFFFF/FFFFFFFE'::pg_lsn + 1::numeric;
 ----
 FFFFFFFF/FFFFFFFF
 
-statement ok
+statement error
 SELECT 'FFFFFFFF/FFFFFFFE'::pg_lsn + 2::numeric; -- out of range error
-SELECT '0/1'::pg_lsn - 1::numeric;
 
-statement ok
+query T rowsort
+SELECT '0/1'::pg_lsn - 1::numeric;
+----
+0/0
+
+statement error
 SELECT '0/1'::pg_lsn - 2::numeric; -- out of range error
+
+query T rowsort
 SELECT '0/0'::pg_lsn + ('FFFFFFFF/FFFFFFFF'::pg_lsn - '0/0'::pg_lsn);
+----
+FFFFFFFF/FFFFFFFF
 
 query T rowsort
 SELECT 'FFFFFFFF/FFFFFFFF'::pg_lsn - ('FFFFFFFF/FFFFFFFF'::pg_lsn - '0/0'::pg_lsn);

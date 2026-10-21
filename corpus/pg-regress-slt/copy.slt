@@ -129,13 +129,7 @@ statement ok
 truncate parted_copytest;
 
 statement ok
-begin
-  return new;
-
-statement ok
 $$;
-
-statement ok
 create trigger part_ins_trig
 	before insert on parted_copytest_a2
 	for each row
@@ -179,10 +173,6 @@ create table tab_progress_reporting (
 );
 
 statement ok
-$$
-declare report record;
-
-statement ok
 begin
   with progress_data as (
     select
@@ -206,8 +196,6 @@ return new;
 
 statement ok
 $$ language plpgsql;
-
-statement ok
 create trigger check_after_tab_progress_reporting
 	after insert on tab_progress_reporting
 	for each statement

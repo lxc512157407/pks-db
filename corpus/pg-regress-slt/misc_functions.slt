@@ -71,11 +71,6 @@ statement ok
 SELECT num_nulls();
 
 statement ok
-RETURNS text
-   AS :'regresslib'
-   LANGUAGE C STRICT IMMUTABLE;
-
-statement ok
 SELECT test_canonicalize_path('/');
 
 statement ok
@@ -154,11 +149,12 @@ CREATE ROLE regress_log_memory;
 statement ok
 SELECT has_function_privilege('regress_log_memory',
   'pg_log_backend_memory_contexts(integer)', 'EXECUTE'); -- no
-  TO regress_log_memory;
 
 statement ok
 SELECT has_function_privilege('regress_log_memory',
   'pg_log_backend_memory_contexts(integer)', 'EXECUTE'); -- yes
+
+statement ok
 SET ROLE regress_log_memory;
 
 statement ok
@@ -166,9 +162,6 @@ SELECT pg_log_backend_memory_contexts(pg_backend_pid());
 
 statement ok
 RESET ROLE;
-
-statement ok
-FROM regress_log_memory;
 
 statement ok
 DROP ROLE regress_log_memory;
@@ -203,9 +196,17 @@ select length(pg_read_file('postmaster.pid', 1, 20));
 
 statement ok
 select pg_read_file('does not exist'); -- error
+
+statement ok
 select pg_read_file('does not exist', true) IS NULL; -- ok
+
+statement ok
 select pg_read_file('does not exist', 0, -1); -- error
+
+statement ok
 select pg_read_file('does not exist', 0, -1, true); -- error
+
+statement ok
 select length(pg_read_binary_file('postmaster.pid')) > 20;
 
 statement ok
@@ -213,9 +214,17 @@ select length(pg_read_binary_file('postmaster.pid', 1, 20));
 
 statement ok
 select pg_read_binary_file('does not exist'); -- error
+
+statement ok
 select pg_read_binary_file('does not exist', true) IS NULL; -- ok
+
+statement ok
 select pg_read_binary_file('does not exist', 0, -1); -- error
+
+statement ok
 select pg_read_binary_file('does not exist', 0, -1, true); -- error
+
+statement ok
 select size > 20, isdir from pg_stat_file('postmaster.pid');
 
 statement ok
@@ -223,7 +232,11 @@ select * from (select pg_ls_dir('.') a) a where a = 'base' limit 1;
 
 statement ok
 select pg_ls_dir('does not exist', false, false); -- error
+
+statement ok
 select pg_ls_dir('does not exist', true, false); -- ok
+
+statement ok
 select count(*) = 1 as dot_found
   from pg_ls_dir('.', false, true) as ls where ls = '.';
 
@@ -271,18 +284,9 @@ statement ok
 DROP ROLE regress_slot_dir_funcs;
 
 statement ok
-LANGUAGE internal STRICT IMMUTABLE PARALLEL SAFE
-  AS $$int4eq$$;
-
-statement ok
 EXPLAIN (COSTS OFF)
 SELECT * FROM tenk1 a JOIN tenk1 b ON a.unique1 = b.unique1
 WHERE my_int_eq(a.unique2, 42);
-
-statement ok
-RETURNS internal
-    AS :'regresslib', 'test_support_func'
-    LANGUAGE C STRICT;
 
 statement ok
 ALTER FUNCTION my_int_eq(int, int) SUPPORT test_support_func;
@@ -291,11 +295,6 @@ statement ok
 EXPLAIN (COSTS OFF)
 SELECT * FROM tenk1 a JOIN tenk1 b ON a.unique1 = b.unique1
 WHERE my_int_eq(a.unique2, 42);
-
-statement ok
-LANGUAGE internal STRICT IMMUTABLE PARALLEL SAFE
-  AS $$generate_series_int4$$
-  SUPPORT test_support_func;
 
 statement ok
 EXPLAIN (COSTS OFF)

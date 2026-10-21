@@ -5,11 +5,6 @@ statement ok
 \getenv libdir PG_LIBDIR
 \getenv dlsuffix PG_DLSUFFIX
 \set regresslib :libdir '/regress' :dlsuffix
-        RETURNS record
-        AS :'regresslib'
-        LANGUAGE C STRICT;
-
-statement ok
 SET default_toast_compression = 'pglz';
 
 statement ok
@@ -64,18 +59,10 @@ SELECT substring(indtoasttest::text, 1, 200) FROM indtoasttest;
 (two-toasted,4,-1234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234
 
 statement ok
-RETURNS trigger
-        LANGUAGE plpgsql AS $$
-BEGIN
-    NEW := make_tuple_indirect(NEW);
-
-statement ok
 RETURN NEW;
 
 statement ok
 END$$;
-
-statement ok
 CREATE TRIGGER indtoasttest_update_indirect
         BEFORE INSERT OR UPDATE
         ON indtoasttest

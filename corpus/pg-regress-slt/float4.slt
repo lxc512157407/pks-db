@@ -401,12 +401,6 @@ SELECT float4send('1.1754944e-38'::float4);
 \x00800000
 
 statement ok
-language internal as 'int4in';
-
-statement ok
-language internal as 'int4out';
-
-statement ok
 with testdata(bits) as (values
   (x'00000001'),
   (x'00000002'), (x'00000003'),

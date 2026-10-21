@@ -450,8 +450,16 @@ SELECT * FROM foo ORDER BY f1;
 42
 7
 
-statement ok
+query T rowsort
 SELECT * FROM foo ORDER BY f1 ASC;	-- same thing
+----
+1
+10
+3
+42
+7
+
+statement ok
 SELECT * FROM foo ORDER BY f1 NULLS FIRST;
 
 statement ok
@@ -653,9 +661,6 @@ query T rowsort
 SELECT 1 AS x ORDER BY x;
 ----
 1
-
-statement ok
-'values (1),(10),(2),($1)' language sql immutable;
 
 statement ok
 select sillysrf(42);

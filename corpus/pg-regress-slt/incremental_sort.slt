@@ -42,8 +42,6 @@ end loop;
 
 statement ok
 $$;
-
-statement ok
 create or replace function explain_analyze_inc_sort_nodes(query text)
 returns jsonb language plpgsql
 as
@@ -117,8 +115,6 @@ return matching_nodes;
 
 statement ok
 $$;
-
-statement ok
 create or replace function explain_analyze_inc_sort_nodes_without_memory(query text)
 returns jsonb language plpgsql
 as
@@ -162,8 +158,6 @@ return nodes;
 
 statement ok
 $$;
-
-statement ok
 create or replace function explain_analyze_inc_sort_nodes_verify_invariants(query text)
 returns bool language plpgsql
 as
@@ -208,8 +202,6 @@ return true;
 
 statement ok
 $$;
-
-statement ok
 insert into t(a, b) select i/100 + 1, i + 1 from generate_series(0, 999) n(i);
 
 statement ok

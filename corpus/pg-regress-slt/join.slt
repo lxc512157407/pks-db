@@ -1614,15 +1614,35 @@ SELECT *
 2	3	three	2
 4	1	one	2
 
-statement ok
+query TTTT rowsort
 SELECT * FROM J1_TBL JOIN J2_TBL USING (i) WHERE J1_TBL.t = 'one';  -- ok
+----
+1	4	one	-1
+
+query TTTT rowsort
 SELECT * FROM J1_TBL JOIN J2_TBL USING (i) AS x WHERE J1_TBL.t = 'one';  -- ok
+----
+1	4	one	-1
+
+statement error
 SELECT * FROM (J1_TBL JOIN J2_TBL USING (i)) AS x WHERE J1_TBL.t = 'one';  -- error
+
+statement ok
 SELECT * FROM J1_TBL JOIN J2_TBL USING (i) AS x WHERE x.i = 1;  -- ok
+
+statement error
 SELECT * FROM J1_TBL JOIN J2_TBL USING (i) AS x WHERE x.t = 'one';  -- error
+
+statement error
 SELECT * FROM (J1_TBL JOIN J2_TBL USING (i) AS x) AS xx WHERE x.i = 1;  -- error (XXX could use better hint)
+
+statement error
 SELECT * FROM J1_TBL a1 JOIN J2_TBL a2 USING (i) AS a1;  -- error
+
+query T rowsort
 SELECT x.* FROM J1_TBL JOIN J2_TBL USING (i) AS x WHERE J1_TBL.t = 'one';
+----
+1
 
 query T rowsort
 SELECT ROW(x.*) FROM J1_TBL JOIN J2_TBL USING (i) AS x WHERE J1_TBL.t = 'one';
@@ -2868,6 +2888,9 @@ statement ok
 select * from a left join b on i = x and i = y and x = i;
 
 statement ok
+create type mycomptype as (id int, v bigint);
+
+statement ok
 create temp table tidv (idv mycomptype);
 
 statement ok
@@ -3451,9 +3474,6 @@ where s.a is not null;
 2	2
 
 statement ok
-$$ begin return i; end; $$ language plpgsql immutable;
-
-statement ok
 explain (costs off)
 select unique1 from tenk1, (select * from f_immutable_int4(1) x) x
 where x = unique1;
@@ -3511,12 +3531,6 @@ from nt3 as nt3
 where nt3.id = 1 and ss2.b3;
 
 statement ok
-$$select row($1,$2)::int8_tbl$$ language sql;
-
-statement ok
-$$select row($1)::int4_tbl$$ language sql;
-
-statement ok
 explain (verbose, costs off)
 select * from mki8(1,2);
 
@@ -3531,9 +3545,6 @@ query T rowsort
 select * from mki4(42);
 ----
 42
-
-statement ok
-$$ select t.unique2; $$ language sql immutable;
 
 statement ok
 explain (verbose, costs off)
@@ -4231,6 +4242,8 @@ select ss1.x
 from (select f1/2 as x from int4_tbl i4 left join a on a.id = i4.f1) ss1
      right join int8_tbl i8 on true
 where current_user is not null;  -- this is to add a Result node
+
+statement ok
 explain (costs off)
 select *
 from int8_tbl t1
@@ -4647,21 +4660,35 @@ where ss.a = ss.phv and f1 = 0;
 ----
 12	12	0
 
-statement ok
+statement error
 select * from
   int8_tbl x join (int4_tbl x cross join int4_tbl y) j on q1 = f1; -- error
+
+statement error
 select * from
   int8_tbl x join (int4_tbl x cross join int4_tbl y) j on q1 = y.f1; -- error
+
+statement ok
 select * from
   int8_tbl x join (int4_tbl x cross join int4_tbl y(ff)) j on q1 = f1; -- ok
+
+statement error
 select t1.uunique1 from
   tenk1 t1 join tenk2 t2 on t1.two = t2.two; -- error, prefer "t1" suggestion
+
+statement error
 select t2.uunique1 from
   tenk1 t1 join tenk2 t2 on t1.two = t2.two; -- error, prefer "t2" suggestion
+
+statement error
 select uunique1 from
   tenk1 t1 join tenk2 t2 on t1.two = t2.two; -- error, suggest both at once
+
+statement error
 select ctid from
   tenk1 t1 join tenk2 t2 on t1.two = t2.two; -- error, need qualification
+
+statement ok
 select atts.relid::regclass, s.* from pg_stats s join
     pg_attribute a on s.attname = a.attname and s.tablename =
     a.attrelid::regclass::text join (select unnest(indkey) attnum,

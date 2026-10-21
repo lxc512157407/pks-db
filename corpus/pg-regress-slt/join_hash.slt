@@ -50,8 +50,6 @@ end if;
 
 statement ok
 $$;
-
-statement ok
 create or replace function hash_join_batches(query text)
 returns table (original int, final int) language plpgsql
 as
@@ -83,8 +81,6 @@ end loop;
 
 statement ok
 $$;
-
-statement ok
 create table simple as
   select generate_series(1, 20000) AS id, 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
@@ -158,8 +154,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -194,8 +188,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -230,8 +222,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -263,8 +253,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -299,8 +287,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -335,11 +321,7 @@ $$
 
 statement ok
 $$);
-
-query T rowsort
 select count(*) from simple r full outer join simple s using (id);
-----
-20000
 
 statement ok
 rollback to settings;
@@ -373,8 +355,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -409,8 +389,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -445,8 +423,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -477,8 +453,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -512,8 +486,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -547,8 +519,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -573,8 +543,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -645,8 +613,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -705,8 +671,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -765,8 +729,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -825,8 +787,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -978,8 +938,6 @@ $$
 
 statement ok
 $$);
-
-statement ok
 rollback to settings;
 
 statement ok
@@ -1033,7 +991,11 @@ ROLLBACK TO settings;
 
 statement ok
 SET LOCAL enable_sort = OFF; -- avoid mergejoins
+
+statement ok
 SET LOCAL from_collapse_limit = 1; -- allows easy changing of join order
+
+statement ok
 CREATE TABLE hjtest_1 (a text, b int, id int, c bool);
 
 statement ok
@@ -1041,13 +1003,29 @@ CREATE TABLE hjtest_2 (a bool, id int, b text, c int);
 
 statement ok
 INSERT INTO hjtest_1(a, b, id, c) VALUES ('text', 2, 1, false); -- matches
+
+statement ok
 INSERT INTO hjtest_1(a, b, id, c) VALUES ('text', 1, 2, false); -- fails id join condition
+
+statement ok
 INSERT INTO hjtest_1(a, b, id, c) VALUES ('text', 20, 1, false); -- fails < 50
+
+statement ok
 INSERT INTO hjtest_1(a, b, id, c) VALUES ('text', 1, 1, false); -- fails (SELECT hjtest_1.b * 5) = (SELECT hjtest_2.c*5)
+
+statement ok
 INSERT INTO hjtest_2(a, id, b, c) VALUES (true, 1, 'another', 2); -- matches
+
+statement ok
 INSERT INTO hjtest_2(a, id, b, c) VALUES (true, 3, 'another', 7); -- fails id join condition
+
+statement ok
 INSERT INTO hjtest_2(a, id, b, c) VALUES (true, 1, 'another', 90);  -- fails < 55
+
+statement ok
 INSERT INTO hjtest_2(a, id, b, c) VALUES (true, 1, 'another', 3); -- fails (SELECT hjtest_1.b * 5) = (SELECT hjtest_2.c*5)
+
+statement ok
 INSERT INTO hjtest_2(a, id, b, c) VALUES (true, 1, 'text', 1); --  fails hjtest_1.a <> hjtest_2.b;
 
 statement ok

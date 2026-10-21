@@ -339,20 +339,10 @@ statement ok
 :init_range_parted;
 
 statement ok
-$$
-  begin
-    raise notice 'trigger = %, old table = %, new table = %',
-                 TG_NAME,
-                 (select string_agg(old_table::text, ', ' ORDER BY a) FROM old_table),
-                 (select string_agg(new_table::text, ', ' ORDER BY a) FROM new_table);
-
-statement ok
 return null;
 
 statement ok
 $$;
-
-statement ok
 CREATE TRIGGER trans_updatetrig
   AFTER UPDATE ON range_parted REFERENCING OLD TABLE AS old_table NEW TABLE AS new_table
   FOR EACH STATEMENT EXECUTE PROCEDURE trans_updatetrigfunc();
@@ -389,16 +379,10 @@ statement ok
 DROP TRIGGER trans_inserttrig ON range_parted;
 
 statement ok
-BEGIN
-   NEW.b = NEW.b + 1;
-
-statement ok
 return NEW;
 
 statement ok
 END $$ language plpgsql;
-
-statement ok
 CREATE TRIGGER trig_c1_100 BEFORE UPDATE OR INSERT ON part_c_1_100
    FOR EACH ROW EXECUTE PROCEDURE func_parted_mod_b();
 
@@ -474,14 +458,10 @@ statement ok
 RESET SESSION AUTHORIZATION;
 
 statement ok
-BEGIN
-   NEW.c = NEW.c + 1; -- Make even numbers odd, or vice versa
-   return NEW;
+return NEW;
 
 statement ok
 END $$ LANGUAGE plpgsql;
-
-statement ok
 CREATE TRIGGER trig_d_1_15 BEFORE INSERT ON part_d_1_15
    FOR EACH ROW EXECUTE PROCEDURE func_d_1_15();
 
@@ -582,18 +562,10 @@ statement ok
 :init_range_parted;
 
 statement ok
-$$
-  begin
-    raise notice 'trigger = % fired on table % during %',
-                 TG_NAME, TG_TABLE_NAME, TG_OP;
-
-statement ok
 return null;
 
 statement ok
 $$;
-
-statement ok
 CREATE TRIGGER parent_delete_trig
   AFTER DELETE ON range_parted for each statement execute procedure trigfunc();
 
@@ -778,6 +750,8 @@ insert into utrtest values (1, 'foo')
 statement ok
 insert into utrtest values (2, 'bar')
   returning *, tableoid::regclass, xmin = pg_current_xact_id()::xid as xmin_ok;  -- fails
+
+statement ok
 insert into utrtest values (2, 'bar')
   returning *, tableoid::regclass;
 
@@ -788,6 +762,8 @@ update utrtest set b = b || b from (values (1), (2)) s(x) where a = s.x
 statement ok
 update utrtest set a = 3 - a from (values (1), (2)) s(x) where a = s.x
   returning *, tableoid::regclass, xmin = pg_current_xact_id()::xid as xmin_ok;  -- fails
+
+statement ok
 update utrtest set a = 3 - a from (values (1), (2)) s(x) where a = s.x
   returning *, tableoid::regclass;
 
@@ -847,14 +823,10 @@ statement ok
 SELECT tableoid::regclass::text, * FROM list_parted WHERE a = 2 ORDER BY 1;
 
 statement ok
-BEGIN
-   NEW.b = 2; -- This is changing partition key column.
-   return NEW;
+return NEW;
 
 statement ok
 END $$ LANGUAGE plpgsql;
-
-statement ok
 CREATE TRIGGER parted_mod_b before update on sub_part1
    for each row execute procedure func_parted_mod_b();
 
@@ -880,8 +852,6 @@ return NULL;
 
 statement ok
 END $$ LANGUAGE plpgsql;
-
-statement ok
 CREATE TRIGGER trig_skip_delete before delete on sub_part2
    for each row execute procedure func_parted_mod_b();
 
@@ -921,9 +891,6 @@ DROP TABLE list_parted;
 statement ok
 create or replace function dummy_hashint4(a int4, seed int8) returns int8 as
 $$ begin return (a + seed); end; $$ language 'plpgsql' immutable;
-
-statement ok
-operator 1 = , function 2 dummy_hashint4(int4, int8);
 
 statement ok
 create table hash_parted (

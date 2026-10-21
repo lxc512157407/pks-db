@@ -7,7 +7,8 @@ CREATE TABLE unknowntab (
 );
 
 statement ok
-u unknown    -- fail
+CREATE TYPE unknown_comptype AS (
+	u unknown    -- fail
 );
 
 statement ok
@@ -15,7 +16,11 @@ CREATE TABLE tas_case WITH ("Fillfactor" = 10) AS SELECT 1 a;
 
 statement ok
 CREATE UNLOGGED TABLE unlogged1 (a int primary key);			-- OK
+
+statement ok
 CREATE TEMPORARY TABLE unlogged2 (a int primary key);			-- OK
+
+statement ok
 SELECT relname, relkind, relpersistence FROM pg_class WHERE relname ~ '^unlogged\d' ORDER BY relname;
 
 statement ok
@@ -29,11 +34,23 @@ INSERT INTO unlogged1 VALUES (42);
 
 statement ok
 CREATE UNLOGGED TABLE public.unlogged2 (a int primary key);		-- also OK
+
+statement ok
 CREATE UNLOGGED TABLE pg_temp.unlogged3 (a int primary key);	-- not OK
+
+statement ok
 CREATE TABLE pg_temp.implicitly_temp (a int primary key);		-- OK
+
+statement ok
 CREATE TEMP TABLE explicitly_temp (a int primary key);			-- also OK
+
+statement ok
 CREATE TEMP TABLE pg_temp.doubly_temp (a int primary key);		-- also OK
+
+statement ok
 CREATE TEMP TABLE public.temp_to_perm (a int primary key);		-- not OK
+
+statement ok
 DROP TABLE unlogged1, public.unlogged2;
 
 statement ok
@@ -153,6 +170,8 @@ CREATE TABLE partitioned (
 	a1 int,
 	a2 int
 ) PARTITION BY LIST (a1, a2);	-- fail
+
+statement ok
 CREATE TABLE partitioned (
 	a int,
 	EXCLUDE USING gist (a WITH &&)
@@ -326,7 +345,11 @@ create table partitioned (
 
 statement ok
 alter table partitioned drop column a;  -- fail
+
+statement ok
 table partitioned;  -- gone
+
+statement ok
 create table partitioned (
 	a intdom1,
 	b text
@@ -334,7 +357,11 @@ create table partitioned (
 
 statement ok
 alter table partitioned drop column a;  -- fail
+
+statement ok
 table partitioned;  -- gone
+
+statement ok
 CREATE TABLE list_parted (
 	a int
 ) PARTITION BY LIST (a);
@@ -837,14 +864,6 @@ statement ok
 DROP TABLE range_parted4;
 
 statement ok
-AS $$ SELECT CASE WHEN $1 = $2 THEN 0 WHEN $1 > $2 THEN 1 ELSE -1 END; $$;
-
-statement ok
-OPERATOR 1 < (int4,int4), OPERATOR 2 <= (int4,int4),
-  OPERATOR 3 = (int4,int4), OPERATOR 4 >= (int4,int4),
-  OPERATOR 5 > (int4,int4), FUNCTION 1 my_int4_sort(int4,int4);
-
-statement ok
 CREATE TABLE partkey_t (a int4) PARTITION BY RANGE (a test_int4_ops);
 
 statement ok
@@ -906,8 +925,14 @@ create temporary table temp_parted (a int) partition by list (a);
 
 statement ok
 create table perm_part partition of temp_parted default; -- error
+
+statement ok
 create temp table temp_part partition of perm_parted default; -- error
+
+statement ok
 create temp table temp_part partition of temp_parted default; -- ok
+
+statement ok
 drop table perm_parted cascade;
 
 statement ok
@@ -927,8 +952,6 @@ return null;
 
 statement ok
 end $$;
-
-statement ok
 create trigger trig_part_create before insert on tab_part_create
   for each statement execute procedure func_part_create();
 

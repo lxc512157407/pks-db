@@ -27,7 +27,11 @@ INSERT INTO CIRCLE_TBL VALUES (' < ( 100 , 1 ) , 115 > ');
 
 statement ok
 INSERT INTO CIRCLE_TBL VALUES ('<(3,5),0>');	-- Zero radius
+
+statement ok
 INSERT INTO CIRCLE_TBL VALUES ('<(3,5),NaN>');	-- NaN radius
+
+statement error
 INSERT INTO CIRCLE_TBL VALUES ('<(-100,0),-100>');
 
 statement error

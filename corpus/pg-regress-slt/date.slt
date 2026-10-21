@@ -589,13 +589,21 @@ SELECT date '4714-11-24 BC';
 ----
 4714-11-24 BC
 
-statement ok
+statement error
 SELECT date '4714-11-23 BC';  -- out of range
-SELECT date '5874897-12-31';
 
-statement ok
+query T rowsort
+SELECT date '5874897-12-31';
+----
+5874897-12-31
+
+statement error
 SELECT date '5874898-01-01';  -- out of range
+
+query TTTT rowsort
 SELECT * FROM pg_input_error_info('garbage', 'date');
+----
+invalid input syntax for type date: "garbage"			22007
 
 query TTTT rowsort
 SELECT * FROM pg_input_error_info('6874898-01-01', 'date');
@@ -710,32 +718,132 @@ SELECT f1 as "date",
 04-10-2040 BC	-2040	4	10	2	-204	-21	-3	-2040	15	1	1	100	976430	-126503251200
 06-13-1957	1957	6	13	2	195	20	2	1957	24	4	4	164	2436003	-396144000
 
-statement ok
+query T rowsort
 SELECT EXTRACT(EPOCH FROM DATE        '1970-01-01');     --  0
+----
+0
+
+query T rowsort
 SELECT EXTRACT(CENTURY FROM DATE '0101-12-31 BC'); -- -2
+----
+-2
+
+query T rowsort
 SELECT EXTRACT(CENTURY FROM DATE '0100-12-31 BC'); -- -1
+----
+-1
+
+query T rowsort
 SELECT EXTRACT(CENTURY FROM DATE '0001-12-31 BC'); -- -1
+----
+-1
+
+query T rowsort
 SELECT EXTRACT(CENTURY FROM DATE '0001-01-01');    --  1
+----
+1
+
+query T rowsort
 SELECT EXTRACT(CENTURY FROM DATE '0001-01-01 AD'); --  1
+----
+1
+
+query T rowsort
 SELECT EXTRACT(CENTURY FROM DATE '1900-12-31');    -- 19
+----
+19
+
+query T rowsort
 SELECT EXTRACT(CENTURY FROM DATE '1901-01-01');    -- 20
+----
+20
+
+query T rowsort
 SELECT EXTRACT(CENTURY FROM DATE '2000-12-31');    -- 20
+----
+20
+
+query T rowsort
 SELECT EXTRACT(CENTURY FROM DATE '2001-01-01');    -- 21
+----
+21
+
+query T rowsort
 SELECT EXTRACT(CENTURY FROM CURRENT_DATE)>=21 AS True;     -- true
+----
+t
+
+query T rowsort
 SELECT EXTRACT(MILLENNIUM FROM DATE '0001-12-31 BC'); -- -1
+----
+-1
+
+query T rowsort
 SELECT EXTRACT(MILLENNIUM FROM DATE '0001-01-01 AD'); --  1
+----
+1
+
+query T rowsort
 SELECT EXTRACT(MILLENNIUM FROM DATE '1000-12-31');    --  1
+----
+1
+
+query T rowsort
 SELECT EXTRACT(MILLENNIUM FROM DATE '1001-01-01');    --  2
+----
+2
+
+query T rowsort
 SELECT EXTRACT(MILLENNIUM FROM DATE '2000-12-31');    --  2
+----
+2
+
+query T rowsort
 SELECT EXTRACT(MILLENNIUM FROM DATE '2001-01-01');    --  3
+----
+3
+
+query T rowsort
 SELECT EXTRACT(MILLENNIUM FROM CURRENT_DATE);         --  3
+----
+3
+
+query T rowsort
 SELECT EXTRACT(DECADE FROM DATE '1994-12-25');    -- 199
+----
+199
+
+query T rowsort
 SELECT EXTRACT(DECADE FROM DATE '0010-01-01');    --   1
+----
+1
+
+query T rowsort
 SELECT EXTRACT(DECADE FROM DATE '0009-12-31');    --   0
+----
+0
+
+query T rowsort
 SELECT EXTRACT(DECADE FROM DATE '0001-01-01 BC'); --   0
+----
+0
+
+query T rowsort
 SELECT EXTRACT(DECADE FROM DATE '0002-12-31 BC'); --  -1
+----
+-1
+
+query T rowsort
 SELECT EXTRACT(DECADE FROM DATE '0011-01-01 BC'); --  -1
+----
+-1
+
+query T rowsort
 SELECT EXTRACT(DECADE FROM DATE '0012-12-31 BC'); --  -2
+----
+-2
+
+statement error
 SELECT EXTRACT(MICROSECONDS  FROM DATE '2020-08-11');
 
 statement error
@@ -849,18 +957,60 @@ SELECT EXTRACT(JULIAN        FROM DATE '2020-08-11');
 ----
 2459073
 
-statement ok
+query T rowsort
 SELECT DATE_TRUNC('MILLENNIUM', TIMESTAMP '1970-03-20 04:30:00.00000'); -- 1001
+----
+Thu Jan 01 00:00:00 1001
+
+query T rowsort
 SELECT DATE_TRUNC('MILLENNIUM', DATE '1970-03-20'); -- 1001-01-01
+----
+Thu Jan 01 00:00:00 1001 LMT
+
+query T rowsort
 SELECT DATE_TRUNC('CENTURY', TIMESTAMP '1970-03-20 04:30:00.00000'); -- 1901
+----
+Tue Jan 01 00:00:00 1901
+
+query T rowsort
 SELECT DATE_TRUNC('CENTURY', DATE '1970-03-20'); -- 1901
+----
+Tue Jan 01 00:00:00 1901 PST
+
+query T rowsort
 SELECT DATE_TRUNC('CENTURY', DATE '2004-08-10'); -- 2001-01-01
+----
+Mon Jan 01 00:00:00 2001 PST
+
+query T rowsort
 SELECT DATE_TRUNC('CENTURY', DATE '0002-02-04'); -- 0001-01-01
+----
+Mon Jan 01 00:00:00 0001 LMT
+
+query T rowsort
 SELECT DATE_TRUNC('CENTURY', DATE '0055-08-10 BC'); -- 0100-01-01 BC
+----
+Tue Jan 01 00:00:00 0100 LMT BC
+
+query T rowsort
 SELECT DATE_TRUNC('DECADE', DATE '1993-12-25'); -- 1990-01-01
+----
+Mon Jan 01 00:00:00 1990 PST
+
+query T rowsort
 SELECT DATE_TRUNC('DECADE', DATE '0004-12-25'); -- 0001-01-01 BC
+----
+Sat Jan 01 00:00:00 0001 LMT BC
+
+query T rowsort
 SELECT DATE_TRUNC('DECADE', DATE '0002-12-31 BC'); -- 0011-01-01 BC
+----
+Mon Jan 01 00:00:00 0011 LMT BC
+
+query TT rowsort
 select 'infinity'::date, '-infinity'::date;
+----
+infinity	-infinity
 
 query T rowsort
 select 'infinity'::date > 'today'::date as t;
@@ -884,25 +1034,83 @@ t
 
 statement ok
 SELECT EXTRACT(DAY FROM DATE 'infinity');      -- NULL
+
+statement ok
 SELECT EXTRACT(DAY FROM DATE '-infinity');     -- NULL
+
+statement ok
 SELECT EXTRACT(DAY           FROM DATE 'infinity');    -- NULL
+
+statement ok
 SELECT EXTRACT(MONTH         FROM DATE 'infinity');    -- NULL
+
+statement ok
 SELECT EXTRACT(QUARTER       FROM DATE 'infinity');    -- NULL
+
+statement ok
 SELECT EXTRACT(WEEK          FROM DATE 'infinity');    -- NULL
+
+statement ok
 SELECT EXTRACT(DOW           FROM DATE 'infinity');    -- NULL
+
+statement ok
 SELECT EXTRACT(ISODOW        FROM DATE 'infinity');    -- NULL
+
+statement ok
 SELECT EXTRACT(DOY           FROM DATE 'infinity');    -- NULL
+
+query T rowsort
 SELECT EXTRACT(EPOCH FROM DATE 'infinity');         --  Infinity
+----
+Infinity
+
+query T rowsort
 SELECT EXTRACT(EPOCH FROM DATE '-infinity');        -- -Infinity
+----
+-Infinity
+
+query T rowsort
 SELECT EXTRACT(YEAR       FROM DATE 'infinity');    --  Infinity
+----
+Infinity
+
+query T rowsort
 SELECT EXTRACT(DECADE     FROM DATE 'infinity');    --  Infinity
+----
+Infinity
+
+query T rowsort
 SELECT EXTRACT(CENTURY    FROM DATE 'infinity');    --  Infinity
+----
+Infinity
+
+query T rowsort
 SELECT EXTRACT(MILLENNIUM FROM DATE 'infinity');    --  Infinity
+----
+Infinity
+
+query T rowsort
 SELECT EXTRACT(JULIAN     FROM DATE 'infinity');    --  Infinity
+----
+Infinity
+
+query T rowsort
 SELECT EXTRACT(ISOYEAR    FROM DATE 'infinity');    --  Infinity
+----
+Infinity
+
+query T rowsort
 SELECT EXTRACT(EPOCH      FROM DATE 'infinity');    --  Infinity
+----
+Infinity
+
+statement error
 SELECT EXTRACT(MICROSEC  FROM DATE 'infinity');     -- error
+
+query T rowsort
 select make_date(2013, 7, 15);
+----
+07-15-2013
 
 query T rowsort
 select make_date(-44, 3, 15);

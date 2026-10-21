@@ -139,6 +139,8 @@ SELECT pg_advisory_xact_lock_shared(1);
 
 statement ok
 PREPARE TRANSACTION 'foo6';  -- fails
+
+statement ok
 BEGIN TRANSACTION ISOLATION LEVEL SERIALIZABLE;
 
 statement ok

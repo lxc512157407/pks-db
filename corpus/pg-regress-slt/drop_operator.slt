@@ -2,21 +2,6 @@
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
 statement ok
-PROCEDURE = int8eq,
-        LEFTARG = bigint,
-        RIGHTARG = bigint,
-        COMMUTATOR = ===
-);
-
-statement ok
-PROCEDURE = int8ne,
-        LEFTARG = bigint,
-        RIGHTARG = bigint,
-        NEGATOR = ===,
-        COMMUTATOR = !==
-);
-
-statement ok
 SELECT  ctid, oprcom
 FROM    pg_catalog.pg_operator fk
 WHERE   oprcom != 0 AND
@@ -27,20 +12,6 @@ SELECT  ctid, oprnegate
 FROM    pg_catalog.pg_operator fk
 WHERE   oprnegate != 0 AND
         NOT EXISTS(SELECT 1 FROM pg_catalog.pg_operator pk WHERE pk.oid = fk.oprnegate);
-
-statement ok
-PROCEDURE = int8lt,
-        LEFTARG = bigint,
-        RIGHTARG = bigint
-);
-
-statement ok
-PROCEDURE = int8gt,
-        LEFTARG = bigint,
-        RIGHTARG = bigint,
-        NEGATOR = <|,
-        COMMUTATOR = <|
-);
 
 statement ok
 SELECT  ctid, oprcom

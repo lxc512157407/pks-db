@@ -13,8 +13,10 @@ CREATE USER regress_alter_table_user1;
 statement ok
 CREATE TABLE attmp (initial int4);
 
-statement ok
+statement error
 ALTER TABLE attmp ADD COLUMN xmin integer; -- fails
+
+statement ok
 ALTER TABLE attmp ADD COLUMN a int4 default 3;
 
 statement ok
@@ -225,6 +227,8 @@ ALTER TABLE attmp RENAME TO attmp_new2;
 
 statement ok
 SELECT * FROM attmp;		-- should fail
+
+statement ok
 SELECT * FROM attmp_new;
 
 statement ok
@@ -346,6 +350,8 @@ SET ROLE regress_alter_table_user1;
 
 statement ok
 ALTER INDEX onek_unique1 RENAME TO fail;  -- permission denied
+
+statement ok
 RESET ROLE;
 
 statement ok
@@ -410,6 +416,8 @@ SET ROLE regress_alter_table_user1;
 
 statement ok
 ALTER VIEW attmp_view_new RENAME TO fail;  -- permission denied
+
+statement ok
 RESET ROLE;
 
 statement ok
@@ -465,10 +473,14 @@ ALTER TABLE onek ADD CONSTRAINT onek_unique1_constraint UNIQUE (unique1);
 
 statement ok
 DROP INDEX onek_unique1_constraint;  -- to see whether it's there
+
+statement ok
 ALTER TABLE onek RENAME CONSTRAINT onek_unique1_constraint TO onek_unique1_constraint_foo;
 
 statement ok
 DROP INDEX onek_unique1_constraint_foo;  -- to see whether it's there
+
+statement ok
 ALTER TABLE onek DROP CONSTRAINT onek_unique1_constraint_foo;
 
 statement ok
@@ -481,21 +493,33 @@ CREATE TABLE constraint_rename_test2 (a int CONSTRAINT con1 CHECK (a > 0), d int
 statement ok
 \d constraint_rename_test2
 ALTER TABLE constraint_rename_test2 RENAME CONSTRAINT con1 TO con1foo; -- fail
+
+statement error
 ALTER TABLE ONLY constraint_rename_test RENAME CONSTRAINT con1 TO con1foo; -- fail
+
+statement ok
 ALTER TABLE constraint_rename_test RENAME CONSTRAINT con1 TO con1foo; -- ok
+
+statement ok
 \d constraint_rename_test
 \d constraint_rename_test2
 ALTER TABLE constraint_rename_test ADD CONSTRAINT con2 CHECK (b > 0) NO INHERIT;
 
 statement ok
 ALTER TABLE ONLY constraint_rename_test RENAME CONSTRAINT con2 TO con2foo; -- ok
+
+statement ok
 ALTER TABLE constraint_rename_test RENAME CONSTRAINT con2foo TO con2bar; -- ok
+
+statement ok
 \d constraint_rename_test
 \d constraint_rename_test2
 ALTER TABLE constraint_rename_test ADD CONSTRAINT con3 PRIMARY KEY (a);
 
 statement ok
 ALTER TABLE constraint_rename_test RENAME CONSTRAINT con3 TO con3foo; -- ok
+
+statement ok
 \d constraint_rename_test
 \d constraint_rename_test2
 DROP TABLE constraint_rename_test2;
@@ -505,6 +529,8 @@ DROP TABLE constraint_rename_test;
 
 statement ok
 ALTER TABLE IF EXISTS constraint_not_exist RENAME CONSTRAINT con3 TO con3foo; -- ok
+
+statement ok
 ALTER TABLE IF EXISTS constraint_rename_test ADD CONSTRAINT con4 UNIQUE (a);
 
 statement ok
@@ -602,13 +628,23 @@ ALTER TABLE attmp3 validate constraint attmpconstr;
 
 statement ok
 ALTER TABLE attmp3 ADD CONSTRAINT b_greater_than_ten CHECK (b > 10); -- fail
+
+statement ok
 ALTER TABLE attmp3 ADD CONSTRAINT b_greater_than_ten CHECK (b > 10) NOT VALID; -- succeeds
+
+statement ok
 ALTER TABLE attmp3 VALIDATE CONSTRAINT b_greater_than_ten; -- fails
+
+statement ok
 DELETE FROM attmp3 WHERE NOT b > 10;
 
 statement ok
 ALTER TABLE attmp3 VALIDATE CONSTRAINT b_greater_than_ten; -- succeeds
+
+statement ok
 ALTER TABLE attmp3 VALIDATE CONSTRAINT b_greater_than_ten; -- succeeds
+
+statement ok
 select * from attmp3;
 
 statement ok
@@ -625,10 +661,14 @@ ALTER TABLE attmp3 ADD CONSTRAINT b_le_20 CHECK (b <= 20) NOT VALID;
 
 statement ok
 ALTER TABLE attmp3 VALIDATE CONSTRAINT b_le_20;	-- fails
+
+statement ok
 DELETE FROM attmp6 WHERE b > 20;
 
 statement ok
 ALTER TABLE attmp3 VALIDATE CONSTRAINT b_le_20;	-- succeeds
+
+statement ok
 INSERT INTO attmp7 VALUES (8, 18);
 
 statement ok
@@ -758,7 +798,11 @@ ALTER TABLE FKTABLE ADD FOREIGN KEY(ftest1) references pktable;
 
 statement ok
 INSERT INTO FKTABLE VALUES(42);		-- should succeed
+
+statement ok
 INSERT INTO FKTABLE VALUES(43);		-- should fail
+
+statement ok
 DROP TABLE FKTABLE;
 
 statement ok
@@ -787,7 +831,11 @@ ALTER TABLE FKTABLE ADD FOREIGN KEY(ftest1) references pktable;
 
 statement ok
 INSERT INTO FKTABLE VALUES(42);		-- should succeed
+
+statement ok
 INSERT INTO FKTABLE VALUES(43);		-- should fail
+
+statement ok
 DROP TABLE FKTABLE;
 
 statement ok
@@ -1595,10 +1643,6 @@ statement ok
 create view def_view_test as select * from def_test;
 
 statement ok
-on insert to def_view_test
-	do instead insert into def_test select new.*;
-
-statement ok
 insert into def_view_test default values;
 
 statement ok
@@ -1948,8 +1992,14 @@ create table parent (a float8, b numeric(10,4), c text collate "C");
 
 statement ok
 create table child (a float4) inherits (parent); -- fail
+
+statement ok
 create table child (b decimal(10,7)) inherits (parent); -- fail
+
+statement ok
 create table child (c text collate "POSIX") inherits (parent); -- fail
+
+statement ok
 create table child (a double precision, b decimal(10,4)) inherits (parent);
 
 statement ok
@@ -2190,7 +2240,11 @@ create table dropColumnExists ();
 
 statement ok
 alter table dropColumnExists drop column non_existing; --fail
+
+statement ok
 alter table dropColumnExists drop column if exists non_existing; --succeed
+
+statement ok
 select relname, attname, attinhcount, attislocal
 from pg_class join pg_attribute on (pg_class.oid = pg_attribute.attrelid)
 where relname in ('p1','p2','c1','gc1') and attnum > 0 and not attisdropped
@@ -2234,6 +2288,8 @@ insert into p1 values (1,2,'abc');
 
 statement ok
 insert into c1 values(11,'xyz',33,0); -- should fail
+
+statement ok
 insert into c1 values(11,'xyz',33,22);
 
 statement ok
@@ -2277,6 +2333,8 @@ select f3,max(f1) from foo group by f3;
 
 statement ok
 alter table foo alter f1 TYPE integer; -- fails
+
+statement ok
 alter table foo alter f1 TYPE varchar(10);
 
 statement ok
@@ -2294,7 +2352,11 @@ select * from anothertab;
 
 statement ok
 alter table anothertab alter column atcol1 type boolean; -- fails
+
+statement ok
 alter table anothertab alter column atcol1 type boolean using atcol1::int; -- fails
+
+statement ok
 alter table anothertab alter column atcol1 type integer;
 
 statement ok
@@ -2302,6 +2364,8 @@ select * from anothertab;
 
 statement ok
 insert into anothertab (atcol1, atcol2) values (45, null); -- fails
+
+statement ok
 insert into anothertab (atcol1, atcol2) values (default, null);
 
 statement ok
@@ -2319,16 +2383,24 @@ select * from anothertab;
 statement ok
 alter table anothertab alter column atcol1 type boolean
         using case when atcol1 % 2 = 0 then true else false end; -- fails
+
+statement ok
 alter table anothertab alter column atcol1 drop default;
 
 statement ok
 alter table anothertab alter column atcol1 type boolean
         using case when atcol1 % 2 = 0 then true else false end; -- fails
+
+statement ok
 alter table anothertab drop constraint anothertab_chk;
 
 statement ok
 alter table anothertab drop constraint anothertab_chk; -- fails
+
+statement ok
 alter table anothertab drop constraint IF EXISTS anothertab_chk; -- succeeds
+
+statement ok
 alter table anothertab alter column atcol1 type boolean
         using case when atcol1 % 2 = 0 then true else false end;
 
@@ -2422,6 +2494,8 @@ create table at_tab2 (x int, y at_tab1);
 
 statement ok
 alter table at_tab1 alter column b type varchar; -- fails
+
+statement ok
 drop table at_tab2;
 
 statement ok
@@ -2429,7 +2503,11 @@ create table at_tab2 (x int, y text, check((x,y)::at_tab1 = (1,'42')::at_tab1));
 
 statement ok
 alter table at_tab1 alter column b type varchar; -- allowed, but ...
+
+statement ok
 insert into at_tab2 values(1,'42'); -- ... this will fail
+
+statement ok
 drop table at_tab1, at_tab2;
 
 statement ok
@@ -2440,6 +2518,8 @@ create table at_tab2 (x int, y at_tab1);
 
 statement ok
 alter table at_tab1 alter column b type varchar; -- fails
+
+statement ok
 drop table at_tab1, at_tab2;
 
 statement ok
@@ -2549,16 +2629,26 @@ create temp table recur1 (f1 int);
 
 statement ok
 alter table recur1 add column f2 recur1; -- fails
+
+statement ok
 alter table recur1 add column f2 recur1[]; -- fails
+
+statement ok
 alter table recur1 add column f2 array_of_recur1; -- fails
+
+statement ok
 create temp table recur2 (f1 int, f2 recur1);
 
 statement ok
 alter table recur1 add column f2 recur2; -- fails
+
+statement ok
 alter table recur1 add column f2 int;
 
 statement ok
 alter table recur1 alter column f2 type recur2; -- fails
+
+statement ok
 create table test_storage (a text, c text storage plain);
 
 statement ok
@@ -2577,6 +2667,8 @@ select reltoastrelid <> 0 as has_toast_table
 
 statement ok
 alter table test_storage alter a set storage default; -- re-add TOAST table
+
+statement ok
 select reltoastrelid <> 0 as has_toast_table
   from pg_class where oid = 'test_storage'::regclass;
 
@@ -2768,9 +2860,6 @@ statement ok
 create temp table log (q1 int8, q2 int8);
 
 statement ok
-do also insert into log values (new.*);
-
-statement ok
 update v2 set q1 = q1 + 1 where q1 = 123;
 
 statement ok
@@ -2778,12 +2867,6 @@ select * from t1;
 
 statement ok
 select * from log;
-
-statement ok
-RETURNS boolean
-LANGUAGE plpgsql AS $$
-DECLARE
-    v_relfilenode oid;
 
 statement ok
 BEGIN
@@ -2794,8 +2877,6 @@ RETURN v_relfilenode <> (SELECT relfilenode FROM pg_class WHERE oid = p_tablenam
 
 statement ok
 $$;
-
-statement ok
 CREATE TABLE rewrite_test(col text);
 
 statement ok
@@ -2812,8 +2893,6 @@ SELECT check_ddl_rewrite('rewrite_test', $$
 
 statement ok
 $$);
-
-statement ok
 SELECT check_ddl_rewrite('rewrite_test', $$
     ALTER TABLE rewrite_test
         ADD COLUMN notempty2_rewrite serial,
@@ -2821,8 +2900,6 @@ SELECT check_ddl_rewrite('rewrite_test', $$
 
 statement ok
 $$);
-
-statement ok
 SELECT check_ddl_rewrite('rewrite_test', $$
     ALTER TABLE rewrite_test
         ADD COLUMN empty3 text,
@@ -2830,8 +2907,6 @@ SELECT check_ddl_rewrite('rewrite_test', $$
 
 statement ok
 $$);
-
-statement ok
 SELECT check_ddl_rewrite('rewrite_test', $$
     ALTER TABLE rewrite_test
         ADD COLUMN notempty4_norewrite int default 42,
@@ -2839,8 +2914,6 @@ SELECT check_ddl_rewrite('rewrite_test', $$
 
 statement ok
 $$);
-
-statement ok
 SELECT check_ddl_rewrite('rewrite_test', $$
     ALTER TABLE rewrite_test
         ADD COLUMN empty5 text,
@@ -2849,8 +2922,6 @@ SELECT check_ddl_rewrite('rewrite_test', $$
 
 statement ok
 $$);
-
-statement ok
 SELECT check_ddl_rewrite('rewrite_test', $$
     ALTER TABLE rewrite_test
         ADD COLUMN notempty6_rewrite serial,
@@ -2859,21 +2930,7 @@ SELECT check_ddl_rewrite('rewrite_test', $$
 
 statement ok
 $$);
-
-statement ok
 DROP TABLE rewrite_test;
-
-statement ok
-'SIReadLock'
-,'AccessShareLock'
-,'RowShareLock'
-,'RowExclusiveLock'
-,'ShareUpdateExclusiveLock'
-,'ShareLock'
-,'ShareRowExclusiveLock'
-,'ExclusiveLock'
-,'AccessExclusiveLock'
-);
 
 statement ok
 drop view my_locks;
@@ -2940,9 +2997,6 @@ statement ok
 create trigger ttdummy
 	before delete or update on alterlock
 	for each row
-	ttdummy (1, 1);
-
-statement ok
 select * from my_locks order by 1;
 
 statement ok
@@ -3020,10 +3074,6 @@ statement ok
 drop view my_locks;
 
 statement ok
-'select coalesce($1, ''got passed a null'');'
-    language sql returns null on null input;
-
-statement ok
 select test_strict(NULL);
 
 statement ok
@@ -3031,10 +3081,6 @@ alter function test_strict(text) called on null input;
 
 statement ok
 select test_strict(NULL);
-
-statement ok
-'select coalesce($1, ''got passed a null'');'
-    language sql called on null input;
 
 statement ok
 select non_strict(NULL);
@@ -3058,10 +3104,7 @@ statement ok
 create view alter1.v1 as select * from alter1.t1;
 
 statement ok
-as 'select $1.f1 is not distinct from $2.f1 and $1.f2 is not distinct from $2.f2';
-
-statement ok
-operator 1 alter1.=(alter1.ctype, alter1.ctype);
+create type alter1.ctype as (f1 int, f2 text);
 
 statement ok
 create conversion alter1.latin1_to_utf8 for 'latin1' to 'utf8' from iso8859_1_to_utf8;
@@ -3086,6 +3129,8 @@ insert into alter1.t1(f2) values(12);
 
 statement ok
 alter table alter1.t1 set schema alter1; -- no-op, same schema
+
+statement ok
 alter table alter1.t1 set schema alter2;
 
 statement ok
@@ -3111,6 +3156,8 @@ alter function alter1.same(alter1.ctype, alter1.ctype) set schema alter2;
 
 statement ok
 alter type alter1.ctype set schema alter1; -- no-op, same schema
+
+statement ok
 alter type alter1.ctype set schema alter2;
 
 statement ok
@@ -3150,13 +3197,20 @@ statement ok
 drop schema alter2 cascade;
 
 statement ok
+CREATE TYPE test_type AS (a int);
+
+statement ok
 \d test_type
 ALTER TYPE nosuchtype ADD ATTRIBUTE b text; -- fails
+
+statement ok
 ALTER TYPE test_type ADD ATTRIBUTE b text;
 
 statement ok
 \d test_type
 ALTER TYPE test_type ADD ATTRIBUTE b text; -- fails
+
+statement ok
 ALTER TYPE test_type ALTER ATTRIBUTE b SET DATA TYPE varchar;
 
 statement ok
@@ -3170,6 +3224,8 @@ ALTER TYPE test_type DROP ATTRIBUTE b;
 statement ok
 \d test_type
 ALTER TYPE test_type DROP ATTRIBUTE c; -- fails
+
+statement ok
 ALTER TYPE test_type DROP ATTRIBUTE IF EXISTS c;
 
 statement ok
@@ -3184,10 +3240,15 @@ ALTER TYPE test_type RENAME ATTRIBUTE d TO dd;
 
 statement ok
 \d test_type
+CREATE TYPE test_type1 AS (a int, b text);
+
+statement ok
 CREATE TABLE test_tbl1 (x int, y test_type1);
 
 statement ok
 ALTER TYPE test_type1 ALTER ATTRIBUTE b TYPE varchar; -- fails
+
+statement ok
 DROP TABLE test_tbl1;
 
 statement ok
@@ -3198,7 +3259,12 @@ CREATE INDEX test_tbl1_idx ON test_tbl1((row(x,y)::test_type1));
 
 statement ok
 ALTER TYPE test_type1 ALTER ATTRIBUTE b TYPE varchar; -- fails
+
+statement ok
 DROP TABLE test_tbl1;
+
+statement ok
+CREATE TYPE test_type2 AS (a int, b text);
 
 statement ok
 CREATE TABLE test_tbl2 OF test_type2;
@@ -3210,24 +3276,32 @@ statement ok
 \d test_type2
 \d test_tbl2
 ALTER TYPE test_type2 ADD ATTRIBUTE c text; -- fails
+
+statement ok
 ALTER TYPE test_type2 ADD ATTRIBUTE c text CASCADE;
 
 statement ok
 \d test_type2
 \d test_tbl2
 ALTER TYPE test_type2 ALTER ATTRIBUTE b TYPE varchar; -- fails
+
+statement ok
 ALTER TYPE test_type2 ALTER ATTRIBUTE b TYPE varchar CASCADE;
 
 statement ok
 \d test_type2
 \d test_tbl2
 ALTER TYPE test_type2 DROP ATTRIBUTE b; -- fails
+
+statement ok
 ALTER TYPE test_type2 DROP ATTRIBUTE b CASCADE;
 
 statement ok
 \d test_type2
 \d test_tbl2
 ALTER TYPE test_type2 RENAME ATTRIBUTE a TO aa; -- fails
+
+statement ok
 ALTER TYPE test_type2 RENAME ATTRIBUTE a TO aa CASCADE;
 
 statement ok
@@ -3237,15 +3311,23 @@ statement ok
 DROP TABLE test_tbl2_subclass, test_tbl2;
 
 statement ok
+CREATE TYPE test_typex AS (a int, b text);
+
+statement ok
 CREATE TABLE test_tblx (x int, y test_typex check ((y).a > 0));
 
 statement ok
 ALTER TYPE test_typex DROP ATTRIBUTE a; -- fails
+
+statement ok
 ALTER TYPE test_typex DROP ATTRIBUTE a CASCADE;
 
 statement ok
 \d test_tblx
 DROP TABLE test_tblx;
+
+statement ok
+CREATE TYPE test_type3 AS (a int);
 
 statement ok
 CREATE TABLE test_tbl3 (c) AS SELECT '(1)'::test_type3;
@@ -3254,20 +3336,42 @@ statement ok
 ALTER TYPE test_type3 DROP ATTRIBUTE a, ADD ATTRIBUTE b int;
 
 statement ok
+CREATE TYPE test_type_empty AS ();
+
+statement ok
+CREATE TYPE tt_t0 AS (z inet, x int, y numeric(8,2));
+
+statement ok
 ALTER TYPE tt_t0 DROP ATTRIBUTE z;
 
 statement ok
 CREATE TABLE tt0 (x int NOT NULL, y numeric(8,2));	-- OK
+
+statement ok
 CREATE TABLE tt1 (x int, y bigint);					-- wrong base type
+
+statement ok
 CREATE TABLE tt2 (x int, y numeric(9,2));			-- wrong typmod
+
+statement ok
 CREATE TABLE tt3 (y numeric(8,2), x int);			-- wrong column order
+
+statement ok
 CREATE TABLE tt4 (x int);							-- too few columns
+
+statement ok
 CREATE TABLE tt5 (x int, y numeric(8,2), z int);	-- too few columns
+
+statement ok
 CREATE TABLE tt6 () INHERITS (tt0);					-- can't have a parent
+
+statement ok
 CREATE TABLE tt7 (x int, q text, y numeric(8,2));
 
 statement ok
 ALTER TABLE tt7 DROP q;								-- OK
+
+statement ok
 ALTER TABLE tt0 OF tt_t0;
 
 statement ok
@@ -3292,7 +3396,12 @@ statement ok
 ALTER TABLE tt7 OF tt_t0;
 
 statement ok
+CREATE TYPE tt_t1 AS (x int, y numeric(8,2));
+
+statement ok
 ALTER TABLE tt7 OF tt_t1;			-- reassign an already-typed table
+
+statement ok
 ALTER TABLE tt7 NOT OF;
 
 statement ok
@@ -3368,21 +3477,35 @@ ALTER TABLE tt9 ADD CHECK(c > 1);
 
 statement ok
 ALTER TABLE tt9 ADD CHECK(c > 2);  -- picks nonconflicting name
+
+statement ok
 ALTER TABLE tt9 ADD CONSTRAINT foo CHECK(c > 3);
 
 statement ok
 ALTER TABLE tt9 ADD CONSTRAINT foo CHECK(c > 4);  -- fail, dup name
+
+statement ok
 ALTER TABLE tt9 ADD UNIQUE(c);
 
 statement ok
 ALTER TABLE tt9 ADD UNIQUE(c);  -- picks nonconflicting name
+
+statement ok
 ALTER TABLE tt9 ADD CONSTRAINT tt9_c_key UNIQUE(c);  -- fail, dup name
+
+statement ok
 ALTER TABLE tt9 ADD CONSTRAINT foo UNIQUE(c);  -- fail, dup name
+
+statement ok
 ALTER TABLE tt9 ADD CONSTRAINT tt9_c_key CHECK(c > 5);  -- fail, dup name
+
+statement ok
 ALTER TABLE tt9 ADD CONSTRAINT tt9_c_key2 CHECK(c > 6);
 
 statement ok
 ALTER TABLE tt9 ADD UNIQUE(c);  -- picks nonconflicting name
+
+statement ok
 \d tt9
 DROP TABLE tt9;
 
@@ -3515,6 +3638,8 @@ DROP TABLE old_system_table;
 
 statement ok
 CREATE UNLOGGED TABLE unlogged1(f1 SERIAL PRIMARY KEY, f2 TEXT); -- has sequence, toast
+
+statement ok
 SELECT relname, relkind, relpersistence FROM pg_class WHERE relname ~ '^unlogged1'
 UNION ALL
 SELECT r.relname || ' toast table', t.relkind, t.relpersistence FROM pg_class r JOIN pg_class t ON t.oid = r.reltoastrelid WHERE r.relname ~ '^unlogged1'
@@ -3524,9 +3649,17 @@ ORDER BY relname;
 
 statement ok
 CREATE UNLOGGED TABLE unlogged2(f1 SERIAL PRIMARY KEY, f2 INTEGER REFERENCES unlogged1); -- foreign key
+
+statement ok
 CREATE UNLOGGED TABLE unlogged3(f1 SERIAL PRIMARY KEY, f2 INTEGER REFERENCES unlogged3); -- self-referencing foreign key
+
+statement ok
 ALTER TABLE unlogged3 SET LOGGED; -- skip self-referencing foreign key
+
+statement ok
 ALTER TABLE unlogged2 SET LOGGED; -- fails because a foreign key to an unlogged table exists
+
+statement ok
 ALTER TABLE unlogged1 SET LOGGED;
 
 statement ok
@@ -3539,6 +3672,8 @@ ORDER BY relname;
 
 statement ok
 ALTER TABLE unlogged1 SET LOGGED; -- silently do nothing
+
+statement ok
 DROP TABLE unlogged3;
 
 statement ok
@@ -3549,6 +3684,8 @@ DROP TABLE unlogged1;
 
 statement ok
 CREATE TABLE logged1(f1 SERIAL PRIMARY KEY, f2 TEXT); -- has sequence, toast
+
+statement ok
 SELECT relname, relkind, relpersistence FROM pg_class WHERE relname ~ '^logged1'
 UNION ALL
 SELECT r.relname || ' toast table', t.relkind, t.relpersistence FROM pg_class r JOIN pg_class t ON t.oid = r.reltoastrelid WHERE r.relname ~ '^logged1'
@@ -3558,9 +3695,17 @@ ORDER BY relname;
 
 statement ok
 CREATE TABLE logged2(f1 SERIAL PRIMARY KEY, f2 INTEGER REFERENCES logged1); -- foreign key
+
+statement ok
 CREATE TABLE logged3(f1 SERIAL PRIMARY KEY, f2 INTEGER REFERENCES logged3); -- self-referencing foreign key
+
+statement ok
 ALTER TABLE logged1 SET UNLOGGED; -- fails because a foreign key from a permanent table exists
+
+statement ok
 ALTER TABLE logged3 SET UNLOGGED; -- skip self-referencing foreign key
+
+statement ok
 ALTER TABLE logged2 SET UNLOGGED;
 
 statement ok
@@ -3576,6 +3721,8 @@ ORDER BY relname;
 
 statement ok
 ALTER TABLE logged1 SET UNLOGGED; -- silently do nothing
+
+statement ok
 DROP TABLE logged3;
 
 statement ok
@@ -3596,13 +3743,21 @@ statement ok
 \d test_add_column
 ALTER TABLE test_add_column
 	ADD COLUMN c2 integer; -- fail because c2 already exists
+
+statement ok
 ALTER TABLE ONLY test_add_column
 	ADD COLUMN c2 integer; -- fail because c2 already exists
+
+statement ok
 \d test_add_column
 ALTER TABLE test_add_column
 	ADD COLUMN IF NOT EXISTS c2 integer; -- skipping because c2 already exists
+
+statement ok
 ALTER TABLE ONLY test_add_column
 	ADD COLUMN IF NOT EXISTS c2 integer; -- skipping because c2 already exists
+
+statement ok
 \d test_add_column
 ALTER TABLE test_add_column
 	ADD COLUMN c2 integer, -- fail because c2 already exists
@@ -3619,6 +3774,8 @@ statement ok
 ALTER TABLE test_add_column
 	ADD COLUMN IF NOT EXISTS c2 integer, -- skipping because c2 already exists
 	ADD COLUMN IF NOT EXISTS c3 integer primary key; -- skipping because c3 already exists
+
+statement ok
 \d test_add_column
 ALTER TABLE test_add_column
 	ADD COLUMN IF NOT EXISTS c2 integer, -- skipping because c2 already exists
@@ -3643,12 +3800,16 @@ ALTER TABLE test_add_column
 statement ok
 ALTER TABLE test_add_column
 	ADD c6 integer; -- omit COLUMN
+
+statement ok
 ALTER TABLE test_add_column
 	ADD IF NOT EXISTS c6 integer;
 
 statement ok
 ALTER TABLE test_add_column
 	DROP c6; -- omit COLUMN
+
+statement ok
 ALTER TABLE test_add_column
 	DROP IF EXISTS c6;
 
@@ -3865,6 +4026,9 @@ ALTER TABLE temp_parted ATTACH PARTITION perm_part FOR VALUES IN (1);
 
 statement ok
 DROP TABLE temp_parted, perm_part;
+
+statement ok
+CREATE TYPE mytype AS (a int);
 
 statement ok
 CREATE TABLE fail_part OF mytype;
@@ -4158,6 +4322,8 @@ ALTER TABLE list_parted2 DETACH PARTITION part_7;
 
 statement ok
 ALTER TABLE part_7 DROP CONSTRAINT check_a; -- thusly, scan won't be skipped
+
+statement ok
 INSERT INTO part_7 (a, b) VALUES (8, null), (9, 'a');
 
 statement ok
@@ -4215,10 +4381,14 @@ CREATE TABLE quuux1 (a int, b text);
 
 statement ok
 ALTER TABLE quuux ATTACH PARTITION quuux1 FOR VALUES IN (1); -- validate!
+
+statement ok
 CREATE TABLE quuux2 (a int, b text);
 
 statement ok
 ALTER TABLE quuux ATTACH PARTITION quuux2 FOR VALUES IN (2); -- skip validation
+
+statement ok
 DROP TABLE quuux1, quuux2;
 
 statement ok
@@ -4646,8 +4816,14 @@ create temp table temp_part_child (a int);
 
 statement ok
 alter table temp_part_parent attach partition perm_part_child default; -- error
+
+statement ok
 alter table perm_part_parent attach partition temp_part_child default; -- error
+
+statement ok
 alter table temp_part_parent attach partition temp_part_child default; -- ok
+
+statement ok
 drop table perm_part_parent cascade;
 
 statement ok
@@ -4670,8 +4846,6 @@ return null;
 
 statement ok
 end $$;
-
-statement ok
 create trigger trig_part_attach before insert on tab_part_attach
   for each statement execute procedure func_part_attach();
 
@@ -4680,14 +4854,6 @@ insert into tab_part_attach values (1);
 
 statement ok
 drop table tab_part_attach;
-
-statement ok
-as $$ select case when $1 = $2 then 0 when $1 > $2 then 1 else -1 end; $$;
-
-statement ok
-operator 1 < (int4, int4), operator 2 <= (int4, int4),
-    operator 3 = (int4, int4), operator 4 >= (int4, int4),
-    operator 5 > (int4, int4), function 1 at_test_sql_partop(int4, int4);
 
 statement ok
 create table at_test_sql_partop (a int) partition by range (a at_test_sql_partop);
@@ -4722,12 +4888,6 @@ statement ok
 select * from bar1;
 
 statement ok
-returns trigger language plpgsql
-as $$
-  declare
-    r record;
-
-statement ok
 begin
     for r in select * from old loop
       raise info 'a=%, b=%', r.a, r.b;
@@ -4740,8 +4900,6 @@ return NULL;
 
 statement ok
 $$;
-
-statement ok
 create trigger xtrig
   after update on bar1
   referencing old table as old
@@ -4795,6 +4953,8 @@ create table atref(b attbl check ((b).a is not null));
 
 statement ok
 alter table attbl alter column a type numeric;  -- someday this should work
+
+statement ok
 alter table atref drop constraint atref_b_check;
 
 statement ok
@@ -4802,6 +4962,8 @@ create statistics atref_stat on ((b).a is not null) from atref;
 
 statement ok
 alter table attbl alter column a type numeric;  -- someday this should work
+
+statement ok
 drop statistics atref_stat;
 
 statement ok
@@ -4809,6 +4971,8 @@ create index atref_idx on atref (((b).a));
 
 statement ok
 alter table attbl alter column a type numeric;  -- someday this should work
+
+statement ok
 drop table attbl, atref;
 
 statement ok

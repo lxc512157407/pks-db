@@ -1,43 +1,113 @@
 # Converted from PostgreSQL regress: json.sql
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
-statement ok
+query T rowsort
 SELECT '""'::json;				-- OK.
+----
+""
+
+statement error
 SELECT $$''$$::json;			-- ERROR, single quotes are not allowed
+
+statement ok
 SELECT '"abc"'::json;			-- OK
+
+statement error
 SELECT '"abc'::json;			-- ERROR, quotes not closed
+
+statement ok
 SELECT '"abc
 def"'::json;					-- ERROR, unescaped newline in string constant
 SELECT '"\n\"\\"'::json;		-- OK, legal escapes
+
+statement error
 SELECT '"\v"'::json;			-- ERROR, not a valid JSON escape
+
+statement ok
 SELECT ('"'||repeat('.', 12)||'abc"')::json; -- OK
+
+statement ok
 SELECT ('"'||repeat('.', 12)||'abc\n"')::json; -- OK, legal escapes
+
+statement ok
 SELECT '1'::json;				-- OK
+
+statement ok
 SELECT '0'::json;				-- OK
+
+statement ok
 SELECT '01'::json;				-- ERROR, not valid according to JSON spec
+
+statement ok
 SELECT '0.1'::json;				-- OK
+
+statement ok
 SELECT '9223372036854775808'::json;	-- OK, even though it's too large for int8
+
+statement ok
 SELECT '1e100'::json;			-- OK
+
+statement ok
 SELECT '1.3e100'::json;			-- OK
+
+statement ok
 SELECT '1f2'::json;				-- ERROR
+
+statement ok
 SELECT '0.x1'::json;			-- ERROR
+
+statement ok
 SELECT '1.3ex100'::json;		-- ERROR
+
+statement ok
 SELECT '[]'::json;				-- OK
+
+statement ok
 SELECT '[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]'::json;  -- OK
+
+statement ok
 SELECT '[1,2]'::json;			-- OK
+
+statement ok
 SELECT '[1,2,]'::json;			-- ERROR, trailing comma
+
+statement ok
 SELECT '[1,2'::json;			-- ERROR, no closing bracket
+
+statement ok
 SELECT '[1,[2]'::json;			-- ERROR, no closing bracket
+
+statement ok
 SELECT '{}'::json;				-- OK
+
+statement ok
 SELECT '{"abc"}'::json;			-- ERROR, no value
+
+statement ok
 SELECT '{"abc":1}'::json;		-- OK
+
+statement ok
 SELECT '{1:"abc"}'::json;		-- ERROR, keys must be strings
+
+statement ok
 SELECT '{"abc",1}'::json;		-- ERROR, wrong separator
+
+statement ok
 SELECT '{"abc"=1}'::json;		-- ERROR, totally wrong separator
+
+statement ok
 SELECT '{"abc"::1}'::json;		-- ERROR, another wrong separator
+
+statement ok
 SELECT '{"abc":1,"def":2,"ghi":[3,4],"hij":{"klm":5,"nop":[6]}}'::json; -- OK
+
+statement ok
 SELECT '{"abc":1:2}'::json;		-- ERROR, colon in wrong spot
+
+statement ok
 SELECT '{"abc":1,3}'::json;		-- ERROR, no value
+
+statement ok
 SET max_stack_depth = '100kB';
 
 statement ok
@@ -51,15 +121,35 @@ RESET max_stack_depth;
 
 statement ok
 SELECT 'true'::json;			-- OK
+
+statement ok
 SELECT 'false'::json;			-- OK
+
+statement ok
 SELECT 'null'::json;			-- OK
+
+statement ok
 SELECT ' true '::json;			-- OK, even with extra whitespace
+
+statement ok
 SELECT 'true false'::json;		-- ERROR, too many values
+
+statement ok
 SELECT 'true, false'::json;		-- ERROR, too many values
+
+statement ok
 SELECT 'truf'::json;			-- ERROR, not a keyword
+
+statement ok
 SELECT 'trues'::json;			-- ERROR, not a keyword
+
+statement ok
 SELECT ''::json;				-- ERROR, no value
+
+statement ok
 SELECT '    '::json;			-- ERROR, no value
+
+statement ok
 SELECT '{
 		"one": 1,
 		"two":"two",
@@ -70,14 +160,10 @@ SELECT '{
 		"two":,"two",  -- ERROR extraneous comma before field "two"
 		"three":
 		true}'::json;
-
-statement ok
 SELECT '{
 		"one": 1,
 		"two":"two",
 		"averyveryveryveryveryveryveryveryveryverylongfieldname":}'::json;
-
-statement ok
 select * from pg_input_error_info('{"a":true', 'json');
 
 statement ok
@@ -1028,13 +1114,29 @@ SELECT json_build_array('a',1,'b',1.2,'c',true,'d',null,'e',json '{"x": 3, "y": 
 
 statement ok
 SELECT json_build_array('a', NULL); -- ok
+
+statement ok
 SELECT json_build_array(VARIADIC NULL::text[]); -- ok
+
+statement ok
 SELECT json_build_array(VARIADIC '{}'::text[]); -- ok
+
+statement ok
 SELECT json_build_array(VARIADIC '{a,b,c}'::text[]); -- ok
+
+statement ok
 SELECT json_build_array(VARIADIC ARRAY['a', NULL]::text[]); -- ok
+
+statement ok
 SELECT json_build_array(VARIADIC '{1,2,3,4}'::text[]); -- ok
+
+statement ok
 SELECT json_build_array(VARIADIC '{1,2,3,4}'::int[]); -- ok
+
+statement ok
 SELECT json_build_array(VARIADIC '{{1,4},{2,5},{3,6}}'::int[][]); -- ok
+
+statement ok
 SELECT json_build_object('a',1,'b',1.2,'c',true,'d',null,'e',json '{"x": 3, "y": [1,2,3]}');
 
 statement ok
@@ -1045,18 +1147,44 @@ SELECT json_build_object(
 
 statement ok
 SELECT json_build_object('{a,b,c}'::text[]); -- error
+
+statement ok
 SELECT json_build_object('{a,b,c}'::text[], '{d,e,f}'::text[]); -- error, key cannot be array
+
+statement ok
 SELECT json_build_object('a', 'b', 'c'); -- error
+
+statement ok
 SELECT json_build_object(NULL, 'a'); -- error, key cannot be NULL
+
+statement ok
 SELECT json_build_object('a', NULL); -- ok
+
+statement ok
 SELECT json_build_object(VARIADIC NULL::text[]); -- ok
+
+statement ok
 SELECT json_build_object(VARIADIC '{}'::text[]); -- ok
+
+statement ok
 SELECT json_build_object(VARIADIC '{a,b,c}'::text[]); -- error
+
+statement ok
 SELECT json_build_object(VARIADIC ARRAY['a', NULL]::text[]); -- ok
+
+statement ok
 SELECT json_build_object(VARIADIC ARRAY[NULL, 'a']::text[]); -- error, key cannot be NULL
+
+statement ok
 SELECT json_build_object(VARIADIC '{1,2,3,4}'::text[]); -- ok
+
+statement ok
 SELECT json_build_object(VARIADIC '{1,2,3,4}'::int[]); -- ok
+
+statement ok
 SELECT json_build_object(VARIADIC '{{1,4},{2,5},{3,6}}'::int[][]); -- ok
+
+statement ok
 SELECT json_build_array();
 
 statement ok

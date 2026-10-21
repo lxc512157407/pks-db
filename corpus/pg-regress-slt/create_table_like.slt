@@ -78,6 +78,8 @@ INSERT INTO test_like_id_2 (b) VALUES ('b2');
 
 statement ok
 SELECT * FROM test_like_id_2;  -- identity was not copied
+
+statement ok
 CREATE TABLE test_like_id_3 (LIKE test_like_id_1 INCLUDING IDENTITY);
 
 statement ok
@@ -86,6 +88,8 @@ INSERT INTO test_like_id_3 (b) VALUES ('b3');
 
 statement ok
 SELECT * FROM test_like_id_3;  -- identity was copied and applied
+
+statement ok
 DROP TABLE test_like_id_1, test_like_id_2, test_like_id_3;
 
 statement ok
@@ -207,6 +211,8 @@ INSERT INTO inhg VALUES (5, 10);
 
 statement ok
 INSERT INTO inhg VALUES (20, 10); -- should fail
+
+statement ok
 DROP TABLE inhg;
 
 statement ok
@@ -229,6 +235,8 @@ INSERT INTO inhg (xx, yy, x) VALUES ('test', 10, 15);
 
 statement ok
 INSERT INTO inhg (xx, yy, x) VALUES ('foo', 10, 15); -- should fail
+
+statement ok
 DROP TABLE inhg;
 
 statement ok
@@ -369,6 +377,8 @@ CREATE SEQUENCE ctlseq1;
 
 statement ok
 CREATE TABLE ctlt10 (LIKE ctlseq1);  -- fail
+
+statement ok
 CREATE VIEW ctlv1 AS SELECT * FROM ctlt4;
 
 statement ok
@@ -376,6 +386,9 @@ CREATE TABLE ctlt11 (LIKE ctlv1);
 
 statement ok
 CREATE TABLE ctlt11a (LIKE ctlv1 INCLUDING ALL);
+
+statement ok
+CREATE TYPE ctlty1 AS (a int, b text);
 
 statement ok
 CREATE TABLE ctlt12 (LIKE ctlty1);

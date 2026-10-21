@@ -524,6 +524,8 @@ statement ok
 SELECT last_seq_scan AS test_last_seq, last_idx_scan AS test_last_idx
 FROM pg_stat_all_tables WHERE relid = 'test_last_scan'::regclass \gset
 SELECT pg_sleep(0.1); -- assume a minimum timestamp granularity of 100ms
+
+statement ok
 SET LOCAL enable_seqscan TO on;
 
 statement ok
@@ -1046,10 +1048,6 @@ statement ok
 CREATE INDEX val_brin ON brin_hot using brin(val);
 
 statement ok
-DECLARE
-  start_time timestamptz := clock_timestamp();
-
-statement ok
 updated bool;
 
 statement ok
@@ -1076,8 +1074,6 @@ RAISE log 'wait_for_hot_stats delayed % seconds',
 statement ok
 END
 $$ LANGUAGE plpgsql;
-
-statement ok
 UPDATE brin_hot SET val = -3 WHERE id = 42;
 
 statement ok

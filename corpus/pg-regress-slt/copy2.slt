@@ -11,26 +11,14 @@ CREATE TEMP TABLE x (
 ) ;
 
 statement ok
-BEGIN
-		NEW.e := ''before trigger fired''::text;
-
-statement ok
 return NEW;
 
 statement ok
 ' LANGUAGE plpgsql;
-
-statement ok
-BEGIN
-		UPDATE x set e=''after trigger fired'' where c=''stuff'';
-
-statement ok
-return NULL;
+		return NULL;
 
 statement ok
 ' LANGUAGE plpgsql;
-
-statement ok
 CREATE TRIGGER trg_x_after AFTER INSERT ON x
 FOR EACH ROW EXECUTE PROCEDURE fn_x_after();
 
@@ -463,19 +451,12 @@ statement ok
 d3
 e
 \.
-$$
-BEGIN
-	TRUNCATE vistest;
-
-statement ok
 EXCEPTION
   WHEN OTHERS THEN
 	INSERT INTO vistest VALUES ('subxact failure');
 
 statement ok
 $$ language plpgsql;
-
-statement ok
 INSERT INTO vistest VALUES ('z');
 
 statement ok
@@ -540,16 +521,10 @@ statement ok
 create table check_con_tbl (f1 int);
 
 statement ok
-begin
-  raise notice 'input = %', row_to_json($1);
-
-statement ok
 return $1.f1 > 0;
 
 statement ok
 end $$ language plpgsql immutable;
-
-statement ok
 alter table check_con_tbl add check (check_con_function(check_con_tbl.*));
 
 statement ok
@@ -658,18 +633,14 @@ CREATE VIEW instead_of_insert_tbl_view AS SELECT ''::text AS str;
 
 statement ok
 COPY instead_of_insert_tbl_view FROM stdin; -- fail
-test1
-\.
-BEGIN
-  INSERT INTO instead_of_insert_tbl (name) VALUES (NEW.str);
 
 statement ok
-RETURN NULL;
+test1
+\.
+  RETURN NULL;
 
 statement ok
 $$ LANGUAGE plpgsql;
-
-statement ok
 CREATE TRIGGER trig_instead_of_insert_tbl_view
   INSTEAD OF INSERT ON instead_of_insert_tbl_view
   FOR EACH ROW EXECUTE PROCEDURE fun_instead_of_insert_tbl();
