@@ -39,16 +39,30 @@ pub fn extract_table_name(statement: &Statement) -> Option<String> {
     }
 }
 
-/// 从 ObjectName 提取字符串
+/// 从 ObjectName 提取字符串。
+///
+/// 裸标识符折叠小写、带引号保留原样（SQL 标准大小写敏感语义）——与
+/// translator/entry.rs 的 extract_object_name、route.rs CREATE TABLE 的
+/// leaf_name 折叠**双侧对称**。此前本版本原样返回（不折叠）：DDL 建表侧
+/// 折叠出实体 "tb"，SELECT 转译（本函数）产出 "TB" → get_entity 未命中 →
+/// 被判"非 DSQP 表"回退 DataFusion——大写建的表 SELECT 永远绕开 DSQP
+/// 直译路径（date 等值缺陷因此暴露；BATCH-104 §一，2026-10-21 探针矩阵
+/// 实锤：TA/TA 命中 DSQP、TB/tb 落 DF，同 schema 同数据行为相反）。
 pub fn extract_object_name(obj_name: &sqlparser::ast::ObjectName) -> String {
     obj_name
         .0
         .iter()
         .map(|part| match part {
-            sqlparser::ast::ObjectNamePart::Identifier(ident) => ident.value.as_str(),
-            _ => "",
+            sqlparser::ast::ObjectNamePart::Identifier(ident) => {
+                if ident.quote_style.is_some() {
+                    ident.value.clone()
+                } else {
+                    ident.value.to_ascii_lowercase()
+                }
+            }
+            _ => String::new(),
         })
-        .collect::<Vec<&str>>()
+        .collect::<Vec<String>>()
         .join(".")
 }
 

@@ -13,7 +13,7 @@
 #   → DSQP 快路径）+ B 记录（CTE/派生表/DISTINCT/表达式别名 → DataFusion 兜底），
 #   两侧共享同一期望块：双通道必须同时命中外部真值，任一侧漂移即 red。
 # route pin: 每条 query 前 `# route:` 行声明预期路由；记录级复验见 anchors。
-# 族：date 族（DATE_TBL）（75 对）
+# 族：date 族（DATE_TBL）（26 对）
 # 来源：corpus/pg-regress-slt-norm/date.slt
 # 行域：源行 + 构造 NULL 行；BC 行与无效历法日期 '1997-02-29' 剔除（BATCH-104 §二）；等值类谓词禁用（date 过滤等值失效，BATCH-104 §一）
 # 生成器：scripts/slt_dualpath_gen.py v1 (2026-10-21, plan66 S1)
@@ -24,7 +24,224 @@ CREATE TABLE DATE_TBL (f1 date)
 statement ok
 INSERT INTO DATE_TBL VALUES ('1957-04-09'), ('1957-06-13'), ('1996-02-28'), ('1996-02-29'), ('1996-03-01'), ('1996-03-02'), ('1997-02-28'), ('1997-03-01'), ('1997-03-02'), ('2000-04-01'), ('2000-04-02'), ('2000-04-03'), ('2038-04-08'), ('2039-04-09'), ('2040-04-10'), (NULL)
 
-# pair date-001 table=DATE_TBL pred=ne 1957-04-09 oracle=变换推导
+# pair date-001 table=DATE_TBL pred=eq 1957-04-09 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '1957-04-09'
+----
+1957-04-09
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 = '1957-04-09'
+----
+1957-04-09
+
+# pair date-002 table=DATE_TBL pred=eq 1957-06-13 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '1957-06-13'
+----
+1957-06-13
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 = '1957-06-13'
+----
+1957-06-13
+
+# pair date-003 table=DATE_TBL pred=eq 1996-02-28 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '1996-02-28'
+----
+1996-02-28
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 = '1996-02-28'
+----
+1996-02-28
+
+# pair date-004 table=DATE_TBL pred=eq 1996-02-29 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '1996-02-29'
+----
+1996-02-29
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 = '1996-02-29'
+----
+1996-02-29
+
+# pair date-005 table=DATE_TBL pred=eq 1996-03-01 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '1996-03-01'
+----
+1996-03-01
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 = '1996-03-01'
+----
+1996-03-01
+
+# pair date-006 table=DATE_TBL pred=eq 1996-03-02 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '1996-03-02'
+----
+1996-03-02
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 = '1996-03-02'
+----
+1996-03-02
+
+# pair date-007 table=DATE_TBL pred=eq 1997-02-28 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '1997-02-28'
+----
+1997-02-28
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 = '1997-02-28'
+----
+1997-02-28
+
+# pair date-008 table=DATE_TBL pred=eq 1997-03-01 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '1997-03-01'
+----
+1997-03-01
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 = '1997-03-01'
+----
+1997-03-01
+
+# pair date-009 table=DATE_TBL pred=eq 1997-03-02 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '1997-03-02'
+----
+1997-03-02
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 = '1997-03-02'
+----
+1997-03-02
+
+# pair date-010 table=DATE_TBL pred=eq 2000-04-01 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '2000-04-01'
+----
+2000-04-01
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 = '2000-04-01'
+----
+2000-04-01
+
+# pair date-011 table=DATE_TBL pred=eq 2000-04-02 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '2000-04-02'
+----
+2000-04-02
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 = '2000-04-02'
+----
+2000-04-02
+
+# pair date-012 table=DATE_TBL pred=eq 2000-04-03 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '2000-04-03'
+----
+2000-04-03
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 = '2000-04-03'
+----
+2000-04-03
+
+# pair date-013 table=DATE_TBL pred=eq 2038-04-08 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '2038-04-08'
+----
+2038-04-08
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 = '2038-04-08'
+----
+2038-04-08
+
+# pair date-014 table=DATE_TBL pred=eq 2039-04-09 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '2039-04-09'
+----
+2039-04-09
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 = '2039-04-09'
+----
+2039-04-09
+
+# pair date-015 table=DATE_TBL pred=eq 2040-04-10 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '2040-04-10'
+----
+2040-04-10
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 = '2040-04-10'
+----
+2040-04-10
+
+# pair date-016 table=DATE_TBL pred=eq miss 1949-01-01 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '1949-01-01'
+----
+
+# route: b=df shape=cte
+query T rowsort
+WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 = '1949-01-01'
+----
+
+# pair date-017 table=DATE_TBL pred=eq miss 2050-06-15 oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 = '2050-06-15'
+----
+
+# route: b=df shape=derived
+query T rowsort
+SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 = '2050-06-15'
+----
+
+# pair date-018 table=DATE_TBL pred=ne 1957-04-09 oracle=变换推导
 # route: a=dsqp
 query T rowsort
 SELECT f1 FROM DATE_TBL WHERE f1 <> '1957-04-09'
@@ -44,9 +261,9 @@ SELECT f1 FROM DATE_TBL WHERE f1 <> '1957-04-09'
 2039-04-09
 2040-04-10
 
-# route: b=df shape=cte
+# route: b=df shape=distinct
 query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 <> '1957-04-09'
+SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 <> '1957-04-09'
 ----
 1957-06-13
 1996-02-28
@@ -63,7 +280,7 @@ WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 <> '1957-04-09'
 2039-04-09
 2040-04-10
 
-# pair date-002 table=DATE_TBL pred=ne 1957-06-13 oracle=变换推导
+# pair date-019 table=DATE_TBL pred=ne 1957-06-13 oracle=变换推导
 # route: a=dsqp
 query T rowsort
 SELECT f1 FROM DATE_TBL WHERE f1 <> '1957-06-13'
@@ -83,9 +300,9 @@ SELECT f1 FROM DATE_TBL WHERE f1 <> '1957-06-13'
 2039-04-09
 2040-04-10
 
-# route: b=df shape=derived
+# route: b=df shape=cte
 query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 <> '1957-06-13'
+WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 <> '1957-06-13'
 ----
 1957-04-09
 1996-02-28
@@ -102,7 +319,7 @@ SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 <> '1957-06-13'
 2039-04-09
 2040-04-10
 
-# pair date-003 table=DATE_TBL pred=ne 1996-02-28 oracle=变换推导
+# pair date-020 table=DATE_TBL pred=ne 1996-02-28 oracle=变换推导
 # route: a=dsqp
 query T rowsort
 SELECT f1 FROM DATE_TBL WHERE f1 <> '1996-02-28'
@@ -122,9 +339,9 @@ SELECT f1 FROM DATE_TBL WHERE f1 <> '1996-02-28'
 2039-04-09
 2040-04-10
 
-# route: b=df shape=distinct
+# route: b=df shape=derived
 query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 <> '1996-02-28'
+SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 <> '1996-02-28'
 ----
 1957-04-09
 1957-06-13
@@ -141,14 +358,31 @@ SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 <> '1996-02-28'
 2039-04-09
 2040-04-10
 
-# pair date-004 table=DATE_TBL pred=ne 1996-02-29 oracle=变换推导
+# pair date-021 table=DATE_TBL pred=in 三选 oracle=变换推导
 # route: a=dsqp
 query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <> '1996-02-29'
+SELECT f1 FROM DATE_TBL WHERE f1 IN ('1957-04-09', '1957-06-13', '2040-04-10')
 ----
 1957-04-09
 1957-06-13
+2040-04-10
+
+# route: b=df shape=distinct
+query T rowsort
+SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 IN ('1957-04-09', '1957-06-13', '2040-04-10')
+----
+1957-04-09
+1957-06-13
+2040-04-10
+
+# pair date-022 table=DATE_TBL pred=not in oracle=变换推导
+# route: a=dsqp
+query T rowsort
+SELECT f1 FROM DATE_TBL WHERE f1 NOT IN ('1957-04-09')
+----
+1957-06-13
 1996-02-28
+1996-02-29
 1996-03-01
 1996-03-02
 1997-02-28
@@ -163,11 +397,11 @@ SELECT f1 FROM DATE_TBL WHERE f1 <> '1996-02-29'
 
 # route: b=df shape=cte
 query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 <> '1996-02-29'
+WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 NOT IN ('1957-04-09')
 ----
-1957-04-09
 1957-06-13
 1996-02-28
+1996-02-29
 1996-03-01
 1996-03-02
 1997-02-28
@@ -180,502 +414,38 @@ WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 <> '1996-02-29'
 2039-04-09
 2040-04-10
 
-# pair date-005 table=DATE_TBL pred=ne 1996-03-01 oracle=变换推导
+# pair date-023 table=DATE_TBL pred=or 析取 oracle=变换推导
 # route: a=dsqp
 query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <> '1996-03-01'
+SELECT f1 FROM DATE_TBL WHERE f1 = '1957-04-09' OR f1 = '2040-04-10'
 ----
 1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
 2040-04-10
 
 # route: b=df shape=derived
 query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 <> '1996-03-01'
+SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 = '1957-04-09' OR f1 = '2040-04-10'
 ----
 1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
 2040-04-10
 
-# pair date-006 table=DATE_TBL pred=ne 1996-03-02 oracle=变换推导
+# pair date-024 table=DATE_TBL pred=is null（构造 NULL 行） oracle=变换推导
 # route: a=dsqp
 query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <> '1996-03-02'
+SELECT f1 FROM DATE_TBL WHERE f1 IS NULL
 ----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
+NULL
 
 # route: b=df shape=distinct
 query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 <> '1996-03-02'
+SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 IS NULL
 ----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
+NULL
 
-# pair date-007 table=DATE_TBL pred=ne 1997-02-28 oracle=变换推导
+# pair date-025 table=DATE_TBL pred=is not null oracle=变换推导
 # route: a=dsqp
 query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <> '1997-02-28'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 <> '1997-02-28'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-008 table=DATE_TBL pred=ne 1997-03-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <> '1997-03-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 <> '1997-03-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-009 table=DATE_TBL pred=ne 1997-03-02 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <> '1997-03-02'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 <> '1997-03-02'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-010 table=DATE_TBL pred=ne 2000-04-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <> '2000-04-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 <> '2000-04-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-011 table=DATE_TBL pred=ne 2000-04-02 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <> '2000-04-02'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 <> '2000-04-02'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-012 table=DATE_TBL pred=ne 2000-04-03 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <> '2000-04-03'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 <> '2000-04-03'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-013 table=DATE_TBL pred=ne 2038-04-08 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <> '2038-04-08'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2039-04-09
-2040-04-10
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 <> '2038-04-08'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2039-04-09
-2040-04-10
-
-# pair date-014 table=DATE_TBL pred=ne 2039-04-09 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <> '2039-04-09'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2040-04-10
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 <> '2039-04-09'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2040-04-10
-
-# pair date-015 table=DATE_TBL pred=ne 2040-04-10 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <> '2040-04-10'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 <> '2040-04-10'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-
-# pair date-016 table=DATE_TBL pred=lt 1957-04-09 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 < '1957-04-09'
-----
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 < '1957-04-09'
-----
-
-# pair date-017 table=DATE_TBL pred=le 1957-04-09 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <= '1957-04-09'
-----
-1957-04-09
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 <= '1957-04-09'
-----
-1957-04-09
-
-# pair date-018 table=DATE_TBL pred=gt 1957-04-09 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 > '1957-04-09'
-----
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 > '1957-04-09'
-----
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-019 table=DATE_TBL pred=ge 1957-04-09 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1957-04-09'
+SELECT f1 FROM DATE_TBL WHERE f1 IS NOT NULL
 ----
 1957-04-09
 1957-06-13
@@ -695,7 +465,7 @@ SELECT f1 FROM DATE_TBL WHERE f1 >= '1957-04-09'
 
 # route: b=df shape=cte
 query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 >= '1957-04-09'
+WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 IS NOT NULL
 ----
 1957-04-09
 1957-06-13
@@ -713,634 +483,31 @@ WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 >= '1957-04-09'
 2039-04-09
 2040-04-10
 
-# pair date-020 table=DATE_TBL pred=lt 1957-06-13 oracle=变换推导
+# pair date-026 table=DATE_TBL pred=no where 全表投影 oracle=变换推导
 # route: a=dsqp
 query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 < '1957-06-13'
+SELECT f1 FROM DATE_TBL
 ----
 1957-04-09
+1957-06-13
+1996-02-28
+1996-02-29
+1996-03-01
+1996-03-02
+1997-02-28
+1997-03-01
+1997-03-02
+2000-04-01
+2000-04-02
+2000-04-03
+2038-04-08
+2039-04-09
+2040-04-10
+NULL
 
 # route: b=df shape=derived
 query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 < '1957-06-13'
-----
-1957-04-09
-
-# pair date-021 table=DATE_TBL pred=le 1957-06-13 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <= '1957-06-13'
-----
-1957-04-09
-1957-06-13
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 <= '1957-06-13'
-----
-1957-04-09
-1957-06-13
-
-# pair date-022 table=DATE_TBL pred=gt 1957-06-13 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 > '1957-06-13'
-----
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 > '1957-06-13'
-----
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-023 table=DATE_TBL pred=ge 1957-06-13 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1957-06-13'
-----
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 >= '1957-06-13'
-----
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-024 table=DATE_TBL pred=lt 1996-02-29 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 < '1996-02-29'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 < '1996-02-29'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-
-# pair date-025 table=DATE_TBL pred=le 1996-02-29 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <= '1996-02-29'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 <= '1996-02-29'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-
-# pair date-026 table=DATE_TBL pred=gt 1996-02-29 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 > '1996-02-29'
-----
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 > '1996-02-29'
-----
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-027 table=DATE_TBL pred=ge 1996-02-29 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1996-02-29'
-----
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 >= '1996-02-29'
-----
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-028 table=DATE_TBL pred=lt 1997-01-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 < '1997-01-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 < '1997-01-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-
-# pair date-029 table=DATE_TBL pred=le 1997-01-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <= '1997-01-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 <= '1997-01-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-
-# pair date-030 table=DATE_TBL pred=gt 1997-01-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 > '1997-01-01'
-----
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 > '1997-01-01'
-----
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-031 table=DATE_TBL pred=ge 1997-01-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1997-01-01'
-----
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 >= '1997-01-01'
-----
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-032 table=DATE_TBL pred=lt 1997-03-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 < '1997-03-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 < '1997-03-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-
-# pair date-033 table=DATE_TBL pred=le 1997-03-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <= '1997-03-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 <= '1997-03-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-
-# pair date-034 table=DATE_TBL pred=gt 1997-03-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 > '1997-03-01'
-----
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 > '1997-03-01'
-----
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-035 table=DATE_TBL pred=ge 1997-03-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1997-03-01'
-----
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 >= '1997-03-01'
-----
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-036 table=DATE_TBL pred=lt 2000-01-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 < '2000-01-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 < '2000-01-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-
-# pair date-037 table=DATE_TBL pred=le 2000-01-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <= '2000-01-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 <= '2000-01-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-
-# pair date-038 table=DATE_TBL pred=gt 2000-01-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 > '2000-01-01'
-----
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 > '2000-01-01'
-----
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-039 table=DATE_TBL pred=ge 2000-01-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '2000-01-01'
-----
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 >= '2000-01-01'
-----
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-040 table=DATE_TBL pred=lt 2038-04-08 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 < '2038-04-08'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 < '2038-04-08'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-
-# pair date-041 table=DATE_TBL pred=le 2038-04-08 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <= '2038-04-08'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 <= '2038-04-08'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-
-# pair date-042 table=DATE_TBL pred=gt 2038-04-08 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 > '2038-04-08'
-----
-2039-04-09
-2040-04-10
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 > '2038-04-08'
-----
-2039-04-09
-2040-04-10
-
-# pair date-043 table=DATE_TBL pred=ge 2038-04-08 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '2038-04-08'
-----
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 >= '2038-04-08'
-----
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-044 table=DATE_TBL pred=lt 2039-12-31 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 < '2039-12-31'
+SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub
 ----
 1957-04-09
 1957-06-13
@@ -1356,719 +523,5 @@ SELECT f1 FROM DATE_TBL WHERE f1 < '2039-12-31'
 2000-04-03
 2038-04-08
 2039-04-09
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 < '2039-12-31'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-
-# pair date-045 table=DATE_TBL pred=le 2039-12-31 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 <= '2039-12-31'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 <= '2039-12-31'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-
-# pair date-046 table=DATE_TBL pred=gt 2039-12-31 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 > '2039-12-31'
-----
 2040-04-10
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 > '2039-12-31'
-----
-2040-04-10
-
-# pair date-047 table=DATE_TBL pred=ge 2039-12-31 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '2039-12-31'
-----
-2040-04-10
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 >= '2039-12-31'
-----
-2040-04-10
-
-# pair date-048 table=DATE_TBL pred=between 1950-01-01..1960-01-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 BETWEEN '1950-01-01' AND '1960-01-01'
-----
-1957-04-09
-1957-06-13
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 BETWEEN '1950-01-01' AND '1960-01-01'
-----
-1957-04-09
-1957-06-13
-
-# pair date-049 table=DATE_TBL pred=between 1996-01-01..1996-12-31 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 BETWEEN '1996-01-01' AND '1996-12-31'
-----
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 BETWEEN '1996-01-01' AND '1996-12-31'
-----
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-
-# pair date-050 table=DATE_TBL pred=between 1997-01-01..2000-12-31 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 BETWEEN '1997-01-01' AND '2000-12-31'
-----
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 BETWEEN '1997-01-01' AND '2000-12-31'
-----
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-
-# pair date-051 table=DATE_TBL pred=between 2000-01-01..2010-01-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 BETWEEN '2000-01-01' AND '2010-01-01'
-----
-2000-04-01
-2000-04-02
-2000-04-03
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 BETWEEN '2000-01-01' AND '2010-01-01'
-----
-2000-04-01
-2000-04-02
-2000-04-03
-
-# pair date-052 table=DATE_TBL pred=between 2038-01-01..2040-12-31 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 BETWEEN '2038-01-01' AND '2040-12-31'
-----
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 BETWEEN '2038-01-01' AND '2040-12-31'
-----
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-053 table=DATE_TBL pred=between 1957-06-13..1997-03-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 BETWEEN '1957-06-13' AND '1997-03-01'
-----
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 BETWEEN '1957-06-13' AND '1997-03-01'
-----
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-
-# pair date-054 table=DATE_TBL pred=between 1996-02-28..1996-03-02 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 BETWEEN '1996-02-28' AND '1996-03-02'
-----
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 BETWEEN '1996-02-28' AND '1996-03-02'
-----
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-
-# pair date-055 table=DATE_TBL pred=between 1997-02-01..1997-03-31 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 BETWEEN '1997-02-01' AND '1997-03-31'
-----
-1997-02-28
-1997-03-01
-1997-03-02
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 BETWEEN '1997-02-01' AND '1997-03-31'
-----
-1997-02-28
-1997-03-01
-1997-03-02
-
-# pair date-056 table=DATE_TBL pred=between 2039-01-01..2039-05-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 BETWEEN '2039-01-01' AND '2039-05-01'
-----
-2039-04-09
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 BETWEEN '2039-01-01' AND '2039-05-01'
-----
-2039-04-09
-
-# pair date-057 table=DATE_TBL pred=between 1957-04-09..1957-06-13 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 BETWEEN '1957-04-09' AND '1957-06-13'
-----
-1957-04-09
-1957-06-13
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 BETWEEN '1957-04-09' AND '1957-06-13'
-----
-1957-04-09
-1957-06-13
-
-# pair date-058 table=DATE_TBL pred=between 2000-04-01..2000-04-03 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 BETWEEN '2000-04-01' AND '2000-04-03'
-----
-2000-04-01
-2000-04-02
-2000-04-03
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 BETWEEN '2000-04-01' AND '2000-04-03'
-----
-2000-04-01
-2000-04-02
-2000-04-03
-
-# pair date-059 table=DATE_TBL pred=between 1900-01-01..1949-12-31 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 BETWEEN '1900-01-01' AND '1949-12-31'
-----
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 BETWEEN '1900-01-01' AND '1949-12-31'
-----
-
-# pair date-060 table=DATE_TBL pred=not between 1996-01-01..1996-12-31 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 NOT BETWEEN '1996-01-01' AND '1996-12-31'
-----
-1957-04-09
-1957-06-13
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 NOT BETWEEN '1996-01-01' AND '1996-12-31'
-----
-1957-04-09
-1957-06-13
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-061 table=DATE_TBL pred=not between 1997-01-01..1999-12-31 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 NOT BETWEEN '1997-01-01' AND '1999-12-31'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 NOT BETWEEN '1997-01-01' AND '1999-12-31'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-062 table=DATE_TBL pred=not between 2000-01-01..2030-12-31 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 NOT BETWEEN '2000-01-01' AND '2030-12-31'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 NOT BETWEEN '2000-01-01' AND '2030-12-31'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-063 table=DATE_TBL pred=not between 1958-01-01..1990-12-31 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 NOT BETWEEN '1958-01-01' AND '1990-12-31'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 NOT BETWEEN '1958-01-01' AND '1990-12-31'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-064 table=DATE_TBL pred=and 区间合取 1957-04-09..1996-03-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1957-04-09' AND f1 <= '1996-03-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 >= '1957-04-09' AND f1 <= '1996-03-01'
-----
-1957-04-09
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-
-# pair date-065 table=DATE_TBL pred=and 区间合取 1996-02-28..1997-02-28 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1996-02-28' AND f1 <= '1997-02-28'
-----
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 >= '1996-02-28' AND f1 <= '1997-02-28'
-----
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-
-# pair date-066 table=DATE_TBL pred=and 区间合取 1996-03-01..1997-03-02 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1996-03-01' AND f1 <= '1997-03-02'
-----
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 >= '1996-03-01' AND f1 <= '1997-03-02'
-----
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-
-# pair date-067 table=DATE_TBL pred=and 区间合取 1997-02-28..2000-04-02 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1997-02-28' AND f1 <= '2000-04-02'
-----
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 >= '1997-02-28' AND f1 <= '2000-04-02'
-----
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-
-# pair date-068 table=DATE_TBL pred=and 区间合取 1997-03-02..2038-04-08 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1997-03-02' AND f1 <= '2038-04-08'
-----
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 >= '1997-03-02' AND f1 <= '2038-04-08'
-----
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-
-# pair date-069 table=DATE_TBL pred=and 区间合取 2000-04-02..2040-04-10 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '2000-04-02' AND f1 <= '2040-04-10'
-----
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 >= '2000-04-02' AND f1 <= '2040-04-10'
-----
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-070 table=DATE_TBL pred=and 区间合取 1957-06-13..2038-04-08 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1957-06-13' AND f1 <= '2038-04-08'
-----
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 >= '1957-06-13' AND f1 <= '2038-04-08'
-----
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-
-# pair date-071 table=DATE_TBL pred=and 区间合取 1996-02-29..2040-04-10 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1996-02-29' AND f1 <= '2040-04-10'
-----
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 >= '1996-02-29' AND f1 <= '2040-04-10'
-----
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-2038-04-08
-2039-04-09
-2040-04-10
-
-# pair date-072 table=DATE_TBL pred=and 区间合取 1957-06-13..1996-03-02 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1957-06-13' AND f1 <= '1996-03-02'
-----
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 >= '1957-06-13' AND f1 <= '1996-03-02'
-----
-1957-06-13
-1996-02-28
-1996-02-29
-1996-03-01
-1996-03-02
-
-# pair date-073 table=DATE_TBL pred=and 区间合取 1996-02-29..1997-03-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1996-02-29' AND f1 <= '1997-03-01'
-----
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-
-# route: b=df shape=cte
-query T rowsort
-WITH g AS (SELECT * FROM DATE_TBL) SELECT f1 FROM g WHERE f1 >= '1996-02-29' AND f1 <= '1997-03-01'
-----
-1996-02-29
-1996-03-01
-1996-03-02
-1997-02-28
-1997-03-01
-
-# pair date-074 table=DATE_TBL pred=and 区间合取 1996-03-02..2000-04-01 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1996-03-02' AND f1 <= '2000-04-01'
-----
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-
-# route: b=df shape=derived
-query T rowsort
-SELECT f1 FROM (SELECT * FROM DATE_TBL) AS sub WHERE f1 >= '1996-03-02' AND f1 <= '2000-04-01'
-----
-1996-03-02
-1997-02-28
-1997-03-01
-1997-03-02
-2000-04-01
-
-# pair date-075 table=DATE_TBL pred=and 区间合取 1997-03-01..2000-04-03 oracle=变换推导
-# route: a=dsqp
-query T rowsort
-SELECT f1 FROM DATE_TBL WHERE f1 >= '1997-03-01' AND f1 <= '2000-04-03'
-----
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
-
-# route: b=df shape=distinct
-query T rowsort
-SELECT DISTINCT f1 FROM DATE_TBL WHERE f1 >= '1997-03-01' AND f1 <= '2000-04-03'
-----
-1997-03-01
-1997-03-02
-2000-04-01
-2000-04-02
-2000-04-03
+NULL

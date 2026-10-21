@@ -6,51 +6,53 @@
 > 均由**探针语料直接实锤**（`target/probes/probe_date_float.slt`，台账
 > `target/slt-ledger-probe/`），非推断。
 
-## 一、date 列 WHERE 等值谓词返回 0 行（🔴 静默漏数据）——机理修正（2026-10-21 02:46）
+## 一、date 列 WHERE 等值谓词返回 0 行（🔴 静默漏数据）——三修收口（2026-10-21 07:00）
 
-> ⚠️ 本节首版机理描述有误（"投影上下文正常/等值字面量未按日期类型对齐"是
-> 推断）；下文为探针实证修正。**且当前工作区行为包含另一窗口进行中的
-> temporal WIP（plan65 S1a，01:50 落地 + 02:27 仍在改
-> `rewrite_temporal_special`），date 过滤面正在被其重构——本条目修复
-> 必须等该批次落地后复测再定位，避免撞车。**
+> 调查历程：首版推断（投影上下文对齐）→ 02:46 探针修正（分层矩阵）→
+> 04:5x 复测（建表路径嫌疑）→ **最终定位：大小写折叠不对称**（非建表路径）。
 
-分层实证（`tests/date_filter_probe.rs` 三角验证 + SLT 探针）：
+**真根因（矩阵探针 + 二分定位实锤）**：
+1. **建表侧折叠**：DDL `CREATE TABLE TB` 按 PG 语义折叠小写落实体 `"tb"`
+   （route.rs `leaf_name → to_ascii_lowercase`，plan64 时钟批修复）。
+2. **SELECT 翻译侧不折叠**：`parser/extract_table.rs` 自带一份
+   `extract_object_name`（`ident.value` 原样返回），遮蔽 translator/entry.rs
+   的折叠版——SELECT 产出 `req.table="TB"` ≠ 实体 `"tb"`。
+3. **路由判定**：`should_route_to_dsqp` 的 `get_entity("TB")`=None → 命中
+   "视图/CTE 误路由修复"条款 → **大写建的表 SELECT 永远回退 DataFusion**；
+   DF 侧 date 等值下推缺陷（见下）暴露为 0 行。小写表名（或 EntityDef
+   直建同名）恰好走 DSQP → 字符串等值碰巧正确——"建表路径差异"实为
+   大小写假象（探针 `get_entity("tb")`=Some 贯穿全程）。
 
-| 路径 | 等值 | 范围 |
-|:--|:--|:--|
-| 存储渲染 | 字符串 ISO（`f1: "1957-04-09"`，含 `_pks_seq`） | 同左 |
-| DSQP 原生（executor 直连） | ✅ 1 行（字符串等值命中） | ❌ 0 行（`$lt:"1997-01-01"` 走 `parse_numeric_op` 的 `parse::<f64>` 失败 → 降级 `Eq(Null)` 永不匹配） |
-| DataFusion（ctx 直连） | ❌ 0 行（provider schema 声明 Date32；`build_scan_predicates` Date 臂把 ISO 转 days 产 `PredValue::F64`，而存储 chunk 是 VarStr → `chunk_live_rows` 对 VarStr 列遇非 Str 谓词值**整 chunk 放行**交 FilterExec；FilterExec 按 Date32 求值本应正确——等值 0 行的准确原因待 temporal 批次落地后重查） | （WIP 期）全表不过滤 |
-| router 实际路由 | → DATAFUSION（0 行） | → DATAFUSION |
+**修复 1（已落地，`parser/extract_table.rs`）**：parser 版
+`extract_object_name` 对齐折叠语义（裸标识符小写、带引号保留）。效果：
+大写表 SELECT 恢复走 DSQP，date 等值 / IN / NOT IN / ne / OR-of-eq 全部
+正确（差分 date 族等值面转绿）。
 
-**当前工作区行为（02:46 SLT 探针，与差分同通道）**：等值 0 行（静默漏数据）、
-范围**全表返回不过滤**（静默多数据，更危险）、全表投影正常。
+**修复 2（已落地，`protocol_types/filter/parser/numeric.rs`）**：修复 1
+暴露的连锁缺陷——字符串范围谓词（`f1 < '1997-01-01'`）在
+`parse_numeric_op` 对非数字串降级 `Eq(Value::Null)`，语义是"字段值=NULL"
+→ **错误放行全部 NULL 行**（差分 diff_date 50 mm / diff_text 7 mm 实锤：
+`f1 < X` 返回且仅返回 NULL 行，🔴 静默错答案）。降级目标改为
+`Between(NaN, NaN)`（真永假：NaN 比较恒 false；SIMD kernel 对非有限界
+return None 回退行级同永假）。效果：fail-closed 0 行（不再错答案）。
 
-**04:5x 复测（新增，关键嫌疑转移）**：
-- SLT 通道（`CREATE TABLE ... date` SQL DDL 建表 + router）：**仅 `=` 仍
-  0 行**；`<>` / `IN` / `BETWEEN` / 范围**全部恢复正确**（02:46 的范围全表
-  漂移已消失 → 确认那轮是 WIP 瞬态）。
-- 同轮 Rust 探针（`EntityDef` 直建 `FieldType::Date` 表 + executor/router）：
-  **等值/IN 正确（DSQP 1 行）、范围 0 行**（`$lt` 字符串走
-  `parse_numeric_op` 的 `parse::<f64>` 失败 → 降级 `Eq(Null)`）。
-- **两条建表路径行为相反** → 新嫌疑点：缺陷与**建表路径**相关（DDL 建表
-  与 EntityDef 建表在 FieldType/存储表示/DF catalog 注册上不一致），而非
-  单一查询层坏点。同事正在改的 `router/route.rs` 恰是建表/路由面——
-  待其稳定后按"同一语义 × 两条建表路径"矩阵复测定位。
-- 复测期间其分支多次编译红（`fn_tail.rs` / `Cast` 字段面），探针只能趁
-  空隙跑（04:36 双门绿灯为窗口内结果）。
+**遗留（挂起，arrow_conv/provider 域与 temporal 线同域撞车）**：
+- **DSQP 字符串范围承载缺口**：FilterOp 范围算子 f64 单态，date/text 列
+  的 `< <= > >= BETWEEN NOT BETWEEN AND区间` 在 DSQP 面 fail-closed 0 行
+  （B 面 DF 字典序正确）。语料处置：date/text 族范围类**暂裁**
+  （生成器 `pred_stream_date` / `pred_stream_text`，date 目标 75→26 对）；
+  retire_when：FilterOp 增字符串范围变体或 scan 链类型感知转换。
+- **DF 侧（B 面）date 等值仍 0 行**（CTE/派生表形态强制走 DF）：
+  `$eq` 声明 Exact → DF 删 FilterExec → `scan_filtered` 点查链上
+  ISO 字符串谓词 vs 存储行的匹配失败点待查（rows_batch Date 臂有
+  ISO→days 转换，批/谓词形态错位细节未定位——探针被同事
+  `df_jsonop.rs` sqlparser 迁移编译红阻断）。差分 B 面 15 mm 钉住。
 
 **时间线（护栏价值实证）**：差分 sweep 600/600 全绿在 01:14（plan65 S1a
-之前）；01:50 同事提交 timestamptz 批次 + 02:27 仍在改 temporal 改写 →
-当前 date 行为漂移。**差分语料是同事批次落地后的第一道回归网**：落地后立即
-重跑 `slt_pks_native_diff`，mismatch 逐条归因（WIP 回归 → 同事修；既有缺陷
-→ 本条目范围）。
-
-**语料处置（维持）**：date 族在修复前禁用等值类谓词（eq / IN / NOT IN /
-OR-of-eq / 退化 BETWEEN）。`IN` 在 04:5x 复测中已恢复正确、范围亦恢复，
-但两条建表路径行为相反（见上）——**维持裁剪直到建表路径差异定位清楚**，
-避免把瞬态语义固化进语料。本条目 §五的待修方向相应挂起并升级为
-"建表路径一致性"排查。
+之前）；此后同事 temporal 线连续重构（route.rs / arrow_conv / df_jsonop）。
+**本轮三修正是在其批次间隙完成的**——折叠修复让 date 等值面（A 侧）从
+语料盲区变为常驻回归网；其批次落地后重跑 `slt_pks_native_diff`，
+B 面 15 mm 是首要归因对象。
 
 ## 二、无效历法日期 '1997-02-29' 存储后不可比较（🔴 口径分裂）
 
@@ -124,13 +126,18 @@ upstream 口径收敛后恢复。
 
 ## 待修（按影响排序；①②挂起待 temporal 批次落地复测）
 
-1. 【挂起-撞车面】date 过滤等值 0 行——04:5x 复测显示**仅 SQL DDL 建表路径**
-   的 `=` 仍坏（`<>`/`IN`/`BETWEEN`/范围已恢复）；EntityDef 直建表则等值好、
-   范围坏（DSQP `parse_numeric_op` 对 ISO 串降级 `Eq(Null)`）。新方向：
-   排查**建表路径差异**（FieldType/存储表示/DF catalog 注册三处对齐），
-   而非单点查询层。等 temporal 批次（`router/route.rs` 施工中）落地后按
-   "同一语义 × 两条建表路径"矩阵复测定位；WIP 回归归同事线。
-2. 【挂起-同上】无效日期/溢出输入的拒绝或饱和语义（PG 口径对齐；涉及
+1. 【已修 2026-10-21 三修】date 过滤等值 0 行——根因 = SELECT translator
+   表名不折叠（parser/extract_table.rs）vs DDL 建表折叠的大写不对称 →
+   大写表 SELECT 永落 DF 暴露 DF 等值缺陷。修复 1（折叠对齐）+ 修复 2
+   （降级目标 Eq(Null)→Between(NaN,NaN)，消除 NULL 行错误放行）已落地。
+2. 【挂起-撞车面】DSQP 字符串范围承载缺口（FilterOp f64 单态）：
+   date/text 范围谓词 A 面 fail-closed 0 行，语料暂裁（date 75→26 对）；
+   FilterOp 增字符串范围变体后恢复。同域 = protocol_types + scan 链。
+3. 【挂起-撞车面】DF 侧（B 面）date 等值 0 行（CTE/派生表强制 DF）：
+   `$eq` Exact 声明 + scan_filtered 点查链匹配失败点待查（探针被
+   df_jsonop.rs 迁移编译红阻断）；差分 B 面 15 mm 钉住。同域 =
+   arrow_conv/pks_provider（temporal 线正在重构）。
+4. 【挂起-同上】无效日期/溢出输入的拒绝或饱和语义（PG 口径对齐；涉及
    INSERT 值校验）。
-3. 【已修 2026-10-21】float4 科学计数渲染（§四）：根因在 sweep runner 的
+5. 【已修 2026-10-21】float4 科学计数渲染（§四）：根因在 sweep runner 的
    `sqlite_real_fmt`（引擎产物正确），已修 + 3 组回归单测。

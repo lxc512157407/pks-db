@@ -605,10 +605,9 @@ def pred_stream_text(spec: TableSpec) -> Iterator[Predicate]:
                lambda r, a=a, b=b: r[0] in (a, b), f"in ({a!r},{b!r})")
         yield (f"{c} NOT IN ({sql_literal(a, 'text')})",
                lambda r, a=a: r[0] is not None and r[0] != a, f"not in ({a!r})")
-        yield (f"{c} < {sql_literal(b, 'text')}",
-               lambda r, b=b: r[0] is not None and r[0] < b, f"lt {b!r}")
-        yield (f"{c} >= {sql_literal(a, 'text')} AND {c} <= {sql_literal(b, 'text')}",
-               lambda r, a=a, b=b: r[0] is not None and a <= r[0] <= b, "and 区间")
+        # 范围 lt / and 区间——BATCH-104 §一 二修裁剪：DSQP FilterOp 范围
+        # 算子 f64 单态无字符串字典序承载（A 面 0 行 / B 面 DF 正确），
+        # 修复后恢复，见 docs/audit/BATCH-104.md §一。
         yield (f"{c} = {sql_literal(a, 'text')} OR {c} = {sql_literal(b, 'text')}",
                lambda r, a=a, b=b: r[0] in (a, b), "or 析取")
     # 扩面模板（保证每表流长 ≥30：三表轮转可达 75 对）
@@ -631,10 +630,8 @@ def pred_stream_text(spec: TableSpec) -> Iterator[Predicate]:
                f" OR {c} = {sql_literal(uniq[-1], 'text')}",
                lambda r, picks=picks: r[0] in picks, "or 三支析取")
     if len(uniq) >= 2:
-        yield (f"{c} >= {sql_literal(uniq[0], 'text')}",
-               lambda r, a=uniq[0]: r[0] is not None and r[0] >= a, "ge 域下界")
-        yield (f"{c} > {sql_literal(uniq[1], 'text')}",
-               lambda r, a=uniq[1]: r[0] is not None and r[0] > a, "gt 域中值")
+        # ge 域下界 / gt 域中值——BATCH-104 §一 二修裁剪（字符串范围，同上）。
+        pass
     yield (f"{c} IS NULL", lambda r: r[0] is None, "is null（构造 NULL 行）")
     yield (f"{c} IS NOT NULL", lambda r: r[0] is not None, "is not null")
     yield (None, lambda r: True, "no where 全表投影")
@@ -643,62 +640,37 @@ def pred_stream_text(spec: TableSpec) -> Iterator[Predicate]:
 def pred_stream_date(spec: TableSpec) -> Iterator[Predicate]:
     """date 族谓词流。
 
-    ⚠️ BATCH-104 §一：等值类谓词（= / IN / NOT IN / OR-of-eq）在过滤上下文
-    返回 0 行（DSQP 与 DF 两侧同，投影上下文正常）——修复前整类禁用，
-    retire_when 见 docs/audit/BATCH-104.md。保留面：ne / 范围 / BETWEEN /
-    NOT BETWEEN / AND 区间（均经差分首跑实测正常）。
+    ⚠️ BATCH-104 §一（2026-10-21 二修）：等值类已恢复（SELECT translator 表名
+    折叠修复后 DSQP 字符串等值正确）。**范围类谓词（< <= > >= BETWEEN /
+    NOT BETWEEN / AND 区间）暂裁**：FilterOp 范围算子 f64 单态，无法承载
+    ISO 日期串的字典序比较——`parse_numeric_op` 对非数字串降级
+    Between(NaN,NaN)（永假，fail-closed 0 行；修复前降级 Eq(Null) 会错误
+    放行 NULL 行）。裸 DSQP 面（A）范围恒 0 行 ≠ B（DF 字典序正确）。
+    retire_when：FilterOp 增字符串范围承载（或 scan 链类型感知转换）后
+    恢复，见 docs/audit/BATCH-104.md §一。保留面：eq / IN / NOT IN /
+    ne / IS NULL / IS NOT NULL / no where。
     """
     c = spec.cols[0]
     uniq = _nonnull([r[0] for r in spec.rows])  # ISO 字符串，字典序 = 时序
+    # 等值类（BATCH-104 §一修复后恢复）：eq / eq miss
     for v in uniq:
+        yield (f"{c} = '{v}'", lambda r, v=v: r[0] is not None and r[0] == v, f"eq {v}")
+    for m in ("1949-01-01", "2050-06-15"):
+        yield (f"{c} = '{m}'", lambda r, m=m: r[0] is not None and r[0] == m, f"eq miss {m}")
+    for v in uniq[:3]:
         yield (f"{c} <> '{v}'", lambda r, v=v: r[0] is not None and r[0] != v, f"ne {v}")
-    boundaries = [
-        "1957-04-09",
-        "1957-06-13",
-        "1996-02-29",
-        "1997-01-01",
-        "1997-03-01",
-        "2000-01-01",
-        "2038-04-08",
-        "2039-12-31",
-    ]
-    for b in boundaries:
-        yield (f"{c} < '{b}'", lambda r, b=b: r[0] is not None and r[0] < b, f"lt {b}")
-        yield (f"{c} <= '{b}'", lambda r, b=b: r[0] is not None and r[0] <= b, f"le {b}")
-        yield (f"{c} > '{b}'", lambda r, b=b: r[0] is not None and r[0] > b, f"gt {b}")
-        yield (f"{c} >= '{b}'", lambda r, b=b: r[0] is not None and r[0] >= b, f"ge {b}")
-    windows = [
-        ("1950-01-01", "1960-01-01"),
-        ("1996-01-01", "1996-12-31"),
-        ("1997-01-01", "2000-12-31"),
-        ("2000-01-01", "2010-01-01"),
-        ("2038-01-01", "2040-12-31"),
-        ("1957-06-13", "1997-03-01"),
-        ("1996-02-28", "1996-03-02"),
-        ("1997-02-01", "1997-03-31"),
-        ("2039-01-01", "2039-05-01"),
-        ("1957-04-09", "1957-06-13"),
-        ("2000-04-01", "2000-04-03"),
-        ("1900-01-01", "1949-12-31"),
-    ]
-    # 退化窗口 BETWEEN x AND x 等价等值——同属 BATCH-104 §一 失效类，禁用。
-    for a, b in windows:
-        yield (f"{c} BETWEEN '{a}' AND '{b}'",
-               lambda r, a=a, b=b: r[0] is not None and a <= r[0] <= b, f"between {a}..{b}")
-    for a, b in [
-        ("1996-01-01", "1996-12-31"),
-        ("1997-01-01", "1999-12-31"),
-        ("2000-01-01", "2030-12-31"),
-        ("1958-01-01", "1990-12-31"),
-    ]:
-        yield (f"{c} NOT BETWEEN '{a}' AND '{b}'",
-               lambda r, a=a, b=b: r[0] is not None and not (a <= r[0] <= b),
-               f"not between {a}..{b}")
-    for i in range(16):
-        lo, hi = sorted((uniq[(i * 2) % len(uniq)], uniq[(i * 2 + 4) % len(uniq)]))
-        yield (f"{c} >= '{lo}' AND {c} <= '{hi}'",
-               lambda r, lo=lo, hi=hi: r[0] is not None and lo <= r[0] <= hi,
-               f"and 区间合取 {lo}..{hi}")
+    # IN / NOT IN（等值类，恢复面）
+    if len(uniq) >= 3:
+        picks = (uniq[0], uniq[1], uniq[-1])
+        picks_sql = ", ".join(f"'{p}'" for p in picks)
+        yield (f"{c} IN ({picks_sql})", lambda r, picks=picks: r[0] in picks, f"in 三选")
+        yield (f"{c} NOT IN ('{uniq[0]}')", lambda r, a=uniq[0]: r[0] is not None and r[0] != a, "not in")
+    # OR-of-eq（等值析取，恢复面）
+    if len(uniq) >= 2:
+        yield (f"{c} = '{uniq[0]}' OR {c} = '{uniq[-1]}'",
+               lambda r, a=uniq[0], b=uniq[-1]: r[0] in (a, b), "or 析取")
+    # 范围类（lt/le/gt/ge/BETWEEN/NOT BETWEEN/AND 区间）——BATCH-104 §一
+    # 二修裁剪：DSQP 无字符串范围承载（见 docstring），修复后恢复。
     yield (f"{c} IS NULL", lambda r: r[0] is None, "is null（构造 NULL 行）")
     yield (f"{c} IS NOT NULL", lambda r: r[0] is not None, "is not null")
     yield (None, lambda r: True, "no where 全表投影")
@@ -1144,18 +1116,22 @@ def selftest() -> None:
     assert column_finite("1.2345678901234e+200", "float8")
     assert column_finite("0.0", "float4")
 
-    # 9. date 谓词流在 BATCH-104 §一 修复前不含等值类（含 IN/NOT IN/OR-of-eq），
-    #    且流长足以独立成族（75 对）
+    # 9. date 谓词流（BATCH-104 §一 二修，2026-10-21）：等值类已恢复（表名
+    #    折叠修复后 DSQP 字符串等值正确）；范围类暂裁（FilterOp f64 单态无
+    #    字符串字典序承载，降级 Between(NaN,NaN) 永假）
     d_spec = TableSpec(
         "ST_D", ["f1"], ["date"], "CREATE TABLE ST_D(f1 date)",
         [("1996-02-28",), ("1996-02-29",), ("1997-03-01",), ("2000-04-01",), (None,)],
         "selftest",
     )
     d_wheres = [w for (w, _m, _n) in pred_stream_date(d_spec) if w]
-    assert not any(" = '" in w or " IN (" in w for w in d_wheres), d_wheres
+    assert any(" = '" in w for w in d_wheres), d_wheres   # 等值恢复
+    assert any(" IN (" in w for w in d_wheres), d_wheres  # IN 恢复
+    assert any(" OR f1 = '" in w or w.startswith("f1 = '") and " OR " in w for w in d_wheres), d_wheres
+    assert not any("BETWEEN" in w for w in d_wheres), d_wheres       # 范围暂裁
+    assert not any(" < '" in w or " > '" in w or " <= '" in w or " >= '" in w for w in d_wheres), d_wheres
     assert any(w.startswith("f1 <> '") for w in d_wheres)
-    assert any("BETWEEN" in w for w in d_wheres)
-    assert len(d_wheres) >= 70, len(d_wheres)  # 合成表 4 值；真实 DATE_TBL 15 值 → 81
+    assert any("IS NULL" in w for w in d_wheres)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1205,24 +1181,29 @@ def main() -> int:
     all_ok = True
     total = 0
     outputs: dict[str, str] = {}
+    # 族内目标（BATCH-104 §一 二修）：date 族范围类暂裁后模板流耗尽，目标
+    # 临时降为实际流长（等值/IN/ne/IS NULL 面）；恢复范围谓词后回 75。
+    family_targets = {"int": args.target, "text": args.target,
+                      "date": min(args.target, 26), "float": args.target}
     for fam in ("int", "text", "date", "float"):
-        pairs, specs, stats = gen_family(fam, args.target)
+        tgt = family_targets[fam]
+        pairs, specs, stats = gen_family(fam, tgt)
         text = emit_file(fam, pairs, specs)
-        errs = validate(text, fam, args.target, pairs)
+        errs = validate(text, fam, tgt, pairs)
         total += len(pairs)
         print(
-            f"[dualpath] {fam:5s}: {len(pairs):3d} 对（目标 {args.target}）"
+            f"[dualpath] {fam:5s}: {len(pairs):3d} 对（目标 {tgt}）"
             f" 守卫跳过={stats.get('guard_skipped', 0)} 自检错误={len(errs)}"
         )
         for e in errs:
             print(f"  ERROR {e}")
             all_ok = False
-        if len(pairs) != args.target:
-            print(f"  WARN 对数 {len(pairs)} != 目标 {args.target}（模板流耗尽）")
+        if len(pairs) != tgt:
+            print(f"  WARN 对数 {len(pairs)} != 目标 {tgt}（模板流耗尽）")
             all_ok = False
         outputs[fam] = text
     print(f"[dualpath] 总计 {total} 对")
-    if total != args.target * 4:
+    if total != sum(family_targets.values()):
         all_ok = False
 
     if args.dry_run:

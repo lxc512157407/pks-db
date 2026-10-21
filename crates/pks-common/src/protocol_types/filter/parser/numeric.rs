@@ -43,9 +43,19 @@ pub(crate) fn parse_numeric_op(op: &Value, ctor: fn(f64) -> FilterOp, op_name: &
     match numeric {
         Some(v) => ctor(v),
         None => {
-            // A-82-2: 类型不匹配降级为 Eq(Null)（永不匹配）
-            tracing::error!(op = op_name, "operator value is not a valid number, degraded to Eq(Null) (never matches)");
-            FilterOp::Eq(Value::Null)
+            // 类型不匹配降级（BATCH-104 §一，2026-10-21 修正降级目标）：
+            // 字符串字面量非数字（典型：date 列 `f1 < '1997-01-01'`——
+            // FilterOp 范围算子 f64 单态，无法承载字符串字典序）。降级必须
+            // **永假**——原目标 `Eq(Value::Null)` 语义是"字段值 = NULL"，
+            // 字符串范围谓词因此错误放行**全部 NULL 行**（差分 diff_date
+            // 50 mm / diff_text 7 mm 实锤：SELECT 表名折叠修复后 DSQP 面
+            // 首次覆盖含 NULL 行夹具，`f1 < X` 返回且仅返回 NULL 行）。
+            // 改用 `Between(NaN, NaN)`：行级 eval `v >= lo && v <= hi` 与
+            // NaN 比较恒 false（有限值/NULL 值皆不匹配）；SIMD kernel 对
+            // 非有限界值 return None 回退行级同永假。fail-closed：宁可
+            // 0 行（显式零匹配）也不静默放行错误行集。
+            tracing::error!(op = op_name, "operator value is not a valid number, degraded to always-false Between(NaN, NaN)");
+            FilterOp::Between(f64::NAN, f64::NAN)
         }
     }
 }

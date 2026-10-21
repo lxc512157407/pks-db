@@ -5,9 +5,14 @@ use serde_json::json;
 
 
 fn is_never_match(op: &FilterOp) -> bool {
-
-    matches!(op, FilterOp::Eq(Value::Null))
-
+    // BATCH-104 §一（2026-10-21）：数值范围算子的类型不匹配降级目标已从
+    // Eq(Null)（语义 = 匹配 NULL 值行，会错误放行 NULL 行）改为
+    // Between(NaN, NaN)（真永假）。其余算子的降级仍走 Eq(Null)。
+    match op {
+        FilterOp::Eq(Value::Null) => true,
+        FilterOp::Between(lo, hi) if lo.is_nan() && hi.is_nan() => true,
+        _ => false,
+    }
 }
 
 
