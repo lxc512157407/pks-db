@@ -581,6 +581,18 @@ impl PksSqlRouter {
             }
         }
 
+        // BATCH-114：MySQL `LIMIT o, c` 逗号分页在 parse 前归一为
+        // `LIMIT c OFFSET o`——Generic/PG 方言静默丢 limit 子句 → 全表返回
+        //（🔴 静默多数据）。router 是所有 SQL 入口（PksSessionContext.sql 的
+        // 改写链只覆盖 DF 兜底路径，DSQP 直译/缓存键同样吃这里的归一）。
+        let sql_owned;
+        let sql = if sql.to_ascii_uppercase().contains("LIMIT") {
+            sql_owned = crate::sql_compat::parser::rewrite_mysql_limit_comma(sql);
+            sql_owned.as_str()
+        } else {
+            sql
+        };
+
         // 1. 解析一次
         let parsed = crate::sql_compat::parser::parse_sql(sql).ok();
 

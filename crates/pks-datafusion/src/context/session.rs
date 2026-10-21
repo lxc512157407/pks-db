@@ -212,6 +212,10 @@ impl PksSessionContext {
             // MySQL 方言表达式降级（BATCH-11 第二批：b'' 位串/EXPLAIN FORMAT/
             // CAST AS DATETIME/UCASE）先于 DATE±INTERVAL——两者作用面不相交
             let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
+            // MySQL `LIMIT o, c` 逗号分页 → `LIMIT c OFFSET o`（BATCH-114）：
+            // Generic/PG 方言静默丢 limit 子句 → 全表返回。先于其它改写：
+            // 文本形态匹配，与后续规则零耦合。
+            let s = crate::sql_compat::parser::rewrite_mysql_limit_comma(&s);
             // pgvector 独占距离操作符（plan60 §9.3.8 二波）：<#>/<+>/<~>/<%>
             // sqlparser 无 Token 映射，DF parser 同拒 → UDF 调用改写。
             // 与 parse_sql 第四级-d 同源（DF 直连路径不经该入口）。
@@ -295,6 +299,10 @@ impl PksSessionContext {
             let s = crate::sql_compat::parser::rewrite_copy_from_dialect(&s);
             let s = crate::sql_compat::parser::rewrite_read_csv_args(&s);
             let s = crate::sql_compat::parser::rewrite_mysql_dialect_expressions(&s);
+            // MySQL `LIMIT o, c` 逗号分页 → `LIMIT c OFFSET o`（BATCH-114）：
+            // Generic/PG 方言静默丢 limit 子句 → 全表返回。先于其它改写：
+            // 文本形态匹配，与后续规则零耦合。
+            let s = crate::sql_compat::parser::rewrite_mysql_limit_comma(&s);
             // pgvector 独占距离操作符（plan60 §9.3.8 二波）：<#>/<+>/<~>/<%>
             // sqlparser 无 Token 映射，DF parser 同拒 → UDF 调用改写。
             // 与 parse_sql 第四级-d 同源（DF 直连路径不经该入口）。

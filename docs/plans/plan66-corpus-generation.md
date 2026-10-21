@@ -126,7 +126,7 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 | **S1** | A1 双通道差分 MVP：`scripts/slt_dualpath_gen.py` + 4 族 300 对 | ✅ 2026-10-21（证据见 §六：600/600=100%、pin 300/300、lint 0/0；首跑发现入 BATCH-104） |
 | **S2** | B 规则扩面 R8-R10：向量/JSON/时间 变体对 pairs_v3 | ✅ 2026-10-21（证据见 §六：pairs_v3 25/25、全量 777/777、lint 0/0；探测发现入 BATCH-110） |
 | **S3** | C DSQP 矩阵：读己写/回滚/保存点/错误码/记忆/图 六组不变量 | ✅ 2026-10-21（`tests/dsqp_op_matrix.rs` 30 全绿；发现入 BATCH-112：BulkUpsert 数组漏写已修） |
-| **S4** | A2 变换推导 + A3 方言白名单 | 变换规则表评审通过；双版本结果一致 |
+| **S4** | A2 变换推导 + A3 方言白名单 | ✅ 2026-10-21（pairs_v4 17 query 全绿；探测发现入 BATCH-114：MySQL LIMIT 逗号分页静默全表返回已修） |
 | **S5** | D 场景集（混合/时间旅行/钩子/国密/双方言/多形态） | 每场景 ≥1 条人核验锚点；SLT 入库 |
 | **S6** | 文档收口：spec §4.4 更新生成器清单；plan65 §七 互引 | doc-link / repo-registry 绿 |
 
@@ -252,6 +252,32 @@ PaxQuery/Savepoint/RollbackToSavepoint/ReleaseSavepoint——两断言长期红�
 
 **边界**：向量/文本/混合检索的包含/排序关系需向量列 fixture（S3b）；
 DSQP 矩阵暂为 `cargo test` 面，未转 SLT 摘要进夜巡（plan §二 C 的第二半）。
+
+### S4 · A2 变换推导 + A3 方言白名单（2026-10-21 落地）
+
+**产物**：`corpus/pks-native/variant/pairs_v4.slt`（A2 10 + A3 7 = 17 query，
+手写 + 变换推导期望，不跑引擎取输出）：
+- **A2 变换推导**：投影列序交换、AND 交换律、比较镜像（字面量在左）、
+  字面量等值镜像、德摩根（**受限域**——`IS NOT NULL` 门内；三值逻辑下
+  NULL 行使两式不等价，探针实测定域后生成）。
+- **A3 方言白名单**（首轮语义确定交集）：反引号标识符 ↔ 裸标识符、
+  MySQL `LIMIT o,c` ↔ `LIMIT c OFFSET o`、IFNULL ↔ COALESCE、双引号 ↔
+  单引号字符串。
+
+**流程纪律（plan §二 A3 的实证）**：白名单逐项**探测先行**、再进语料——
+首轮探测（五轮探针）即抓出 MySQL 逗号分页缺陷（BATCH-114）：Generic/PG
+方言解析静默丢整个 limit 子句 → **全表返回**（`LIMIT 2,2` 返回 5/5 行）；
+mysql-mtr 语料 12 处逗号 LIMIT 被转换器登记 `statement ok`（无期望值）
+掩盖。修复三层挂接：`rewrite_mysql_limit_comma` 文本归一（parse 前，AST
+层无从改起）+ router `execute` 入口 + session 改写链两处。回归：单测
+10 断言 + e2e 7 断言（LIMIT 0 恒空集口径同步钉住）+ mysql-mtr 全量
+1210 文件 sweep 复验（86.91% statement ok，逗号 LIMIT 相关 0 错）。
+
+**验证**（2026-10-21，本机）：pairs_v4 17/17；全量 `pks_native @all`
+18 文件 **794/794 = 100%**；lint 0/0；`cargo check --lib` 绿；矩阵回归绿。
+
+**边界**：A3 扩面（CAST/CONCAT/日期字面量互译）待后续探测轮；S4 未含
+A2 全量 SELECT 变换生成器化（当前手写对，机械化生成按 §四 S6 收口评估）。
 
 ### S1 期间发现：DSQP 自动 JOIN（图路径）无跨路径覆盖（S3 扩面项）
 

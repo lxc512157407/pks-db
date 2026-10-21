@@ -97,6 +97,102 @@ fn looks_like_time(s: &str) -> bool {
         || (after.starts_with('.') && after.len() > 1)
 }
 
+/// MySQL `LIMIT offset, count` 逗号分页 → `LIMIT count OFFSET offset`
+/// （BATCH-114，plan66 S4 探针实证）。
+///
+/// 语义（MySQL 口径）：`LIMIT o, c` ≡ `LIMIT c OFFSET o`。Generic/PG
+/// 方言解析不认逗号形态——**静默丢整个 limit 子句 → 全表返回**（🔴 静默
+/// 多数据；探针 `LIMIT 2,2` 返回 4/4 行实锤；mysql-mtr 语料 12 处被
+/// 转换器登记为 `statement ok` 掩盖）。文本层改写（parse 前）：
+/// 词边界匹配 `LIMIT <数字>, <数字>`（允许无空格 `LIMIT 0,20`），跳过
+/// 单引号字符串体；非逗号形态（单 LIMIT / LIMIT..OFFSET）零扰动。
+pub fn rewrite_mysql_limit_comma(sql: &str) -> String {
+    if !sql.to_ascii_uppercase().contains("LIMIT") {
+        return sql.to_string();
+    }
+    let bytes = sql.as_bytes();
+    let n = bytes.len();
+    let mut out = String::with_capacity(sql.len() + 8);
+    let mut i = 0usize;
+    while i < n {
+        let ch = sql[i..].chars().next().unwrap();
+        // 字符串字面量体跳过（含 '' 转义与反斜杠转义）
+        if ch == '\'' {
+            out.push(ch);
+            i += 1;
+            while i < n {
+                if bytes[i] == b'\\' && i + 1 < n {
+                    out.push(bytes[i] as char);
+                    out.push(bytes[i + 1] as char);
+                    i += 2;
+                    continue;
+                }
+                out.push(bytes[i] as char);
+                let closed = bytes[i] == b'\'';
+                i += 1;
+                if closed {
+                    break;
+                }
+            }
+            continue;
+        }
+        // 词边界匹配 LIMIT
+        let is_limit_at = |i: usize| -> bool {
+            let rest = &sql[i..];
+            rest.len() >= 5
+                && rest[..5].eq_ignore_ascii_case("LIMIT")
+                && (i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_'))
+                && rest.len() > 5
+                && !rest[5..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        };
+        if is_limit_at(i) {
+            let mut j = i + 5;
+            while j < n && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            let off_start = j;
+            while j < n && bytes[j].is_ascii_digit() {
+                j += 1;
+            }
+            let off_end = j;
+            let mut k = off_end;
+            while k < n && bytes[k].is_ascii_whitespace() {
+                k += 1;
+            }
+            if off_end > off_start && k < n && bytes[k] == b',' {
+                k += 1;
+                while k < n && bytes[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                let cnt_start = k;
+                while k < n && bytes[k].is_ascii_digit() {
+                    k += 1;
+                }
+                let cnt_end = k;
+                if cnt_end > cnt_start {
+                    // LIMIT <offset>, <count> → LIMIT <count> OFFSET <offset>
+                    let offset = &sql[off_start..off_end];
+                    let count = &sql[cnt_start..cnt_end];
+                    out.push_str("LIMIT ");
+                    out.push_str(count);
+                    out.push_str(" OFFSET ");
+                    out.push_str(offset);
+                    i = cnt_end;
+                    continue;
+                }
+            }
+            // 非逗号形态：拷贝到数字末尾（或 LIMIT+1），其余走正常扫描
+            let copy_end = off_end.max(i + 5).min(n);
+            out.push_str(&sql[i..copy_end]);
+            i = copy_end;
+            continue;
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
 /// `b'1'` 字样不误伤（扫描时跳过引号体）。快路径：不含任何目标关键字时零开销返回。
 pub fn rewrite_mysql_dialect_expressions(sql: &str) -> String {
     let upper = sql.to_ascii_uppercase();

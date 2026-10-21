@@ -1,0 +1,125 @@
+# ---
+# id: pks-native/variant/pairs_v4
+# anchors:
+#   - plan66 S4（A2 变换推导 + A3 方言白名单）
+#   - docs/audit/BATCH-114.md（MySQL LIMIT 逗号分页静默丢 limit 子句）
+# retire_when: 变换规则集或方言白名单重评审；LIMIT 语义变更
+# notes: 期望值 = 规则推导（A2：恒等/对称/交换/德摩根受限域；A3：方言互译
+#   白名单——语义确定交集），**不跑引擎取输出**。布尔等价按本 runner 的
+#   SQLite 口径渲染 1/0。德摩根只在不涉 NULL 的受限域（IS NOT NULL 门内）
+#   断言等价——三值逻辑下 NOT(a AND b) 与 NOT a OR NOT b 在 NULL 行不等价
+#   （前者 TRUE、后者 NULL），S4 探针实测钉住该边界，语料按受限域生成。
+# ---
+
+statement ok
+CREATE TABLE xform_t (id BIGINT PRIMARY KEY, name VARCHAR, val BIGINT)
+
+statement ok
+INSERT INTO xform_t VALUES (1, 'alpha', 10), (2, 'beta', 20), (3, 'gamma', 30), (4, NULL, NULL)
+
+# ===== A2 变换推导（恒等变换不改行集，期望按原始语义推导）=====
+
+# A2 — 原始语义（基准）：val = 20 → beta
+query TI rowsort
+SELECT name, val FROM xform_t WHERE val = 20
+----
+beta 20
+
+# A2 投影列序交换：同 WHERE，投影 (val, name)（期望 = 基准行换列序）
+query IT rowsort
+SELECT val, name FROM xform_t WHERE val = 20
+----
+20 beta
+
+# A2 AND 交换律：a AND b ↔ b AND a（合取交换不改命中集）
+query TI rowsort
+SELECT name, val FROM xform_t WHERE val >= 10 AND val <= 20
+----
+alpha 10
+beta 20
+
+query TI rowsort
+SELECT name, val FROM xform_t WHERE val <= 20 AND val >= 10
+----
+alpha 10
+beta 20
+
+# A2 比较镜像：val < 25 ↔ 25 > val（字面量在左）
+query TI rowsort
+SELECT name, val FROM xform_t WHERE val < 25
+----
+alpha 10
+beta 20
+
+query TI rowsort
+SELECT name, val FROM xform_t WHERE 25 > val
+----
+alpha 10
+beta 20
+
+# A2 字面量等值镜像：val = 30 ↔ 30 = val
+query TI rowsort
+SELECT name, val FROM xform_t WHERE val = 30
+----
+gamma 30
+
+query TI rowsort
+SELECT name, val FROM xform_t WHERE 30 = val
+----
+gamma 30
+
+# A2 德摩根（受限域：IS NOT NULL 门内——NULL 行排除后两式等价）
+query TI rowsort
+SELECT name, val FROM xform_t WHERE val IS NOT NULL AND NOT (val > 10 AND val < 30)
+----
+alpha 10
+gamma 30
+
+query TI rowsort
+SELECT name, val FROM xform_t WHERE val IS NOT NULL AND (NOT val > 10 OR NOT val < 30)
+----
+alpha 10
+gamma 30
+
+# ===== A3 方言白名单（PG ↔ MySQL 语义确定交集）=====
+
+# A3 MySQL 反引号标识符 ↔ PG 裸标识符（同语义）
+query TI rowsort
+SELECT `name`, `val` FROM `xform_t` WHERE `val` = 20
+----
+beta 20
+
+# A3 LIMIT 逗号分页（MySQL）↔ LIMIT..OFFSET（PG/标准）——BATCH-114 修复面
+query I rowsort
+SELECT id FROM xform_t WHERE id IS NOT NULL ORDER BY id LIMIT 1, 2
+----
+2
+3
+
+query I rowsort
+SELECT id FROM xform_t WHERE id IS NOT NULL ORDER BY id LIMIT 2 OFFSET 1
+----
+2
+3
+
+# A3 IFNULL（MySQL）↔ COALESCE（标准）：NULL 归零同值
+query TI rowsort
+SELECT name, IFNULL(val, 0) FROM xform_t WHERE id = 4
+----
+NULL 0
+
+query TI rowsort
+SELECT name, COALESCE(val, 0) FROM xform_t WHERE id = 4
+----
+NULL 0
+
+# A3 MySQL 双引号字符串 ↔ 单引号字面量
+query TI rowsort
+SELECT name, val FROM xform_t WHERE name = "beta"
+----
+beta 20
+
+query TI rowsort
+SELECT name, val FROM xform_t WHERE name = 'beta'
+----
+beta 20
