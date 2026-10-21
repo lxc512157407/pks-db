@@ -300,6 +300,11 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
                     return ControlFlow::Break(());
                 }
             }
+            // plan65 S3-MEMBER OF：`v MEMBER OF(arr)` 触发改写链路。
+            if matches!(expr, Expr::MemberOf(_)) {
+                self.0.set(true);
+                return ControlFlow::Break(());
+            }
             if json_family_cast(expr) {
                 self.0.set(true);
                 return ControlFlow::Break(());
@@ -493,6 +498,16 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
         fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
             // 取出当前节点（用占位临时替换），以便把子表达式移入函数调用。
             let replaced = std::mem::replace(expr, ast_value_placeholder());
+            // MySQL `v MEMBER OF(arr)`（plan65 S3-MEMBER OF，innodb 291 条
+            // 实锚——multi_value/alter_multivalue 族）：值 ∈ 数组元素判定，
+            // ≡ `json_contains(arr, v)`（json_deep_contains 的 (Array,
+            // scalar) 分支即成员包含；`->` 子表达式由 visitor 随后下降改写
+            // 为 json_get，嵌套序正确）。`NOT MEMBER OF` 语料普查为 0。
+            if let Expr::MemberOf(m) = replaced {
+                *expr = json_call("json_contains", vec![*m.array, *m.value]);
+                self.changed = true;
+                return ControlFlow::Continue(());
+            }
             if let Expr::BinaryOp { left, op, right } = replaced {
                 let new = match op {
                     BinaryOperator::Arrow => json_call("json_get", vec![*left, *right]),

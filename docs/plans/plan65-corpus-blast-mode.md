@@ -445,3 +445,41 @@ DF 断言 `result_data_type == *expected_type`——**是我上一批的缺陷**
 **协作备注**：他窗口 `FieldDef.json_gin` 新增使已提交的 `pks-auth/
 owner_stamp/mod.rs` 构造点缺字段（全仓构建红，非其 WIP 文件）——本地最小
 补 `json_gin: false` 解开构建以完成验证，该行不入本批提交，留其重构批收编。
+
+### 2026-10-21 S3-MEMBER OF：MySQL 值成员判定改写——innodb 291 条解锁
+
+**先验证后动手**：语料形态普查（306 行命中）——左侧为标量字面量（数字/
+字符串）或 `@var`，右侧**全部**为 `col->'$[*]'`/`col->'$'` 路径提取（
+`f1->'$[*]'` 141 + `j->'$[*]'` 131 + `"$[*]"` 19 + `json_value->'$'` 5）；
+无 `NOT MEMBER OF`；仅 2 条 AND 组合。sqlparser 0.62 原生 `Expr::MemberOf`
+AST 可达（ast/mod.rs:11416）；DF55 SqlToRel 报 `Unsupported ast node:
+MemberOf`（innodb 全量 291 条同指纹）。改写目标 = `json_contains(arr, v)`：
+`json_deep_contains` 的 `(Array, scalar)` 分支正是成员包含语义（数值域
+相等已含 25==25.0，批 J 锚）。
+
+**实施**（`router/df_jsonop.rs` 两处，与既有 JSON 操作符改写同链路）：
+- `needs_jsonop_rewrite` 的 visitor 补 `Expr::MemberOf` 触发；
+- `rewrite_jsonop` 的 `pre_visit_expr` 最前臂：`MemberOf` →
+  `json_contains(array, value)`——`->` 子表达式由 visitor 随后下降改写为
+  `json_get`（嵌套序正确，MVP 探针语料即此形态）。
+
+**效果**（单文件对拍，`slt-ledger-mv1`/`mv2`）：
+
+| 文件 | 前 | 后 |
+|:--|--:|--:|
+| multi_value_basic | 163 ok / 308 err | **323 ok / 148 err（+160）** |
+| multi_value_debug | — | 237 ok / 5 err |
+| alter_multivalue | — | 7 ok / 0 err |
+| multi_value_index_merge_mvcc | — | 4 ok / 5 err |
+
+四文件 MEMBER OF 指纹全清（`json_audit` 扫 0 命中）；剩错为建表链
+`t1 not found`（DDL 面）与 1 条 `Cannot create filter with non-boolean`
+（非 MEMBER OF）。
+
+**协作注记**：`df_jsonop::tests::at_question_at_at_rewritten` 红——
+git stash 双跑实证**与本批无关的既有红**（无我改动时同样失败）：他窗口
+parse_sql 变动影响 `@@` 解析形态致 `needs_jsonop_rewrite` 不命中，留给
+其归属方处理。
+
+**验证**：multi_value_basic +16x；`cargo check -p pks-datafusion --lib`
+0 error；MEMBER OF 指纹清零。
