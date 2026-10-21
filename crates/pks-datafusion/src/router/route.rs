@@ -6265,9 +6265,28 @@ fn set_value_text(expr: &sqlparser::ast::Expr) -> Option<String> {
             Value::SingleQuotedString(s)
             | Value::EscapedStringLiteral(s)
             | Value::UnicodeStringLiteral(s) => Some(s.clone()),
+            // plan65 S9：`SET [LOCAL] TIME ZONE 10.5` / `-8` 的数字字面量
+            // （PG 期望 +10:30 / −08:00，json.out:474-486 实锚）。
+            Value::Number(n, _) => Some(n.clone()),
             _ => None,
         },
         Expr::Identifier(i) => Some(i.value.clone()),
+        // plan65 S9：负数时区字面量 `SET LOCAL TIME ZONE -8` 被解析为
+        // UnaryOp(Minus, Number("8"))，不是 Value::Number。
+        Expr::UnaryOp { op, expr } => {
+            use sqlparser::ast::UnaryOperator;
+            match (op, expr.as_ref()) {
+                (
+                    UnaryOperator::Minus,
+                    Expr::Value(ValueWithSpan { value: Value::Number(n, _), .. }),
+                ) => Some(format!("-{n}")),
+                (
+                    UnaryOperator::Plus,
+                    Expr::Value(ValueWithSpan { value: Value::Number(n, _), .. }),
+                ) => Some(n.clone()),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }

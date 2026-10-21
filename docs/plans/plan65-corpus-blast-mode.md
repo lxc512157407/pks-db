@@ -789,6 +789,37 @@ dup 集，故末次 ERROR 覆盖成 `statement error`——属语料分类缺陷
 **验证**：`rewrite_jsonb_subscript` 单测 5/5；`cargo check -p
 pks-datafusion --lib` 0 error；v19 json/jsonb 对拍如上。
 
+### 2026-10-21 S9 jsonb 操作符与零散函数面：`#-`/`||`/`-`/NULL 下标/长度/时区数字
+
+**一批六个小靶点（全部先读 PG expected 再动手）**：
+
+| 靶点 | 前态 | 处置 |
+|:--|:--|:--|
+| `jsonb #- '{path}'` 5 条 | `Operator #- is not yet supported` | 现成 `jsonb_delete_path` UDF 未接线 + 语义不完全 → 重写删除器（段语义由容器定：对象恒按字符串键、数组须整数 0 基/负从尾；**空数组非整数段 no-op**（`'[]' #- '{a}'`→`[]`）、非空数组非整数段报 `path element … is not an integer`、标量根/穿标量报 `cannot delete path in scalar`、不可达原样）× df_jsonop `HashMinus` 改写 |
+| `jsonb || jsonb` / `jsonb - k` | `||` 走 DF 字符串拼接（`{}{}`）、`-` 报算术 coercion | 新增 `jsonb_concat`（对象合并右覆盖/数组拼接/数组∥标量追加/标量∥数组前插/标量对→二元数组，expected:4093-4180 逐条）；`StringConcat`/`Minus` **仅当操作数已确定是 JSON 值**（`is_jsonish_expr`：cast/函数结果）才改写，普通字符串拼接与算术零扰动 |
+| `x -> null::text` / `->> null::int` 8 条 | `second argument must be …` 硬错 | json_get/json_get_text 的 NULL 下标 → SQL NULL（PG 语义） |
+| `json[b]_array_length` 4 条 | DF `result_data_type == expected` 断言 | 返回类型声明补 Int64 名单；NULL 分支同步返回 Int64(None) |
+| `pg_column_size` 5 条 | Invalid function | 新增 UDF：JSON 文本先 PG 规范化再取字节长（语料 5 条全是等值比较，两侧同口径）；非 JSON 文本按原长；int4/8/bool 固定宽 |
+| `SET LOCAL TIME ZONE 10.5` / `-8` 4 条 | `invalid value … ""` | ①route `set_value_text` 收 Number 与 UnaryOp(Minus/Plus, Number)；②`parse_session_timezone_value` 新增**纯数字小时**分支：符号即方向（10.5→+10:30、-8→−08:00，expected/json.out:474-486），先于字符串 POSIX 分支（`'+02:00'`→UTC−2 不变） |
+
+**效果**（v19 语料，`slt-ledger-s8b2` → `slt-ledger-s9b`）：
+
+| 文件 | 前 | 后 |
+|:--|--:|--:|
+| json.slt statements | 149 ok / 20 err | **155 / 14** |
+| json.slt queries | 93 / 251 | **95 / 251** |
+| jsonb.slt statements | 303 / 24 | **309 / 18** |
+| jsonb.slt queries | 311 pass / 639（mm 230 / ee 99） | **366 / 639（mm 206 / ee 67）** |
+| 合计 | 452/44 stmt，404/890 query | **464/32 stmt，461/890 query** |
+
+六个靶点指纹全部归零（`Operator #-`/`pg_column_size`/`array_length` 断言/
+`second argument must be`/`SET LOCAL … TimeZone`/`Cannot coerce arithmetic`
+均 0 命中）。`jsonb ||`/`-` 是 query 增量主体（+46 pass，含 `||` 语义族）。
+
+**验证**：`cargo check -p pks-datafusion --lib` 0 error；v19 json/jsonb
+对拍如上；`jsonb #-`/`||` 逐条按 expected 手算核对。
+
+
 
 
 

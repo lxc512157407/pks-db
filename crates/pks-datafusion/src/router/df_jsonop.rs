@@ -36,6 +36,7 @@ fn is_json_op(op: &BinaryOperator) -> bool {
             | BinaryOperator::LongArrow
             | BinaryOperator::HashArrow
             | BinaryOperator::HashLongArrow
+            | BinaryOperator::HashMinus
             | BinaryOperator::AtArrow
             | BinaryOperator::ArrowAt
             | BinaryOperator::AtQuestion
@@ -500,8 +501,13 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
             ControlFlow::Continue(())
         }
         fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
-            if let Expr::BinaryOp { op, .. } = expr {
-                if is_json_op(op) {
+            if let Expr::BinaryOp { left, op, right } = expr {
+                if is_json_op(op)
+                    // plan65 S9：jsonb `||` / `-`（仅确定 JSON 操作数时触发）。
+                    || (matches!(op, BinaryOperator::StringConcat)
+                        && (is_jsonish_expr(left) || is_jsonish_expr(right)))
+                    || (matches!(op, BinaryOperator::Minus) && is_jsonish_expr(left))
+                {
                     self.0.set(true);
                     return ControlFlow::Break(());
                 }
@@ -783,6 +789,22 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                         )
                     }
                     BinaryOperator::AtArrow => json_call("json_contains", vec![*left, *right]),
+                    // plan65 S9：`jsonb #- '{path}'`——按路径删除（对象键/数组
+                    // 0 基下标/负下标从尾；PG 错误面由 UDF 报出）。
+                    BinaryOperator::HashMinus => {
+                        json_call("jsonb_delete_path", vec![*left, *right])
+                    }
+                    // plan65 S9：jsonb `||` 合并 / `-` 删除。**仅当操作数已确定
+                    // 是 JSON 值**才改写——普通字符串拼接（`'a' || 'b'`）与算术
+                    // 减法走 DF 原生，不误伤（is_jsonish_expr 判 cast/函数结果）。
+                    BinaryOperator::StringConcat
+                        if is_jsonish_expr(&left) || is_jsonish_expr(&right) =>
+                    {
+                        json_call("jsonb_concat", vec![*left, *right])
+                    }
+                    BinaryOperator::Minus if is_jsonish_expr(&left) => {
+                        json_call("jsonb_delete", vec![*left, *right])
+                    }
                     // `a <@ b` ≡ `b @> a`：交换操作数。
                     BinaryOperator::ArrowAt => json_call("json_contains", vec![*right, *left]),
                     // `a @? p`（plan63 批 D）→ jsonpath_op_exists：**吞软错**

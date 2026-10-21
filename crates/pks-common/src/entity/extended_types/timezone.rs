@@ -160,6 +160,16 @@ pub fn parse_session_timezone_value(s: &str) -> Option<PgTimeZone> {
     if t.is_empty() {
         return None;
     }
+    // plan65 S9：纯数字小时形式（`SET TIME ZONE 10.5` / `-8`）——PG 按小时
+    // 解析且**符号即方向**（东正：10.5 → +10:30、-8 → −08:00；
+    // expected/json.out:474-486 实锚）。与字符串 POSIX 偏移（`'+02:00'`
+    // → UTC−2）不是同一套符号约定，故先于 offset 分支判定。
+    if let Some(east_secs) = parse_numeric_hours_offset(t) {
+        return Some(PgTimeZone(PgTzSpec::Fixed {
+            offset: east_secs,
+            abbr: "",
+        }));
+    }
     if let Some(east_secs) = parse_offset_zone_spec(t) {
         return Some(PgTimeZone(PgTzSpec::Fixed {
             offset: east_secs,
@@ -167,6 +177,26 @@ pub fn parse_session_timezone_value(s: &str) -> Option<PgTimeZone> {
         }));
     }
     parse_timezone(t)
+}
+
+/// 纯数字小时偏移（`10.5` / `-8` / `+05`）→ 东经为正的秒数。域守卫 |h| < 16。
+/// 含冒号/字母的串不归本函数（走 POSIX offset 或命名时区）。
+fn parse_numeric_hours_offset(t: &str) -> Option<i32> {
+    let body = t
+        .strip_prefix('+')
+        .or_else(|| t.strip_prefix('-'))
+        .unwrap_or(t);
+    if body.is_empty()
+        || !body.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        || body.matches('.').count() > 1
+    {
+        return None;
+    }
+    let hours: f64 = t.parse().ok()?;
+    if !(-15.999..=15.999).contains(&hours) {
+        return None;
+    }
+    Some((hours * 3600.0).round() as i32)
 }
 
 /// 数字偏移串 → 东经为正的秒数。受理 `HH` / `HH:MM` / `±HH` / `±HH:MM`；

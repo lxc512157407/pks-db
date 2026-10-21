@@ -269,6 +269,11 @@ impl PksSessionContext {
         ctx.register_udf(
             crate::sql_compat::jsonb_functions::jsonb_delete_udf(),
         );
+        // plan65 S9：`jsonb || jsonb` 合并（df_jsonop 的 `||` 改写目标，
+        // 仅当任一侧确定是 JSON 值时触发）。
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_concat_udf(),
+        );
         ctx.register_udf(
             crate::sql_compat::jsonb_functions::jsonb_delete_path_udf(),
         );
@@ -277,6 +282,10 @@ impl PksSessionContext {
                 .with_aliases(["json_array_length"]);
             ctx.register_udf(aliased);
         }
+        // plan65 S9：pg_column_size（jsonb 等值比较面，规范化后取字节长）
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::pg_column_size_udf(),
+        );
         {
             let aliased = crate::sql_compat::jsonb_functions::jsonb_build_array_udf()
                 .with_aliases(["json_build_array"]);

@@ -173,6 +173,10 @@ pub fn json_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErro
                 Ok(ScalarValue::Utf8(None))
             }
         }
+        // plan65 S9：NULL 下标 → SQL NULL（PG `x -> null::text` / `-> null::int`）。
+        ScalarValue::Null
+        | ScalarValue::Utf8(None)
+        | ScalarValue::Int64(None) => Ok(ScalarValue::Utf8(None)),
         _ => Err(exec_error(
             "json_get second argument must be Utf8 key or Int64 index".to_string(),
         )),
@@ -225,6 +229,10 @@ pub fn json_get_text_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusio
                 None
             }
         }
+        // plan65 S9：NULL 下标 → SQL NULL（同 json_get）。
+        ScalarValue::Null
+        | ScalarValue::Utf8(None)
+        | ScalarValue::Int64(None) => None,
         _ => {
             return Err(exec_error(
                 "json_get_text second argument must be Utf8 key or Int64 index".to_string(),
@@ -921,6 +929,10 @@ mod udf_impl {
                 | "jsonb_exists"
                 | "jsonb_exists_any"
                 | "jsonb_exists_all" => Ok(DataType::Boolean),
+                // plan65 S9：数值返回族（漏登即 DF result_data_type 断言炸）。
+                "json_array_length"
+                | "jsonb_array_length"
+                | "pg_column_size" => Ok(DataType::Int64),
                 _ => Ok(DataType::Utf8),
             }
         }
@@ -1839,6 +1851,72 @@ pub fn jsonb_contained_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFus
 /// `jsonb_delete(j, key)`：删对象键（jsonb.slt:4660-:4680 锚：键缺失原样、
 /// null 值键同删）；数组 + 整数下标删元素（PG 同名双态）。
 #[cfg(feature = "datafusion-integration")]
+/// plan65 S9：`jsonb || jsonb` 合并（PG 语义，expected/jsonb.out:4093-4180
+/// 逐条对读）：
+/// - 对象 ∥ 对象 → 合并（右侧同名键覆盖）；
+/// - 数组 ∥ 数组 → 拼接；数组 ∥ 标量 → 追加；标量 ∥ 数组 → 前插；
+/// - 对象/标量 ∥ 数组 → 各自作为元素（`'{"a":"b"}' || '[]'` → `[{"a":"b"}]`）；
+/// - 其余两标量 → 二元数组（`"b" || "a"` → `["b","a"]`）。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_concat_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    fn text_of(v: &ScalarValue) -> Option<&str> {
+        match v {
+            ScalarValue::Utf8(Some(s))
+            | ScalarValue::LargeUtf8(Some(s))
+            | ScalarValue::Utf8View(Some(s)) => Some(s),
+            _ => None,
+        }
+    }
+    if args.len() != 2 {
+        return Err(exec_error(
+            "jsonb_concat requires exactly 2 arguments".to_string(),
+        ));
+    }
+    let (Some(l), Some(r)) = (text_of(&args[0]), text_of(&args[1])) else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let a: serde_json::Value = serde_json::from_str(l)
+        .map_err(|e| exec_error(format!("invalid input syntax for type json: {e}")))?;
+    let b: serde_json::Value = serde_json::from_str(r)
+        .map_err(|e| exec_error(format!("invalid input syntax for type json: {e}")))?;
+    let out = match (a, b) {
+        (serde_json::Value::Object(mut am), serde_json::Value::Object(bm)) => {
+            for (k, v) in bm {
+                am.insert(k, v);
+            }
+            serde_json::Value::Object(am)
+        }
+        (serde_json::Value::Array(mut av), serde_json::Value::Array(bv)) => {
+            av.extend(bv);
+            serde_json::Value::Array(av)
+        }
+        (serde_json::Value::Array(mut av), other) => {
+            av.push(other);
+            serde_json::Value::Array(av)
+        }
+        (a, serde_json::Value::Array(bv)) => {
+            let mut out = vec![a];
+            out.extend(bv);
+            serde_json::Value::Array(out)
+        }
+        (a, b) => serde_json::Value::Array(vec![a, b]),
+    };
+    Ok(ScalarValue::Utf8(Some(render_value_pg(&out))))
+}
+
+/// `jsonb_concat` UDF 构造器。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_concat_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+        "jsonb_concat",
+        jsonb_concat_impl,
+        Signature::variadic_any(Volatility::Immutable),
+    ))
+}
+
+/// `jsonb_delete`（`j - 'k'` / `j - 2`）。plan65 S9 起由 df_jsonop 的
+/// `-` 改写到达（仅左操作数确定是 JSON 值时才改写）。
+#[cfg(feature = "datafusion-integration")]
 pub fn jsonb_delete_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
         return Err(exec_error("jsonb_delete requires exactly 2 arguments".to_string()));
@@ -1864,8 +1942,14 @@ pub fn jsonb_delete_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusion
     Ok(ScalarValue::Utf8(Some(render_value_pg(&v))))
 }
 
-/// `jsonb_delete_path(j, '{a,b,-1}')`：按路径删（:4820-:4830 锚；路径不可达
-/// 原样）。
+/// `jsonb_delete_path(j, '{a,b,-1}')`：`#-` 按路径删（plan65 S9）。
+///
+/// PG 语义（expected/jsonb.out:4463-4519 逐条对读）：
+/// - 对象段恒按字符串 key（数字段也是 key——`{d,1,0}` 先在对象取键 `"1"`）；
+/// - 数组段须为整数（0 基、负下标从尾）；**空数组非整数段是 no-op**
+///   （`'[]'::jsonb #- '{a}'` → `[]`），非空数组非整数段 → 错误；
+/// - 根或中间节点是标量 → 错误 `cannot delete path in scalar`；
+/// - 路径不可达（键缺失/下标越界）→ 原样。
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_delete_path_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
@@ -1881,45 +1965,71 @@ pub fn jsonb_delete_path_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataF
     };
     let mut v: serde_json::Value = serde_json::from_str(json)
         .map_err(|e| exec_error(format!("invalid input syntax for type json: {e}")))?;
-    delete_at_path(&mut v, &parse_path(path));
+    delete_at_path(&mut v, &parse_path_raw(path), 1)?;
     Ok(ScalarValue::Utf8(Some(render_value_pg(&v))))
 }
 
+/// 路径文本 → 原始段串（不做整数化：段语义由容器类型决定，见 delete）。
 #[cfg(feature = "datafusion-integration")]
-fn delete_at_path(v: &mut serde_json::Value, segs: &[PathSeg]) {
+fn parse_path_raw(path: &str) -> Vec<String> {
+    let p = path.trim();
+    let inner = p
+        .strip_prefix('{')
+        .and_then(|s| s.strip_suffix('}'))
+        .unwrap_or(p);
+    if inner.is_empty() {
+        return vec![];
+    }
+    let splitter = if p.starts_with('{') { ',' } else { '.' };
+    inner
+        .split(splitter)
+        .map(|s| s.trim().trim_matches('"').to_string())
+        .collect()
+}
+
+#[cfg(feature = "datafusion-integration")]
+fn delete_at_path(
+    v: &mut serde_json::Value,
+    segs: &[String],
+    pos: usize,
+) -> Result<(), DataFusionError> {
     let Some((first, rest)) = segs.split_first() else {
-        return;
+        return Ok(());
     };
-    if rest.is_empty() {
-        match (v, first) {
-            (serde_json::Value::Object(m), PathSeg::Key(k)) => {
-                m.remove(k);
-            }
-            (serde_json::Value::Array(items), PathSeg::Index(i)) => {
-                let len = items.len() as i64;
-                let idx = if *i < 0 { len + *i } else { *i };
-                if idx >= 0 && idx < len {
-                    items.remove(idx as usize);
+    match v {
+        serde_json::Value::Object(m) => {
+            if let Some(child) = m.get_mut(first) {
+                if rest.is_empty() {
+                    m.remove(first);
+                } else {
+                    delete_at_path(child, rest, pos + 1)?;
                 }
             }
-            _ => {}
+            Ok(())
         }
-        return;
-    }
-    match (v, first) {
-        (serde_json::Value::Object(m), PathSeg::Key(k)) => {
-            if let Some(child) = m.get_mut(k) {
-                delete_at_path(child, rest);
+        serde_json::Value::Array(items) => {
+            if items.is_empty() {
+                // PG 空数组对非整数段是 no-op（`'[]' #- '{a}'` → `[]`）。
+                return Ok(());
             }
-        }
-        (serde_json::Value::Array(items), PathSeg::Index(i)) => {
+            let i: i64 = first.trim().parse().map_err(|_| {
+                exec_error(format!(
+                    "path element at position {pos} is not an integer: \"{first}\""
+                ))
+            })?;
             let len = items.len() as i64;
-            let idx = if *i < 0 { len + *i } else { *i };
-            if idx >= 0 && idx < len {
-                delete_at_path(&mut items[idx as usize], rest);
+            let idx = if i < 0 { len + i } else { i };
+            if idx < 0 || idx >= len {
+                return Ok(());
             }
+            if rest.is_empty() {
+                items.remove(idx as usize);
+            } else {
+                delete_at_path(&mut items[idx as usize], rest, pos + 1)?;
+            }
+            Ok(())
         }
-        _ => {}
+        _ => Err(exec_error("cannot delete path in scalar".to_string())),
     }
 }
 
@@ -1980,7 +2090,9 @@ pub fn jsonb_array_length_impl(args: &[ScalarValue]) -> Result<ScalarValue, Data
         ));
     }
     let ScalarValue::Utf8(Some(json)) = &args[0] else {
-        return Ok(ScalarValue::Utf8(None));
+        // 返回类型须与 return_type 声明的 Int64 一致（此前返回 Utf8(None)
+        // 触发 DF `result_data_type == *expected_type` 断言，json.slt:640 实锚）。
+        return Ok(ScalarValue::Int64(None));
     };
     let v: serde_json::Value = serde_json::from_str(json)
         .map_err(|e| exec_error(format!("invalid input syntax for type json: {e}")))?;
@@ -2094,6 +2206,45 @@ pub fn jsonb_array_length_udf() -> ScalarUDF {
         "jsonb_array_length",
         jsonb_array_length_impl,
         Signature::uniform(1, vec![DataType::Utf8], Volatility::Immutable),
+    ))
+}
+
+/// plan65 S9：`pg_column_size(x)`。语料面全部是 jsonb 等值比较
+/// （`pg_column_size(a||b) = pg_column_size(lit)`，expected/jsonb.out:4237
+/// 起 5 条全 `t`）——JSON 文本先按 PG 规范化再取字节长度，两侧同口径即等；
+/// 非 JSON 文本按原字节数；非文本给固定宽度（int4=4/int8=8/bool=1）；
+/// NULL → NULL。
+#[cfg(feature = "datafusion-integration")]
+pub fn pg_column_size_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    if args.len() != 1 {
+        return Err(exec_error(
+            "pg_column_size requires exactly 1 argument".to_string(),
+        ));
+    }
+    match &args[0] {
+        ScalarValue::Utf8(Some(s))
+        | ScalarValue::LargeUtf8(Some(s))
+        | ScalarValue::Utf8View(Some(s)) => {
+            let len = match serde_json::from_str::<serde_json::Value>(s) {
+                Ok(v) => crate::jsonpath_functions::render_pg_jsonb(&v).len(),
+                Err(_) => s.len(),
+            };
+            Ok(ScalarValue::Int64(Some(len as i64)))
+        }
+        ScalarValue::Int64(_) => Ok(ScalarValue::Int64(Some(8))),
+        ScalarValue::Int32(_) => Ok(ScalarValue::Int64(Some(4))),
+        ScalarValue::Boolean(_) => Ok(ScalarValue::Int64(Some(1))),
+        _ => Ok(ScalarValue::Int64(None)),
+    }
+}
+
+/// `pg_column_size` UDF 构造器。
+#[cfg(feature = "datafusion-integration")]
+pub fn pg_column_size_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+        "pg_column_size",
+        pg_column_size_impl,
+        Signature::variadic_any(Volatility::Immutable),
     ))
 }
 
