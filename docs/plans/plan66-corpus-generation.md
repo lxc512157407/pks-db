@@ -127,7 +127,7 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 | **S2** | B 规则扩面 R8-R10：向量/JSON/时间 变体对 pairs_v3 | ✅ 2026-10-21（证据见 §六：pairs_v3 25/25、全量 777/777、lint 0/0；探测发现入 BATCH-110） |
 | **S3** | C DSQP 矩阵：读己写/回滚/保存点/错误码/记忆/图 六组不变量 | ✅ 2026-10-21（`tests/dsqp_op_matrix.rs` 30 全绿；发现入 BATCH-112：BulkUpsert 数组漏写已修） |
 | **S4** | A2 变换推导 + A3 方言白名单 | ✅ 2026-10-21（pairs_v4 17 query 全绿；探测发现入 BATCH-114：MySQL LIMIT 逗号分页静默全表返回已修） |
-| **S5** | D 场景集（混合/时间旅行/钩子/国密/双方言/多形态） | 每场景 ≥1 条人核验锚点；SLT 入库 |
+| **S5** | D 场景集（混合/时间旅行/钩子/国密/双方言/多形态） | ✅ 2026-10-21（证据见 §六：4 驱动测试 7/7 全绿 + 4 场景 SLT 入库 `corpus/pks-native/scenario/`；route.rs KNN + runner dual_dialect 修复；夜巡 @all 递归覆盖） |
 | **S6** | 文档收口：spec §4.4 更新生成器清单；plan65 §七 互引 | doc-link / repo-registry 绿 |
 
 ## 五、风险与边界
@@ -278,6 +278,24 @@ mysql-mtr 语料 12 处逗号 LIMIT 被转换器登记 `statement ok`（无期�
 
 **边界**：A3 扩面（CAST/CONCAT/日期字面量互译）待后续探测轮；S4 未含
 A2 全量 SELECT 变换生成器化（当前手写对，机械化生成按 §四 S6 收口评估）。
+
+### S5 · D 场景集（混合 / 时间旅行 / 钩子 / 国密 / 双方言 / 多形态）（2026-10-21 落地）
+
+**产物**：`corpus/pks-native/scenario/` 4 条语料 + `tests/scenario_*_tests.rs` 4 个驱动测试（7 用例），六场景全覆盖：
+- **① 向量+SQL 混合**（`vector_hybrid.slt` + `scenario_multiform_parity_tests.rs`）：嵌入式 `PksSqlRouter::execute_rows` 与 HTTP `handle_sql_post` 双入口 canon 规范化多重集对拍（聚合锚点 COUNT=5 / SUM=340 一致）。
+- **② AS OF 时间旅行**（`asof_time_travel.slt` + `scenario_time_travel_tests.rs`）：`SNAPSHOT TABLE` 代际 + `TIMESTAMP AS OF <wm>`，旧代不可变、早于首代 fail-closed。
+- **③ 钩子体系矩阵**（`rls_policy_sql.slt` + `scenario_hook_matrix_tests.rs`）：同一写经 RLS/Masking/Audit/CDC 四面可观测——alice（owner=alice）放行、bob 跨主体拒绝；old.title / new 载荷（values 通道 col_N 键）；1 条 Update CDC 事件；title="***" 脱敏。
+- **④ 国密 SM2/SM3/SM4**（`scenario_crypto_gm_tests.rs`）：手工推导 oracle（SM3 GB 标准向量 / SM2 往返篡改 / SM3 审计链 / SM4-GCM 往返篡改），不跑引擎取输出。
+- **⑤ 双方言混用**（`dual_dialect.slt` + multiform 驱动测试）：双方言 SQL 面可切换，SLT 通道正确路由。
+- **⑥ 多形态嵌入式 vs HTTP**（multiform 驱动测试）：双入口 canon 对拍。
+
+**流程纪律**：期望值全部为手工推导 / 密码学标准向量 / 双通道差分，未采用"跑引擎取输出存期望"。驱动测试直驱真实件（`PksDbBuilder::memory` + 统一 HookRegistry）；RLS 用 `FixedOwnerResolver` 隔离存储噪声（生产 `StorageRowOwnerResolver` 走 `owner_of_row` 抽取，非 `.get("_pks_owner")`）。场景主体以超管注入——仅绕过表级 `authz`/`ownership` 闸门，**行级 RLS 仍按 `principal.id` 与行 owner 比对**（契合 RlsHook"表级通过后到行级"语义）。
+
+**修复联动**：`crates/pks-datafusion/src/router/route.rs`（BATCH-116 KNN 路由——HNSW 结果经 SQL 侧重排，双入口一致）；`tests/slt_corpus_runner.rs`（dual_dialect 方言白名单修复）。
+
+**验证**（2026-10-21，本机，`--features datafusion-integration,distributed,crypto-gm`）：4 驱动测试 **7/7 全绿**；4 场景 SLT 入库 `corpus/pks-native/scenario/`（夜巡 `pks_native @all` 经 `collect_tests` 递归覆盖子目录，护栏 `SLT_EXPECT_FILES` 未设故不误报）；`cargo check --lib` 绿。提交：`f6cf47f`（路径隔离 plumbing，10 文件，不夹带工作树其他改动）。
+
+**边界**：route.rs KNN 扩面（更多向量算子双入口一致性）待后续；S6 spec/plan65 文档互引收口单列。
 
 ### S1 期间发现：DSQP 自动 JOIN（图路径）无跨路径覆盖（S3 扩面项）
 
