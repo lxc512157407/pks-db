@@ -72,7 +72,24 @@ impl BitcaskBackend {
         // namespace 不存在（表未在 engine 注册）时记 warn 后跳过。
         match self.engine.get_ns_runtime(table) {
             Ok(ns) => {
-                let keys: Vec<Vec<u8>> = ns.live_keys.collect_all();
+                // 收集引擎层全部存活键：live_keys ∪ 哈希索引 ∪ DI。
+                // 修复幽灵读（BATCH-48/49 门禁 mismatch 实锤）：
+                // 旧实现仅取 live_keys，而 rotate 把热区旋到冷区后 live_keys 已清空，
+                // 导致 remove 循环 0 次执行、引擎 ns 数据零回收；同名表 CREATE 复用该
+                // ns（ensure_namespace 见 namespace_id 仍存在即复用），陈旧 DI/索引槽
+                // 造成幽灵读。现改为枚举引擎全部键并兜底清空内存态。
+                let mut keys: Vec<Vec<u8>> = ns.live_keys.collect_all();
+                ns.index.for_each_entry(|kb, _off| keys.push(kb.to_vec()));
+                if let Some(di) = ns.direct_index.read().as_ref() {
+                    let mk = di.max_key();
+                    for k in 0..mk {
+                        if di.get(k).is_some() {
+                            keys.push(k.to_le_bytes().to_vec());
+                        }
+                    }
+                }
+                keys.sort();
+                keys.dedup();
                 // B49 架构级：表代际递增（table_generation 查询用）
                 {
                     let mut gens = self.table_generations.write();
@@ -94,8 +111,9 @@ impl BitcaskBackend {
                         }
                     }
                 }
-                for key in keys {
-                    if let Err(e) = self.engine.remove(table, &key) {
+                // 物理删除：逐键打 Remove 墓碑 + 内存清理（索引命中部分）
+                for key in &keys {
+                    if let Err(e) = self.engine.remove(table, key) {
                         tracing::warn!(
                             table = %table,
                             error = %e,
@@ -103,6 +121,20 @@ impl BitcaskBackend {
                         );
                     }
                 }
+                // 兜底清空：engine.remove 对「索引已清但 DI 仍在」的竞态残留盲视
+                // （delete.rs remove 仅查 ns.index，索引缺失即 Ok(false) 不碰 DI）。
+                // 显式清空 DI / 索引 / live_keys / record_count，确保复用 ns 的 CREATE 干净起步。
+                if let Some(di) = ns.direct_index.read().as_ref() {
+                    let mk = di.max_key();
+                    for k in 0..mk {
+                        if di.get(k).is_some() {
+                            di.mark_removed(k);
+                        }
+                    }
+                }
+                ns.index.clear();
+                ns.live_keys.clear();
+                ns.record_count.store(0, std::sync::atomic::Ordering::Release);
             }
             Err(e) => {
                 tracing::warn!(

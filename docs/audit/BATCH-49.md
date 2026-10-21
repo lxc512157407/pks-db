@@ -130,3 +130,42 @@ copy_engine/read_csv promote/mcp upload 等）多次中途断编译——本侧�
   叠加，需在无干扰窗口重新归因）。
 - 稳定期归因已备好的工具：GH 指纹探针（hex 版）+ rotate-scan/
   drop-recheck 打点 + b47_harness（五连门禁）——随时可开工。
+
+## 八、根因终获 + bitcask 层修复（2026-10-22，§7.4 未归因窗口闭合）
+
+### 8.1 根因（与 §1 并行的第二通道，非 backfill 残留）
+
+- **`BitcaskBackend::drop_table__shell` 旧实现只枚举 `live_keys`**：rotate 把
+  热区旋到冷区后 `live_keys` 已清空 → remove 循环 0 次执行 → 引擎 ns 数据
+  零回收；
+- **`ensure_namespace` 复用陈旧 ns**：仅当 `namespace_id` 不存在才建新 ns，
+  DROP 不注销引擎 ns → 同名表 CREATE 复用同一陈旧 ns（陈旧 DI/索引槽在位）；
+- **`engine.remove` 盲视 DI**（delete.rs:69/108 仅查 `ns.index`）：对"索引已清
+  但 DI 仍在"的 rotate 异步清理竞态残留无效，陈旧 DI 槽永不清；
+- 三者串联 = §7.4 的"未归因非确定性窗口"：rotate 异步清理与 DROP 的竞态随机
+  决定 live_keys 是否已空，故同二进制交替红绿。
+
+### 8.2 修复（ddl.rs 一处，纵深防御第二层）
+
+`drop_table__shell` 改为枚举引擎全部存活键 **live_keys ∪ 哈希索引 ∪ DI**，
+sort+dedup 后逐键打 Remove 墓碑，并**兜底显式清空 ns 内存态**
+（DI mark_removed 全槽 + index.clear + live_keys.clear + record_count=0），
+确保复用 ns 的 CREATE 干净起步。PaxBackend 侧的 table_epochs 纪元护栏 +
+DROP 后复核（B48 三刀）不受影响、继续有效。
+
+### 8.3 验证
+
+- `cargo test -p pks-storage --test b48_drop_recreate_race`（E: 构建目录）：
+  **200 轮竞态全绿**，A=0/B=0/C=400 三检查点全过，
+  `test result: ok. 1 passed; 0 failed`（两轮：带探针版 + 探针清除版各一次）。
+- 环境注记：本轮构建被迫迁 E:（D: 满盘致 Bash 工具 ENOSPC，系统 TEMP 已
+  重定向 E:\wb-temp）；windows-sys 编译曾挂死 2h（环境性，杀进程后
+  `--offline` 重启即通）。
+
+### 8.4 探针终态
+
+- 本轮新增的诊断探针（engine/get.rs B48-GHOST-DI/IDX、bitcask_backend/get.rs
+  B48-GHOST-CACHE、ddl.rs drop-desync/drop-remove/drop-residual/create-inherit、
+  rotate.rs sync-clean-tail）**已全部撤除**；撤除后 engine/get.rs、
+  bitcask_backend/get.rs、rotate.rs 与 HEAD 逐字一致，ddl.rs 仅剩修复本体。
+- HEAD 中既有的 env 门控探针（rotate-scan 等）为已提交基线，保留不动。
