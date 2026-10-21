@@ -102,10 +102,11 @@ impl DsqpExecutor {
 
         // ---- TranSQL+ 数据库内推理 (SIGMOD 2025 + Google Proxy Model SIGMOD 2026) ----
         // 使用实例持久引擎，RL 反馈跨请求累积（Plan 4 Phase 3：从全局 static 迁移）
-        let mut transql = self
-            .transql_engine()
-            .write()
-            .map_err(|e| PksError::Internal(format!("failed to acquire TransQL engine lock: {}", e)))?;
+        //
+        // 性能快赢（2026-10-22）：TransQL 写锁仅覆盖「推理」本身（classify +
+        // intent_to_params + A12 重建派发），搜索执行 / 结果回填 / RL feedback 均
+        // 移出写锁。A12 整图 HNSW 重建原在热路径内同步执行（同时持 store 锁），是尾
+        // 延迟主因，改为派发后台线程；feedback 改为 best-effort。均不影响单次查询正确性。
         let query_norm = query.iter().map(|x| x * x).sum::<f32>().sqrt();
         let features = QueryFeatures {
             query_norm,
@@ -115,30 +116,48 @@ impl DsqpExecutor {
             dimensions: query.len(),
         };
 
-        // 推理 1: 查询意图分类（在线学习 softmax 分类器）
-        let intent = transql.classify_query(&features);
+        // 推理 span：仅 classify + intent_to_params（含 A12 重建派发），结束后立即释放写锁
+        let (intent, params) = {
+            let mut transql = self
+                .transql_engine()
+                .write()
+                .map_err(|e| PksError::Internal(format!("failed to acquire TransQL engine lock: {}", e)))?;
 
-        // A12: 消费 index_needs_rebuild 标志 — 漂移检测触发真正的 HNSW 索引重建
-        // 接入 rebuild_hnsw_from_vectors（铁律八：数据流通，漂移检测结果必须被消费）
-        if transql.index_needs_rebuild {
-            transql.index_needs_rebuild = false;
-            let vectors = store.snapshot();
-            let cfg = store.config();
-            let dim = cfg.dim;
-            let metric = cfg.metric;
-            let new_hnsw =
-                crate::storage::hnsw_persist::rebuild_hnsw_from_vectors(&vectors, dim, metric);
-            // 替换底层 HNSW 索引：丢弃旧图（含陈旧邻居/压缩状态），用全新建图接管
-            let _old = std::mem::replace(&mut store.router.hnsw, new_hnsw);
-            tracing::warn!(
-                rebuilt_vectors = vectors.len(),
-                dim,
-                "A12: drift triggered an actual HNSW index rebuild (rebuild_hnsw_from_vectors)"
-            );
-        }
+            // 推理 1: 查询意图分类（在线学习 softmax 分类器）
+            let intent = transql.classify_query(&features);
 
-        // 推理 2: RL 自动调参（UCB1 多臂老虎机选择最优 ef/nprobe）
-        let params = transql.intent_to_params(intent);
+            // A12: 消费 index_needs_rebuild 标志 — 漂移检测触发真正的 HNSW 索引重建。
+            // 原实现在热路径内同步 snapshot + rebuild + 换图（同时持 store 锁），是尾延迟主因；
+            // 改为派发后台线程：当前查询先返回，后台在线程取得 store 锁后执行重建
+            // （重建幂等，晚一步不影响正确性）。
+            if transql.index_needs_rebuild {
+                transql.index_needs_rebuild = false;
+                let sa = Arc::clone(&store_arc);
+                std::thread::spawn(move || {
+                    let mut s = sa.lock();
+                    let vectors = s.snapshot();
+                    let cfg = s.config();
+                    // dim/metric 先拷值：config() 借用 s，与下方 &mut s 的
+                    // mem::replace 构成 E0502——拷贝出值后借用即结束。
+                    let (dim, metric) = (cfg.dim, cfg.metric);
+                    let new_hnsw = crate::storage::hnsw_persist::rebuild_hnsw_from_vectors(
+                        &vectors, dim, metric,
+                    );
+                    // 替换底层 HNSW 索引：丢弃旧图（含陈旧邻居/压缩状态），用全新建图接管
+                    let rebuilt = vectors.len();
+                    let _old = std::mem::replace(&mut s.router.hnsw, new_hnsw);
+                    tracing::warn!(
+                        rebuilt_vectors = rebuilt,
+                        dim,
+                        "A12: deferred HNSW rebuild off hot path (background thread)"
+                    );
+                });
+            }
+
+            // 推理 2: RL 自动调参（UCB1 多臂老虎机选择最优 ef/nprobe）
+            let params = transql.intent_to_params(intent);
+            (intent, params)
+        };
 
         // 用 RL 优化后的参数执行搜索（ef_multiplier 影响搜索深度）
         // C5 修复：无过滤场景也应使用 ef_multiplier，否则 RL 调参对纯向量搜索无效。
@@ -184,7 +203,12 @@ impl DsqpExecutor {
         let ranked_results: Vec<(VectorId, f32)> = if params.rerank_enabled && !results.is_empty() {
             let raw: Vec<(VectorId, f32)> = results.iter().map(|r| (r.id, r.score)).collect();
             let features_map = std::collections::HashMap::new();
-            transql.rerank(&raw, &features_map)
+            // 独立短写锁（try_write）；锁争用（其他请求正在推理/学习）时
+            // 立即退回距离序，不在锁上排队——不影响正确性，仅丢失自适应重排
+            match self.transql_engine().try_write() {
+                Ok(mut t) => t.rerank(&raw, &features_map),
+                Err(_) => raw,
+            }
         } else {
             results.iter().map(|r| (r.id, r.score)).collect()
         };
@@ -217,25 +241,27 @@ impl DsqpExecutor {
         }
 
         // RL 反馈：根据结果质量更新参数（recall 近似 = 有效结果数 / k）
-        // M12 修复：之前用 data.len()（score_threshold 过滤 + 分页后的数量），
-        // 会低估真实召回率，导致 RL 在 score_threshold 较高时错误判定 ef 不足。
-        // 现在用 results.len()（搜索阶段返回的原始候选数）计算 recall。
+        // M12 修复：用 results.len()（搜索阶段返回的原始候选数）计算 recall。
+        // VT1: 用真实测量的搜索耗时替代之前 1000/reward 的近似值。
+        // 性能快赢：RL 反馈纯学习更新，不影响本次查询结果 —— 改为 best-effort，
+        // 锁争用时跳过（后续查询仍可学习），不阻塞热路径。
         let recall = (results.len() as f32 / k as f32).min(1.0);
-        // VT1: 用真实测量的搜索耗时替代之前 1000/reward 的近似值
         let latency_us = search_start.elapsed().as_micros() as u64;
-        // A17: 传入真实的 dim/k/total_vectors/has_filter/filter_count
-        transql.feedback_params(
-            intent,
-            recall,
-            crate::storage::vector::transql::inference::QueryFeedback {
-                dim: query.len(),
-                k,
-                total_vectors: store.len(),
-                has_filter: !effective_filters.is_empty(),
-                filter_count: effective_filters.len(),
-                latency_us,
-            },
-        );
+        if let Ok(mut t) = self.transql_engine().try_write() {
+            // A17: 传入真实的 dim/k/total_vectors/has_filter/filter_count
+            t.feedback_params(
+                intent,
+                recall,
+                crate::storage::vector::transql::inference::QueryFeedback {
+                    dim: query.len(),
+                    k,
+                    total_vectors: store.len(),
+                    has_filter: !effective_filters.is_empty(),
+                    filter_count: effective_filters.len(),
+                    latency_us,
+                },
+            );
+        }
 
         // F2: VCache 阈值反馈 — recall > 0.8 表示结果质量好，降低阈值（更宽松）
         let _ = store.feedback_cache(recall > 0.8);

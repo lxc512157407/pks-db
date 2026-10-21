@@ -337,4 +337,28 @@ mod tests {
         let params = vec![BindParam::Int(10)];
         assert!(substitute_placeholders_ast(&mut stmt, &params).is_err());
     }
+
+    /// P2 Bind 参数（2026-10-22）：`ORDER BY` 内的占位符必须同样被回填。
+    ///
+    /// 这是**向量 KNN 能否经扩展协议吃到 ANN 索引**的前提：psql/JDBC 客户端
+    /// 的查询向量几乎必然走 `$1` 占位符；若回填不覆盖 ORDER BY，
+    /// `route_knn_stmt` 的 `parse_vector_literal` 认不出字面量 → 静默退回
+    /// DataFusion 全表精确扫（功能仍对，但丢掉索引加速，属性能级静默退化）。
+    #[test]
+    fn ast_fill_replaces_placeholder_in_order_by_knn() {
+        let sql = "SELECT id FROM t ORDER BY embedding <=> $1 LIMIT 5";
+        let mut stmts = crate::sql_compat::parser::parse_sql(sql).unwrap();
+        let mut stmt = stmts.remove(0);
+        let params = vec![BindParam::Text("[1,0,0,0,0,0,0,0,0,0]".into())];
+        substitute_placeholders_ast(&mut stmt, &params).unwrap();
+        let rendered = stmt.to_string();
+        assert!(
+            rendered.contains("[1,0,0,0,0,0,0,0,0,0]"),
+            "ORDER BY 中的查询向量必须被回填，否则 KNN 无法识别: {rendered}"
+        );
+        assert!(
+            !rendered.contains("$1"),
+            "回填后不得残留占位符: {rendered}"
+        );
+    }
 }

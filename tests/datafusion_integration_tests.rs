@@ -225,6 +225,7 @@ async fn router_simple_sql_goes_dsqp() {
         RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) => {
             panic!("简单查询应走 DSQP，而非 DataFusion")
         }
+        RouteResult::Multi(_) => panic!("简单查询不应产生多结果集（CALL 存储过程专属）"),
     }
 }
 
@@ -251,6 +252,7 @@ async fn router_join_goes_datafusion() {
         }
         RouteResult::DataFusionCacheHit(_) => panic!("首次执行不应命中缓存"),
         RouteResult::Dsqp(_) => panic!("JOIN 应兜底到 DataFusion，而非走 DSQP"),
+        RouteResult::Multi(_) => panic!("JOIN 单语句不应产生多结果集（CALL 存储过程专属）"),
     }
 }
 
@@ -514,6 +516,7 @@ fn r3_name(r: &RouteResult) -> &'static str {
         RouteResult::Dsqp(_) => "Dsqp",
         RouteResult::DataFusion(_) => "DataFusion",
         RouteResult::DataFusionCacheHit(_) => "DataFusionCacheHit",
+        RouteResult::Multi(_) => "Multi",
     }
 }
 
