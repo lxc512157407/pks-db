@@ -662,8 +662,10 @@ mod tests {
 /// 或非法 JSON → NULL。
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_set_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
-    if args.len() != 3 && args.len() != 4 {
-        return Err(exec_error("jsonb_set requires 3 or 4 arguments".to_string()));
+    if args.len() != 3 && args.len() != 4 && args.len() != 5 {
+        return Err(exec_error(
+            "jsonb_set requires 3, 4, or 5 arguments".to_string(),
+        ));
     }
     let ScalarValue::Utf8(Some(target)) = &args[0] else {
         return Ok(ScalarValue::Utf8(None));
@@ -671,8 +673,29 @@ pub fn jsonb_set_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErr
     let ScalarValue::Utf8(Some(path)) = &args[1] else {
         return Ok(ScalarValue::Utf8(None));
     };
-    let Some(new_val) = scalar_to_json(&args[2]) else {
-        return Ok(ScalarValue::Utf8(None));
+    // 第 5 参 null_value_treatment（jsonb_set_lax 松弛变体专属；严格
+    // jsonb_set 不传则 nvt=None 走旧语义）。lax 的默认 'use_json_null' 由
+    // 改写层在 <5 参时注入为第 5 参（df_jsonop::rewrite_jsonb_set_args）。
+    let nvt: Option<&str> = match args.get(4) {
+        None => None,
+        Some(ScalarValue::Utf8(Some(s))) => match s.as_str() {
+            "raise_exception" | "return_target" | "delete_key" | "use_json_null" => {
+                Some(s.as_str())
+            }
+            _ => {
+                return Err(exec_error(format!(
+                    "jsonb_set_lax: invalid null_value_treatment '{s}'"
+                )))
+            }
+        },
+        // 显式 SQL NULL 第 5 参 → 默认 raise_exception（PG：
+        // `jsonb_set_lax(..., NULL)` 即 strict 默认，遇 NULL 新值报错）。
+        Some(ScalarValue::Utf8(None)) | Some(ScalarValue::Null) => Some("raise_exception"),
+        _ => {
+            return Err(exec_error(
+                "jsonb_set_lax: null_value_treatment must be text".to_string(),
+            ))
+        }
     };
     let create_missing = match args.get(3) {
         Some(ScalarValue::Boolean(Some(b))) => *b,
@@ -686,11 +709,72 @@ pub fn jsonb_set_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErr
     if segs.is_empty() {
         return Ok(ScalarValue::Utf8(None));
     }
+    // 新值：SQL NULL / 非法 → None（触发 null_value_treatment 分支）。
+    let new_val: Option<serde_json::Value> = scalar_to_json(&args[2]);
+    // 松弛变体遇 NULL 新值：按 treatment 处理（不消费 new_val——后续仍要用）。
+    if new_val.is_none() {
+        match nvt {
+            // 严格 jsonb_set（无第 5 参）：保持旧语义——NULL 新值 → 结果 NULL。
+            None => return Ok(ScalarValue::Utf8(None)),
+            Some("raise_exception") => {
+                return Err(exec_error(
+                    "jsonb_set_lax: cannot set value to NULL (null_value_treatment=raise_exception)"
+                        .to_string(),
+                ))
+            }
+            Some("return_target") => {
+                return Ok(ScalarValue::Utf8(Some(
+                    crate::jsonpath_functions::render_pg_jsonb(&root),
+                )))
+            }
+            Some("delete_key") => {
+                delete_path(&mut root, &segs);
+                return Ok(ScalarValue::Utf8(Some(
+                    crate::jsonpath_functions::render_pg_jsonb(&root),
+                )));
+            }
+            // use_json_null（或未知串兜底）：落到 set_path 用 JSON null 承载。
+            Some(_) => {}
+        }
+    }
+    let new_val = match new_val {
+        Some(v) => v,
+        None => serde_json::Value::Null,
+    };
     match set_path(&mut root, &segs, new_val, create_missing) {
         Ok(()) => Ok(ScalarValue::Utf8(Some(
             crate::jsonpath_functions::render_pg_jsonb(&root),
         ))),
         Err(_) => Ok(ScalarValue::Utf8(Some(render_value_pg(&serde_json::from_str::<serde_json::Value>(target).unwrap_or(serde_json::Value::Null))))), // 路径不可达且不建 → 原样返回（PG 口径）
+    }
+}
+
+/// 路径删除（jsonb_set_lax `null_value_treatment=delete_key`）：导航到末段
+/// 父节点移除该键/下标；路径不可达 → 无操作（保持目标原状）。
+#[cfg(feature = "datafusion-integration")]
+fn delete_path(root: &mut serde_json::Value, segs: &[PathSeg]) {
+    let Some((last, init)) = segs.split_last() else {
+        return;
+    };
+    let Some(parent) = navigate_mut(root, init) else {
+        return;
+    };
+    match last {
+        PathSeg::Key(k) => {
+            if let Some(obj) = parent.as_object_mut() {
+                obj.remove(k);
+            }
+        }
+        PathSeg::Index(i) => {
+            let Some(arr) = parent.as_array_mut() else {
+                return;
+            };
+            let len = arr.len() as i64;
+            let idx = if *i < 0 { len + *i } else { *i };
+            if idx >= 0 && idx < len {
+                arr.remove(idx as usize);
+            }
+        }
     }
 }
 
@@ -1494,40 +1578,228 @@ fn strip_nulls_value(v: &serde_json::Value) -> serde_json::Value {
     }
 }
 
-/// `json_object`/`jsonb_object` 单数组形态（jsonb.slt:1181 锚：值是 text
-/// 数组成员 → 纯字符串承载 `"1"` 非 JSON 数字）。
+/// PG `text[]` 字面量解析为**行**列表（保留元素引号，供上层判 NULL 关键字）：
+/// - 1-D `'{a,1,b,2}'` → 单行 `[["a","1","b","2"]]`（后续按 key,value 交错取对）；
+/// - 2-D `'{{a,1},{b,2}}'` → 每行一对 `[["a","1"],["b","2"]]`（json.slt:1712 /
+///   jsonb.slt:1239 锚）；**不是**深度优先摊平——PG 要求每个内层恰好 2 元素，
+///   `{{a},{b}}` 必须报错（jsonb.slt:1247）；
+/// - 3-D 及以上 → Err（PG 拒绝，json.slt:1726 锚）。
+///
+/// ⚠️ 防无限递归：`{a,b,c}`（奇数个元素，`statement error` 用例 json.slt:1717）
+/// 外形也是 `{...}` 包裹但剥不出内层——若 `unwrap_or(s)` 原样退回再递归会
+/// 同串无限下钻（跑批实测卡死 25 分钟）。剥不出即整段当单元素，不再下钻。
+#[cfg(feature = "datafusion-integration")]
+fn parse_pg_text_array_rows(s: &str, depth: usize) -> Result<Vec<Vec<String>>, String> {
+    if depth > 1 {
+        return Err("array must be one- or two-dimensional".to_string());
+    }
+    let inner = match s.trim().strip_prefix('{').and_then(|x| x.strip_suffix('}')) {
+        Some(x) => x,
+        None => return Ok(vec![vec![s.trim().to_string()]]),
+    };
+    if inner.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let bytes = inner.as_bytes();
+    let mut segs: Vec<String> = Vec::new();
+    let mut buf = String::new();
+    let mut nest = 0i32;
+    let mut in_quote = false;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let c = bytes[i] as char;
+        if in_quote {
+            buf.push(c);
+            if c == '\\' && i + 1 < bytes.len() {
+                buf.push(bytes[i + 1] as char);
+                i += 2;
+                continue;
+            }
+            if c == '"' {
+                in_quote = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            '"' => {
+                in_quote = true;
+                buf.push(c);
+            }
+            '{' => {
+                nest += 1;
+                buf.push(c);
+            }
+            '}' => {
+                nest -= 1;
+                buf.push(c);
+            }
+            ',' if nest == 0 => {
+                segs.push(buf.trim().to_string());
+                buf.clear();
+            }
+            _ => buf.push(c),
+        }
+        i += 1;
+    }
+    segs.push(buf.trim().to_string());
+    // 任一段本身是 `{...}` → 二维形态：每行递归展开，且每行须为 2 元素。
+    if segs.iter().any(|s| s.starts_with('{') && s.ends_with('}')) {
+        let mut rows = Vec::new();
+        for seg in &segs {
+            if !(seg.starts_with('{') && seg.ends_with('}')) {
+                return Err("malformed array literal: mixed dimensions".to_string());
+            }
+            rows.extend(parse_pg_text_array_rows(seg, depth + 1)?);
+        }
+        for r in &rows {
+            if r.len() != 2 {
+                return Err("malformed array literal: each inner array must have 2 elements".to_string());
+            }
+        }
+        return Ok(rows);
+    }
+    Ok(vec![segs])
+}
+
+/// 单/双参形态的值承载：未加引号的 `NULL` 关键字 → JSON null；其余按文本字符串承载。
+#[cfg(feature = "datafusion-integration")]
+fn json_object_scalar(v: String) -> serde_json::Value {
+    if v == "NULL" {
+        return serde_json::Value::Null;
+    }
+    serde_json::Value::String(v.trim_matches('"').to_string())
+}
+
+/// `json_object`/`jsonb_object`：单数组形态（key,value 交错）或双数组形态
+/// `(keys[], values[])`（PG：值按文本承载为 JSON 字符串；`NULL` 关键字 → JSON null）。
 #[cfg(feature = "datafusion-integration")]
 pub fn json_object_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
-    if args.len() != 1 {
-        return Err(exec_error("json_object requires exactly 1 array argument".to_string()));
-    }
-    let ScalarValue::Utf8(Some(arr_text)) = &args[0] else {
+    let Some(entries) = build_json_object_entries(args)? else {
         return Ok(ScalarValue::Utf8(None));
     };
-    let inner = arr_text
-        .strip_prefix('{')
-        .and_then(|s| s.strip_suffix('}'))
-        .unwrap_or(arr_text);
-    let mut keys: Vec<String> = Vec::new();
-    if !inner.trim().is_empty() {
-        for seg in inner.split(',') {
-            keys.push(seg.trim().trim_matches('"').to_string());
+    // json 型：保插入序、键值间 `" : "`（PG json 文本口径，json.slt:1709 锚）。
+    Ok(ScalarValue::Utf8(Some(render_pg_json_object(
+        &entries, " : ",
+    ))))
+}
+
+/// `jsonb_object`：与 `json_object` 同构，但走 PG jsonb 规范文本——键按
+/// （长度, 字节序）排序、键值间 `": "`（jsonb.slt:1236 / :1258 锚）。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_object_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    let Some(entries) = build_json_object_entries(args)? else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let map: serde_json::Map<String, serde_json::Value> = entries.into_iter().collect();
+    Ok(ScalarValue::Utf8(Some(
+        crate::jsonpath_functions::render_pg_jsonb(&serde_json::Value::Object(map)),
+    )))
+}
+
+/// `json_object`/`jsonb_object` 共用的 (key, value) 序列构造（单数组交错 /
+/// 双数组 zip；值按文本承载，裸 `NULL` 关键字 → JSON null）。
+/// 返回 `Ok(None)` = 任一入参为 SQL NULL → 结果为 NULL（PG 语义）。
+#[cfg(feature = "datafusion-integration")]
+fn build_json_object_entries(
+    args: &[ScalarValue],
+) -> Result<Option<Vec<(String, serde_json::Value)>>, DataFusionError> {
+    if args.is_empty() || args.len() > 2 {
+        return Err(exec_error(format!(
+            "json_object requires 1 or 2 array arguments, got {}",
+            args.len()
+        )));
+    }
+    // 任一输入为 NULL → 结果 NULL（PG 语义）。
+    if args.iter().any(|a| matches!(a, ScalarValue::Utf8(None))) {
+        return Ok(None);
+    }
+    let utf8 = |a: &ScalarValue| -> Result<String, DataFusionError> {
+        match a {
+            ScalarValue::Utf8(Some(s)) => Ok(s.clone()),
+            _ => Err(exec_error(
+                "json_object requires text array arguments".to_string(),
+            )),
+        }
+    };
+    let mut entries: Vec<(String, serde_json::Value)> = Vec::new();
+    if args.len() == 1 {
+        // 2-D 形态每行已是一对；1-D 单行按 key,value 交错取对。
+        let rows = parse_pg_text_array_rows(&utf8(&args[0])?, 0).map_err(exec_error)?;
+        if rows.len() == 1 {
+            let mut it = rows.into_iter().next().unwrap_or_default().into_iter();
+            loop {
+                let (k, v) = (it.next(), it.next());
+                match (k, v) {
+                    (Some(k), Some(v)) => {
+                        entries.push((k.trim_matches('"').to_string(), json_object_scalar(v)))
+                    }
+                    (None, None) => break,
+                    _ => {
+                        return Err(exec_error(
+                            "json_object: array must have even number of elements".to_string(),
+                        ))
+                    }
+                }
+            }
+        } else {
+            for row in rows {
+                if row.len() != 2 {
+                    return Err(exec_error(
+                        "json_object: each inner array must have 2 elements".to_string(),
+                    ));
+                }
+                entries.push((
+                    row[0].trim_matches('"').to_string(),
+                    json_object_scalar(row[1].clone()),
+                ));
+            }
+        }
+    } else {
+        // 双数组形态：两侧都必须是一维（`'{}'` → 空行 → 空键集 → `{}`；
+        // 二维 → PG 报错，jsonb.slt:1261 锚）。**比较的是元素数不是行数**——
+        // 1-D 字面量解析成「1 行 N 元素」，按行数比会把 `{a,b,c,"d e f"}`
+        // 误判为多维（跑批实锤 4 条 query 误报）。
+        let flat = |rows: Vec<Vec<String>>| -> Result<Vec<String>, DataFusionError> {
+            match rows.len() {
+                0 => Ok(Vec::new()),
+                1 => Ok(rows.into_iter().next().unwrap_or_default()),
+                _ => Err(exec_error(
+                    "json_object: keys and values arrays must be one-dimensional".to_string(),
+                )),
+            }
+        };
+        let keys = flat(parse_pg_text_array_rows(&utf8(&args[0])?, 0).map_err(exec_error)?)?;
+        let vals = flat(parse_pg_text_array_rows(&utf8(&args[1])?, 0).map_err(exec_error)?)?;
+        if keys.len() != vals.len() {
+            return Err(exec_error(
+                "json_object: keys and values arrays must have the same length".to_string(),
+            ));
+        }
+        for (k, v) in keys.into_iter().zip(vals.into_iter()) {
+            entries.push((k.trim_matches('"').to_string(), json_object_scalar(v)));
         }
     }
-    if keys.len() % 2 != 0 {
-        return Err(exec_error(
-            "json_object: array must have even number of elements".to_string(),
-        ));
+    Ok(Some(entries))
+}
+
+/// 按给定冒号样式渲染 JSON 对象（保序；`null` 小写）。
+#[cfg(feature = "datafusion-integration")]
+fn render_pg_json_object(entries: &[(String, serde_json::Value)], colon: &str) -> String {
+    let mut out = String::from("{");
+    for (i, (k, v)) in entries.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(&serde_json::to_string(k).unwrap_or_else(|_| format!("\"{k}\"")));
+        out.push_str(colon);
+        match v {
+            serde_json::Value::Null => out.push_str("null"),
+            other => out.push_str(&serde_json::to_string(other).unwrap_or_default()),
+        }
     }
-    let mut map = serde_json::Map::new();
-    let mut it = keys.into_iter();
-    while let (Some(k), Some(v)) = (it.next(), it.next()) {
-        map.insert(k, serde_json::Value::String(v));
-    }
-    let obj = serde_json::Value::Object(map);
-    Ok(ScalarValue::Utf8(Some(
-        serde_json::to_string(&obj).unwrap_or_default(),
-    )))
+    out.push('}');
+    out
 }
 
 /// `jsonb_pretty`：4 空格/层 PG 缩进（SLT 期望 psql `+` 续行形态 3 条挂账）。
@@ -1644,7 +1916,7 @@ pub fn json_object_udf() -> ScalarUDF {
 pub fn jsonb_object_udf() -> ScalarUDF {
     ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
         "jsonb_object",
-        json_object_impl,
+        jsonb_object_impl,
         Signature::variadic_any(Volatility::Immutable),
     ))
 }
@@ -2325,13 +2597,19 @@ pub fn pg_column_size_udf() -> ScalarUDF {
     ))
 }
 
-/// `jsonb_build_array` UDF（零参合法——variadic_any 承载）。
+/// `jsonb_build_array` UDF：`jsonb_build_array()` 零参合法（PG 返回 `[]`）。
+/// DF54 的 `VariadicAny` 不接受零参（规划层报 "does not support zero
+/// arguments"），故用 `OneOf([Nullary, VariadicAny])` 双态承载——Nullary
+/// 放行零参、VariadicAny 放行 1+ 参。
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_build_array_udf() -> ScalarUDF {
     ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
         "jsonb_build_array",
         jsonb_build_array_impl,
-        Signature::variadic_any(Volatility::Immutable),
+        Signature::one_of(
+            vec![TypeSignature::Nullary, TypeSignature::VariadicAny],
+            Volatility::Immutable,
+        ),
     ))
 }
 
@@ -2864,11 +3142,27 @@ mod batch_hp_tests {
             strip_nulls_impl(&[s(r#"{"a":null,"b":1,"c":[1,null]}"#)]).unwrap(),
             s(r#"{"b":1,"c":[1,null]}"#)
         );
-        // json_object：text 数组成员纯字符串承载（:1181 锚）
+        // json_object：text 数组成员纯字符串承载；json 型保插入序 + `" : "`
+        // 分隔（json.slt:1709 锚，此前误按紧凑渲染）。
         assert_eq!(
             json_object_impl(&[s(r#"{"a","1"}"#)]).unwrap(),
-            s(r#"{"a":"1"}"#)
+            s(r#"{"a" : "1"}"#)
         );
+        // jsonb_object：同构造，但走 jsonb 规范文本——`": "` + 键按
+        // （长度, 字节序）排序（jsonb.slt:1236 锚：`"3"` 排在 `"a"`/`"b"` 前）。
+        assert_eq!(
+            jsonb_object_impl(&[s(r#"{a,1,b,2,3,NULL,"d e f","a b c"}"#)]).unwrap(),
+            s(r#"{"3": null, "a": "1", "b": "2", "d e f": "a b c"}"#)
+        );
+        // 多维数组字面量按深度优先摊平（json.slt:1712 / jsonb.slt:1239 锚）。
+        assert_eq!(
+            jsonb_object_impl(&[s(r#"{{a,1},{b,2}}"#)]).unwrap(),
+            s(r#"{"a": "1", "b": "2"}"#)
+        );
+        // 奇数个元素 → PG 报错（json.slt:1717）。同时是**无限递归回归锚**：
+        // `{a,b,c}` 外形是 `{...}` 但剥不出内层，旧实现同串无限下钻卡死跑批。
+        assert!(json_object_impl(&[s(r#"{a,b,c}"#)]).is_err());
+        assert!(jsonb_object_impl(&[s(r#"{{a},{b}}"#)]).is_err());
         // pretty：4 空格缩进
         assert_eq!(
             jsonb_pretty_impl(&[s(r#"{"a":1}"#)]).unwrap(),

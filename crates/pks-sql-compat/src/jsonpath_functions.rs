@@ -3485,6 +3485,12 @@ fn jsonb_build_object_impl(args: &[datafusion::scalar::ScalarValue]) -> Result<d
                     "jsonb_build_object key must not be NULL".to_string(),
                 ))
             }
+            // PG：数值/布尔键 cast 成 text（`jsonb_build_object(1, 'a')` →
+            // `{"1": "a"}`，jsonb.slt:1163 锚）。
+            ScalarValue::Int64(Some(i)) => i.to_string(),
+            ScalarValue::Int32(Some(i)) => i.to_string(),
+            ScalarValue::Float64(Some(f)) => format!("{f}"),
+            ScalarValue::Boolean(Some(b)) => b.to_string(),
             other => {
                 return Err(udf_impl::exec_error(format!(
                     "jsonb_build_object key must be text (got {other:?})"
@@ -3590,6 +3596,12 @@ fn json_build_object_impl(args: &[datafusion::scalar::ScalarValue]) -> Result<da
                     "json_build_object key must not be NULL".to_string(),
                 ))
             }
+            // PG：数值/布尔键 cast 成 text（`json_build_object(1, 2)` →
+            // `{"1" : 2}`，json.slt:1649 锚）。
+            ScalarValue::Int64(Some(i)) => i.to_string(),
+            ScalarValue::Int32(Some(i)) => i.to_string(),
+            ScalarValue::Float64(Some(f)) => format!("{f}"),
+            ScalarValue::Boolean(Some(b)) => b.to_string(),
             other => {
                 return Err(udf_impl::exec_error(format!(
                     "json_build_object key must be text (got {other:?})"

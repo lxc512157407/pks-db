@@ -405,12 +405,14 @@ fn strip_jsonpath_named_args(f: &mut Function) -> bool {
     true
 }
 
-/// `jsonb_path_query(_tz)` 表函数名单（SRF 形态；批 F 扩 `_tz`：pg-regress
-/// 的 `_tz` 变体同为 set-returning，`:1961` 族 SELECT 列表多行被标量桥
-/// 截首行——A/B 实锚）。`_array`/`_first`/`_exists`/`_match` 标量语义不动。
-/// 批 I-③：`jsonb_array_elements(_text)` 同为裸值 SRF（:2587/:2609 SELECT
-/// 投影多行），入名单；each 族**不入**（投影期望是复合文本单列，归一为
-/// FROM 双列表反而破坏期望——标量 UDF 承载）。
+/// SRF 改写名单（裸 `SELECT f(...)` → `SELECT * FROM f(...)`）：
+/// - `jsonb_path_query(_tz)`（批 C）：PG set-returning，投影多行。
+/// - `jsonb_array_elements(_text)` / `json_array_elements(_text)`（批 I-③）：
+///   裸值 SRF，SELECT 投影多行。
+/// - `json_each` / `jsonb_each` / `json_each_text` / `jsonb_each_text`：
+///   PG 这些**是** set-returning（返回 (key, value) 双列多行）；此前误判为标量
+///   复合单列（`json.slt:656`/`jsonb.slt:741,748` 裸调用落 1 行），此处归一到
+///   FROM 表函数（与已注册的 UDTF 同形态，jsonb 面验证可 PASS）。
 fn is_srf_jsonpath_fn(name: &ObjectName) -> bool {
     matches!(
         name.0.as_slice(),
@@ -421,12 +423,17 @@ fn is_srf_jsonpath_fn(name: &ObjectName) -> bool {
                 || id.value.eq_ignore_ascii_case("jsonb_array_elements_text")
                 || id.value.eq_ignore_ascii_case("json_array_elements")
                 || id.value.eq_ignore_ascii_case("json_array_elements_text")
+                || id.value.eq_ignore_ascii_case("json_each")
+                || id.value.eq_ignore_ascii_case("jsonb_each")
+                || id.value.eq_ignore_ascii_case("json_each_text")
+                || id.value.eq_ignore_ascii_case("jsonb_each_text")
     )
 }
 
-/// SELECT 投影恰为单个无别名 `jsonb_path_query(...)` 且无 FROM（plan63 批 C）？
-/// 命中 → `rewrite_jsonpath_srf` 归一为 `SELECT * FROM jsonb_path_query(...)`，
-/// 由 UDTF 表函数展开多行（PG SRF 语义；`:329`/`:577`/`:1184` 族多行块）。
+/// SELECT 投影恰为单个 `f(...)`（可带 `AS alias`）且无 FROM（plan63 批 C，
+/// 扩 each 族）？命中 → `rewrite_jsonpath_srf` 归一为 `SELECT * FROM f(...)`，
+/// 由 UDTF 表函数展开多行（PG SRF 语义；`:329`/`:577`/`:1184` 族多行块；
+/// json.slt:656 / jsonb.slt:741,748 裸 each 族由此落 FROM 双列）。
 fn needs_jsonpath_srf_rewrite(stmt: &Statement) -> bool {
     let Statement::Query(q) = stmt else {
         return false;
@@ -437,13 +444,25 @@ fn needs_jsonpath_srf_rewrite(stmt: &Statement) -> bool {
     if !sel.from.is_empty() {
         return false;
     }
-    let [SelectItem::UnnamedExpr(Expr::Function(f))] = sel.projection.as_slice() else {
+    let Some(f) = single_proj_function(&sel.projection) else {
         return false;
     };
     is_srf_jsonpath_fn(&f.name)
 }
 
-/// `SELECT jsonb_path_query(a, b, ...)` → `SELECT * FROM jsonb_path_query(a, b, ...)`。
+/// 投影单表达式/别名表达式是单个函数调用？
+fn single_proj_function(proj: &[SelectItem]) -> Option<&Function> {
+    match proj {
+        [SelectItem::UnnamedExpr(Expr::Function(f))] => Some(f),
+        [SelectItem::ExprWithAlias {
+            expr: Expr::Function(f),
+            ..
+        }] => Some(f),
+        _ => None,
+    }
+}
+
+/// `SELECT f(a, b, ...) [AS q]` → `SELECT * FROM f(a, b, ...) [AS q]`。
 /// 必须在命名参数剥壳**之后**执行（同一次改写内按序调用）。返回是否发生改动。
 fn rewrite_jsonpath_srf(stmt: &mut Statement) -> bool {
     if !needs_jsonpath_srf_rewrite(stmt) {
@@ -455,12 +474,36 @@ fn rewrite_jsonpath_srf(stmt: &mut Statement) -> bool {
     let SetExpr::Select(sel) = q.body.as_mut() else {
         unreachable!()
     };
-    let [SelectItem::UnnamedExpr(Expr::Function(f))] = sel.projection.as_slice() else {
-        unreachable!()
-    };
-    let name = f.name.clone();
-    let args: Vec<FunctionArg> = match &f.args {
-        FunctionArguments::List(list) => list.args.clone(),
+    // 提取函数名/参数/别名，随后立即释放对 projection 的不可变借用。
+    let (name, args, alias) = match sel.projection.as_slice() {
+        [SelectItem::UnnamedExpr(Expr::Function(f))] => {
+            let name = f.name.clone();
+            let args = match &f.args {
+                FunctionArguments::List(list) => list.args.clone(),
+                _ => return false,
+            };
+            (name, args, None)
+        }
+        [SelectItem::ExprWithAlias {
+            expr: Expr::Function(f),
+            alias,
+        }] => {
+            let name = f.name.clone();
+            let args = match &f.args {
+                FunctionArguments::List(list) => list.args.clone(),
+                _ => return false,
+            };
+            (
+                name,
+                args,
+                Some(TableAlias {
+                    explicit: true,
+                    name: alias.clone(),
+                    columns: vec![],
+                    at: None,
+                }),
+            )
+        }
         _ => return false,
     };
     sel.projection = vec![SelectItem::Wildcard(WildcardAdditionalOptions::default())];
@@ -470,10 +513,89 @@ fn rewrite_jsonpath_srf(stmt: &mut Statement) -> bool {
             name,
             args,
             with_ordinality: false,
-            alias: None,
+            alias,
         },
         joins: vec![],
     }];
+    true
+}
+
+/// `jsonb_set` / `jsonb_set_lax` 改写（plan65 S15-3）：
+/// 1. 剥 `null_value_treatment => 'X'` 命名参为第 5 位置参（treatment）；
+/// 2. `jsonb_set_lax` 且**无**显式 treatment（命名或第 5 位置参）时 → 注入第
+///    5 参 `'use_json_null'`（lax 变体默认；严格 jsonb_set 不注入，保持
+///    raise_exception 默认，与 PG 一致）。第 4 参 create_missing 缺省以
+///    NULL 占位（impl 视 NULL 为 true）。
+/// 返回是否改动。
+fn rewrite_jsonb_set_args(f: &mut Function) -> bool {
+    let Some(ObjectNamePart::Identifier(id)) = f.name.0.first() else {
+        return false;
+    };
+    let lower = id.value.to_ascii_lowercase();
+    if lower != "jsonb_set" && lower != "jsonb_set_lax" {
+        return false;
+    }
+    let is_lax = lower == "jsonb_set_lax";
+    let FunctionArguments::List(list) = &f.args else {
+        return false;
+    };
+    // 第一趟：探测命名参 + 收集位置参 / treatment。
+    let mut has_named = false;
+    let mut positional: Vec<Expr> = Vec::new();
+    let mut treatment: Option<Expr> = None;
+    for arg in &list.args {
+        match arg {
+            FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => positional.push(e.clone()),
+            FunctionArg::Named {
+                name,
+                arg: FunctionArgExpr::Expr(e),
+                ..
+            }
+            | FunctionArg::ExprNamed {
+                name: Expr::Identifier(name),
+                arg: FunctionArgExpr::Expr(e),
+                ..
+            } => {
+                if name.value.eq_ignore_ascii_case("null_value_treatment") {
+                    treatment = Some(e.clone());
+                    has_named = true;
+                } else {
+                    positional.push(e.clone());
+                }
+            }
+            _ => return false, // 不认识的混合形态，整体不动（零风险早退）
+        }
+    }
+    // lax 默认注入：无显式 treatment 且位置参 < 5（避免对已 5 参形态重复注入）→
+    // 第 4 参 NULL 占位（create_missing 默认 true），第 5 参 'use_json_null'。
+    if is_lax && treatment.is_none() && positional.len() < 5 {
+        while positional.len() < 4 {
+            positional.push(Expr::Value(sqlparser::ast::Value::Null.into()));
+        }
+        positional.push(Expr::Value(
+            sqlparser::ast::Value::SingleQuotedString("use_json_null".to_string()).into(),
+        ));
+    }
+    let changed = has_named || (is_lax && treatment.is_none() && positional.len() < 5);
+    if !changed {
+        return false;
+    }
+    // 重组：位置参在前；treatment（若有）置于第 5 位（必要时 NULL 占位）。
+    let mut out: Vec<FunctionArg> = positional
+        .into_iter()
+        .map(|e| FunctionArg::Unnamed(FunctionArgExpr::Expr(e)))
+        .collect();
+    if let Some(t) = treatment {
+        while out.len() < 4 {
+            out.push(FunctionArg::Unnamed(FunctionArgExpr::Expr(Expr::Value(
+                sqlparser::ast::Value::Null.into(),
+            ))));
+        }
+        out.push(FunctionArg::Unnamed(FunctionArgExpr::Expr(t)));
+    }
+    if let FunctionArguments::List(list) = &mut f.args {
+        list.args = out;
+    }
     true
 }
 
@@ -542,6 +664,17 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
             }
             if let Expr::Function(f) = expr {
                 if is_jsonpath_fn(&f.name) && has_named_jsonpath_arg(f) {
+                    self.0.set(true);
+                    return ControlFlow::Break(());
+                }
+                // plan65 S15-3：jsonb_set / jsonb_set_lax 改写链路触发
+                // （命名参剥壳 + lax 默认 treatment 注入，无 named 也需跑）。
+                if matches!(
+                    f.name.0.as_slice(),
+                    [ObjectNamePart::Identifier(id)]
+                        if id.value.eq_ignore_ascii_case("jsonb_set")
+                            || id.value.eq_ignore_ascii_case("jsonb_set_lax")
+                ) {
                     self.0.set(true);
                     return ControlFlow::Break(());
                 }
@@ -972,6 +1105,11 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
             } else if let Expr::Function(mut f) = replaced {
                 // plan63 批 C：jsonb_path_* 命名参数剥壳（silent => / vars =>）。
                 if is_jsonpath_fn(&f.name) && strip_jsonpath_named_args(&mut f) {
+                    self.changed = true;
+                }
+                // plan65 S15-3：jsonb_set / jsonb_set_lax 命名参剥壳 +
+                // lax 默认 treatment 注入。
+                if rewrite_jsonb_set_args(&mut f) {
                     self.changed = true;
                 }
                 // plan65 S5：populate/to_record 族首参的**自定义类型 cast
