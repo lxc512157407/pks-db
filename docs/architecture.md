@@ -889,14 +889,14 @@ pub trait WriteLogger: Send + Sync {
 
 **SQL → DSQP 翻译**：`/sql` 入口的 SQL 文本经 `translate_statement_to_dsqp`（`crates/pks-sql-compat/src/translator/`）翻译为 `DsqpOperation`，再套上 `DsqpRequest`。翻译层只做语法转换，不改变执行语义——SELECT/INSERT/UPDATE/DELETE 对应 DSQP 的 query/insert/update/delete。
 
-**RESP 入口（第四协议面，plan43/47/56）**：除 MCP/DSQP/SQL 外，`crates/pks-resp` 提供 Redis 线协议（RESP2）入口——独立二进制 `pks-resp-server`（默认 127.0.0.1:7639，ephemeral 模式 µs 级启动；`PKS_RESP_EPHEMERAL=0` + `PKS_DATA_DIR` 走 bitcask 持久化）。命令面 126 个（string/hash/list/set/zset/TTL/server 六族，plan43 P2/P3），redis-cli/py-redis/Jedis 可直连。结构层与 DSQP/SQL 同底（bitcask region 引擎），大结构有自己的加速层：
+**RESP 入口（第四协议面，plan43/47/56）**：除 MCP/DSQP/SQL 外，`crates/pks-resp` 提供 Redis 线协议（RESP2 + **RESP3**，BATCH-107：HELLO 3 协商切专属帧型，RESP2 官方降级）入口——独立二进制 `pks-resp-server`（默认 127.0.0.1:7639，ephemeral 模式 µs 级启动；`PKS_RESP_EPHEMERAL=0` + `PKS_DATA_DIR` 走 bitcask 持久化）。命令面 126 个（string/hash/list/set/zset/TTL/server 六族，plan43 P2/P3），redis-cli/py-redis/Jedis 可直连。**maxmemory + 八种淘汰策略**（BATCH-108：`CONFIG SET maxmemory/maxmemory-policy` 真实生效，超限按策略整 key 淘汰，noeviction 回 OOM；`PKS_RESP_MAXMEMORY[_POLICY]` 启动配置；LRU/LFU 为近似）。**redis-rs 真实驱动验证通过**（BATCH-111：RESP3 协商/字符串/Hash/CONFIG/INFO）。结构层与 DSQP/SQL 同底（bitcask region 引擎），大结构有自己的加速层：
 
 - **大 ZSet 三层**（plan56，2026-09-22 全落地）：member key O(1) 点写（plan47 W3）→ **分块有序表树缓存**（热路径，512/块块间严格有序，写侧位移单块化）→ **pax v5 物化表**（冷路径 zone map 剪枝，`PKS_RESP_PAX_DIR` 落盘 + 重启免建树，版本键+三重校验防陈旧快照）。对拍（@10万成员）：ZRANGEBYSCORE 29µs vs Redis 135µs（4.6x）、ZADD 29µs vs 115µs（4x）、pipe16 3.1µs vs 9.9µs——读写双轴反超。详见 [`plans/plan56-resp-big-zset-pax.md`](plans/plan56-resp-big-zset-pax.md)。
 - **MGET 批量合并读**：offsets 按 region 分组单锁（ephemeral 下 N 次 writer 锁 → 每 region 1 次）+ TTL 惰性检查补齐。
 
-**pgwire 入口（PostgreSQL 线协议面，plan43/47）**：`crates/pks-pgwire` 提供 PG 线协议服务器（独立二进制，默认端口另配）——`crates/pks-engine/src/builder/` 接线；SELECT 双路快路径（点查 fast_path vs 通用路径）+ Bind 参数化结构化下推（extended protocol 的 Bind 参数回填 AST）。对拍（pgbench，benches/reports/wire_compare_20261007.md v3/v7 轮）：**958.6 vs 930.2 TPS 反超 PG 原生**；extended 490→897 TPS（+83%）。
+**pgwire 入口（PostgreSQL 线协议面，plan43/47）**：`crates/pks-pgwire` 提供 PG 线协议服务器（独立二进制，默认端口另配）——`crates/pks-engine/src/builder/` 接线；SELECT 双路快路径（点查 fast_path vs 通用路径）+ Bind 参数化结构化下推（extended protocol 的 Bind 参数回填 AST）。对拍（pgbench，benches/reports/wire_compare_20261007.md v3/v7 轮）：**958.6 vs 930.2 TPS 反超 PG 原生**；extended 490→897 TPS（+83%）。**认证与加密**（BATCH-107）：cleartext 或 SCRAM-SHA-256（`--scram`）+ TLS（`tls` feature，SSLRequest 升级）。**二进制结果格式**（BATCH-111）：扩展协议 Bind 请求 binary 时按类型化二进制编码 DataRow（int/float/date/time/timestamp/numeric），RowDescription format 位与字节一致。**参数类型真推断**（BATCH-113）：`$N` 按比较语境查实体列类型申报 OID。**tokio-postgres 真实驱动验证通过**（BATCH-111/113）。
 
-**mywire 入口（MySQL 线协议面，2026-10-06 立 crate）**：`crates/pks-mywire` 提供 MySQL 文本协议 + `mysql_native_password` 认证 + SELECT 双路快路径，点查 ~13ms→2.9ms。MySQL 线 3.2x/5.5x（durable/组提交口径，对拍终账 v3）；Redis 线 0.31~0.40x 差距如实挂账（协议面持续优化中）。详见 roadmap v5.16 行。
+**mywire 入口（MySQL 线协议面，2026-10-06 立 crate）**：`crates/pks-mywire` 提供 MySQL 文本协议 + `mysql_native_password`/`caching_sha2` fast 认证 + SELECT 双路快路径，点查 ~13ms→2.9ms。**真 prepared**（BATCH-107：`?` AST 层类型化参数替换；BATCH-111：EXECUTE 结果按二进制行协议）。**TLS**（BATCH-107/111：`tls` feature，按配置宣告 CLIENT_SSL，SSLRequest 无应答字节直接握手；`PKS_MYWIRE_TLS_CERT/KEY`）。对拍：MySQL 线 3.2x/5.5x（durable/组提交口径，终账 v3）；Redis 线 0.31~0.40x 差距如实挂账（协议面持续优化中）。**mysql_async 真实驱动验证通过**（BATCH-111：prepared/TLS）。详见 roadmap v5.16 行。
 
 **执行器分发**：`DsqpExecutor::execute`（`crates/pks-executor/src/dispatch/`）根据 `DsqpOperation` 的 `op` 字段智能路由到 65+ 内部实现。MCP 暴露 9 个高层操作，内部路由到最优实现：
 

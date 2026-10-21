@@ -261,8 +261,13 @@ PKS-DB 是一款 **AI Agent 原生嵌入式数据库**，采用 **DSQP（Declara
 |--------|------|--------|
 | `PKS_DATA_DIR` | 数据目录 | `./data` |
 | `PKS_LOG_LEVEL` | 日志级别 | `info` |
+| `PKS_SERVER_API_KEY` | wire 协议（pgwire/mywire/RESP AUTH）认证口令；未设 = 拒绝所有登录（fail-closed） | - |
 | `PKS_MAX_CONNECTIONS` | wire 协议（pgwire/mywire）最大并发连接数；0 = 无限制 | `200` |
 | `PKS_CACHE_SIZE_MB` | 缓存大小 | `1024` |
+| `PKS_MYWIRE_TLS_CERT` / `PKS_MYWIRE_TLS_KEY` | mywire TLS 证书/私钥 PEM 路径（须 `tls` feature 编译；两者必须同时设置） | - |
+| `PKS_RESP_MAXMEMORY` | RESP 内存上限（如 `100mb`/`1gb`/`0`；0 = 不限制；运行期可 `CONFIG SET maxmemory` 覆盖） | `0` |
+| `PKS_RESP_MAXMEMORY_POLICY` | RESP 淘汰策略（noeviction/allkeys-random/allkeys-lru/allkeys-lfu/volatile-random/volatile-lru/volatile-lfu/volatile-ttl；LRU/LFU 为近似） | `noeviction` |
+| `PKS_RESP_AUTH` | RESP 共享口令（requirepass 语义） | - |
 
 ### 配置文件
 
