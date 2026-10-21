@@ -143,6 +143,61 @@ mod fn_tail_impl {
         inner.parse::<i64>().ok()
     }
 
+    /// MySQL JSON 路径取值（BATCH-110）：`$` 起点后支持 `.key` / `."key"` /
+    /// `[N]` / `['key']` 段串联，末值按 JSON 文本渲染（字符串带引号、数值原
+    /// 样——与既有 `$[N]` 臂的 `to_string()` 口径一致）。
+    ///
+    /// 背景：`json_extract` 此前只认 `$[N]`（BATCH-66 语料普查全数组下标），
+    /// 对象路径 `$.a` / `$.a.b` 静默返回 NULL——MySQL 语义下是错误答案。
+    /// 非法路径/缺键 → None（NULL，MySQL 同语义）。
+    fn json_path_get(doc: &str, path: &str) -> Option<String> {
+        let v: serde_json::Value = serde_json::from_str(doc).ok()?;
+        let mut cur = &v;
+        let mut rest = path.trim().strip_prefix('$')?;
+        while !rest.is_empty() {
+            rest = rest.trim_start();
+            if rest.is_empty() {
+                break;
+            }
+            if let Some(after) = rest.strip_prefix('[') {
+                let close = after.find(']')?;
+                let token = after[..close].trim();
+                rest = &after[close + 1..];
+                cur = if let Some(key) = token
+                    .strip_prefix('\'')
+                    .and_then(|t| t.strip_suffix('\''))
+                {
+                    cur.get(key)?
+                } else if let Some(key) = token
+                    .strip_prefix('"')
+                    .and_then(|t| t.strip_suffix('"'))
+                {
+                    cur.get(key)?
+                } else {
+                    cur.get(token.parse::<usize>().ok()?)?
+                };
+            } else if let Some(after) = rest.strip_prefix('.') {
+                if let Some(q) = after.strip_prefix('"') {
+                    let close = q.find('"')?;
+                    let key = &q[..close];
+                    rest = &q[close + 1..];
+                    cur = cur.get(key)?;
+                } else {
+                    let end = after.find(['.', '[']).unwrap_or(after.len());
+                    let key = &after[..end];
+                    if key.is_empty() {
+                        return None;
+                    }
+                    rest = &after[end..];
+                    cur = cur.get(key)?;
+                }
+            } else {
+                return None; // 非 $. / $[ 段（如通配/递归）不支持
+            }
+        }
+        Some(cur.to_string())
+    }
+
     impl ScalarUDFImpl for FnTailUdf {
         fn name(&self) -> &str {
             self.name
@@ -327,15 +382,12 @@ mod fn_tail_impl {
                     "json_extract" => {
                         // BATCH-66：MySQL json_extract(j, '$[N]')——数组下标取值
                         //（serde_json 真实精算；语料 1,135 调用普查全此形态）。
-                        // 越界/解析失败 → None（NULL，MySQL 同语义）。
+                        // BATCH-110：对象路径 `$.a` / `$.a.b` / `$['a'][0]`
+                        // 此前静默 NULL（MySQL 语义错误答案）——改走通用路径
+                        // 导航（json_path_get）；越界/解析失败 → None（NULL）。
                         let doc = scalar_at(&rows, 0, i).to_string();
                         let path = scalar_at(&rows, 1, i).to_string();
-                        let idx = parse_json_array_index(&path);
-                        idx.and_then(|n| {
-                            serde_json::from_str::<serde_json::Value>(&doc)
-                                .ok()
-                                .and_then(|v| v.get(n as usize).map(|e| e.to_string()))
-                        })
+                        json_path_get(&doc, &path)
                     }
                     "json_set" => {
                         // BATCH-66：MySQL json_set(j, '$[N]', v)——数组下标置值返回
@@ -691,6 +743,7 @@ mod json_s3_tests {
             "json_storage_size" => "json_storage_size",
             "json_storage_free" => "json_storage_free",
             "json_overlaps" => "json_overlaps",
+            "json_extract" => "json_extract",
             _ => unreachable!(),
         });
         let cols: Vec<ColumnarValue> = args.iter().cloned().map(ColumnarValue::Scalar).collect();
@@ -834,5 +887,33 @@ mod json_s3_tests {
         assert!(!json_values_overlap(&json!({"a":1}), &json!([1])));
         assert!(json_values_overlap(&json!({"a":1}), &json!({"a":1,"b":2})));
         assert!(!json_values_overlap(&json!({"a":1}), &json!({"a":2})));
+    }
+
+    /// BATCH-110：json_extract 对象路径（此前只认 `$[N]`，`$.a` 静默 NULL）。
+    #[test]
+    fn json_extract_path_forms() {
+        let j = |doc: &str, path: &str| {
+            run(
+                "json_extract",
+                vec![
+                    ScalarValue::Utf8(Some(doc.into())),
+                    ScalarValue::Utf8(Some(path.into())),
+                ],
+            )
+        };
+        // 数组下标（BATCH-66 既有面，回归）
+        assert_eq!(j("[10,20]", "$[1]"), Some("20".into()));
+        assert_eq!(j("[10,20]", "$[5]"), None, "越界 → NULL");
+        // 对象成员 / 嵌套 / 混合
+        assert_eq!(j(r#"{"a":1}"#, "$.a"), Some("1".into()));
+        assert_eq!(j(r#"{"a":{"b":2}}"#, "$.a.b"), Some("2".into()));
+        assert_eq!(j(r#"{"a":[10,20]}"#, "$.a[1]"), Some("20".into()));
+        assert_eq!(j(r#"{"a":["x"]}"#, r#"$."a"[0]"#), Some("\"x\"".into()));
+        assert_eq!(j(r#"{"a":"s"}"#, "$['a']"), Some("\"s\"".into()));
+        // 缺键 / 非法路径 → NULL
+        assert_eq!(j(r#"{"a":1}"#, "$.b"), None);
+        assert_eq!(j(r#"{"a":1}"#, "a"), None, "缺 $ 前缀");
+        assert_eq!(j(r#"{"a":1}"#, "$."), None);
+        assert_eq!(j("not-json", "$.a"), None);
     }
 }

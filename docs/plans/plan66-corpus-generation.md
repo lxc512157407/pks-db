@@ -124,7 +124,7 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 | 切片 | 内容 | 验收 |
 |:--|:--|:--|
 | **S1** | A1 双通道差分 MVP：`scripts/slt_dualpath_gen.py` + 4 族 300 对 | ✅ 2026-10-21（证据见 §六：600/600=100%、pin 300/300、lint 0/0；首跑发现入 BATCH-104） |
-| **S2** | B 规则扩面 R8-R10：向量/JSON/时间 变体对 pairs_v3 | 全绿；每条规则有域论证 note；夜巡 100% |
+| **S2** | B 规则扩面 R8-R10：向量/JSON/时间 变体对 pairs_v3 | ✅ 2026-10-21（证据见 §六：pairs_v3 25/25、全量 777/777、lint 0/0；探测发现入 BATCH-110） |
 | **S3** | C DSQP 矩阵：读己写/回滚/保存点/错误码/记忆/图 六组不变量 | `cargo test` 全绿；每操作至少一条不变量；失败即 bug |
 | **S4** | A2 变换推导 + A3 方言白名单 | 变换规则表评审通过；双版本结果一致 |
 | **S5** | D 场景集（混合/时间旅行/钩子/国密/双方言/多形态） | 每场景 ≥1 条人核验锚点；SLT 入库 |
@@ -196,6 +196,36 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
   等值类已恢复并扩面：源表 DATE_TBL + 构造 DIFF_DATE_BOUNDARY（负日序/纪元
   零点/闰世纪/重复值/远期，重复日期验证多行命中）。
 - 生成器与语料同批提交；扩面（全量可解析 SELECT / 更多族）按 §四 S2+ 推进。
+
+### S2 · B 规则扩面 R8-R10（2026-10-21 落地）
+
+**产物**：`corpus/pks-native/variant/pairs_v3.slt`——手写 + 变换推导期望
+（**不跑引擎取输出**；header/每组规则 note 记域论证）：
+- **R8 向量距离对**（8 query）：L2 勾股 3-4-5 / 对称性 / 自距离 0；Cosine
+  正交 1、同向 0、反向 2；InnerProduct 11。全部取可精确表达值，规避 15 位
+  有效数字渲染的舍入推断。
+- **R9 JSON 路径对**（8 query）：`->>` ↔ `json_extract($.a)`、`#>> '{a,b}'` ↔
+  `json_extract($.a.b)`、链式 `-> ->>` ↔ `$.a[1]`、JSON null → SQL NULL、
+  `#>>` ↔ `jsonb_extract_path_text`（布尔互证）。
+- **R10 时间函数对**（9 query）：`extract` ↔ `date_part`、月/日字段、闰日
+  推进（`+ interval` ↔ `+ 1`）、日期差、`date_trunc` 幂等、epoch 秒。
+
+**探测发现（BATCH-110，两条均修）**：① `json_extract` 对象路径 `$.a` 静默
+NULL（BATCH-66 只实现 `$[N]`；通用路径导航补齐，数组写面未动）；② 格式门
+E8 对 SQL 字面量误报（JSON 成员冒号 / `::cast` 第二冒号；剥字面量 + 收紧
+正则，10 组真假阳性矩阵验证）。JSON 通配路径（`$.a[*]`）仍不支持（fail-NULL，
+MySQL 语料唯一非数组形态，行为未漂移）。
+
+**验证**（2026-10-21，本机）：
+- `pairs_v3`：25/25 = **100%**（首跑）。
+- 全量 `pks_native @all`（含 differential + variant）：17 文件 **777/777 = 100%**。
+- 格式 lint：17 文件 ERROR 0 / WARN 0。
+- 单测：`json_extract_path_forms`（9 断言）；`json_path_get` 12 组路径矩阵
+  在隔离 crate 验证（撞车窗口临时件）。
+
+**边界**：R11 窗口帧等价未入本轮（plan66 S2 定义为 R8-R10）；R8 用表达式
+面（`::vector` cast + 距离算子/函数），不涉向量列存储与 ANN 索引面（后者
+归 S3 向量操作矩阵）。
 
 ### S1 期间发现：DSQP 自动 JOIN（图路径）无跨路径覆盖（S3 扩面项）
 

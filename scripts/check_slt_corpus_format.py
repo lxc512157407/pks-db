@@ -37,6 +37,24 @@ VALID_TYPES = set("TIR")
 EXT_DIRECTIVES = ("loop", "foreach", "endloop", "include", "set variable")
 DML_KEYWORDS = ("UPDATE", "DELETE", "INSERT", "REPLACE", "MERGE", "UPSERT")
 
+# E8（spec §2.8/§6）：外部元层语法 `:var` / `:'var'` / `:"var"` / `\set`。
+# 旧式 `:\"?\w+` 会在**单引号字面量内部**误报（JSON 成员 `{"a":1}` 的 `:1`、
+# 时间字面量 `'13:45:00'` 的 `:45`），也会把 `::type` cast 的第二冒号当变量
+# （`::jsonb` → `:jsonb`）——pks-native 首次出现 cast/JSON 字面量即 16 条 FP
+# （plan66 S2 R8-R10 首跑实锤）。先剥单引号字面量，再要求 `:` 不在词字符/
+# 冒号之后（排除 `::` 与 `a:b`）。psql 元层 `:'var'` 的引号**紧跟冒号**——
+# 这类不剥（lookbehind `(?<!:)`），否则变量名被当字面量吞掉、真阳性漏报。
+_SQL_STRING_LITERAL = re.compile(r"(?<!:)'((?:[^']|'')*)'")
+_PSQL_META = re.compile(
+    r"(?<![:\w])(?::(?:'[A-Za-z_]\w*'|\"[A-Za-z_]\w*\"|[A-Za-z_]\w*)|\\set\b|\\getenv\b)"
+)
+
+
+def strip_sql_string_literals(s: str) -> str:
+    """剥去单引号字面量（含 '' 转义；`:'var'` 的引号不剥），供 E8 扫描。"""
+    return _SQL_STRING_LITERAL.sub("''", s)
+
+
 
 class Lint:
     def __init__(self, path: Path):
@@ -73,7 +91,7 @@ class Lint:
                 self.err(i, "E4", "SQLSTATE 形态不可用（adapter 不返回，spec §1.1）")
             if "ER_" in stripped and first in ("statement", "query"):
                 self.err(i, "E5", "ER_XXX 错误码形态不支持（spec §1.1）")
-            if re.search(r"(:'\w+|:\"?\w+|\\set|\\getenv)", stripped):
+            if _PSQL_META.search(strip_sql_string_literals(stripped)):
                 self.err(i, "E8", f"外部元层语法不进 pks-native（spec §6）: {stripped[:60]}")
         # query / statement 记录级检查
         self._scan_records(lines)
