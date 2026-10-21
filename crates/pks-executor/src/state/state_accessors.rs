@@ -7,6 +7,101 @@ impl DsqpExecutor {
         &self.vector_stores
     }
 
+    /// KNN SQL 桥接（plan66 S5 / BATCH-116）：某表某向量列的 store 度量名。
+    ///
+    /// `None` = 无 store（未写入向量 / 未启用 vector-search 编译面）——调用方
+    /// （router `route_knn_stmt`）据此回退 DataFusion 精确扫，绝不把查询劫持
+    /// 到不存在的索引上（历史缺陷：无 store 时 VectorSearch 返回静默空集）。
+    /// 度量名与 SQL 距离操作符一一对应：`l2` / `cosine` / `inner_product`。
+    pub fn vector_store_metric_name(&self, table: &str, field: &str) -> Option<&'static str> {
+        #[cfg(feature = "vector-search")]
+        {
+            use crate::storage::vector::DistanceMetric;
+            let store_key = Self::vector_store_key(table, Some(field));
+            let stores = self.vector_stores().read().ok()?;
+            let store = stores.get(&store_key)?;
+            let metric = store.lock().config().metric;
+            Some(match metric {
+                DistanceMetric::L2 => "l2",
+                DistanceMetric::Cosine => "cosine",
+                DistanceMetric::InnerProduct => "inner_product",
+            })
+        }
+        #[cfg(not(feature = "vector-search"))]
+        {
+            let _ = (table, field);
+            None
+        }
+    }
+
+    /// KNN SQL 桥接 post-filter（2026-10-22）：某表某向量列的 store 行数。
+    ///
+    /// 用于「带 WHERE 的 KNN」两阶段変換沿用同一 store：调用方据此确定过采样
+    /// 候选池上界（`ann_k = min(N, max(k*F, 底数))`），避免取超过实际行数的候选、
+    /// 也避免候选池不大于 k 时做无意义的二次过滤（此时应全量精确扫）。
+    /// `0` = 无 store 或空 store（调用方需回退 DataFusion 精确扫，与本文件上方
+    /// `vector_store_metric_name` 的 None 语义同体系）。
+    pub fn vector_store_len(&self, table: &str, field: &str) -> usize {
+        #[cfg(feature = "vector-search")]
+        {
+            let store_key = Self::vector_store_key(table, Some(field));
+            let Ok(stores) = self.vector_stores().read() else {
+                return 0;
+            };
+            match stores.get(&store_key) {
+                Some(s) => s.lock().len(),
+                None => 0,
+            }
+        }
+        #[cfg(not(feature = "vector-search"))]
+        {
+            let _ = (table, field);
+            0
+        }
+    }
+
+    /// KNN SQL 桥接（plan66 S5 / BATCH-116）：按主键顺序回读行并投影。
+    ///
+    /// 行序 = 传入 `keys` 序（VectorSearch 的 top-k 序直接映射为 SQL ORDER BY
+    /// 序）。`projection = None` 表示 `SELECT *`（输出全部 schema 列，剔除内部
+    /// 主键 `_pks_uid`，与 Select 出口同口径）；`Some((源列, 输出名))` 逐项投影
+    /// （覆盖 `SELECT a AS b`）。不存在的列静默跳过（与 DF 投影错误面不同——
+    /// 桥接只接受已过 schema 校验的裸列，防御性兜底）。
+    pub fn knn_fetch_rows(
+        &self,
+        table: &str,
+        keys: &[i64],
+        projection: Option<&[(String, String)]>,
+    ) -> PksResult<Vec<HashMap<String, serde_json::Value>>> {
+        let mut out = Vec::with_capacity(keys.len());
+        for key in keys {
+            let Some(arc_row) = self.storage.get(table, *key)? else {
+                continue;
+            };
+            let row = &*arc_row;
+            let mut map = HashMap::new();
+            match projection {
+                Some(pairs) => {
+                    for (src, alias) in pairs {
+                        if let Some(v) = row.get(src) {
+                            map.insert(alias.clone(), v.to_json_value());
+                        }
+                    }
+                }
+                None => {
+                    for (k, v) in row.iter() {
+                        if k == crate::uid::UID_FIELD {
+                            continue;
+                        }
+                        map.insert(k.to_string(), v.to_json_value());
+                    }
+                }
+            }
+            out.push(map);
+        }
+        Ok(out)
+    }
+
     /// 导出 QueryTracker 学习态 + AdaptiveRouter 学习态为 JSON 值
     pub fn adaptive_state_json(&self) -> serde_json::Value {
         let (patterns, max_patterns, total_queries) = self.query_tracker.lock().snapshot();
