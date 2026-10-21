@@ -1,0 +1,132 @@
+# ---
+# id: pks-native/scenario/vector_hybrid
+# anchors:
+#   - plan66 S5（D 场景集 1/6：向量+SQL 混合——KNN + 标量过滤 + JOIN + 聚合）
+#   - docs/audit/BATCH-116.md（NULL 向量距离静默 0.0；KNN 桥接越权拦截）
+#   - docs/PKS_SLT_CORPUS_SPEC.md §1.4（整值/精确值口径）
+# retire_when: 向量列存储格式、<-> 运算符语义、ORDER BY+LIMIT 路由（DSQP/DF）变更
+# notes: 期望值 = 手工推导（勾股/轴对齐距离可精确表达），**不跑引擎取输出**。
+#   两条路径同时覆盖：① 建 L2 索引且无 WHERE → VectorSearch 桥接路径
+#   （单行 LIMIT 1 钉排序；多行 rowsort 钉成员集）；② 标量过滤/JOIN/聚合/
+#   距离投影 → DataFusion 精确路径（桥接只接可证等价形态，有 WHERE 即回退）。
+#   三值逻辑：NULL 向量距离 = NULL（不参与谓词命中、不参与排序键）。
+#   索引必须建在 INSERT 之前——store 度量在首个写入建 store 时按 ops_class 声明，
+#   建索引在写入之后不改变已有 store 的度量。
+# ---
+
+statement ok
+DROP TABLE IF EXISTS vh_items
+
+statement ok
+DROP TABLE IF EXISTS vh_cat
+
+statement ok
+CREATE TABLE vh_cat (cat VARCHAR PRIMARY KEY, label VARCHAR)
+
+statement ok
+CREATE TABLE vh_items (id BIGINT PRIMARY KEY, cat VARCHAR, emb vector(3), price BIGINT)
+
+statement ok
+CREATE INDEX idx_vh_items_emb ON vh_items USING hnsw (emb vector_l2_ops)
+
+statement ok
+INSERT INTO vh_cat VALUES ('a', 'alpha'), ('b', 'beta'), ('c', 'gamma')
+
+# 距离事实（欧氏，对标量 [0,0,0]）：id1=sqrt(9+16)=5；id2=0；id3=sqrt(36+64)=10；
+# id4=sqrt(1+4+4)=3；id5=NULL（不参与）。
+statement ok
+INSERT INTO vh_items VALUES
+  (1, 'a', '[3,4,0]', 10),
+  (2, 'a', '[0,0,0]', 20),
+  (3, 'b', '[0,6,8]', 30),
+  (4, 'b', '[1,2,2]', 40),
+  (5, 'c', NULL, 50)
+
+# KNN 最近邻（索引桥接路径，单行锚点）：id2 距离 0 最近
+query I
+SELECT id FROM vh_items ORDER BY emb <-> '[0,0,0]' LIMIT 1
+----
+2
+
+# KNN 前二成员（索引桥接路径，rowsort 钉成员）：{2 (0), 4 (3)}，id1 (5) 落选
+query I rowsort
+SELECT id FROM vh_items ORDER BY emb <-> '[0,0,0]' LIMIT 2
+----
+2
+4
+
+# 桥接路径投影别名：输出键 = 别名，值 = 最近邻主键
+query I
+SELECT id AS item_id FROM vh_items ORDER BY emb <-> '[0,0,0]' LIMIT 1
+----
+2
+
+# 距离值 + 成员集（DataFusion 精确路径，rowsort）：{1:5.0, 2:0.0, 3:10.0, 4:3.0}
+query IR rowsort
+SELECT id, emb <-> '[0,0,0]' FROM vh_items WHERE emb IS NOT NULL
+----
+1 5.0
+2 0.0
+3 10.0
+4 3.0
+
+# 标量过滤 + KNN（有 WHERE → DF 精确路径）：cat='b' 内 {3:10, 4:3}，最近 id4
+query I
+SELECT id FROM vh_items WHERE cat = 'b' ORDER BY emb <-> '[0,0,0]' LIMIT 1
+----
+4
+
+# OFFSET 形态（桥接不支持 → DF 精确路径）：{2,4}
+query I rowsort
+SELECT id FROM vh_items WHERE emb IS NOT NULL ORDER BY emb <-> '[0,0,0]' LIMIT 2 OFFSET 0
+----
+2
+4
+
+# Cosine 序（store 为 L2，度量不符 → DF 精确路径）：查询向量 [1,0,0]
+# id1 cos=3/5 → 距离 0.4；id4 cos=1/3 → 距离 2/3；id3 cos=0 → 距离 1。最近 id1。
+query I
+SELECT id FROM vh_items WHERE id < 5 AND id <> 2 ORDER BY emb <=> '[1,0,0]' LIMIT 1
+----
+1
+
+# KNN + JOIN（单行锚点）：最近邻 id2 属 cat a → label alpha
+query IT
+SELECT i.id, c.label FROM vh_items i JOIN vh_cat c ON i.cat = c.cat WHERE i.emb IS NOT NULL ORDER BY i.emb <-> '[0,0,0]' LIMIT 1
+----
+2 alpha
+
+# KNN + JOIN 全成员（rowsort）：{1 alpha, 2 alpha, 3 beta, 4 beta}；id5 无向量不参与
+query IT rowsort
+SELECT i.id, c.label FROM vh_items i JOIN vh_cat c ON i.cat = c.cat WHERE i.emb IS NOT NULL
+----
+1 alpha
+2 alpha
+3 beta
+4 beta
+
+# 距离谓词 + JOIN + 聚合：d < 6 命中 {1:5, 2:0, 4:3}
+# alpha = {1,2} → count 2, sum price 10+20=30；beta = {4} → count 1, sum 40；gamma 无命中
+query TII rowsort
+SELECT c.label, COUNT(*), SUM(i.price) FROM vh_items i JOIN vh_cat c ON i.cat = c.cat WHERE i.emb <-> '[0,0,0]' < 6 GROUP BY c.label
+----
+alpha 2 30
+beta 1 40
+
+# 距离阈值闭集：命中 {1,2,4} 共 3 行（NULL 行按三值逻辑不命中——BATCH-116 锚点）
+query I
+SELECT COUNT(*) FROM vh_items WHERE emb <-> '[0,0,0]' < 6
+----
+3
+
+# NULL 向量的距离值是 NULL（BATCH-116 锚点：曾静默返回 0.0）
+query R
+SELECT emb <-> '[0,0,0]' FROM vh_items WHERE id = 5
+----
+NULL
+
+# 无向量行独立可数（NULL 不被距离过滤吞掉）
+query I
+SELECT COUNT(*) FROM vh_items WHERE emb IS NULL
+----
+1

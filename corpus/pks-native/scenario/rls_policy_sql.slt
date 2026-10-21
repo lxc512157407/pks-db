@@ -1,0 +1,58 @@
+# ---
+# id: pks-native/scenario/rls_policy_sql
+# anchors:
+#   - plan66 S5（D 场景集 3/6：钩子体系——RLS / RBAC 的 SQL 注册契约）
+#   - crates/pks-datafusion/src/router/route.rs（apply_sql_create_policy /
+#     apply_sql_grant / apply_sql_revoke，plan63 权限面）
+#   - crates/pks-engine/src/hooks/adapters/rls/*（RlsHook，before_gate 强制）
+# retire_when: RLS 策略编译桥 / GRANT 权限集映射 / 诚实拒绝文案变更
+# notes: 期望值 = SQL 注册契约的确定性结果（成功 = statement ok；越界语法 =
+#   诚实拒绝 = statement error），**不跑引擎取输出**。本文件覆盖钩子体系的
+#   "策略/权限注册面"——即 SQL 层把 RLS 策略与 RBAC 权限落到注册中心。
+#   跨主体行可见性（_pks_owner = current_user() 在求值期过滤）需会话主体
+#   切换（scope_principal，Rust API，非 SQL），归 scenario_hooks 驱动测试。
+#   这里只钉住"越界即拒绝、不静默放行"的 fail-closed 纪律——这是钩子体系
+#   正确性的第一道闸门（错配策略若被静默忽略，等于没有 RLS）。
+# ---
+
+statement ok
+DROP TABLE IF EXISTS rls_doc
+
+statement ok
+CREATE TABLE rls_doc (id BIGINT PRIMARY KEY, tenant VARCHAR, payload VARCHAR)
+
+# 合法策略：USING 只认 _pks_owner 与主体函数/字面量——落入注册中心
+statement ok
+CREATE POLICY owner_is_self ON rls_doc USING (_pks_owner = current_user())
+
+# 越界：USING 引用非 owner 列（钩子在闸门处读不到整行，诚实拒绝）
+statement error
+CREATE POLICY bad_col ON rls_doc USING (tenant = 'a')
+
+# 越界：WITH CHECK 写侧独立谓词首版未实现——诚实拒绝
+statement error
+CREATE POLICY with_check ON rls_doc WITH CHECK (true)
+
+# 越界：AS RESTRICTIVE 策略间 AND 语义未实现——诚实拒绝
+statement error
+CREATE POLICY restrictive ON rls_doc AS RESTRICTIVE USING (true)
+
+# 越界：TO CURRENT_USER 求值期主体绑定未实现——诚实拒绝
+statement error
+CREATE POLICY to_cur ON rls_doc TO CURRENT_USER USING (true)
+
+# RBAC：GRANT 到不存在的角色 → fail-closed 拒绝（嵌入态无 analyst 角色）
+statement error
+GRANT SELECT ON TABLE rls_doc TO analyst
+
+# RBAC：REVOKE 到不存在的角色 → 同口径拒绝
+statement error
+REVOKE SELECT ON TABLE rls_doc FROM analyst
+
+# RBAC 越界：未覆盖的权限动作——诚实拒绝（不静默忽略）
+statement error
+GRANT BOGUS_ACTION ON TABLE rls_doc TO analyst
+
+# RBAC 越界：作用域缺 TABLE 关键字（对象形态不匹配）——诚实拒绝
+statement error
+GRANT SELECT ON rls_doc TO analyst

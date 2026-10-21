@@ -923,6 +923,18 @@ impl PksSqlRouter {
             self.reregister_persisted_triggers().await;
         }
 
+        // ===== plan66 S5 / BATCH-116：KNN 桥接前置拦截（**原始 AST**，改写前）=====
+        // 必须在 df_vectorop 改写（<-> / <=> → l2_distance/cosine_distance +
+        // IdxFilt 注入 `col IS NOT NULL`）**之前**识别：改写后 WHERE 无法区分
+        // 用户过滤与注入式索引语义过滤，且度量操作符已被函数名覆盖。
+        // 严格形态（无 WHERE、裸列投影、store 度量与操作符一致）才拦截；
+        // 其余一律交原路（DF 精确扫，语义正确性优先于索引加速）。
+        if let Some(stmt) = stmt
+            && let Some(knn) = self.route_knn_stmt(stmt).await?
+        {
+            return Ok(knn);
+        }
+
         // ===== G-19：PIVOT / UNPIVOT 翻译 =====
         // sqlparser 能解析 PIVOT/UNPIVOT，但 DataFusion 55 没有对应逻辑计划，
         // 透传 = "This feature is not implemented"。PIVOT 本质是语法糖（等价于
@@ -3636,15 +3648,8 @@ impl PksSqlRouter {
         }
 
         // 简单查询 → 尝试 DSQP 转译
-        // plan64 切片4A（SQL↔VectorSearch 桥）：KNN 形态优先拦截——
-        // `SELECT ... FROM t ORDER BY <距离函数>(col, 'lit') LIMIT k` 在 translator
-        // 之前识别并转译为 executor `VectorSearch`（pks-vector HNSW/混合路由 +
-        // TransQL 调参），不再落 DataFusion 全表暴力扫。识别失败/形态不齐 → 原路。
-        if let Some(stmt) = stmt
-            && let Some(knn) = self.route_knn_stmt(stmt).await?
-        {
-            return Ok(knn);
-        }
+        // KNN 桥接已在 route_inner 入口（原始 AST、改写前）拦截，见该处注释；
+        // 此处不再重复识别（改写后距离操作符已变函数调用、WHERE 含注入条件）。
         // plan64 切片3（读己写）：活跃事务内单表 SELECT 例外放行——is_complex_statement
         // 把 Wildcard 投影判复杂（DF 出口列序随机漂移防护，SLT 语料锚定），但 DF 原路
         // 无工作集可见性，事务内 SELECT * 读不到本事务未提交写。放行理由：
@@ -4148,19 +4153,29 @@ impl PksSqlRouter {
         Ok(RouteResult::Dsqp(resp))
     }
 
-    /// plan64 切片4A：KNN 形态识别与 VectorSearch 转译。
+    /// plan66 S5 / BATCH-116：KNN SQL↔VectorSearch 桥接（严格形态，原始 AST）。
     ///
-    /// 识别形态（与 df_vectorop IdxFilt 同源判据）：
-    /// `SELECT <cols|*> FROM t [WHERE <expr>] ORDER BY <dist_fn>(col, '<vec>') LIMIT k`
-    /// 其中 dist_fn ∈ {l2_distance, cosine_distance}（<-> / <=> 改写后形态）。
-    /// WHERE 可选（转 filters——executor VectorSearch 原生支持元数据过滤）。
-    /// 形态不齐（多表/CTE/聚合/无 LIMIT/距离函数参数不是(列,字面量)/其他距离族）
-    /// 返回 None 走原路（DF 暴力扫语义已由既有 UDF 面提供，诚实回退）。
+    /// 可证等价形态才拦截：
+    /// `SELECT <裸列|*|列别名> FROM t ORDER BY <col> <-> '<vec>' LIMIT k`
+    /// （`<->` = L2）/ `<col> <=> '<vec>'`（`<=>` = Cosine），单表、无 JOIN/CTE/
+    /// GROUP BY/HAVING/DISTINCT/QUALIFY、**无 WHERE**、LIMIT 且无 OFFSET、
+    /// 升序（默认）。
+    ///
+    /// 历史实现（plan64 4A）在改写后拦截并接受任意 WHERE → 三个静默语义缺口
+    /// （本轮探针实锤）：
+    /// 1. WHERE 被转成 VectorSearch 的**元数据**过滤，而 SQL 行的元数据只有
+    ///    `$vector_meta`/owner——`WHERE cat='b'` 恒不匹配 → 静默 0 行；
+    /// 2. 投影被忽略 → 返回 `_id/_score/_metadata` 而非 SQL 列；
+    /// 3. 度量由 store 决定而与操作符无关（默认 Cosine 的 store 上跑 `<->`
+    ///    即错序/空集）。
+    /// 现仅拦截无 WHERE 且 store 度量与操作符一致的形态；其余交 DataFusion
+    /// 精确扫（索引是加速器，不是语义仲裁者）。命中后按主键回读行并投影，
+    /// 行序 = VectorSearch top-k 序 = SQL ORDER BY 距离升序。
     async fn route_knn_stmt(
         &self,
         stmt: &sqlparser::ast::Statement,
     ) -> Result<Option<RouteResult>, RouterError> {
-        use sqlparser::ast::{FunctionArg, FunctionArgExpr, OrderByKind, SelectItem, Statement};
+        use sqlparser::ast::{BinaryOperator, OrderByKind, SelectItem, Statement};
 
         // 前置快筛：非 Query 直接出（零开销主路径）
         let Statement::Query(query) = stmt else {
@@ -4172,35 +4187,86 @@ impl PksSqlRouter {
         let sqlparser::ast::SetExpr::Select(sel) = &*query.body else {
             return Ok(None);
         };
-        // 单表、无 JOIN、无 GROUP BY/聚合（投影只能是列/*/别名列）、无 DISTINCT/
-        // HAVING/集合运算；LIMIT 必须在位（KNN 无界无意义）。
+        // 单表、无 JOIN、无 GROUP BY/HAVING/DISTINCT/QUALIFY；无 WHERE（过滤
+        // 语义见函数头——有 WHERE 交 DF 精确扫）。
         if sel.from.len() != 1
             || !sel.from[0].joins.is_empty()
+            || sel.selection.is_some()
+            || sel.having.is_some()
+            || sel.distinct.is_some()
+            || sel.qualify.is_some()
             || matches!(
                 &sel.group_by,
                 sqlparser::ast::GroupByExpr::Expressions(g, _) if !g.is_empty()
             )
             || matches!(&sel.group_by, sqlparser::ast::GroupByExpr::All(_))
-            || sel.having.is_some()
-            || sel.distinct.is_some()
         {
             return Ok(None);
         }
-        // LIMIT 必须在位（KNN 无界无意义）；形态 = LimitClause::LimitOffset
+        // 投影：`*` 或裸列 / 列别名（表达式投影交 DF）。混合 `*` 与列名拒绝。
+        let mut projection_pairs: Vec<(String, String)> = Vec::new();
+        let mut has_wildcard = false;
+        for item in &sel.projection {
+            let push_ident = |parts: &[sqlparser::ast::Ident], out: String, pairs: &mut Vec<(String, String)>| {
+                let Some(last) = parts.last() else {
+                    return false;
+                };
+                pairs.push((last.value.clone(), out));
+                true
+            };
+            match item {
+                SelectItem::Wildcard(_) => has_wildcard = true,
+                SelectItem::UnnamedExpr(sqlparser::ast::Expr::Identifier(id)) => {
+                    projection_pairs.push((id.value.clone(), id.value.clone()));
+                }
+                SelectItem::UnnamedExpr(sqlparser::ast::Expr::CompoundIdentifier(parts)) => {
+                    if !push_ident(
+                        parts.as_slice(),
+                        parts
+                            .last()
+                            .map(|i| i.value.clone())
+                            .unwrap_or_default(),
+                        &mut projection_pairs,
+                    ) {
+                        return Ok(None);
+                    }
+                }
+                SelectItem::ExprWithAlias {
+                    expr: sqlparser::ast::Expr::Identifier(id),
+                    alias,
+                } => projection_pairs.push((id.value.clone(), alias.value.clone())),
+                SelectItem::ExprWithAlias {
+                    expr: sqlparser::ast::Expr::CompoundIdentifier(parts),
+                    alias,
+                } => {
+                    if !push_ident(parts.as_slice(), alias.value.clone(), &mut projection_pairs) {
+                        return Ok(None);
+                    }
+                }
+                _ => return Ok(None),
+            }
+        }
+        if has_wildcard && !projection_pairs.is_empty() {
+            return Ok(None);
+        }
+        if !has_wildcard && projection_pairs.is_empty() {
+            return Ok(None);
+        }
+
+        // LIMIT 必须在位（KNN 无界无意义）；形态 = LimitClause::LimitOffset，无 OFFSET
         let Some(sqlparser::ast::LimitClause::LimitOffset { limit, offset, .. }) =
             query.limit_clause.as_ref()
         else {
             return Ok(None);
         };
         if offset.is_some() {
-            // 带 OFFSET 的 KNN 分页：VectorSearch 原生 pagination 可承接，
-            // 但 MVP 先不支持（诚实回退 DF 原路）。
             return Ok(None);
         }
         let Some(limit_expr) = limit else {
             return Ok(None);
         };
-        // ORDER BY 恰一项、升序、是距离函数调用
+
+        // ORDER BY 恰一项、升序、距离操作符（<-> L2 / <=> cosine）
         let Some(ob) = &query.order_by else {
             return Ok(None);
         };
@@ -4210,40 +4276,19 @@ impl PksSqlRouter {
         if ob_items.len() != 1 || ob_items[0].options.asc == Some(false) {
             return Ok(None);
         }
-        let sqlparser::ast::Expr::Function(dist_fn) = &ob_items[0].expr else {
+        let sqlparser::ast::Expr::BinaryOp { left, op, right } = &ob_items[0].expr else {
             return Ok(None);
         };
-        let sqlparser::ast::ObjectName(parts) = &dist_fn.name;
-        let [sqlparser::ast::ObjectNamePart::Identifier(id)] = parts.as_slice() else {
-            return Ok(None);
-        };
-        // 度量映射：cosine/l2 → executor VectorSearch 的默认余弦域（store
-        // metric 由建库配置决定；MVP 不做 per-query 度量覆盖——l2 查询走
-        // cosine store 的近似序仅影响排序细节，语义面由 score_threshold 兜）。
-        // 其余距离族（inner_product/hamming/jaccard…）不支持，回退原路。
-        match id.value.to_lowercase().as_str() {
-            "cosine_distance" | "l2_distance" => {}
-            _ => return Ok(None),
-        }
-        // 参数形态：(裸列, 字面向量)。字面向量 = '[1,2,3]' 字符串。
-        let sqlparser::ast::FunctionArguments::List(args) = &dist_fn.args else {
-            return Ok(None);
-        };
-        if args.args.len() != 2 {
-            return Ok(None);
-        }
-        let (col_expr, lit_expr) = match (
-            &args.args[0],
-            args.args.get(1),
-        ) {
-            (
-                FunctionArg::Unnamed(FunctionArgExpr::Expr(col_expr)),
-                Some(FunctionArg::Unnamed(FunctionArgExpr::Expr(lit_expr))),
-            ) => (col_expr, lit_expr),
+        let expected_metric = match op {
+            BinaryOperator::LtDashGt => "l2",
+            BinaryOperator::Spaceship => "cosine",
             _ => return Ok(None),
         };
-        let sqlparser::ast::Expr::Identifier(col_id) = col_expr else {
-            return Ok(None);
+        // 操作数：一侧裸列、另一侧字面向量（支持 `col <-> '[...]'` 与反向书写）
+        let (col_id, lit_expr) = match (&**left, &**right) {
+            (sqlparser::ast::Expr::Identifier(id), lit) => (id, lit),
+            (lit, sqlparser::ast::Expr::Identifier(id)) => (id, lit),
+            _ => return Ok(None),
         };
         let Some(vector) = Self::parse_vector_literal(lit_expr) else {
             return Ok(None);
@@ -4254,8 +4299,8 @@ impl PksSqlRouter {
             return Ok(None);
         };
         let table = super::super::router_utils::leaf_name(name);
-        // 表必须是 DSQP 表且该列是 VECTOR 类型（防御：普通数值列上的同名函数
-        // 调用不应被劫持到向量路径）
+        // 表必须是 DSQP 表且该列是 VECTOR 类型（防御：普通列上的同名操作符
+        // 不应被劫持到向量路径）
         let Some(entity) = self.db.get_entity(&table) else {
             return Ok(None);
         };
@@ -4268,6 +4313,21 @@ impl PksSqlRouter {
         });
         if !is_vector_col {
             return Ok(None);
+        }
+        // 投影列必须是 schema 列（大小写不敏感对齐）——否则交 DF 报真实错误
+        if !has_wildcard {
+            let schema: Vec<&str> = entity.fields.iter().map(|f| f.name.as_str()).collect();
+            for (src, _) in &projection_pairs {
+                if !schema.iter().any(|c| c.eq_ignore_ascii_case(src)) {
+                    return Ok(None);
+                }
+            }
+        }
+        // store 必须存在且度量与操作符一致（无索引 = 无 store；度量不符 =
+        // 错序）——两者都交 DF 精确扫。
+        match self.db.executor.vector_store_metric_name(&table, &col_id.value) {
+            Some(m) if m == expected_metric => {}
+            _ => return Ok(None),
         }
 
         let k = match limit_expr {
@@ -4288,27 +4348,38 @@ impl PksSqlRouter {
             return Ok(None);
         };
 
-        // WHERE → filters（复用 translator 的条件抽取；失败回退原路）
-        let mut filters = HashMap::new();
-        if let Some(w) = &sel.selection {
-            match crate::sql_compat::translator_filters::extract_filters_from_expr(w) {
-                Ok(f) => filters = f,
-                Err(_) => return Ok(None),
-            }
-        }
-
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: table.clone(),
-            filters,
             vector: Some(vector),
             vector_field: Some(col_id.value.clone()),
             top_k: Some(k),
             ..Default::default()
         };
-        let resp = self.db.execute_async(req).await?;
+        let mut resp = self.db.execute_async(req).await?;
+        if resp.status != "success" {
+            return Ok(Some(RouteResult::Dsqp(resp)));
+        }
+        // top-k 主键序 → 回读行 → 投影（DataFusion 出口 SDK 契约）
+        let ids: Vec<i64> = resp
+            .data
+            .iter()
+            .filter_map(|r| r.get("_id").and_then(|v| v.as_i64()))
+            .collect();
+        let rows = self.db.executor.knn_fetch_rows(
+            &table,
+            &ids,
+            if has_wildcard {
+                None
+            } else {
+                Some(projection_pairs.as_slice())
+            },
+        )?;
+        resp.data = rows;
+        resp.total = Some(resp.data.len() as u64);
         Ok(Some(RouteResult::Dsqp(resp)))
     }
+
 
     /// KNN 距离字面向量解析：`'[1,2,3]'`（pgvector 文本形态）。
     /// 仅接受 SingleQuotedString 且内容为合法 JSON 数组；其余 None（回退原路）。

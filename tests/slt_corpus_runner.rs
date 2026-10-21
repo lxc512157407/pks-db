@@ -27,7 +27,8 @@
 //!   （"-0.0"/"-0"/"+0"→"0"，IEEE 754 -0==+0，语料 pinned 恒渲染无符号零）。
 //!   normalizer 注入与 rows_match/重折叠 hash 比对共用同一实现，口径不分叉。
 //! - DSQP 直译路径返回 HashMap（列序丢失）：本 runner 用字符串级投影名提取恢复列序，
-//!   仅覆盖"全裸标识符投影"；其余回退按键名排序（与 HTTP JSON 出口一致）。
+//!   覆盖"全裸标识符投影"及 MySQL 反引号标识符（`col` / `t`.`col`）；其余回退按键名排序
+//!   （与 HTTP JSON 出口一致）。
 //! - 浮点渲染按 SQLite %!.15g 语义仿真（语料 pinned 口径）。
 //! - 失败隔离（2026-09-08 拆毒化闸门）：`statement ok` 报错只记本条 stmts_err，
 //!   后续语句/查询照常真实执行——依赖失败对象的自然报错（exec_err），
@@ -1155,6 +1156,12 @@ fn simple_projection(sql: &str) -> Option<Vec<String>> {
             }
             n.to_string()
         };
+        // 🔴 plan66 S5（dual_dialect 场景）：MySQL 反引号标识符（`col` / `t`.`col`）
+        // 也是简单列引用，此前 ident_ok 把反引号当非法字符 → simple_projection 返回 None
+        // → 列序回退按键名排序，导致 `SELECT \`id\`, \`customer\`` 与裸标识符版返回不同
+        // 列序（catalog 一致性被破坏）。剥除反引号后再校验，与裸标识符同等待遇
+        // （DSQP 列序恢复一致，语义对齐用户书写的 SELECT 投影序）。
+        let name = name.replace('`', "");
         if !ident_ok(&name) {
             return None; // 表达式/`*` → 回退
         }

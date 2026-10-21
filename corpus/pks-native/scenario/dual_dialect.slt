@@ -1,0 +1,82 @@
+# ---
+# id: pks-native/scenario/dual_dialect
+# anchors:
+#   - plan66 S5（D 场景集 5/6：双方言混用——同一会话 PG 语法 + MySQL 语法交替，catalog 一致）
+#   - docs/audit/BATCH-114.md（MySQL LIMIT 逗号分页归一）
+#   - corpus/pks-native/variant/pairs_v4.slt（A3 白名单：已实证的方言互译交集）
+# retire_when: 三级方言 fallback（PksDialect→MySQL→Generic）、方言白名单或标识符
+#   归一规则变更
+# notes: 期望值 = 语义手工推导（同一 catalog、同一行集），**不跑引擎取输出**。
+#   方言面只取 A3 已实证交集：反引号标识符 / LIMIT o,c / IFNULL / 双引号字符串。
+#   catalog 一致性锚点：MySQL 方言 DDL 建出的对象，PG 方言可见可查；反向亦然。
+# ---
+
+statement ok
+DROP TABLE IF EXISTS `dd_orders`
+
+# MySQL 方言建表（反引号标识符）——对象进同一 catalog
+statement ok
+CREATE TABLE `dd_orders` (`id` INT PRIMARY KEY, `customer` VARCHAR(32), `amount` INT)
+
+# PG 方言写入（::cast 字面量），同一会话交替
+statement ok
+INSERT INTO dd_orders VALUES (1::int, 'alice'::varchar, 100), (2, 'bob', 200), (3, 'carol', NULL), (4, 'dave', 150)
+
+# catalog 一致性（一）：MySQL 反引号查询 —— amount >= 150 → {bob, dave}
+query TI rowsort
+SELECT `id`, `customer` FROM `dd_orders` WHERE `amount` >= 150
+----
+2 bob
+4 dave
+
+# catalog 一致性（二）：PG 裸标识符查询同集合同序
+query TI rowsort
+SELECT id, customer FROM dd_orders WHERE amount >= 150
+----
+2 bob
+4 dave
+
+# MySQL LIMIT offset,count ↔ PG LIMIT count OFFSET offset（按 id 升序：1,2,3,4 → 取第 2、3 行）
+query I rowsort
+SELECT `id` FROM `dd_orders` ORDER BY `id` LIMIT 1, 2
+----
+2
+3
+
+query I rowsort
+SELECT id FROM dd_orders ORDER BY id LIMIT 2 OFFSET 1
+----
+2
+3
+
+# IFNULL（MySQL）↔ COALESCE（标准）：NULL 归零
+query TI rowsort
+SELECT customer, IFNULL(amount, 0) FROM `dd_orders` WHERE id = 3
+----
+carol 0
+
+query TI rowsort
+SELECT customer, COALESCE(amount, 0) FROM dd_orders WHERE id = 3
+----
+carol 0
+
+# MySQL 双引号字符串 ↔ PG 单引号（比较上下文按字符串处理）
+query TI rowsort
+SELECT `id`, `customer` FROM `dd_orders` WHERE `customer` = "bob"
+----
+2 bob
+
+query TI rowsort
+SELECT id, customer FROM dd_orders WHERE customer = 'bob'
+----
+2 bob
+
+# 混用 DML：MySQL 风格反引号 UPDATE，同一 session 内 PG 风格聚合读数
+# 手工推导：100 + 200 + 250 + 150 = 700（carol 由 NULL 改为 250），COUNT(*)=4
+statement ok
+UPDATE `dd_orders` SET `amount` = 250 WHERE `id` = 3
+
+query II
+SELECT COUNT(*), SUM(amount) FROM dd_orders
+----
+4 700

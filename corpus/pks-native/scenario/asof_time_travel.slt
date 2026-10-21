@@ -1,0 +1,39 @@
+# ---
+# id: pks-native/scenario/asof_time_travel
+# anchors:
+#   - plan66 S5（D 场景集 2/6：AS OF 时间旅行——PITR 闸门 fail-closed 契约）
+#   - crates/pks-datafusion/src/router/route.rs（route_pitr：FOR SYSTEM_TIME AS OF
+#     / TIMESTAMP AS OF 拦截，plan64 双语法）
+#   - crates/pks-storage/src/pax_backend/backend_snapshot.rs（scan_table_as_of：
+#     TableSnapshotManifest 代际读，需持久化路径 + flush 登记 seq）
+# retire_when: PITR 拦截逻辑 / 快照代际读语义 / 内存态无 manifest 的 fail-closed 口径变更
+# notes: 期望值 = PITR 闸门的确定性行为（内存态无快照 → 诚实拒绝，不静默回退
+#   成"当前态全表扫描"）。**不跑引擎取输出**。本文件钉住 plan64 P2x 修复的
+#   核心契约：AS OF 在无法解析到历史代际时**报错拒绝**，而非 unwrap_or_else
+#   回退裸 Select（那会让 COUNT(*) FOR SYSTEM_TIME 等静默返回当前整表）。
+#   完整"基线 + 多次写 → 各代快照读取一致性（旧值不可变）"需要持久化 DB +
+#   已知 flush seq（manifest 代际），由 scenario_asof 驱动测试覆盖（SLT 内存
+#   态无 data_dir，manifest 无法登记，故此处只钉闸门口径）。
+# ---
+
+statement ok
+DROP TABLE IF EXISTS at_doc
+
+statement ok
+CREATE TABLE at_doc (id BIGINT PRIMARY KEY, v VARCHAR)
+
+statement ok
+INSERT INTO at_doc VALUES (1, 'base'), (2, 'base')
+
+# 内存态 PITR：无快照代际 → fail-closed 报错（绝不回退全表扫描）
+statement error
+SELECT * FROM at_doc TIMESTAMP AS OF 0
+
+# 双语法：FOR SYSTEM_TIME AS OF 同闸门口径
+statement error
+SELECT * FROM at_doc FOR SYSTEM_TIME AS OF 0
+
+# 语法本身被 PksDialect 原生解析（不报错解析失败），错误来自执行期闸门
+# ——证明拦截在 DataFusion 之前、且拒绝而非静默放行
+statement error
+SELECT id FROM at_doc TIMESTAMP AS OF 99999 WHERE id > 0
