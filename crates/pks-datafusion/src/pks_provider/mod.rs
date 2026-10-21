@@ -295,3 +295,5 @@ mod provider_trait_dml_tests;
 mod pk_ordering_tests;
 #[cfg(test)]
 mod gin_prune_metrics_tests;
+#[cfg(test)]
+mod prune_aliveness_probes;

@@ -37,24 +37,26 @@ fn entity() -> EntityDef {
     }
 }
 
-/// 4096 行：偶数行 {"a":..}、奇数行 {"b":..}（键空间对半分）。
+/// 4096 行：偶数行 {"a":1}、奇数行 {"b":1}（键空间对半分）。
+///
+/// ⚠️ 值取常量 1 而非 i：这样 `json_contains(data, '{"a":1}')` 的**键空间与真值
+/// 同时成立**，必要条件剪掉的行确实等于 FilterExec 终判丢弃的行，候选率口径
+/// 才对得上真值（若写成 {"a": i}，剪枝率照样好看但真值只有 i==1 一行）。
 fn backend() -> (pks_storage::pax_backend::PaxBackend, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let b = pks_storage::pax_backend::PaxBackend::new_with_wal(dir.path()).unwrap();
     b.create_table(&entity()).unwrap();
     for i in 0..4096i64 {
         let data = if i % 2 == 0 {
-            serde_json::json!({"a": i})
+            serde_json::json!({"a": 1})
         } else {
-            serde_json::json!({"b": i})
+            serde_json::json!({"b": 1})
         };
         let mut v = HashMap::new();
         v.insert("id".to_string(), serde_json::json!(i));
         v.insert("data".to_string(), data);
         b.insert("gin_rate", i, v).unwrap();
     }
-    // force：普通 rotate 有 is_table_hot 守卫会跳过（表刚写入=热），
-    // 块不落 = 剪枝埋点无块可计。
     // force：普通 rotate 有 is_table_hot 守卫会跳过（表刚写入=热），
     // 块不落 = GIN 剪枝无块可剪（剪枝率恒 0，测的就不是剪枝了）。
     // 判据用 is_globally_pk_sorted（rotate 返回值不是块数，勿当断言依据）。

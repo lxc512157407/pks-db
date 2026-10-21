@@ -345,8 +345,33 @@ MySQL 26.10 GA。**PKS-DB 证据锚点**：源码符号/语料/`feature_matrix_p
       `Inexact`（UDF 名表与 `InvertedIndexKind::from_udf_name` 同源，不另立名单）。
       **教训**：剪枝类能力的端到端测试必须从 SQL 谓词进（pushdown 声明 → 计划树 → 指标），
       只在执行层测会漏掉「谓词压根没下推」这类断链。
+    - **⚠️ 声明面活源性探针（2026-10-21，接上条教训）**：新增
+      `pks-provider/prune_aliveness_probes.rs` 把口径固定成测试面——**谓词必须从 SQL 进**
+      （pushdown 声明 → optimizer 下推 → `scan(filters)` → 存储层埋点），判据用**存储层真实
+      计数器**而非计划树形态（计数为 0 = 该剪枝在 SQL 面上从未生效，无论计划树多像对的）。
+      3 例：ZoneMap 范围谓词必须 `checked>0 && skipped>0`（实测活着）；GIN 包含谓词必须
+      `cand=4096/pruned=2048`（修复前恒 `(0,0)`）；负向锚「无谓词时两类计数器全 0」
+      （快照是全局的，防别查询污染后正向断言全部不可信）。
+    - **⚠️ 探针上线当场抓出的两个新问题**：
+      1. *夹具真值不自洽*：`{"a": i}` + `json_contains(data, '{"a":1}')` 键空间对半分成立
+         （GIN 计数漂亮地给 2048/2048），但真值只在 `i==1` 命中、而 `i==1` 是奇数行
+         `{"b":1}` → 真实结果 **0 行**。**必要条件剪枝类测试必须同时断言结果行数**
+         （GIN 只管「键在不在」，值对不对是 FilterExec 的事，两者口径不重合）。两处夹具
+         统一改 `{"a":1}` / `{"b":1}`。
+      2. *`?|` 求值侧与剪枝侧口径分裂（真正确性 bug，非测试问题）*：剪枝侧
+         `gin_probes_from_selections::parse_json_string_array` 认 JSON 字符串数组
+         `["a","b"]`；求值侧 `jsonb_functions::args_key_list` 只认 PG text-array `{a,b}`，
+         其余落「单键」分支 → 整串当键 → 谓词恒 `f`。两头对同一谓词给出相反读法 →
+         全键空间查询**返 0 行（错值，不是漏剪）**。修：`args_key_list` 补 JSON 数组文本分支，
+         与剪枝侧两函数逐字对齐；非字符串元素判不可解析 → 走各 impl 的 `None` 兜底。
+         锚：`exists_family_anchored` +6（含空 `[]` 与单键不回归）。
+      **教训二**：谓词的「探测值/键列表怎么解析」在剪枝侧与求值侧各有一份实现时**必然漂移**，
+      且漂移方向不对称——剪枝侧解析失败 = 不剪不漏（安全但能力静默为零）；求值侧解析失败 =
+      恒 false（**错值，直接错杀查询**）。凡有「剪枝候选」与「终判求值」两个面的谓词，
+      解析须共用实现或互为对照测试。
     - 回归：`pks-storage --lib` 1372/0（基线 1328，+44）；`pks-datafusion --lib
-      --features sql-compat` 977 passed / 5 failed，失败集经 stash 同树复跑确认为**既有基线**。
+      --features sql-compat` **980 passed / 5 failed**（探针 3 + 指标 2 全绿），
+      失败集经 stash 同树复跑确认为**既有基线**。
     - 剩余挂账：①eager 共享直出在 keep 在场时整体禁用；②热区 buffer 行（eager shell
       第 3 步）无 posting 不参与 GIN（行量级小）。
     - 设计全文：`docs/design/json-key-gin-20261021.md` §8。

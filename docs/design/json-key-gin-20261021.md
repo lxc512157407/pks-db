@@ -127,6 +127,21 @@ delta 尾块是 `ColumnarChunk`（`Compact`逐值载体），**无 posting 可�
 
 修法复用既有 Inexact 范式：`is_json_gin_udf(f)`（UDF 名表与 `InvertedIndexKind::from_udf_name` **同源**，不另立名单——两份名单漂移 = 剪枝静默失效）→ 声明 `Inexact`。存储层只拿它做**必要条件剪枝**、FilterExec 兜底终判，零正确性风险。
 
+### 8.5 声明面活源性探针：把「剪枝是否真活着」固化成测试面
+
+8.4 的断链能溜过去，根因是**所有 GIN 测试都从存储层/识别层自造夹具**，绕过了 `supports_filters_pushdown` 这一层。新增 `pks-datafusion/pks_provider/prune_aliveness_probes.rs` 固定验证口径：
+
+**谓词必须从 SQL 进**（`supports_filters_pushdown` 声明 → optimizer 下推 → `scan(filters)` → 存储层埋点），判据用**存储层真实计数器**（`zone_map_snapshot` / `gin_prune_snapshot`）而非计划树形态——计数器为 0 = 该剪枝在 SQL 面上从未生效，无论计划树长得多么像对的。
+
+三例：ZoneMap 范围谓词必须 `checked>0 && skipped>0`（实测活着）；GIN 包含谓词必须 `cand=4096 / pruned=2048`（修复前恒 `(0,0)`）；负向锚「无谓词时两类计数器全 0」（防快照是全局的、被别的查询污染后本文件正向断言全部不可信）。
+
+探针上线当场抓出**两个夹具/口径缺陷**（都不在原计划内）：
+
+1. **夹具真值不自洽**：`{"a": i}` + `json_contains(data, '{"a":1}')`——键空间对半分成立（GIN 剪枝计数漂亮地给出 2048/2048），但真值只在 `i==1` 命中、而 `i=1` 是奇数行 `{"b":1}` → 真实结果是 **0 行**。**教训：必要条件剪枝类能力的测试必须同时断言结果行数**，只断言剪枝/候选计数会把值错误的夹具放过去（GIN 只管「键 a 在不在」，值对不对是 FilterExec 的事，两者口径不重合）。两处夹具统一改 `{"a":1}` / `{"b":1}`。
+2. **`?|` 求值侧与剪枝侧口径分裂（真正确性 bug，非测试问题）**：剪枝侧 `gin_probes_from_selections::parse_json_string_array` 认 JSON 字符串数组 `["a","b"]`；求值侧 `jsonb_functions::args_key_list` 只认 PG text-array `{a,b}`，其余落「单键」分支 → 整串当键 → 谓词恒 `f`。两头对同一谓词给出相反读法：剪枝认为「全覆盖不剪」、终判认为「全不匹配」→ **全键空间查询返 0 行（错值，不是漏剪）**。修法在 `args_key_list` 补 JSON 数组文本分支，与剪枝侧两函数逐字对齐；非字符串元素（PG text[] 不允许）判不可解析 → 走各 impl 的 `None` 兜底（any→f / all→t）。锚：`exists_family_anchored` +6 断言（含空 `[]` 与单键不回归）。
+
+**教训二（口径纪律）**：谓词的「键列表/探测值怎么解析」在剪枝侧和求值侧各有一份实现时，**必然漂移**，且漂移方向取决于谁先写——剪枝侧解析失败会「不剪不漏」（安全但能力静默为零），求值侧解析失败会「恒 false」（**错值**，直接错杀查询）。凡有「剪枝/索引候选」与「终判求值」两个面的谓词，解析必须共用实现或互为对照测试。
+
 ## 9. 测试锚（更新）
 
 | 面 | 文件 | 变化 |
@@ -135,6 +150,8 @@ delta 尾块是 `ColumnarChunk`（`Compact`逐值载体），**无 posting 可�
 | v5 尾节编解码 | `pax_io_v5/gin_tail.rs` | +2（zstd roundtrip / 小节裸存回退） |
 | lazy + eager 剪枝端到端 | `pax_backend/gin_stream_prune_tests.rs` | 4 → 5（+delta 尾块行级剪枝） |
 | EXPLAIN 候选率 | `pks-datafusion/pks_provider/gin_prune_metrics_tests.rs` | 新增 2 |
+| 声明面活源性探针 | `pks-datafusion/pks_provider/prune_aliveness_probes.rs` | 新增 3（ZoneMap / GIN / 负向锚） |
+| 键列表解析口径 | `pks-sql-compat/src/jsonb_functions.rs` | `exists_family_anchored` +6（JSON 数组文本形态，对齐剪枝侧） |
 
 回归：`pks-storage --lib` **1372 passed / 0 failed**（基线 1328，+44）；`pks-datafusion --lib --features sql-compat` 977 passed / 5 failed，**失败集为既有基线**（stash 后同树复跑 6 failed，含记忆已记的 `date_wide_window` / `probe_ctas_null_list`，另4 个非本轮面）。
 

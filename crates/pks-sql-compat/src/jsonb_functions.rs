@@ -1830,7 +1830,16 @@ fn args_key_list(args: &[ScalarValue]) -> Result<Option<Vec<String>>, DataFusion
             )))
         }
     };
-    // 文本形态判别：PG 数组字面量 `{...}`（含空 `{}`）→ 剥解；其余 = 单键。
+    // 文本形态判别，两类列表 + 单键（口径须与剪枝侧
+    // `pks_datafusion::pks_provider::pushdown_range::gin_probes_from_selections`
+    // 的 `parse_json_string_array` / `parse_text_array` 逐字一致）：
+    // ① PG 数组字面量 `{...}`（含空 `{}`）→ 剥解；
+    // ② JSON 字符串数组 `["a","b"]` → serde 解析；
+    // ③ 其余 = 单键。
+    //
+    // ②是**修正确性 bug**（2026-10-21）：改写层 `?|` 右参若以文本形态到达，
+    // 旧实现落到 ③ → 整串当单键 → 谓词恒 f；而剪枝侧认得 ②（键空间正确）。
+    // 两套口径 → 「剪枝认为全覆盖不剪、终判认为全不匹配」→ 结果 0 行（错值）。
     if text.starts_with('{') && text.ends_with('}') {
         let inner = &text[1..text.len() - 1];
         let keys = if inner.trim().is_empty() {
@@ -1842,6 +1851,24 @@ fn args_key_list(args: &[ScalarValue]) -> Result<Option<Vec<String>>, DataFusion
                 .collect()
         };
         Ok(Some(keys))
+    } else if text.trim_start().starts_with('[') {
+        let v: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| exec_error(format!("jsonb_exists key list is not valid JSON: {e}")))?;
+        match v {
+            serde_json::Value::Array(items) => {
+                let mut keys = Vec::with_capacity(items.len());
+                for it in items {
+                    match it {
+                        serde_json::Value::String(s) => keys.push(s),
+                        // 非字符串元素：PG 侧 text[] 不允许，判不可解析 →
+                        // None（各 impl 的 None 分支 = f/t 语义兜底）。
+                        _ => return Ok(None),
+                    }
+                }
+                Ok(Some(keys))
+            }
+            _ => Ok(None),
+        }
     } else {
         Ok(Some(vec![text]))
     }
@@ -2697,6 +2724,44 @@ mod batch_hp_tests {
         assert_eq!(
             b(jsonb_exists_all_impl(&[s(j), s("{a,c}")]).unwrap()),
             Some(false)
+        );
+        // 2026-10-21 正确性锚：JSON 字符串数组文本形态 `["a","c"]` 必须被
+        // 认成**两键列表**，不能落到「单键」分支（那会让谓词恒 f，而剪枝侧
+        // 认得此形态 → 口径分裂 → 全键空间查询返 0 行错值）。
+        assert_eq!(
+            b(jsonb_exists_any_impl(&[s(j), s(r#"["a","c"]"#)]).unwrap()),
+            Some(true),
+            r#"["a","c"] → 任一键存在 → t"#
+        );
+        assert_eq!(
+            b(jsonb_exists_all_impl(&[s(j), s(r#"["a","c"]"#)]).unwrap()),
+            Some(false),
+            r#"["a","c"] → 非全含 → f"#
+        );
+        assert_eq!(
+            b(jsonb_exists_all_impl(&[s(j), s(r#"["a","b"]"#)]).unwrap()),
+            Some(true),
+            r#"["a","b"] → 全含 → t"#
+        );
+        // 空 JSON 数组 = 空键集：any→f / all→t（与 PG `{}` 同语义）
+        assert_eq!(
+            b(jsonb_exists_any_impl(&[s(j), s("[]")]).unwrap()),
+            Some(false)
+        );
+        assert_eq!(
+            b(jsonb_exists_all_impl(&[s(j), s("[]")]).unwrap()),
+            Some(true)
+        );
+        // 非字符串元素（PG text[] 不允许）→ 不可解析 → any f / all t 兜底
+        assert_eq!(
+            b(jsonb_exists_any_impl(&[s(j), s("[1,2]")]).unwrap()),
+            Some(false)
+        );
+        // 单键文本仍走单键分支（不回归）
+        assert_eq!(
+            b(jsonb_exists_impl(&[s(j), s("a")]).unwrap()),
+            Some(true),
+            "单键形态不受影响"
         );
         // 数组字符串成员（`j->'array' ? 'bar'` 语义）
         assert_eq!(
