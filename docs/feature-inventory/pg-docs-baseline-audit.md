@@ -298,17 +298,33 @@ MySQL 26.10 GA。**PKS-DB 证据锚点**：源码符号/语料/`feature_matrix_p
     @> 规范化、不可解析弃用）。`pax_lazy_tests` 14/14（含修复既有 `forbp` 字节审计测试的
     三重 v5 布局漂移：文件头 32→40B（seq）、块头 block_len 自描述、deleted 位图 ceil(n/8)、
     v5 帧头 enc_tag u8 前置——与本批次功能无关的既有测试债）。
-  - **诚实边界**：① eagers 路径（非 lazy 表）未接 GIN 剪枝（chunk 已物化，FilterExec 兜底，
-    语义无损仅少优化）；② ~~json_gin 是 DDL 标记但未接 CREATE INDEX 语法通道~~（已接，见下）；
-    ③ delta 尾块（写缓冲热行）不参与 GIN（无 posting，FilterExec 兜底）。
+  - **诚实边界（2026-10-21 二轮收口后更新）**：① ~~eager 路径未接~~（已接：
+    `scan_columns_pruned_with_gin`，posting 由 shell 表锁内预建，语义与 lazy 同款——见下）；② ~~CREATE INDEX 语法通道~~（已接，见下）；③ delta 尾块（写缓冲热行）
+    不参与 GIN（无 posting，FilterExec 兜底）——**仅余此一项，量级小挂账**。
+  - **eager 路径剪枝（已完成，2026-10-21）**：`PaxBackend::scan_columns_pruned_with_gin`
+    （downcast 直调，与 lazy_chunk_stream 同款模式）→ shell 表锁内对探测列预建 posting →
+    `PaxTable::scan_columns_impl` 块循环候选集行掩码（干净块共享直出在候选在场时禁用）。
+    测试 `gin_probe_eager_scan_prunes`（100→50 不漏行 + 行键/值对拍）。
+  - **v5 块尾 GIN 节序列化（已完成，2026-10-21）**：posting 随块落盘——
+    `[GIN1][section_len]([col_idx][len][payload])*` 追加在列帧后、block_len 定界内
+    （CRC 覆盖，consumed 不变）；写侧仅 posting 非空才追加（未标记表字节面零变化）；
+    读侧两条块路径（inner/frame_cached）`parse_gin_tail` 统一解析（无节放行 / magic
+    不符=帧漂移严格报错 / 缓存命中列只填缺位）；缺节自动兜底重建——**序列化是
+    开库时延优化不是正确性依赖**。测试 6（payload roundtrip + 块级 write→read
+    往返 + 漂移拒绝）。设计定案全文：`docs/design/json-key-gin-20261021.md`。
   - **CREATE INDEX 语法通道（已完成，2026-10-21）**：`CREATE INDEX ... USING gin (col)` 端到端
     接通——router `handle_create_index` 放行 `IndexType::GIN`（sqlparser 0.62 专用变体）；
     引擎 `create_index_inner` 校验键列类型（Json/Array/**String**——SQL 面 JSON/JSONB 列设计上
     映射为 String 载 JSON 文本，GinPosting 的 Str 通道按文本抽键，方向安全）并在同一 schema_lock
     临界区翻转 `FieldDef.json_gin`（与索引登记同一次 entity_graph 持久化，原子生效）；
-    `DROP INDEX` 对称回收标记（无其它 gin 索引覆盖同列才回收）。路由/存储两侧既有语义不变
-    （gin 仅是"块构建时预建 posting"的声明，探针探测对未标记列仍可按需建 posting）。
+    `DROP INDEX` 对称回收标记（无其它 gin 索引覆盖同列才回收）。
     测试：`index_tests` 31/31（含 accept_using_gin_on_json_column 建/删往返锚）。
+  - **路由面对齐 C-1（已完成，2026-10-21，复用单一映射）**：router 放行
+    GiST/SP-GiST→"fulltext" 登记、BRIN→None（ZoneMap 自动）、未知方法诚实拒绝——
+    **直接复用 `sql_compat::ddl::map_pg_index_method`**（pub 化 + root re-export，
+    DSQP native 与 router 两通道共用单点防口径漂移）；gin 臂同步改为透传（引擎按
+    using=gin 翻转 json_gin，两通道同语义，不再映射 fulltext）。
+    复验：pks-sql-compat lib 506 过（4 失败均既有挂账）。
 
 ### D. PL/pgSQL 解释器（已完成，2026-10-21）
 - 现状（旧）：`procedural.rs` 自研执行器支持 SQL 体函数/过程/触发器/游标，但**无 plpgsql 解释器**

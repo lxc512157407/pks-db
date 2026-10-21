@@ -164,6 +164,9 @@ pub fn write_pax_block_v5<W: Write>(w: &mut W, block: &PaxBlock) -> io::Result<(
         let sealed = crate::column_chunk_secure::seal_column_chunk_if_enabled(&frame)?;
         body.extend_from_slice(&sealed);
     }
+    // C-2 v5 块尾 GIN 节（2026-10-21）：json_gin 标记列的 posting 随块落盘
+    //（开库免重建；无 GIN 块零字节变化；block_len 自描述 + CRC 覆盖均天然兼容）
+    super::gin_tail::append_gin_tail(&mut body, block);
 
     // block_len 含自身 4B（spec：块尾 = 块首 + 4 + block_len，块首 = CRC 字段起）
     let block_len = body.len() as u32; // body 已含 block_len 占位 4B
@@ -288,6 +291,8 @@ fn read_pax_block_v5_frame_cached_inner(
         let col = (*cache.put(block_idx, col_idx, col)).clone();
         columns.push(col);
     }
+    // C-2：块尾 GIN 节解析（缓存命中列的 posting 已随缓存副本带 gin，只填缺位）
+    super::gin_tail::parse_gin_tail(body, &mut pos, block_end, &mut columns)?;
     Ok((
         PaxBlock {
             keys: keys.clone(),
@@ -403,10 +408,9 @@ fn read_pax_block_v5_inner(
         columns.push(col);
     }
     if pos != block_end {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("v5 block frame drift: consumed {pos} != block_end {block_end}"),
-        ));
+        // C-2：块尾 GIN 节（2026-10-21）——帧循环后剩余字节应为 GIN1 节
+        //（标记表）或恰好闭合（未标记表）；其余 = 帧漂移严格报错（原口径）。
+        super::gin_tail::parse_gin_tail(body, &mut pos, block_end, &mut columns)?;
     }
 
     Ok((

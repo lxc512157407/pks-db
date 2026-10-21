@@ -340,14 +340,32 @@ async fn reject_unsupported_using_method() {
     let router = PksSqlRouter::new(Arc::clone(&db));
     setup_cat_table(&router, &db, "t_gi").await;
 
-    // C-2 语法通道（2026-10-21）：USING gin 在 JSON 列上合法（见
-    // accept_using_gin_on_json_column）。SQL 面 JSON/JSONB 列设计上映射为
-    // String（type_map "Json→Utf8"），故 String 列也是合法 gin 目标（按 JSON
-    // 文本语义索引）。GiST/SP-GiST 路由面对齐仍挂账（C-1 注）。
-    let r2 = router
+    // C-1 路由面对齐（2026-10-21，复用 map_pg_index_method 单一实现）：
+    // gist/spgist → "fulltext" 登记；brin → None（ZoneMap 自动）；
+    // 未知方法仍诚实拒绝。
+    let r = router
         .execute("CREATE INDEX idx_gst ON t_gi(cat) USING gist")
         .await;
-    assert!(r2.is_err(), "USING gist 应被拒绝（路由面对齐挂账）");
+    assert!(r.is_ok(), "USING gist 应按 C-1 映射放行（fulltext 登记）");
+    let idx = db.get_entity("t_gi").unwrap().indexes.get("idx_gst").cloned().unwrap();
+    assert_eq!(idx.using.as_deref(), Some("fulltext"));
+
+    let r2 = router
+        .execute("CREATE INDEX idx_spg ON t_gi(cat) USING spgist")
+        .await;
+    assert!(r2.is_ok(), "USING spgist 应按 C-1 映射放行（fulltext 登记）");
+
+    let r3 = router
+        .execute("CREATE INDEX idx_brin ON t_gi(cat) USING brin")
+        .await;
+    assert!(r3.is_ok(), "USING brin 应放行（ZoneMap 自动生效）");
+    let idx3 = db.get_entity("t_gi").unwrap().indexes.get("idx_brin").cloned().unwrap();
+    assert_eq!(idx3.using, None, "brin → None（内核自动选型）");
+
+    let r4 = router
+        .execute("CREATE INDEX idx_bogus ON t_gi(cat) USING bogus")
+        .await;
+    assert!(r4.is_err(), "未知方法应诚实拒绝");
 }
 
 /// C-2 语法通道：`CREATE INDEX ... USING gin (json_col)` 翻转 json_gin

@@ -20,7 +20,7 @@ impl super::PaxTable {
         fields: &[String],
         exclude_keys: &std::collections::HashSet<i64>,
     ) -> Vec<pks_common::storage_backend::ColumnarChunk> {
-        self.scan_columns_impl(fields, exclude_keys, &Default::default())
+        self.scan_columns_impl(fields, exclude_keys, &Default::default(), &[])
     }
 
     /// plan30：带块级剪枝提示的列直出。
@@ -34,7 +34,23 @@ impl super::PaxTable {
         exclude_keys: &std::collections::HashSet<i64>,
         hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
     ) -> Vec<pks_common::storage_backend::ColumnarChunk> {
-        self.scan_columns_impl(fields, exclude_keys, hints)
+        self.scan_columns_impl(fields, exclude_keys, hints, &[])
+    }
+
+    /// C-2（2026-10-21）：带 JSON 键 GIN 探测的列直出（eager 路径）。
+    ///
+    /// 语义与 lazy 流剪枝一致：探测列的 posting 须由调用方**预建**（本方法持
+    /// `&self` 不可变——`scan_columns_pruned__shell` 在表锁临界区内对探测列
+    /// `compute_gin` 后传入），逐块 `candidate_set` 得候选 PK 集 = **必要条件**
+    /// 行掩码（不候选必假可剪，候选行 FilterExec 兜底终判）；交集空整块跳过。
+    pub fn scan_columns_pruned_with_gin(
+        &self,
+        fields: &[String],
+        exclude_keys: &std::collections::HashSet<i64>,
+        hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
+        gin_probes: &[(usize, pks_common::storage_backend::GinProbe)],
+    ) -> Vec<pks_common::storage_backend::ColumnarChunk> {
+        self.scan_columns_impl(fields, exclude_keys, hints, gin_probes)
     }
 
     /// plan32 W2.5：仅键扫描——空投影（count(*) 等无列聚合）不需要任何数据列。
@@ -198,6 +214,7 @@ impl super::PaxTable {
         fields: &[String],
         exclude_keys: &std::collections::HashSet<i64>,
         hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
+        gin_probes: &[(usize, pks_common::storage_backend::GinProbe)],
     ) -> Vec<pks_common::storage_backend::ColumnarChunk> {
         use pks_common::storage_backend::ChunkColumn;
 
@@ -255,13 +272,50 @@ impl super::PaxTable {
                     continue;
                 }
             }
+            // C-2（2026-10-21）：块级 GIN 候选集（eager 路径）。探测列 posting
+            // 由 shell 在表锁内预建（本方法 &self 只读）；多探测合取合并，
+            // 候选集 = 必要条件行掩码（不候选必假可剪，候选行 FilterExec 兜底
+            // 终判）。任一探测列 posting 缺位 → 放弃本块剪枝（保守多扫）。
+            let gin_keep: Option<std::collections::HashSet<i64>> = if gin_probes.is_empty() {
+                None
+            } else {
+                let mut keep: Option<std::collections::HashSet<i64>> = None;
+                let mut abandon = false;
+                for (ci, probe) in gin_probes {
+                    let set = match block.columns.get(*ci).and_then(|c| c.gin.as_ref()) {
+                        Some(g) => g.candidate_set(&probe.keys, probe.all),
+                        None => {
+                            abandon = true;
+                            break;
+                        }
+                    };
+                    keep = match (keep, set) {
+                        (None, s) => s,
+                        (Some(mut acc), Some(s)) => {
+                            acc.retain(|pk| s.contains(pk));
+                            Some(acc)
+                        }
+                        (acc, None) => acc,
+                    };
+                    if keep.as_ref().is_some_and(|s| s.is_empty()) {
+                        break;
+                    }
+                }
+                if abandon { None } else { keep }
+            };
+            if gin_keep.as_ref().is_some_and(|s| s.is_empty()) {
+                continue; // 零候选：整块跳过
+            }
             // plan32 G2 干净块快路径：无删除标记 + 无热区覆盖 + 列已 finalize 时
             // 跳过逐行 live-index gather，整块列 buffer 以 Arc 共享直出（列零拷贝；
             // nulls 位图同享，null 语义由消费侧 validity 承载，plan32 审查修订）。
             // null 不影响共享；脏块（有删除/热区覆盖/未 finalize 列）照旧 gather。
             // data.len()==row_count 守卫：gather 对短列有 .get(o).unwrap_or 兜底，
             // 共享无兜底——长度不齐的罕见块必须回退 gather 保逐值等价。
-            let block_clean = !hot_blocks.contains(&block_idx)
+            // C-2：gin_keep 在场时禁用共享直出（共享 = 全块行，与候选子集矛盾）
+            // → 统一走逐行 gather 路径做候选过滤。
+            let block_clean = gin_keep.is_none()
+                && !hot_blocks.contains(&block_idx)
                 && !block.deleted.iter().any(|&d| d)
                 && block.columns.iter().all(|c| {
                     c.pending.is_empty()
@@ -323,6 +377,8 @@ impl super::PaxTable {
                 base.filter(|&o| {
                     !block.deleted.get(o).copied().unwrap_or(true)
                         && !exclude_keys.contains(&block.keys[o])
+                        // C-2：GIN 候选集必要条件掩码（None = 无探测恒过）
+                        && gin_keep.as_ref().is_none_or(|s| s.contains(&block.keys[o]))
                 })
                 .collect()
             };

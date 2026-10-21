@@ -70,6 +70,10 @@ const FLAG_VAR_ZSTD: u8 = 0x04;
 
 mod codec;
 pub use codec::*;
+// C-2 v5 块尾 GIN 节（2026-10-21）：posting 随块落盘 + 两条读路径共用解析
+// （gin_tail.rs 内含 #[cfg(test)] 单测，随 mod 声明自动编译）
+pub(crate) mod gin_tail;
+pub(crate) use gin_tail::{append_gin_tail, parse_gin_tail};
 #[cfg(test)]
 mod float_xor_tests;
 #[cfg(test)]

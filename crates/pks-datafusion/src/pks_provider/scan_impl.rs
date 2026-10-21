@@ -364,12 +364,28 @@ pub(crate) async fn scan_impl(
             (chunks, Vec::new(), fields_to_schema(&[]))
         } else {
             let names: Vec<String> = target_fields.iter().map(|f| f.name.clone()).collect();
-            let chunks = provider
-                .storage
-                .scan_columns_pruned(&provider.table, &names, &hints)
-                .map_err(|e| {
-                    DataFusionError::External(format!("PKS scan_columns failed: {e}").into())
-                })?;
+            // C-2（2026-10-21）：eager 路径 GIN 剪枝——PaxBackend 直调带探测
+            // 版本（shell 表锁内预建 posting → 候选集行掩码）；非 PaxBackend /
+            // 空探测走原 trait 路径（FilterExec 兜底）。
+            let gin_probes = gin_probes_from_selections(&inv_selections);
+            let chunks = if !gin_probes.is_empty()
+                && let Some(pax) = provider
+                    .storage
+                    .as_any()
+                    .downcast_ref::<crate::storage::pks_backend::PaxBackend>()
+            {
+                pax.scan_columns_pruned_with_gin(&provider.table, &names, &hints, &gin_probes)
+                    .map_err(|e| {
+                        DataFusionError::External(format!("PKS scan_columns failed: {e}").into())
+                    })?
+            } else {
+                provider
+                    .storage
+                    .scan_columns_pruned(&provider.table, &names, &hints)
+                    .map_err(|e| {
+                        DataFusionError::External(format!("PKS scan_columns failed: {e}").into())
+                    })?
+            };
             (chunks, target_fields.to_vec(), schema)
         };
     let _ = mem_projection; // 投影索引已由 projected/空投影分支消化，不再下传

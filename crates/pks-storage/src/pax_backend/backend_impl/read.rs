@@ -249,6 +249,91 @@ impl PaxBackend {
         Ok(chunks)
     }
 
+    /// C-2（2026-10-21）：带 JSON 键 GIN 探测的列直出（eager 路径，lazy 流剪枝
+    /// 的 eager 对应面）。
+    ///
+    /// 与 `scan_columns_pruned__shell` 同管线，差异：表锁临界区内对探测列
+    /// **预建 posting**（`compute_gin`，随块可重建——eager 的 `scan_columns_impl`
+    /// 持 `&self` 不可在块循环内建），再把 (列索引, 探测) 传给
+    /// `scan_columns_pruned_with_gin` 做候选集行掩码。热区 buffer 行无 posting，
+    /// 照旧全量追加（FilterExec 兜底）。探测列不在本表 → 丢弃该探测（保守多扫）。
+    pub(crate) fn scan_columns_pruned_gin__shell(
+        &self,
+        table: &str,
+        fields: &[String],
+        hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
+        gin_probes: &[pks_common::storage_backend::GinProbe],
+    ) -> PksResult<Vec<pks_common::storage_backend::ColumnarChunk>> {
+        // 1. 热区投影行先行（同 scan_columns_pruned__shell）
+        let hot_rows = self.scan_projected_bitcask(table, fields)?;
+        if !hot_rows.is_empty() {
+            self.touch_heat(table);
+        }
+        let hot_keys: std::collections::HashSet<i64> = hot_rows.iter().map(|r| r.key).collect();
+
+        // 2. pax 列直出（带剪枝 + GIN 预建）
+        self.promote_warm_blocks(table);
+        let (pax_chunks, schema_names, schema_types) = {
+            let Some(table_arc) = self.tables.get(table) else {
+                return Err(PksError::TableNotFound(table.to_string()));
+            };
+            let mut t = table_arc.lock();
+            // 探测列名 → 列索引（表外列丢弃）；探测列 posting 预建（一次全块）
+            let mut resolved: Vec<(usize, pks_common::storage_backend::GinProbe)> = Vec::new();
+            for probe in gin_probes {
+                if let Some(&ci) = t.field_index.get(&probe.column) {
+                    for block in t.blocks.iter_mut() {
+                        if let Some(col) = block.columns.get_mut(ci)
+                            && col.gin.is_none()
+                        {
+                            col.compute_gin(&block.keys);
+                        }
+                    }
+                    resolved.push((ci, probe.clone()));
+                }
+            }
+            (
+                t.scan_columns_pruned_with_gin(fields, &hot_keys, hints, &resolved),
+                t.field_names.clone(),
+                t.field_types.clone(),
+            )
+        };
+
+        // 3. 热区行转列追加（无 posting，不参与 GIN 剪枝——FilterExec 兜底）
+        let mut chunks = pax_chunks;
+        if !hot_rows.is_empty() {
+            let field_names: Vec<String> = if fields.is_empty() {
+                hot_rows
+                    .first()
+                    .map(|r| (*r.field_names).clone())
+                    .unwrap_or_default()
+            } else {
+                fields.to_vec()
+            };
+            chunks.push(pks_common::storage_backend::ColumnarChunk::from_rows(
+                hot_rows,
+                &field_names,
+            ));
+        }
+        upgrade_chunk_decimal_columns(&mut chunks, &schema_names, &schema_types);
+        Ok(chunks)
+    }
+
+    /// C-2（2026-10-21）：eager 路径带 JSON 键 GIN 探测的列直出（pub 门面）。
+    ///
+    /// scan_impl downcast `PaxBackend` 后直调（与 `lazy_chunk_stream` 同款
+    /// 模式）；非 PaxBackend 存储走 trait `scan_columns_pruned` 原路径（探测
+    /// 弃用，FilterExec 兜底）。
+    pub fn scan_columns_pruned_with_gin(
+        &self,
+        table: &str,
+        fields: &[String],
+        hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
+        gin_probes: &[pks_common::storage_backend::GinProbe],
+    ) -> PksResult<Vec<pks_common::storage_backend::ColumnarChunk>> {
+        self.scan_columns_pruned_gin__shell(table, fields, hints, gin_probes)
+    }
+
     pub(crate) fn scan_keys_pruned__shell(
         &self,
         table: &str,

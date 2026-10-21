@@ -174,3 +174,58 @@ fn gin_probe_column_unprojected_falls_back() {
     let keys = drain(&stream);
     assert_eq!(keys.len(), 100, "投影外探测弃用 = 全量放行（FilterExec 兜底）");
 }
+
+/// C-2（2026-10-21）：eager 路径同款剪枝——`scan_columns_pruned_with_gin`
+/// （盘载 load_blocks_v5 已按 json_gin 标记预建 posting，shell 兜底补建）。
+#[test]
+fn gin_probe_eager_scan_prunes() {
+    let dir = tempfile::tempdir().unwrap();
+    make_lazy_dir(dir.path(), 100);
+    let b = PaxBackend::open_path(dir.path()).expect("open_path eager");
+
+    let fields = vec!["id".to_string(), "data".to_string()];
+    let hints: HashMap<String, pks_common::storage_backend::RangeHint> = HashMap::new();
+
+    // 无探测基线：全量 100 行
+    let full = b
+        .scan_columns_pruned("gin_t", &fields, &hints)
+        .expect("scan_columns_pruned");
+    let full_keys: Vec<i64> = full.iter().flat_map(|c| c.keys.iter().copied()).collect();
+    assert_eq!(full_keys.len(), 100, "无探测 = 全量");
+
+    // ? 'a'：候选 = 偶数行（eager 块循环候选掩码 + 干净块共享禁用回退 gather）
+    let probe_a = GinProbe {
+        column: "data".into(),
+        keys: vec!["a".into()],
+        all: true,
+    };
+    let chunks = b
+        .scan_columns_pruned_with_gin("gin_t", &fields, &hints, &[probe_a])
+        .expect("scan_columns_pruned_with_gin");
+    let mut pruned: Vec<i64> = chunks
+        .iter()
+        .flat_map(|c| c.keys.iter().copied())
+        .collect();
+    pruned.sort_unstable();
+    assert_eq!(
+        pruned,
+        full_keys.iter().filter(|k| *k % 2 == 0).copied().collect::<Vec<_>>(),
+        "eager 剪后行集 = 键 'a' 候选（偶数行），不漏行"
+    );
+    assert_eq!(pruned.len(), 50, "真剪了（100 → 50）");
+
+    // 投影列序 = fields 传入序：行键与 data 列值对拍（偶数行 data 含 "a" 键）
+    for chunk in &chunks {
+        let ci = chunk
+            .field_names
+            .iter()
+            .position(|n| n == "data")
+            .expect("投影含 data 列");
+        for r in 0..chunk.num_rows() {
+            let key = chunk.keys[r];
+            assert_eq!(key % 2, 0, "候选行必为偶数键");
+            let v = chunk.columns[ci].get_compact(r).to_string();
+            assert!(v.contains("\"a\""), "行 {key} data 应含键 a：{v}");
+        }
+    }
+}

@@ -3192,6 +3192,11 @@ impl PksSqlRouter {
                 if let Some(super::domains::TypeDef::Enum { labels }) = reg.user_type(&key) {
                     crate::sql_compat::math_functions::mirror_enum_labels(&key, &labels);
                 }
+                // 复合类型字段表镜像（plan65 S6）：record 族函数（json_populate_record
+                // 等）的改写层按类型名取字段表，无 PksDb 槽——同 ENUM_MIRROR 机制。
+                if let Some(super::domains::TypeDef::Composite { attributes }) = reg.user_type(&key) {
+                    super::domains::mirror_composite_type(&key, &attributes);
+                }
                 tracing::info!(r#type = %key, "CREATE TYPE 已登记");
                 return Ok(RouteResult::DataFusion(vec![]));
             }
@@ -4269,6 +4274,18 @@ impl PksSqlRouter {
             .collect::<Option<Vec<_>>>()
     }
 
+    /// C-1 映射的非 sql-compat 兜底镜像（仅 lib 无 feature 编译用；测试/生产
+    /// 均走 `sql_compat::ddl::map_pg_index_method` 单一实现——复用铁律）。
+    #[cfg(not(feature = "sql-compat"))]
+    fn map_pg_index_method_fallback(am: &str) -> Result<Option<String>, String> {
+        match am.to_ascii_lowercase().as_str() {
+            "btree" | "hash" | "gin" => Ok(Some(am.to_ascii_lowercase())),
+            "gist" | "spgist" => Ok(Some("fulltext".into())),
+            "brin" => Ok(None),
+            other => Err(format!("unsupported index method USING {other}")),
+        }
+    }
+
     /// #3 索引 MVP：CREATE INDEX 语句处理。
     ///
     /// 仅受理单列等值索引；UNIQUE / 表达式 / 多列 / CONCURRENTLY / INCLUDE /
@@ -4337,26 +4354,33 @@ impl PksSqlRouter {
             None => None,
             Some(IndexType::BTree) => Some("btree".to_string()),
             Some(IndexType::Hash) => Some("hash".to_string()),
-            Some(IndexType::GIN) => Some("gin".to_string()), // C-2 语法通道（sqlparser 0.62 变体名 GIN）
-            Some(IndexType::Custom(obj)) => {
-                let m = obj.value.to_lowercase();
-                if m == "btree" || m == "hash" {
-                    Some(m)
-                } else if m == "gin" {
-                    // C-2 语法通道（2026-10-21）：USING gin → JSON 键 GIN。
-                    // 透传给引擎 create_index（校验列类型 Json/Array 并翻转
-                    // json_gin 标记）；gist/spgist/brin 路由面对齐仍挂账（C-1 注）。
-                    Some(m)
-                } else {
-                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
-                        format!("unsupported index method USING {m} (only btree/hash/gin supported)"),
-                    )));
-                }
-            }
             Some(other) => {
-                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
-                    format!("unsupported index method USING {other:?} (only btree/hash/gin supported)"),
-                )));
+                // 提取访问方法名 → **复用 C-1 单一映射实现**（sql-compat ddl，
+                // 2026-10-21 复用铁律：DSQP native 与本通道共用，防口径漂移）。
+                // gin → 透传（引擎翻转 json_gin，见 create_index 4.5）；gist/
+                // spgist → fulltext 登记；brin → None（ZoneMap 自动）。
+                let am: String = match other {
+                    IndexType::GIN => "gin".into(),
+                    IndexType::GiST => "gist".into(),
+                    IndexType::SPGiST => "spgist".into(),
+                    IndexType::BRIN => "brin".into(),
+                    IndexType::Custom(obj) => obj.value.clone(),
+                    _ => {
+                        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                            format!("unsupported index method USING {other:?}"),
+                        )))
+                    }
+                };
+                #[cfg(feature = "sql-compat")]
+                let mapped = crate::sql_compat::ddl::map_pg_index_method(&am);
+                #[cfg(not(feature = "sql-compat"))]
+                let mapped = map_pg_index_method_fallback(&am);
+                match mapped {
+                    Ok(v) => v,
+                    Err(e) => {
+                        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(e)))
+                    }
+                }
             }
         };
 
