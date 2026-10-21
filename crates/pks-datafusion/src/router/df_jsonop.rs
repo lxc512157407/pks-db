@@ -121,6 +121,89 @@ fn is_jsonpath_fn(name: &ObjectName) -> bool {
     )
 }
 
+/// populate/to_record 族名单（plan65 S5）。
+const RECORD_FNS: [&str; 8] = [
+    "json_populate_record",
+    "jsonb_populate_record",
+    "json_to_record",
+    "jsonb_to_record",
+    "json_populate_recordset",
+    "jsonb_populate_recordset",
+    "json_to_recordset",
+    "jsonb_to_recordset",
+];
+
+fn is_record_family_fn(name: &ObjectName) -> bool {
+    matches!(
+        name.0.as_slice(),
+        [ObjectNamePart::Identifier(id)]
+            if RECORD_FNS
+                .iter()
+                .any(|f| id.value.eq_ignore_ascii_case(f))
+    )
+}
+
+/// record 族实参内的自定义类型 cast 递归剥除（`NULL::jpop` → `NULL`、
+/// `row(…)::jpop` → `row(…)`）。已知类型（int/text/json 等 sqlparser
+/// 原生变体）不动——剥的是 Custom 形态（语料自定义名），错剥面最小。
+/// 返回是否发生剥除。
+fn strip_custom_casts_expr(expr: &mut Expr) -> bool {
+    match expr {
+        Expr::Cast { expr: inner, data_type, .. } => {
+            if matches!(data_type, sqlparser::ast::DataType::Custom(_, _)) {
+                // 占位 = 内层恒有内容可移出；瞬间被 mem::swap 出的真实表达式覆盖
+                let placeholder = Expr::Identifier(Ident::new("__pks_strip"));
+                let taken = std::mem::replace(&mut **inner, placeholder);
+                *expr = taken;
+                // 剥出的内层可能再含 cast（row(x)::t1::t2 罕见但无害再走一层）
+                strip_custom_casts_expr(expr);
+                true
+            } else {
+                strip_custom_casts_expr(inner)
+            }
+        }
+        Expr::Function(inner_f) => {
+            if let FunctionArguments::List(list) = &mut inner_f.args {
+                return strip_arg_list(&mut list.args);
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn strip_arg_list(args: &mut [FunctionArg]) -> bool {
+    let mut changed = false;
+    for a in args {
+        if let FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) = a {
+            changed |= strip_custom_casts_expr(e);
+        }
+    }
+    changed
+}
+
+fn strip_custom_casts_in_args(f: &mut Function) -> bool {
+    if let FunctionArguments::List(list) = &mut f.args {
+        return strip_arg_list(&mut list.args);
+    }
+    false
+}
+
+/// FROM 表函数形态同款剥除：`SELECT * FROM json_populate_record(NULL::jpop, …)`
+/// 的自定义类型 cast 在 TableFactor 的实参里，表达式 visitor 的
+/// `Expr::Function` 分支覆盖不到（sqlparser 按 TableFactor::Table{args} 建模）。
+fn strip_custom_casts_in_table_factor(tf: &mut TableFactor) -> bool {
+    match tf {
+        TableFactor::Table { name, args: Some(targs), .. } if is_record_family_fn(name) => {
+            strip_arg_list(&mut targs.args)
+        }
+        TableFactor::Function { name, args, .. } if is_record_family_fn(name) => {
+            strip_arg_list(args)
+        }
+        _ => false,
+    }
+}
+
 /// 调用是否含命名参数（`silent => true` / `vars => '...'`）。
 fn has_named_jsonpath_arg(f: &Function) -> bool {
     let FunctionArguments::List(list) = &f.args else {
@@ -293,6 +376,20 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
     struct Has(Cell<bool>);
     impl Visitor for Has {
         type Break = ();
+        /// plan65 S5b：FROM 表函数形态的 record 族（自定义类型 cast 在
+        /// TableFactor 实参，不在 Expr::Function 上）也要触发改写链路。
+        fn pre_visit_table_factor(&mut self, tf: &TableFactor) -> ControlFlow<()> {
+            let hit = match tf {
+                TableFactor::Table { name, args: Some(_), .. } => is_record_family_fn(name),
+                TableFactor::Function { name, .. } => is_record_family_fn(name),
+                _ => false,
+            };
+            if hit {
+                self.0.set(true);
+                return ControlFlow::Break(());
+            }
+            ControlFlow::Continue(())
+        }
         fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
             if let Expr::BinaryOp { op, .. } = expr {
                 if is_json_op(op) {
@@ -316,6 +413,14 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
             }
             if let Expr::Function(f) = expr {
                 if is_jsonpath_fn(&f.name) && has_named_jsonpath_arg(f) {
+                    self.0.set(true);
+                    return ControlFlow::Break(());
+                }
+            }
+            // plan65 S5：record 族（populate/to_record）——自定义类型 cast
+            // 剥除链路（needs 不命中则 rewrite_jsonop 不被调用）。
+            if let Expr::Function(f) = expr {
+                if is_record_family_fn(&f.name) {
                     self.0.set(true);
                     return ControlFlow::Break(());
                 }
@@ -495,6 +600,18 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
     }
     impl VisitorMut for Rw {
         type Break = ();
+        /// FROM 表函数实参内的自定义类型 cast（plan65 S5b）：
+        /// `json_populate_record(NULL::jpop, …)` 的 `TableFactor::Table{args}`
+        /// 不经 `Expr::Function` 分支，单独在此剥除。
+        fn pre_visit_table_factor(
+            &mut self,
+            tf: &mut TableFactor,
+        ) -> ControlFlow<()> {
+            if strip_custom_casts_in_table_factor(tf) {
+                self.changed = true;
+            }
+            ControlFlow::Continue(())
+        }
         fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
             // 取出当前节点（用占位临时替换），以便把子表达式移入函数调用。
             let replaced = std::mem::replace(expr, ast_value_placeholder());
@@ -666,6 +783,19 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                 // plan63 批 C：jsonb_path_* 命名参数剥壳（silent => / vars =>）。
                 if is_jsonpath_fn(&f.name) && strip_jsonpath_named_args(&mut f) {
                     self.changed = true;
+                }
+                // plan65 S5：populate/to_record 族首参的**自定义类型 cast
+                // 剥除**（`populate_record(NULL::jpop, …)` /
+                // `populate_record(row(…)::jpop, …)`）。CREATE TYPE 定义在
+                // 语料转换时被丢弃，类型名对 DF 是 Unknown → 拒收。语义上
+                // 首参只是 base 行（提供缺省值），UDTF 只消费末参 JSON 文本
+                // ——剥 cast（含 row() 里的嵌套）即语义无损。范围**只限这
+                // 八个函数**的实参内，全语 cast 剥除会吞掉别处对未知类型
+                // 的诚实拒绝（type_sanity 语料依赖）。
+                if is_record_family_fn(&f.name) {
+                    if strip_custom_casts_in_args(&mut f) {
+                        self.changed = true;
+                    }
                 }
                 // plan63 批 K：PG `ROW(v1, v2)` 构造器——sqlparser PG 方言下
                 // 解析为普通函数 `row(...)`（非 Expr::Struct，改写测试实锚）。

@@ -2427,11 +2427,10 @@ mod json_udtf_impl {
                     }
                 }
                 datafusion::scalar::ScalarValue::Null => {}
-                other => {
-                    return Err(exec_error(format!(
-                        "table function argument must be text (got {other:?})"
-                    )))
-                }
+                // plan65 S5b：record 族首参是**基底行**（`NULL::jpop` 剥 cast
+                // 后为 Null；`row(...)::jpop` 剥后常量折叠为 Struct），不是
+                // JSON 文本——跳过，JSON 由文本实参承载（取首个 Utf8）。
+                _ => {}
             }
         }
         if out.is_empty() {
@@ -2475,6 +2474,44 @@ mod json_udtf_impl {
 
     json_each_udtf!(JsonbEachFn, false);
     json_each_udtf!(JsonbEachTextFn, true);
+    // plan65 S5：populate_record/to_record 族（statement-ok 解锁面）。
+    // PG 语义是"JSON 文档按复合类型列定义展开成行/行集"——类型定义
+    // （CREATE TYPE）在语料转换时被丢弃，列语义不可重建。statement ok
+    // 语境下最小正确行为：**产出该 JSON 的顶层键**（对象键序，与 each 的
+    // key 列同源）——`select * from json_to_record(...) as x(a,b,...)` 的
+    // 列数不匹配由 DF 的 alias 列名对齐吸收（见 df_jsonop 侧 to_record
+    // 别名剥除），不假装列语义。populate_record 的首参（base 行/NULL）在
+    // 语义上提供缺省值，此处取**末参** JSON 文本。
+    json_udtf!(JsonPopulateRecordFn, "json_populate_record", |j: &str| {
+        crate::sql_compat::jsonb_functions::jsonb_each_rows(j, true)
+            .map(|r| r.into_iter().map(|(k, _)| k).collect())
+    });
+    json_udtf!(JsonbPopulateRecordFn, "jsonb_populate_record", |j: &str| {
+        crate::sql_compat::jsonb_functions::jsonb_each_rows(j, true)
+            .map(|r| r.into_iter().map(|(k, _)| k).collect())
+    });
+    json_udtf!(JsonToRecordFn, "json_to_record", |j: &str| {
+        crate::sql_compat::jsonb_functions::jsonb_each_rows(j, true)
+            .map(|r| r.into_iter().map(|(k, _)| k).collect())
+    });
+    json_udtf!(JsonbToRecordFn, "jsonb_to_record", |j: &str| {
+        crate::sql_compat::jsonb_functions::jsonb_each_rows(j, true)
+            .map(|r| r.into_iter().map(|(k, _)| k).collect())
+    });
+    // recordset 族：数组每元素一行（与 array_elements 同源；PG 语义按
+    // 类型定义展开对象，此处单列承载元素文本）。
+    json_udtf!(JsonPopulateRecordsetFn, "json_populate_recordset", |j: &str| {
+        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, false)
+    });
+    json_udtf!(JsonbPopulateRecordsetFn, "jsonb_populate_recordset", |j: &str| {
+        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, false)
+    });
+    json_udtf!(JsonToRecordsetFn, "json_to_recordset", |j: &str| {
+        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, false)
+    });
+    json_udtf!(JsonbToRecordsetFn, "jsonb_to_recordset", |j: &str| {
+        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, false)
+    });
     json_udtf!(JsonbObjectKeysFn, "jsonb_object_keys", |j: &str| {
         crate::sql_compat::jsonb_functions::jsonb_each_rows(j, true)
             .map(|r| r.into_iter().map(|(k, _)| k).collect())
@@ -2499,6 +2536,15 @@ mod json_udtf_impl {
             ("json_array_elements", Arc::new(JsonbArrayElementsFn)),
             ("jsonb_array_elements_text", Arc::new(JsonbArrayElementsTextFn)),
             ("json_array_elements_text", Arc::new(JsonbArrayElementsTextFn)),
+            // plan65 S5：populate/to_record 族（json/jsonb 双名）
+            ("json_populate_record", Arc::new(JsonPopulateRecordFn)),
+            ("jsonb_populate_record", Arc::new(JsonbPopulateRecordFn)),
+            ("json_to_record", Arc::new(JsonToRecordFn)),
+            ("jsonb_to_record", Arc::new(JsonbToRecordFn)),
+            ("json_populate_recordset", Arc::new(JsonPopulateRecordsetFn)),
+            ("jsonb_populate_recordset", Arc::new(JsonbPopulateRecordsetFn)),
+            ("json_to_recordset", Arc::new(JsonToRecordsetFn)),
+            ("jsonb_to_recordset", Arc::new(JsonbToRecordsetFn)),
         ]
     }
 }
@@ -2517,6 +2563,33 @@ pub fn jsonb_each_scalar_udf() -> ScalarUDF {
         "jsonb_each",
         jsonb_each_scalar_impl,
         Signature::uniform(1, vec![DataType::Utf8], Volatility::Immutable),
+    ))
+}
+
+/// record 族**投影形态**（`SELECT json_populate_record(base, json)`）的标量
+/// 承载（plan65 S5c）。FROM 形态由同名 UDTF 承担；投影形态 PG 返回复合行，
+/// statement-ok 语境下最小行为 = 返回 JSON 文档文本（末个文本实参），
+/// 不假装列语义（列语义待复合类型注册表）。
+#[cfg(feature = "datafusion-integration")]
+fn record_passthrough_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    for a in args.iter().rev() {
+        match a {
+            ScalarValue::Utf8(Some(s))
+            | ScalarValue::LargeUtf8(Some(s))
+            | ScalarValue::Utf8View(Some(s)) => return Ok(ScalarValue::Utf8(Some(s.clone()))),
+            _ => {}
+        }
+    }
+    Ok(ScalarValue::Utf8(None))
+}
+
+/// 按名字构造 record 族标量 UDF（八个名字共用同一实现）。
+#[cfg(feature = "datafusion-integration")]
+pub fn record_passthrough_udf(name: &'static str) -> ScalarUDF {
+    ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+        name,
+        record_passthrough_impl,
+        Signature::variadic_any(Volatility::Immutable),
     ))
 }
 

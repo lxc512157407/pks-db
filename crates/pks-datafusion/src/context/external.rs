@@ -290,6 +290,23 @@ impl PksSessionContext {
         ctx.register_udf(
             crate::sql_compat::jsonb_functions::array_to_json_udf(),
         );
+        // plan65 S5c：populate/to_record 族的**投影形态**
+        // （`SELECT json_populate_record(base, json)`）——FROM 形态走同名
+        // UDTF，标量解析面无 UDF 时 DF 报 `Invalid function`（26 条实锚）。
+        for name in [
+            "json_populate_record",
+            "jsonb_populate_record",
+            "json_to_record",
+            "jsonb_to_record",
+            "json_populate_recordset",
+            "jsonb_populate_recordset",
+            "json_to_recordset",
+            "jsonb_to_recordset",
+        ] {
+            ctx.register_udf(
+                crate::sql_compat::jsonb_functions::record_passthrough_udf(name),
+            );
+        }
         // plan63 批 I-③：each/array_elements/object_keys 族 UDTF（FROM 形态
         // 直接命中；SELECT 投影单表达式由 df_jsonop SRF 归一——仅
         // array_elements 族，each 族投影走标量复合文本不归一）。

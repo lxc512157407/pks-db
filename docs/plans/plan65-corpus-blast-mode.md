@@ -483,3 +483,76 @@ parse_sql 变动影响 `@@` 解析形态致 `needs_jsonop_rewrite` 不命中，�
 
 **验证**：multi_value_basic +16x；`cargo check -p pks-datafusion --lib`
 0 error；MEMBER OF 指纹清零。
+
+### 2026-10-21 S5/S5b/S5c 复合类型消费面：record 族 UDTF/标量 + 自定义类型 cast 剥除
+
+**先验证后动手**（承接"别的窗口有做复合类型吗"的交叉验证）：
+- 复合类型现状（代码实证，非印象）：`router/domains.rs:271-274` 对
+  `UserDefinedTypeRepresentation::Composite` **显式拒绝**（注释写明需行类型
+  语义支撑）；ENUM 已支持且 `math_functions/enum_functions.rs:19` 有
+  "CREATE TYPE 落账时同步镜像进程级全局"的先例；`TypeRegistry` 是实例级
+  （挂 `PksDb`，`pks-engine/src/lib.rs:251` 记录其库级作用域）。他窗口 WIP
+  域 = pgwire/mywire（BATCH-110 真驱动）+ PG 全文检索（untracked
+  `parser/rewrite_pg_fulltext.rs`/`rewrite_lateral.rs`），**复合类型无人做**。
+- 语料普查：json.slt/jsonb.slt 的 record 族（populate/to_record 八名）
+  262 条，全部 `statement ok`（无 query 结果期望）——最小正确面 = 语句不报错。
+- 错误链三截：①`Unsupported SQL type jpop/jsrec/jsbrec/jbpop*`（自定义类型
+  cast 进 DF 规划层即炸）；②`table function 'json_to_record' not found` /
+  `Invalid function 'json_populate_record'`（八名未注册，FROM 与投影两形态）；
+  ③首参基底行 `row(…)::jpop` 剥 cast 后为 Struct 常量，被 UDTF 参数校验拒收。
+- 语料转换器缺陷（本轮发现，未在 S5 修）：`scripts/pg_regress_to_slt.py:42`
+  的 `SKIP_LINE` 只丢 `CREATE TYPE name AS (` **头行**，多行定义的字段体
+  残留为孤体语句（json.slt:620-638 / jsonb.slt 同款），是 generator 的
+  整段跳过缺口，记入 S6。
+
+**实施**：
+- `pks-sql-compat/jsonb_functions.rs`：`json_udtf!` 注册八名 UDTF
+  （populate/to_record × json/jsonb × record/recordset；record 族产 JSON
+  顶层键、recordset 族按数组元素行）；`split()` 对非文本实参（Null/Struct
+  基底行）跳过而非报错；新增 `record_passthrough_udf(name)` 八名标量 UDF
+  （投影形态承载 JSON 文档文本）。
+- `pks-datafusion/router/df_jsonop.rs`：`RECORD_FNS` 名单 + 触发点
+  （`Expr::Function` 与 **TableFactor** 两形态）；`Expr` 实参内与 **FROM
+  表函数实参**（`TableFactor::Table{args}`）内 Custom cast 递归剥除
+  （`NULL::jpop`→NULL、`row(…)::jpop`→row(…)）；范围**只限八名实参**——
+  全语剥除会吞掉别处对未知类型的诚实拒绝（type_sanity 语料依赖）。
+- `pks-datafusion/context/external.rs`：八名标量 UDF 注册。
+
+**效果**（当前语料 1,140 条 statements，三段 ledger 递进）：
+
+| 文件 | S5 前 | S5（UDTF+Expr cast） | +S5b（FROM cast） | +S5c（投影标量） |
+|:--|--:|--:|--:|--:|
+| json.slt | 106 ok / 220 err | 121 / 205 | 135 / 191 | **148 / 178** |
+| jsonb.slt | 491 / 323 | 504 / 310 | 517 / 297 | **530 / 284** |
+| 合计 | 597 / 543 | 625 / 515 | 652 / 488 | **678 / 462（+81）** |
+
+口径注：json.slt 前值 = `target/slt-ledger-s5probe`（当前语料直接探针）；
+jsonb.slt 前值 = **S5 前构建的旧 runner 二进制**
+（`slt_corpus_runner-472676d9`，10-21 01:27）跑当前语料
+（`target/slt-ledger-s5probe-jsonb`）——同语料同 runner 逻辑的差即本批；
+该旧二进制早于他窗口 672d02131 的解析改动，jsonb 面可能有 ±，按绝对值登记。
+中间态 s5c/s5d/s5e ledger 均留档；S5c 增量 +26 与预测完全一致（全是投影
+`Invalid function` 清零，无被掩盖的回归）。
+
+**指纹清零**：`Unsupported SQL type jpop/jsrec/jsbrec/jbpop*` 归零（仅剩
+REGCLASS 2，非本族）；`table function 'json_to_record(set)' not found`
+17→0；`Invalid function 'json_populate_record(set)'` 26→0。
+
+**残余与下一批立项依据**（`slt-ledger-s5e` 指纹）：
+- `Schema error: No field named <列>` 162 条，其中 **144 条是复合类型字段名**
+  （ia 14/js 14/jsb 14/ia3 12/ca 10/ia2 10/rec 10/reca 10/c 8/ia1 8/ia1d 8/
+  jsa 8/ta 8/i 6/ia2d 4）——UDTF 只产 JSON 顶层键，`SELECT ia` 需要类型字段表。
+  下一批（S6）设计：`TypeRegistry` 增 Composite 定义（复用枚举的进程级镜像
+  先例）→ df_jsonop 把 `NULL::jpop` 改写为携带类型名的标记字面量 →
+  record UDTF 按字段表建多列 schema（JSON 缺键 → NULL）→ 转换器整段保留
+  `CREATE TYPE ... AS (...)`（修 SKIP_LINE 只丢头行的孤体缺陷）。
+- `UPDATE ... SET col['k'] = v` 34 条（`Expected: =, found: [ at 1:42`）——
+  jsonb 下标赋值改写面（`jsonb_set`），独立小批。
+- `json_to_tsvector/jsonb_to_tsvector` 42 + `ts_headline` 14——他窗口 PG
+  全文检索 WIP（`rewrite_pg_fulltext.rs` untracked），本窗避让。
+- 零散：json_object 变参 14 / `-> NULL` 应返回 NULL 8 / json_array_length 8 /
+  `SET LOCAL TIME ZONE` 4 / pg_column_size 5 / jsonb_set 命名参数 4。
+
+**验证**：`cargo check -p pks-datafusion --lib` 0 error；两文件 SLT 三阶段
+对拍如上；record 族 `Invalid function`/`Unsupported SQL type` 指纹全清。
+
