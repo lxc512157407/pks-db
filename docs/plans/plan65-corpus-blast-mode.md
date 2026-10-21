@@ -20,7 +20,7 @@
 | MySQL suite sys_vars | 739 文件 | **79.2%**（2,293/2,894） | 10-17 19:44 | `slt-ledger-suite-sysvars-v4` |
 | TiDB mtr（含 subdir） | 406 文件 | 73.7% / 75.0%（stmt） | 10-08/10-09 | `-v1`（此后无全量重跑） |
 | pgvector | 14 文件 | **99.4%**（359/361 query；stmt 473/473） | 10-09 00:18 | `slt-ledger-pgvector-v12` |
-| pg-regress | 210 文件 | **新语料 v19 基线（2026-10-21）：query 1,971/7,572 = 26.0%**；statements 15,018/25,550 = 58.8% | 10-21 14:20 | `slt-ledger-s7b-full`（v18 `slt-ledger-flush-full` 对照） |
+| pg-regress | 210 文件 | **新语料 v19 基线（2026-10-21，含 S8 下标读写）：query 1,972/7,572 = 26.0%**；statements 15,042/25,550 = 58.9% | 10-21 14:40 | `slt-ledger-s8-full`（v19 首测 `slt-ledger-s7b-full`） |
 
 **口径警示（三条）**：
 1. 表内数字全部是「最新已记录」而非「当前代码实测」——最晚的也停在 10-17，此后代码落过
