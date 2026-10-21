@@ -36,6 +36,8 @@ pub mod pax_blocks;
 #[cfg(test)]
 mod pax_blocks_tests;
 pub mod pax_lazy_stream;
+#[cfg(test)]
+mod gin_stream_prune_tests;
 mod pax_scan_filter;
 #[cfg(test)]
 mod pax_scan_more_tests;

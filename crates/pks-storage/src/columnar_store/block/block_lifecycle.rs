@@ -22,6 +22,7 @@ impl ColumnBlock {
             pending: Vec::with_capacity(BLOCK_SIZE),
             null_bitmap: Vec::with_capacity(BLOCK_SIZE),
             zone_map: None,
+            gin: None,
             encoding: Encoding::Plain,
             row_count: 0,
         }
@@ -43,6 +44,7 @@ impl ColumnBlock {
             pending: Vec::new(),
             null_bitmap: Vec::new(),
             zone_map: None,
+            gin: None,
             encoding: Encoding::Plain,
             row_count: 0,
         }
@@ -62,6 +64,7 @@ impl ColumnBlock {
             pending: Vec::new(),
             null_bitmap,
             zone_map: None,
+            gin: None,
             encoding: Encoding::Plain,
             row_count: n,
         }

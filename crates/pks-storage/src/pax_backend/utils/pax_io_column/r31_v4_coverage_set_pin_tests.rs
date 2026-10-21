@@ -271,6 +271,7 @@ fn cb_vals(cvs: Vec<crate::columnar_store::ColumnValue>) -> ColumnBlock {
         pending: Vec::new(),
         null_bitmap,
         zone_map: None,
+            gin: None,
         encoding: crate::columnar_store::Encoding::Plain,
         row_count: n,
     }
@@ -283,6 +284,7 @@ fn cb(t: TypedColumn) -> ColumnBlock {
         pending: Vec::new(),
         null_bitmap: vec![false; n],
         zone_map: None,
+            gin: None,
         encoding: crate::columnar_store::Encoding::Plain,
         row_count: n,
     }
@@ -300,6 +302,7 @@ fn cb_str(vals: Vec<&str>) -> ColumnBlock {
         pending: Vec::new(),
         null_bitmap,
         zone_map: None,
+            gin: None,
         encoding: crate::columnar_store::Encoding::Plain,
         row_count: n,
     }

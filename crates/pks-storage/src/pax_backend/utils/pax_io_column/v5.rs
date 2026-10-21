@@ -300,6 +300,7 @@ pub(crate) fn read_v5_forbp_column(
         pending: Vec::new(),
         null_bitmap,
         zone_map,
+        gin: None,
         encoding: Encoding::Plain,
         row_count: data_count,
     })

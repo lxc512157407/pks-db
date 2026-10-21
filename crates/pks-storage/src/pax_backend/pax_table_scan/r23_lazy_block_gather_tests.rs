@@ -72,7 +72,7 @@ fn r23_i4_nibble_gather() {
 
     let block = block_with_cols(vec![col], 4);
 
-    let chunk = lazy_block_chunk(&block, &entity2(), &[], &std::collections::HashSet::new());
+    let chunk = lazy_block_chunk(&block, &entity2(), &[], &std::collections::HashSet::new(), None);
 
     assert_eq!(chunk.keys, vec![1, 2, 3, 4]);
 
@@ -104,7 +104,7 @@ fn r23_missing_proj_col_and_exclude_keys() {
         &block,
         &entity2(),
         &["name".to_string()],
-        &std::collections::HashSet::new(),
+        &std::collections::HashSet::new(), None,
     );
 
     match &chunk.columns[0] {
@@ -121,7 +121,7 @@ fn r23_missing_proj_col_and_exclude_keys() {
 
     exclude.insert(2i64);
 
-    let chunk = lazy_block_chunk(&block, &entity2(), &[], &exclude);
+    let chunk = lazy_block_chunk(&block, &entity2(), &[], &exclude, None);
 
     assert_eq!(chunk.keys, vec![1, 3], "被覆盖键应剔除");
 }
@@ -147,7 +147,7 @@ fn r23_varstr_null_rows_gather() {
 
     exclude.insert(999i64);
 
-    let chunk = lazy_block_chunk(&block, &entity2(), &[], &exclude);
+    let chunk = lazy_block_chunk(&block, &entity2(), &[], &exclude, None);
 
     match &chunk.columns[0] {
         pks_common::storage_backend::ChunkColumn::VarStr { bytes, offsets, .. } => {
@@ -174,7 +174,7 @@ fn r23_uuid_fallback_gather() {
 
     let block = block_with_cols(vec![col], 2);
 
-    let chunk = lazy_block_chunk(&block, &entity2(), &[], &std::collections::HashSet::new());
+    let chunk = lazy_block_chunk(&block, &entity2(), &[], &std::collections::HashSet::new(), None);
 
     match &chunk.columns[0] {
         pks_common::storage_backend::ChunkColumn::Compact(vals) => {
@@ -202,6 +202,7 @@ fn r23_shared_arc_fast_path() {
         null_bitmap: vec![false; 3],
 
         zone_map: None,
+            gin: None,
 
         encoding: Encoding::Plain,
 
@@ -214,7 +215,7 @@ fn r23_shared_arc_fast_path() {
         &block,
         &entity2(),
         &["id".to_string()],
-        &std::collections::HashSet::new(),
+        &std::collections::HashSet::new(), None,
     );
 
     assert_eq!(chunk.columns.len(), 1);

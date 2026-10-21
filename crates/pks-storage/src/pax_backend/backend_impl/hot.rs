@@ -57,13 +57,14 @@ impl PaxBackend {
         table: &str,
         fields: &[String],
         hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
+        gin_probes: &[pks_common::storage_backend::GinProbe],
     ) -> PksResult<
         Option<(
             std::sync::Arc<crate::pax_backend::pax_lazy_stream::LazyChunkStream>,
             usize,
         )>,
     > {
-        self.build_lazy_stream(table, fields, hints, false)
+        self.build_lazy_stream(table, fields, hints, false, gin_probes)
     }
 
     /// 零投影（COUNT(*) 等）专用：fields 为空时全列跳帧不解压，keys 钉行数。
@@ -77,7 +78,7 @@ impl PaxBackend {
             usize,
         )>,
     > {
-        self.build_lazy_stream(table, &[], hints, true)
+        self.build_lazy_stream(table, &[], hints, true, &[])
     }
 
     /// P3（lazy DML）：lazy 表全表行枚举（chunk 流 → Row），覆盖磁盘 stable +
@@ -96,7 +97,7 @@ impl PaxBackend {
         };
         let names: Vec<String> = entity.fields.iter().map(|f| f.name.clone()).collect();
         let Some((stream, _)) =
-            self.build_lazy_stream(table, &names, &std::collections::HashMap::new(), false)?
+            self.build_lazy_stream(table, &names, &std::collections::HashMap::new(), false, &[])?
         else {
             return Ok(None);
         };
@@ -139,6 +140,7 @@ impl PaxBackend {
         fields: &[String],
         hints: &std::collections::HashMap<String, pks_common::storage_backend::RangeHint>,
         keys_only: bool,
+        gin_probes: &[pks_common::storage_backend::GinProbe],
     ) -> PksResult<
         Option<(
             std::sync::Arc<crate::pax_backend::pax_lazy_stream::LazyChunkStream>,
@@ -239,6 +241,7 @@ impl PaxBackend {
             table_owned,
             keys_only,
             col_hints,
+            gin_probes.to_vec(),
         );
         let partitions = stream.partitions();
         Ok(Some((std::sync::Arc::new(stream), partitions)))

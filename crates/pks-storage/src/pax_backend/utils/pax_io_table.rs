@@ -109,6 +109,14 @@ fn load_blocks_v5(
         }
         let (block, consumed) = read_pax_block_v5_from_slice(&data[*pos..], num_columns, None)?;
         *pos += consumed;
+        let mut block = block;
+        // C-2 存储层 JSON 键 GIN：v5 格式不序列化 posting（随列数据确定性重建），
+        // 盘载在此按块 keys 重建——崩溃恢复后索引即刻可用，无索引丢失风险。
+        for (col_idx, flag) in table.gin_flags.iter().enumerate() {
+            if *flag && let Some(col) = block.columns.get_mut(col_idx) {
+                col.compute_gin(&block.keys);
+            }
+        }
         let block_idx = table.blocks.len();
         for (offset, &key) in block.keys.iter().enumerate() {
             table.key_index.insert(key, (block_idx, offset));

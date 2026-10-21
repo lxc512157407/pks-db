@@ -50,6 +50,7 @@ pub(crate) fn read_v4_fixed_column(
         pending: Vec::new(),
         null_bitmap,
         zone_map,
+        gin: None,
         encoding: Encoding::Plain,
         row_count: data_count,
     })
@@ -133,6 +134,7 @@ pub(crate) fn read_v4_var_column(
         pending: Vec::new(),
         null_bitmap,
         zone_map,
+        gin: None,
         encoding: Encoding::Plain,
         row_count: data_count,
     })
@@ -278,6 +280,7 @@ pub(crate) fn read_v4_dict_column(
         pending: Vec::new(),
         null_bitmap,
         zone_map,
+        gin: None,
         encoding: Encoding::Plain,
         row_count: data_count,
     })

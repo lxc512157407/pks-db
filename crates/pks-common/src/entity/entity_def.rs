@@ -230,6 +230,11 @@ impl EntityDef {
         self.fields.iter().filter(|f| f.zone_map).collect()
     }
 
+    /// 应具有 JSON 键 GIN 倒排的字段（JSON/数组类型，C-2 存储层）。
+    pub fn gin_fields(&self) -> Vec<&FieldDef> {
+        self.fields.iter().filter(|f| f.json_gin).collect()
+    }
+
     /// 需要自动向量化的文本字段。
     ///
     /// 标记了 `embed: true` 的字段，Insert 时自动生成嵌入向量到 `$vector`。

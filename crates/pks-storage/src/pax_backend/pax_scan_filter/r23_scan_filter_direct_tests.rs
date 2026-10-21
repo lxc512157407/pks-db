@@ -28,6 +28,7 @@ fn i64_block(vals: Vec<i64>, deleted: Vec<bool>) -> PaxBlock {
             null_bitmap: vec![false; n],
 
             zone_map: None,
+            gin: None,
 
             encoding: Encoding::Plain,
 

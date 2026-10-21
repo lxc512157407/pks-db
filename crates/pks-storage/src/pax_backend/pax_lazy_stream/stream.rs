@@ -92,6 +92,11 @@ pub struct LazyChunkStream {
     /// 解出后（zone map 在块内列上）与 hint 求交，交空整块跳过（省 chunk 物化
     /// 与下游 delta 排除）。构造时由 build_lazy_stream 从 RangeHint 表换算。
     col_hints: Vec<(usize, pks_common::storage_backend::RangeHint)>,
+    /// C-2 存储层 JSON 键 GIN 探测（列索引, GinProbe）——stable 块解出后对
+    /// 探测列按需建 posting（gin 不在盘上，随列数据确定性重建），探测得候选
+    /// PK 集做行级掩码（必要条件剪枝，FilterExec 兜底终判）。构造时解析列
+    /// 索引（投影外列未解出 → 丢弃该探测，保守多扫）。
+    gin_probes: Vec<(usize, pks_common::storage_backend::GinProbe)>,
 }
 
 impl LazyChunkStream {
@@ -107,6 +112,7 @@ impl LazyChunkStream {
         table: String,
         keys_only: bool,
         col_hints: Vec<(usize, pks_common::storage_backend::RangeHint)>,
+        gin_probes: Vec<pks_common::storage_backend::GinProbe>,
     ) -> Self {
         let tail_rows = tail.iter().map(|c| c.num_rows() as u64).sum();
         // 投影列索引：fields 空 = 全列；否则映射到实体字段位置（表外列滤除，
@@ -132,6 +138,26 @@ impl LazyChunkStream {
             Some((lo, hi)) if lo == hi && src.bloom_available() => Some(lo),
             _ => None,
         };
+        // C-2：GIN 探测列索引解析。keys_only（0 列跳帧）无列数据可建 posting
+        // → 全丢；投影模式（projected_cols = Some）下探测列不在投影集 → 该列
+        // 未解出 → 丢弃该探测（保守多扫，FilterExec 兜底）；全列（None）全留。
+        let gin_probes_resolved: Vec<(usize, pks_common::storage_backend::GinProbe)> =
+            if keys_only {
+                Vec::new()
+            } else {
+                gin_probes
+                    .into_iter()
+                    .filter_map(|p| {
+                        let idx = entity.fields.iter().position(|f| f.name == p.column)?;
+                        if let Some(proj) = &projected_cols
+                            && !proj.contains(&idx)
+                        {
+                            return None;
+                        }
+                        Some((idx, p))
+                    })
+                    .collect()
+            };
         Self {
             src,
             block_cursor: AtomicUsize::new(0),
@@ -147,6 +173,7 @@ impl LazyChunkStream {
             projected_cols,
             stash: Mutex::new(VecDeque::with_capacity(PARALLEL_BATCH)),
             col_hints,
+            gin_probes: gin_probes_resolved,
         }
     }
 
@@ -279,6 +306,7 @@ impl LazyChunkStream {
                 match self.src.read_block_projected(i, key_range, projected) {
                     Ok(None) => Ok(None), // 剪枝跳过
                     Ok(Some(block)) => {
+                        let mut block = block;
                         // BATCH-15 八期：delta 空短路——delta_keys.is_empty() 时
                         // all() 恒 false（空集无元素可覆盖），逐 key HashSet 查询
                         // （块 keys 数量级 8192）整体跳过。只读查询 delta 恒空。
@@ -308,6 +336,46 @@ impl LazyChunkStream {
                                 return Ok(None);
                             }
                         }
+                        // C-2 存储层 JSON 键 GIN 剪枝（解块后、物化前）：对探测列
+                        // 按需建 posting（盘上无索引，随列数据确定性重建），探测得
+                        // 候选 PK 集。候选集是**必要条件**掩码——不在集合的行对谓词
+                        // 必假可剪，在集合的行由 FilterExec 兜底终判。任一探测列未
+                        // 解出（投影外）→ 放弃本块剪枝（保守多扫）。
+                        let mut gin_keep: Option<std::collections::HashSet<i64>> = None;
+                        if !self.gin_probes.is_empty() {
+                            let mut abandon = false;
+                            for (ci, probe) in &self.gin_probes {
+                                let set = match block.columns.get_mut(*ci) {
+                                    Some(col) => {
+                                        if col.gin.is_none() {
+                                            col.compute_gin(&block.keys);
+                                        }
+                                        col.gin
+                                            .as_ref()
+                                            .and_then(|g| g.candidate_set(&probe.keys, probe.all))
+                                    }
+                                    None => {
+                                        abandon = true;
+                                        break;
+                                    }
+                                };
+                                // 合取合并（多探测 = AND；单探测 None = 无约束）
+                                gin_keep = match (gin_keep, set) {
+                                    (None, s) => s,
+                                    (Some(mut acc), Some(s)) => {
+                                        acc.retain(|pk| s.contains(pk));
+                                        Some(acc)
+                                    }
+                                    (acc, None) => acc,
+                                };
+                                if gin_keep.as_ref().is_some_and(|s| s.is_empty()) {
+                                    return Ok(None); // 零候选，整块跳过
+                                }
+                            }
+                            if abandon {
+                                gin_keep = None;
+                            }
+                        }
                         if projected == Some(&[] as &[usize]) {
                             // keys_only：0 列 chunk，行数由 keys 携带（delta 行级排除照常）
                             Ok(Some(ColumnarChunk {
@@ -321,7 +389,13 @@ impl LazyChunkStream {
                                 field_names: Vec::new(),
                             }))
                         } else {
-                            let chunk = lazy_block_chunk(&block, entity, fields, delta_keys);
+                            let chunk = lazy_block_chunk(
+                                &block,
+                                entity,
+                                fields,
+                                delta_keys,
+                                gin_keep.as_ref(),
+                            );
                             Ok(Some(chunk))
                         }
                     }

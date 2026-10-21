@@ -89,7 +89,7 @@ fn r22_lazy_e2e_streams_rows_count() {
     // 子投影流
     let hints: HashMap<String, RangeHint> = HashMap::new();
     let (stream, _parts) = b2
-        .lazy_chunk_stream("users", &["name".to_string()], &hints)
+          .lazy_chunk_stream("users", &["name".to_string()], &hints, &[])
         .expect("stream")
         .expect("lazy 表应 Some");
     let chunks = drain(&stream);
@@ -130,7 +130,7 @@ fn r22_lazy_delta_tail_hints_iter() {
 
     let hints: HashMap<String, RangeHint> = HashMap::new();
     let (stream, _) = b2
-        .lazy_chunk_stream("users", &[], &hints)
+          .lazy_chunk_stream("users", &[], &hints, &[])
         .expect("stream")
         .expect("Some");
     let mut keys = std::collections::HashSet::new();
@@ -153,7 +153,7 @@ fn r22_lazy_delta_tail_hints_iter() {
         },
     );
     let (stream, _) = b2
-        .lazy_chunk_stream("users", &[], &rng)
+          .lazy_chunk_stream("users", &[], &rng, &[])
         .expect("stream")
         .expect("Some");
     let mut pruned = Vec::new();

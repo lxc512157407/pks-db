@@ -291,7 +291,7 @@ impl PaxBackend {
         Box<dyn Iterator<Item = PksResult<pks_common::storage_backend::ColumnarChunk>> + Send>,
         usize,
     )> {
-        match self.build_lazy_stream(table, fields, hints, false)? {
+        match self.build_lazy_stream(table, fields, hints, false, &[])? {
             Some((stream, partitions)) => Ok((
                 Box::new(crate::pax_backend::pax_lazy_stream::LazyChunkIter(stream)),
                 partitions,

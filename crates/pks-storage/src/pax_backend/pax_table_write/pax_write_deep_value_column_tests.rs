@@ -200,7 +200,7 @@ fn col_kind_classification_matrix() {
     use pks_common::entity::FieldType as FT;
     assert_eq!(ColKind::from_field_type(&FT::F64), ColKind::F64);
     assert_eq!(ColKind::from_field_type(&FT::Bool), ColKind::Bool);
-    for ft in [FT::String, FT::Bytes, FT::Json, FT::Enum { values: vec![] }] {
+    for ft in [FT::String, FT::Bytes, FT::Json, FT::Enum { values: vec![], is_set: false }] {
         assert_eq!(ColKind::from_field_type(&ft), ColKind::Str);
     }
     // Decimal→Str 关键防清零映射（TPC-H 2026-08-21 实锤：归 I64 会被

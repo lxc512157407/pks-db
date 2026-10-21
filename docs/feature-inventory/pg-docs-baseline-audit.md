@@ -273,6 +273,35 @@ MySQL 26.10 GA。**PKS-DB 证据锚点**：源码符号/语料/`feature_matrix_p
   - 切块边界（诚实标注，非 C-2 规划器接线缺口）：现有 `FieldPostingIndex`（倒排）是**整列等值**
     posting，服务 JSON **内部键** 需新建 JSON 键 GIN 倒排（高风险专项，见 §八 C-2 收尾）。
     AM→PKS 等价表：GIN→倒排/BM25、GiST→rtree+倒排、BRIN→ZoneMap、SP-GiST→倒排。
+- **C-2 最后一公里（存储层 JSON 键 GIN 倒排，已完成，2026-10-21）**：审计原标注的"高风险专项"
+  已落地——`@>`/`?`/`?|`/`?&` 现在真正据键 posting 命中，不再全表逐行求值。
+  - **建侧**：`GinPosting`（`columnar_store/block/block_gin.rs`）——键(规范化串)→行 PK 列表的
+    倒排，按列存于 `ColumnBlock.gin`。键空间 = `pks_common::storage_backend::gin_keys_for_row`
+    （建/查单一实现）：对象行→top-level 键；数组行→各元素规范串（字符串裸内容/数值 f64 域
+    文本（25 与 25.0 同键，对齐 PG numeric 等值）/嵌套数组递归下钻）；标量行→自身规范串。
+    JSON 列盘载解码产物实证是 `Str` 形态（VarLenBuffer JSON 文本）——`extract_gin_keys` 对
+    Str/Bytes 通道尝试 JSON 解析后走同一行规则。构建时机：`register_block` /
+    `register_blocks_batch`（rotate/recluster/buffer flush 全漏斗，`json_gin` 标记列）+
+    `load_blocks_v5`（盘载重建——**不序列化进 .pax**，随列数据确定性重建，零格式/回归风险，
+    崩溃恢复最坏仅重建绝非数据损坏）。posting 按 PK（行身份）索引，块内重排/软删不失效。
+  - **查侧**：`build_inverted_index_selections` 识别的包含谓词经 `gin_probes_from_selections`
+    解析探测键（JSON 数组/PG text-array 两形态，解析失败→弃用不剪不漏），`scan_impl` 传给
+    `lazy_chunk_stream` → `LazyChunkStream` 构造期解析探测列索引（keys_only/投影外列丢弃探测，
+    保守多扫）→ `fill_batch_stash` stable 块解出后对探测列**按需建 posting** →
+    `candidate_set`（`?|` 并集 / `?&`·`@>` 交集）→ 候选 PK 集作为**必要条件掩码**进
+    `lazy_block_chunk(gin_keep)` 行过滤（不候选必假可剪，候选行 FilterExec 兜底终判）；
+    交集空整块跳过（零解码收益沿 zone hints 同款管线）。零候选整剪 + 部分候选行剪。
+  - **测试**：`gin_probe.rs` 4（键空间规范化含嵌套下钻/数值域/标量自键）+
+    `block_gin.rs` 8（对象键/数组元素/标量自键/NULL跳过/candidate_set 交集并集/List 列/
+    字符串裸内容锚）+ `gin_stream_prune_tests` 3（端到端：? 键剪 100→50 不漏行、交集空
+    整剪、投影外探测弃用全量放行）+ `gin_probes_from_selections` 6（?/?|/?&/对象 @>/数组
+    @> 规范化、不可解析弃用）。`pax_lazy_tests` 14/14（含修复既有 `forbp` 字节审计测试的
+    三重 v5 布局漂移：文件头 32→40B（seq）、块头 block_len 自描述、deleted 位图 ceil(n/8)、
+    v5 帧头 enc_tag u8 前置——与本批次功能无关的既有测试债）。
+  - **诚实边界**：① eagers 路径（非 lazy 表）未接 GIN 剪枝（chunk 已物化，FilterExec 兜底，
+    语义无损仅少优化）；② `json_gin` 是 DDL 标记（`FieldDef.json_gin`）但当前未接 CREATE
+    INDEX 语法通道（实体图直设）；③ delta 尾块（写缓冲热行）不参与 GIN（无 posting，
+    FilterExec 兜底）。
 
 ### D. PL/pgSQL 解释器（已完成，2026-10-21）
 - 现状（旧）：`procedural.rs` 自研执行器支持 SQL 体函数/过程/触发器/游标，但**无 plpgsql 解释器**
@@ -305,8 +334,9 @@ MySQL 26.10 GA。**PKS-DB 证据锚点**：源码符号/语料/`feature_matrix_p
   / B `rewrite_pg_fulltext` / C-1 `map_pg_index_method` / **C-2 JSONB·数组 包含谓词倒排/ZoneMap
   索引选择接线** / **D PL/pgSQL 解释执行**。对外口径：审计 §七 的 60 项 ✗ 仅代表 PG *表面* 缺席，
   不等于能力缺席；A/B/C/D 已用改写器/兼容层/能力接线/解释器补齐表面，内核能力本身已在仓内。
-  - C-2 诚实边界：规划器"索引选择"接线已完成并测试（识别+携带进扫描计划+EXPLAIN 可见）；
-    存储层**持久化 JSON 键 GIN 倒排**（真正据键 posting 命中 `@>`/`?`）是现有 `FieldPostingIndex`
-    （整列等值 posting）之外的明确切块下一项——因现有倒排服务不了 JSON 内部键，须新建 JSON 键
-    posting 索引，即审计原标注的高风险专项，非 C-2 规划器接线缺口。
+  - C-2 诚实边界（2026-10-21 更新）：规划器"索引选择"接线 + **存储层 JSON 键 GIN 倒排**
+    均已完成并测试（见上文"C-2 最后一公里"）；`@>`/`?`/`?|`/`?&` 现据键 posting 真命中，
+    eager 路径/delta 尾块由 FilterExec 兜底（语义无损仅少优化）。剩余可选深化：GIN posting
+    序列化进 .pax（当前随列数据重建，已足够）、eager 路径接入、`json_gin` 的 CREATE INDEX
+    语法通道。
 

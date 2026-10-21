@@ -182,6 +182,12 @@ pub struct FieldDef {
     /// 仅对有序字段有意义（timestamp, 自增ID, 枚举）。
     #[serde(default)]
     pub zone_map: bool,
+    /// 为该 JSON/数组字段构建持久化 JSON 键 GIN 倒排（C-2 存储层）：插入/下刷时
+    /// 抽取 JSON top-level 键与数组元素建 posting（键→PK 集），`@>`/`?`/`?|`/`?&` 与
+    /// 数组 `&&`/`@>` 谓词据键命中候选集剪枝。与 indexed(整列等值)/zone_map(范围) 互补，
+    /// 是所有 JSON 包含谓词加速的真正落点。加在字段尾部 + serde(default)，理由同 auto_increment。
+    #[serde(default)]
+    pub json_gin: bool,
     /// 自动向量化：Insert 时自动将该文本字段的值嵌入为向量（存入 $vector）。
     /// 适用于 title / content / description 等文本字段。
     #[serde(default)]
@@ -224,6 +230,7 @@ impl Default for FieldDef {
             default: None,
             indexed: false,
             zone_map: false,
+            json_gin: false,
             embed: false,
             max_length: None,
             auto_increment: false,
@@ -425,6 +432,7 @@ mod tests {
             default_expr: None,
             indexed: true,
             zone_map: false,
+            json_gin: false,
             embed: false,
             max_length: Some(11),
             auto_increment: false,

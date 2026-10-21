@@ -61,6 +61,7 @@ mod r24_simd_fallback_tests {
             pending: Vec::new(),
             null_bitmap: vec![false; n],
             zone_map: None,
+            gin: None,
             encoding: crate::columnar_store::Encoding::Plain,
             row_count: n,
         }

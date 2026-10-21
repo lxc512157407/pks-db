@@ -15,6 +15,7 @@ fn i32_col(vals: Vec<i32>) -> ColumnBlock {
         null_bitmap: vec![false; n],
 
         zone_map: None,
+            gin: None,
 
         encoding: crate::columnar_store::Encoding::Plain,
 

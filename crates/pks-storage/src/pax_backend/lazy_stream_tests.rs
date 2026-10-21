@@ -70,7 +70,8 @@ mod lazy_stream_tests {
             vec![],         // 无 tail
             "ls".to_string(),
             false,
-            Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）
+            Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）,
+            vec![], // C-2：gin_probes（本测不涉及）
         );
 
         assert_eq!(stream.total_blocks(), blocks as usize);
@@ -107,7 +108,8 @@ mod lazy_stream_tests {
             vec![],
             "ls_range".to_string(),
             false,
-            Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）
+            Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）,
+            vec![], // C-2：gin_probes（本测不涉及）
         );
         let mut keys = Vec::new();
         while let Some(chunk) = stream.next_chunk() {
@@ -130,7 +132,8 @@ mod lazy_stream_tests {
             vec![],
             "ls_range2".to_string(),
             false,
-            Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）
+            Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）,
+            vec![], // C-2：gin_probes（本测不涉及）
         );
         let mut count = 0usize;
         while let Some(chunk) = stream.next_chunk() {
@@ -160,7 +163,8 @@ mod lazy_stream_tests {
             vec![],
             "ls_keys".to_string(),
             true,       // keys_only,
-            Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）
+            Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）,
+            vec![], // C-2：gin_probes（本测不涉及）
         );
         let mut rows = 0usize;
         while let Some(chunk) = stream.next_chunk() {
@@ -203,7 +207,8 @@ mod lazy_stream_tests {
             tail,
             "ls_tail".to_string(),
             false,
-            Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）
+            Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）,
+            vec![], // C-2：gin_probes（本测不涉及）
         );
         assert_eq!(stream.partitions(), src.num_blocks() + 1, "分区 = 块 + 尾");
         assert!(

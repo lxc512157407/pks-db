@@ -14,6 +14,7 @@ pub fn lazy_block_chunk(
     entity: &pks_common::entity::EntityDef,
     fields: &[String],
     exclude_keys: &std::collections::HashSet<i64>,
+    gin_keep: Option<&std::collections::HashSet<i64>>,
 ) -> pks_common::storage_backend::ColumnarChunk {
     use pks_common::storage_backend::ChunkColumn;
 
@@ -35,16 +36,21 @@ pub fn lazy_block_chunk(
     let field_types: Vec<pks_common::entity::FieldType> =
         entity.fields.iter().map(|f| f.field_type.clone()).collect();
 
-    // 行级排除（delta 覆盖键；空集 = 恒等序列，与 eager live 序列同构）
+    // 行级排除（delta 覆盖键 + C-2 GIN 候选集；空集/无探测 = 恒等序列，
+    // 与 eager live 序列同构）。GIN keep 是**必要条件**掩码：不在候选集的行
+    // 必假可剪，在候选集的行由 FilterExec 兜底终判。
     let live: Vec<usize> = (0..n)
-        .filter(|&o| !exclude_keys.contains(&block.keys[o]))
+        .filter(|&o| {
+            let k = block.keys[o];
+            !exclude_keys.contains(&k) && gin_keep.is_none_or(|s| s.contains(&k))
+        })
         .collect();
 
-    // plan38 S3 快路径：无 delta 排除（live = 全行恒等）时整列 Arc 共享直出
+    // plan38 S3 快路径：无任何行排除（live = 全行恒等）时整列 Arc 共享直出
     // （省 gather 逐值拷贝；TPC-H 全表扫恒命中）。lazy 块解压即消（deleted
     // 恒 false、pending 恒空），天然满足 shared_chunk_column 的干净块前提；
     // backing 不在共享集的列回退 gather，值映射语义零偏差。
-    if exclude_keys.is_empty() {
+    if exclude_keys.is_empty() && gin_keep.is_none() {
         let mut columns: Vec<ChunkColumn> = Vec::with_capacity(col_indices.len());
         let all_rows: Vec<usize> = (0..n).collect();
         for &col_idx in &col_indices {

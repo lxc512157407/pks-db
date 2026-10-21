@@ -32,7 +32,7 @@ fn backend_with_table(name: &str) -> PaxBackend {
 fn lazy_chunk_stream_unknown_table_none_or_err() {
     let b = PaxBackend::new();
     // 未知表：无 entity → build_lazy_stream 内部报 TableNotFound 或 None
-    let r = b.lazy_chunk_stream("ghost_tbl", &[], &Default::default());
+    let r = b.lazy_chunk_stream("ghost_tbl", &[], &Default::default(), &[]);
     assert!(r.is_err() || r.unwrap().is_none(), "未知表不 panic");
 }
 

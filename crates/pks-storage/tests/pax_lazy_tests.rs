@@ -307,7 +307,7 @@ fn lazy_parallel_stream_no_dup_no_miss() {
 
     let lazy = PaxBackend::open_path_lazy(dir.path()).unwrap();
     let (stream, partitions) = lazy
-        .lazy_chunk_stream("diff_t", &[], &HashMap::new())
+          .lazy_chunk_stream("diff_t", &[], &HashMap::new(), &[])
         .unwrap()
         .expect("lazy 表应产出并行流");
 
@@ -355,7 +355,7 @@ fn lazy_stream_estimated_rows_bounds() {
     let lazy = PaxBackend::open_path_lazy(dir.path()).unwrap();
     // ① 无 range：估算 = 全表（此处无 delta，tail 空）
     let (stream, _) = lazy
-        .lazy_chunk_stream("diff_t", &[], &HashMap::new())
+          .lazy_chunk_stream("diff_t", &[], &HashMap::new(), &[])
         .unwrap()
         .expect("lazy 表应产出并行流");
     assert_eq!(stream.estimated_rows(), rows_total as u64);
@@ -376,7 +376,7 @@ fn lazy_stream_estimated_rows_bounds() {
         },
     );
     let (pruned, _) = lazy
-        .lazy_chunk_stream("diff_t", &["id".to_string()], &hints)
+          .lazy_chunk_stream("diff_t", &["id".to_string()], &hints, &[])
         .unwrap()
         .expect("range 查询应产出并行流");
     let est = pruned.estimated_rows();
@@ -406,7 +406,7 @@ fn lazy_stream_estimated_rows_bounds() {
         },
     );
     let (empty, _) = lazy
-        .lazy_chunk_stream("diff_t", &["id".to_string()], &none)
+          .lazy_chunk_stream("diff_t", &["id".to_string()], &none, &[])
         .unwrap()
         .expect("空 range 查询应产出并行流");
     assert_eq!(empty.estimated_rows(), 0, "无交叠块时估算应为 0");
@@ -476,7 +476,7 @@ fn block_cache_hit_and_consistency() {
     let lazy = PaxBackend::open_path_lazy(dir.path()).unwrap();
     // 第一遍扫描（全部 miss，填充缓存）
     let (stream, _) = lazy
-        .lazy_chunk_stream("diff_t", &[], &HashMap::new())
+          .lazy_chunk_stream("diff_t", &[], &HashMap::new(), &[])
         .unwrap()
         .expect("lazy 流");
     let mut first_rows = 0usize;
@@ -489,7 +489,7 @@ fn block_cache_hit_and_consistency() {
 
     // 第二遍扫描（应命中缓存）：产物必须与首遍一致
     let (stream2, _) = lazy
-        .lazy_chunk_stream("diff_t", &[], &HashMap::new())
+          .lazy_chunk_stream("diff_t", &[], &HashMap::new(), &[])
         .unwrap()
         .expect("lazy 流 2");
     let mut second_rows = 0usize;
@@ -517,7 +517,7 @@ fn block_cache_disabled_path_unchanged() {
     materialize(dir.path(), 10_000, CompressionAlgo::Zstd);
     let lazy = PaxBackend::open_path_lazy(dir.path()).unwrap();
     let (stream, _) = lazy
-        .lazy_chunk_stream("diff_t", &[], &HashMap::new())
+          .lazy_chunk_stream("diff_t", &[], &HashMap::new(), &[])
         .unwrap()
         .expect("lazy 流");
     let mut rows = 0usize;
@@ -545,7 +545,7 @@ fn batch_decode_throughput_lineitem() {
     let _ = std::env::var("PKS_BLOCK_CACHE_MB").unwrap_or_default();
     let lazy = PaxBackend::open_path_lazy(&dir).unwrap();
     let (stream, _) = lazy
-        .lazy_chunk_stream("lineitem", &[], &std::collections::HashMap::new())
+          .lazy_chunk_stream("lineitem", &[], &std::collections::HashMap::new(), &[])
         .unwrap()
         .expect("lazy 流");
 
@@ -618,29 +618,32 @@ fn forbp_row(i: i64) -> JsonValue {
 /// 这是"确实验到了 v5 帧"的独立证据，与读回对拍互为正交）
 fn on_disk_enc_tag(pax_path: &Path, col_idx: usize) -> u32 {
     let bytes = std::fs::read(pax_path).unwrap();
-    // header: magic4 + version4 + blocks4 + cols4 + blocksize4 + reserved12
-    let mut pos = 32usize;
+    // v5 文件头 40B：magic4+version4+blocks4+cols4+block_rows4+block_bytes4
+    // +reserved4+seq8+flags2+reserved2（v4 时代 32B，plan46 加 seq 后 40B）
+    let mut pos = 40usize;
     // 字段名表：[len u32][bytes] × cols
     let n_cols = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
     for _ in 0..n_cols {
         let l = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
         pos += 4 + l;
     }
-    // 块 0：crc4 + row_count4 + keys(8×n) + deleted(n) + 列帧……
-    // 块行数从 header 块数推不出（尾块可短），直接读 row_count
+    // 块 0 头（write_pax_block_v5）：crc4 + block_len4（自描述）+ row_count4
+    // + keys(8n) + deleted 位图（ceil(n/8)——plan46 §4.2 bit-packed）。
+    // 此前 v4 老解析（32B 头 / 无 block_len / deleted 按 n 字节）三重漂移。
     pos += 4; // crc32
-    let row_count = u32::from_le_bytes(bytes[pos..pos + 4].try_into().unwrap()) as usize;
-    pos += 4 + 8 * row_count + row_count;
+    let row_count = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap()) as usize;
+    pos += 8 + 8 * row_count + row_count.div_ceil(8);
+    // 列帧（build_v5_frame）：enc_tag u8 + data_count u32 + frame_len u32
+    // （含 11B 公共头自身）+ phys u8 + flags u8 + body。此前按 v4 包装形态
+    // （[data_count u32][enc_tag u32][frame_len]）读——v5 帧无该包装。
     for ci in 0..n_cols {
-        let enc = u32::from_le_bytes(bytes[pos + 4..pos + 8].try_into().unwrap());
+        let enc = bytes[pos] as u32;
         if ci == col_idx {
             return enc;
         }
-        // 跳过该列帧：复用生产 skip 逻辑（同款解析，零复刻）
-        let skipped =
-            pks_storage::pax_backend::utils::skip_column_block_from_slice(&bytes[pos..])
-                .unwrap();
-        pos += skipped;
+        let frame_len =
+            u32::from_le_bytes(bytes[pos + 5..pos + 9].try_into().unwrap()) as usize;
+        pos += frame_len;
     }
     unreachable!("col_idx 越界")
 }

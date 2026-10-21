@@ -52,6 +52,9 @@ pub struct PaxTable {
     pub field_names_arc: Arc<Vec<String>>,
     /// 字段类型（schema 驱动写入快速路径，零推断一遍扫描）
     pub field_types: Vec<FieldType>,
+    /// C-2 存储层 JSON 键 GIN：与 field_names/field_types 平行的列级开关
+    /// （来自 EntityDef FieldDef.json_gin）。注册/盘载时对标记列建 posting。
+    pub gin_flags: Vec<bool>,
     /// field_name → field_index 映射
     pub field_index: FxHashMap<String, usize>,
     /// 主键字段名（plan61 P0.3-② 块内二分判据）：PK hint 命中此列时，块

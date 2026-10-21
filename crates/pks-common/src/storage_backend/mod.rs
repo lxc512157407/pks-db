@@ -5,12 +5,14 @@
 use std::collections::HashMap;
 
 pub use columns::{ChunkColumn, ColumnarChunk, NumericOrStr, RangeBound, RangeHint, SealedRegionMeta};
+pub use gin_probe::{gin_canonical_key, gin_keys_for_row, GinProbe};
 pub use nullmask::NullMask;
 pub use storage_trait::{ColumnarChunkIter, StorageBackend};
 pub use varlen::VarLenBuffer;
 pub use varlen::values_to_compact;
 
 mod columns;
+mod gin_probe;
 mod nullmask;
 mod storage_trait;
 mod varlen;

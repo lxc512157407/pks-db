@@ -14,6 +14,16 @@ impl super::PaxTable {
     /// 负责 push blocks + key_index 注册 + aeris 范围更新 + tiered 热层注册
     /// + 脏块标记 + 自动再平衡。
     pub(crate) fn register_block(&mut self, block: super::pax_blocks::PaxBlock) {
+        let mut block = block;
+        // C-2 存储层 JSON 键 GIN：所有建块路径的漏斗点（rotate v2/v3 / fallback /
+        // speculative / buffer flush / recluster），对 json_gin 标记列统一建 posting。
+        // GIN 不序列化进 .pax（随列数据确定性重建），盘载路径在 load_blocks_v5 重建。
+        // posting 按 PK（行身份）索引，块内重排/软删不失效；deleted 行由扫描侧过滤。
+        for (col_idx, flag) in self.gin_flags.iter().enumerate() {
+            if *flag && let Some(col) = block.columns.get_mut(col_idx) {
+                col.compute_gin(&block.keys);
+            }
+        }
         let block_idx = self.blocks.len();
 
         // W6: min/max 单遍扫描（替代 iter().min() + iter().max() 双遍）
@@ -43,7 +53,6 @@ impl super::PaxTable {
             .map(|c| c.data.len() * 12 + c.null_bitmap.len() + 64)
             .sum();
         let est_size = col_size + block.keys.len() * 8 + block.deleted.len();
-        let mut block = block;
         block.estimated_size = est_size;
         // plan61 P0.3-② 统一兜底：生产点未显式标记的块在此 O(n) 检测（含
         // rotate/recluster/盘载直推 register 的所有路径——recluster 全局序
@@ -104,6 +113,12 @@ impl super::PaxTable {
         for block in blocks.iter_mut() {
             if !block.sorted_by_pk {
                 block.sorted_by_pk = block.keys.windows(2).all(|w| w[0] <= w[1]);
+            }
+            // C-2 存储层 JSON 键 GIN（投机命中路径等批量注册漏斗，同 register_block）
+            for (col_idx, flag) in self.gin_flags.iter().enumerate() {
+                if *flag && let Some(col) = block.columns.get_mut(col_idx) {
+                    col.compute_gin(&block.keys);
+                }
             }
         }
         self.blocks.append(&mut blocks);

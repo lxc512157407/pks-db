@@ -36,6 +36,8 @@ pub struct ColumnBlock {
     pub null_bitmap: Vec<bool>,
     /// Zone Map
     pub zone_map: Option<ZoneMap>,
+    /// JSON 键 GIN 倒排（C-2 存储层）：键→PK 集。仅内存、随块重建，不序列化进 .pax。
+    pub gin: Option<GinPosting>,
     /// 编码类型
     pub encoding: Encoding,
     /// 行数
@@ -56,11 +58,13 @@ mod block_lifecycle;
 mod block_zonemap;
 mod block_encode;
 mod block_query;
+mod block_gin;
 
 pub(crate) use block_encode::*;
 pub(crate) use block_lifecycle::*;
 pub(crate) use block_query::*;
 pub(crate) use block_zonemap::*;
+pub use block_gin::GinPosting;
 
 #[cfg(test)]
 mod r25_column_block_lifecycle_tests;

@@ -31,6 +31,7 @@ impl PaxTable {
         self.field_names.push(field.name.clone());
         self.field_names_arc = Arc::new(self.field_names.clone());
         self.field_types.push(field.field_type.clone());
+        self.gin_flags.push(field.json_gin);
         self.field_index
             .insert(field.name.clone(), self.field_names.len() - 1);
 
@@ -98,6 +99,7 @@ impl PaxTable {
         // 3. schema 收缩 + 索引重建
         self.field_names.remove(idx);
         self.field_types.remove(idx);
+        self.gin_flags.remove(idx);
         self.field_names_arc = Arc::new(self.field_names.clone());
         self.field_index.clear();
         for (i, name) in self.field_names.iter().enumerate() {

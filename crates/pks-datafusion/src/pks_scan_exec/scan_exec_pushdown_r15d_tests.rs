@@ -212,6 +212,7 @@ fn make_lazy_stream(path: &std::path::Path, total: i64) -> Arc<crate::storage::p
         "scan_exec_cov".to_string(),
         false,
         Vec::new(), // BATCH-15 七期：col_hints（本测不涉及）
+        vec![],     // C-2：gin_probes（本测不涉及）
     ))
 }
 

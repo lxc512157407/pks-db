@@ -195,9 +195,9 @@ pub(crate) fn build_inverted_index_selections(
         .iter()
         .map(|f| (f.name.as_str(), &f.field_type))
         .collect();
-    let field_flags: HashMap<&str, (bool, bool)> = fields
+    let field_flags: HashMap<&str, (bool, bool, bool)> = fields
         .iter()
-        .map(|f| (f.name.as_str(), (f.indexed, f.zone_map)))
+        .map(|f| (f.name.as_str(), (f.indexed, f.zone_map, f.json_gin)))
         .collect();
 
     let mut conjuncts: Vec<&Expr> = Vec::new();
@@ -225,11 +225,11 @@ pub(crate) fn build_inverted_index_selections(
         };
         // 列类型须为 JSON 或数组（包含谓词的自然承载列），或已声明倒排/ZoneMap。
         let is_json_or_array = matches!(ft, FieldType::Json | FieldType::Array { .. });
-        let (indexed, zone_map) = field_flags
+        let (indexed, zone_map, json_gin) = field_flags
             .get(col_name.as_str())
             .copied()
-            .unwrap_or((false, false));
-        if !is_json_or_array && !indexed && !zone_map {
+            .unwrap_or((false, false, false));
+        if !is_json_or_array && !indexed && !zone_map && !json_gin {
             continue;
         }
         // 第二参 = 探测字面量（优先取 Utf8 真实值，否则取表达式文本）。
@@ -245,7 +245,94 @@ pub(crate) fn build_inverted_index_selections(
             column: col_name,
             kind,
             probe,
-            has_inverted_index: indexed,
+            has_inverted_index: indexed || json_gin,
+        });
+    }
+    out
+}
+
+/// C-2：`InvertedIndexSelection` → 存储层 `GinProbe`（探测键规范化解析）。
+///
+/// 键规范化与建侧共用 `pks_common::storage_backend::gin_canonical_key`
+/// （单一实现），保证 posting 键与探测键字面一致——剪枝方向安全的前提。
+///
+/// 解析口径（无法可靠解析 → 不产探测，FilterExec 兜底，方向安全）：
+/// - `JsonExists`（`?`）：探测键 = 原文单键；
+/// - `JsonExistsAny/All`（`?|`/`?&`）：JSON 数组 / PG text-array `{"a","b"}`
+///   两种字面形态；含转义或解析失败 → 放弃（不剪不漏）；
+/// - `JsonContains`（`@>`）：探测值为 JSON 文档——对象 → top-level 键
+///   （all）；数组 → 全标量元素 → 规范键（all，键空间已含嵌套下钻与标量
+///   自键，必要条件无漏）；标量 → 自身规范键；其它 → 放弃。
+pub(crate) fn gin_probes_from_selections(
+    sels: &[InvertedIndexSelection],
+) -> Vec<pks_common::storage_backend::GinProbe> {
+    use pks_common::storage_backend::{gin_canonical_key, GinProbe};
+    use serde_json::Value as J;
+
+    fn parse_text_array(s: &str) -> Option<Vec<String>> {
+        let inner = s.trim().strip_prefix('{')?.strip_suffix('}')?;
+        if inner.trim().is_empty() {
+            return Some(Vec::new());
+        }
+        inner.split(',').map(|e| {
+            let e = e.trim();
+            if e.contains('\\') {
+                return None; // 转义形态解析不可靠 → 放弃（不剪不漏）
+            }
+            let unquoted = e
+                .strip_prefix('"')
+                .and_then(|x| x.strip_suffix('"'))
+                .unwrap_or(e);
+            Some(unquoted.to_string())
+        }).collect()
+    }
+    fn parse_json_string_array(s: &str) -> Option<Vec<String>> {
+        let v: J = serde_json::from_str(s).ok()?;
+        match v {
+            J::Array(items) => items
+                .into_iter()
+                .map(|it| match it {
+                    J::String(s) => Some(s),
+                    _ => None,
+                })
+                .collect(),
+            _ => None,
+        }
+    }
+
+    let mut out = Vec::new();
+    for s in sels {
+        let probe = match s.kind {
+            InvertedIndexKind::JsonExists => vec![s.probe.clone()],
+            InvertedIndexKind::JsonExistsAny | InvertedIndexKind::JsonExistsAll => {
+                match parse_json_string_array(&s.probe).or_else(|| parse_text_array(&s.probe)) {
+                    Some(keys) if !keys.is_empty() => keys,
+                    _ => continue, // 空集/解析失败：?| 空=f 全剪、?& 空=t 全放——
+                    // 语义相反且都无键可探，统一交 FilterExec 兜底
+                }
+            }
+            InvertedIndexKind::JsonContains => {
+                let Ok(v) = serde_json::from_str::<J>(&s.probe) else {
+                    continue;
+                };
+                match v {
+                    J::Object(map) if !map.is_empty() => map.keys().cloned().collect(),
+                    J::Array(items) if !items.is_empty() => items
+                        .into_iter()
+                        .map(|it| gin_canonical_key(&it))
+                        .collect(),
+                    J::Object(_) | J::Array(_) => continue, // 空 {} / []：vacuous
+                    scalar => vec![gin_canonical_key(&scalar)], // 标量探测：标量行自键覆盖
+                }
+            }
+        };
+        if probe.is_empty() {
+            continue;
+        }
+        out.push(GinProbe {
+            column: s.column.clone(),
+            keys: probe,
+            all: !matches!(s.kind, InvertedIndexKind::JsonExistsAny),
         });
     }
     out
@@ -501,6 +588,83 @@ mod inverted_index_selection_tests {
         let sels = build_inverted_index_selections(&filters, &fields);
         assert_eq!(sels.len(), 1);
         assert!(!sels[0].has_inverted_index);
+    }
+
+    // ── C-2：InvertedIndexSelection → GinProbe 转换（探测键规范化） ──
+
+    use pks_common::storage_backend::GinProbe;
+
+    #[test]
+    fn gin_probe_exists_single_key() {
+        let fields = vec![fd("j", FieldType::Json, false, false)];
+        let filters = vec![sf_udf(jsonb_exists_udf(), "j", "k")];
+        let sels = build_inverted_index_selections(&filters, &fields);
+        let probes = gin_probes_from_selections(&sels);
+        assert_eq!(probes.len(), 1);
+        assert_eq!(probes[0].column, "j");
+        assert_eq!(probes[0].keys, vec!["k".to_string()]);
+        assert!(probes[0].all);
+    }
+
+    #[test]
+    fn gin_probe_exists_any_json_array() {
+        let fields = vec![fd("j", FieldType::Json, false, false)];
+        let filters = vec![sf_udf(jsonb_exists_any_udf(), "j", "[\"k1\",\"k2\"]")];
+        let sels = build_inverted_index_selections(&filters, &fields);
+        let probes = gin_probes_from_selections(&sels);
+        assert_eq!(probes.len(), 1);
+        assert_eq!(probes[0].keys, vec!["k1".to_string(), "k2".to_string()]);
+        assert!(!probes[0].all, "?| 应为并集语义");
+    }
+
+    #[test]
+    fn gin_probe_exists_all_pg_text_array() {
+        let fields = vec![fd("j", FieldType::Json, false, false)];
+        let filters = vec![sf_udf(jsonb_exists_all_udf(), "j", "{\"k1\",\"k2\"}")];
+        let sels = build_inverted_index_selections(&filters, &fields);
+        let probes = gin_probes_from_selections(&sels);
+        assert_eq!(probes.len(), 1);
+        assert_eq!(probes[0].keys, vec!["k1".to_string(), "k2".to_string()]);
+        assert!(probes[0].all, "?& 应为交集语义");
+    }
+
+    #[test]
+    fn gin_probe_contains_object_top_keys() {
+        let fields = vec![fd("j", FieldType::Json, false, false)];
+        let filters = vec![sf_udf(json_contains_udf(), "j", "{\"a\":1,\"b\":{\"c\":2}}")];
+        let sels = build_inverted_index_selections(&filters, &fields);
+        let probes = gin_probes_from_selections(&sels);
+        assert_eq!(probes.len(), 1);
+        assert_eq!(
+            probes[0].keys,
+            vec!["a".to_string(), "b".to_string()],
+            "@> 对象探测 = top-level 键全命中"
+        );
+        assert!(probes[0].all);
+    }
+
+    #[test]
+    fn gin_probe_contains_array_scalar_elements() {
+        let fields = vec![fd("arr", FieldType::Json, false, false)];
+        // 数组探测全标量元素：数值走 f64 域规范串（25 与 25.0 同键）
+        let filters = vec![sf_udf(json_contains_udf(), "arr", "[25,\"k\"]")];
+        let sels = build_inverted_index_selections(&filters, &fields);
+        let probes = gin_probes_from_selections(&sels);
+        assert_eq!(probes.len(), 1);
+        assert_eq!(probes[0].keys, vec!["25".to_string(), "k".to_string()]);
+    }
+
+    #[test]
+    fn gin_probe_unparseable_dropped() {
+        let fields = vec![fd("j", FieldType::Json, false, false)];
+        // 探测文本既非 JSON 数组也非 PG text-array → 弃用（FilterExec 兜底）
+        let filters = vec![sf_udf(jsonb_exists_any_udf(), "j", "not-a-key-list")];
+        let sels = build_inverted_index_selections(&filters, &fields);
+        assert_eq!(sels.len(), 1, "识别层仍识别（EXPLAIN 可见）");
+        assert!(
+            gin_probes_from_selections(&sels).is_empty(),
+            "无法解析的探测不产 GinProbe（不剪不漏）"
+        );
     }
 }
 

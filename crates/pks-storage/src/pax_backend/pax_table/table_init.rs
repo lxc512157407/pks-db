@@ -6,6 +6,8 @@ impl PaxTable {
         let field_names_arc = Arc::new(field_names.clone());
         let field_types: Vec<FieldType> =
             entity.fields.iter().map(|f| f.field_type.clone()).collect();
+        // C-2：列级 GIN 开关（仅标记列在 register/盘载时建 posting，其余零开销）
+        let gin_flags: Vec<bool> = entity.fields.iter().map(|f| f.json_gin).collect();
         let field_index: FxHashMap<String, usize> = field_names
             .iter()
             .enumerate()
@@ -23,6 +25,7 @@ impl PaxTable {
             field_names,
             field_names_arc,
             field_types,
+            gin_flags,
             field_index,
             pk_field_name,
             blocks: Vec::new(),

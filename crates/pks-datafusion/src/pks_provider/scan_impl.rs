@@ -273,10 +273,13 @@ pub(crate) async fn scan_impl(
             .map(|pax| {
                 // 空投影走 keys-only 流：全列跳帧不解压（COUNT(*) 只付
                 // 块头+keys 的钱，不再为拿行数解压整表）
+                // C-2：包含谓词 → GinProbe 探测列表（存储层 stable 块
+                // 解出后按需建 posting 做候选集行剪枝；空投影无列数据不传）。
+                let gin_probes = gin_probes_from_selections(&inv_selections);
                 let res = if empty_proj {
                     pax.lazy_chunk_stream_keys_only(&provider.table, &hints)
                 } else {
-                    pax.lazy_chunk_stream(&provider.table, &names, &hints)
+                    pax.lazy_chunk_stream(&provider.table, &names, &hints, &gin_probes)
                 };
                 res.map_err(|e| {
                     DataFusionError::External(format!(
