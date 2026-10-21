@@ -33,11 +33,20 @@ ORDER BY 2;
 statement ok
 ALTER TYPE planets ADD VALUE 'uranus';
 
-statement ok
+query TT rowsort
 SELECT enumlabel, enumsortorder
 FROM pg_enum
 WHERE enumtypid = 'planets'::regtype
 ORDER BY 2;
+----
+earth	2
+jupiter	3.25
+mars	3
+mercury	0
+neptune	5
+saturn	3.5
+uranus	4
+venus	1
 
 statement ok
 ALTER TYPE planets ADD VALUE 'mercury' BEFORE 'venus';
@@ -51,26 +60,44 @@ ALTER TYPE planets ADD VALUE 'jupiter' AFTER 'mars';
 statement ok
 ALTER TYPE planets ADD VALUE 'neptune' AFTER 'uranus';
 
-statement ok
+query TT rowsort
 SELECT enumlabel, enumsortorder
 FROM pg_enum
 WHERE enumtypid = 'planets'::regtype
 ORDER BY 2;
+----
+earth	2
+jupiter	3.25
+mars	3
+mercury	0
+neptune	5
+saturn	3.5
+uranus	4
+venus	1
 
-statement ok
+query TT rowsort
 SELECT enumlabel, enumsortorder
 FROM pg_enum
 WHERE enumtypid = 'planets'::regtype
 ORDER BY enumlabel::planets;
+----
+earth	2
+jupiter	3.25
+mars	3
+mercury	0
+neptune	5
+saturn	3.5
+uranus	4
+venus	1
 
-statement ok
+statement error
 ALTER TYPE planets ADD VALUE
   'plutoplutoplutoplutoplutoplutoplutoplutoplutoplutoplutoplutoplutopluto';
 
-statement ok
+statement error
 ALTER TYPE planets ADD VALUE 'pluto' AFTER 'zeus';
 
-statement ok
+statement error
 ALTER TYPE planets ADD VALUE 'mercury';
 
 statement ok
@@ -197,38 +224,74 @@ purple
 \.
 SELECT * FROM enumtest;
 
-statement ok
+query T rowsort
 SELECT * FROM enumtest WHERE col = 'orange';
+----
+orange
 
-statement ok
+query T rowsort
 SELECT * FROM enumtest WHERE col <> 'orange' ORDER BY col;
+----
+blue
+green
+purple
+red
+yellow
 
-statement ok
+query T rowsort
 SELECT * FROM enumtest WHERE col > 'yellow' ORDER BY col;
+----
+blue
+green
+purple
 
-statement ok
+query T rowsort
 SELECT * FROM enumtest WHERE col >= 'yellow' ORDER BY col;
+----
+blue
+green
+purple
+yellow
 
-statement ok
+query T rowsort
 SELECT * FROM enumtest WHERE col < 'green' ORDER BY col;
+----
+orange
+red
+yellow
 
-statement ok
+query T rowsort
 SELECT * FROM enumtest WHERE col <= 'green' ORDER BY col;
+----
+green
+orange
+red
+yellow
 
-statement ok
+query T rowsort
 SELECT 'red'::rainbow::text || 'hithere';
+----
+redhithere
 
-statement ok
+query T rowsort
 SELECT 'red'::text::rainbow = 'red'::rainbow;
+----
+t
 
-statement ok
+query T rowsort
 SELECT min(col) FROM enumtest;
+----
+red
 
-statement ok
+query T rowsort
 SELECT max(col) FROM enumtest;
+----
+purple
 
-statement ok
+query T rowsort
 SELECT max(col) FROM enumtest WHERE col < 'green';
+----
+yellow
 
 statement ok
 SET enable_seqscan = off;
@@ -239,32 +302,64 @@ SET enable_bitmapscan = off;
 statement ok
 CREATE UNIQUE INDEX enumtest_btree ON enumtest USING btree (col);
 
-statement ok
+query T rowsort
 SELECT * FROM enumtest WHERE col = 'orange';
+----
+orange
 
-statement ok
+query T rowsort
 SELECT * FROM enumtest WHERE col <> 'orange' ORDER BY col;
+----
+blue
+green
+purple
+red
+yellow
 
-statement ok
+query T rowsort
 SELECT * FROM enumtest WHERE col > 'yellow' ORDER BY col;
+----
+blue
+green
+purple
 
-statement ok
+query T rowsort
 SELECT * FROM enumtest WHERE col >= 'yellow' ORDER BY col;
+----
+blue
+green
+purple
+yellow
 
-statement ok
+query T rowsort
 SELECT * FROM enumtest WHERE col < 'green' ORDER BY col;
+----
+orange
+red
+yellow
 
-statement ok
+query T rowsort
 SELECT * FROM enumtest WHERE col <= 'green' ORDER BY col;
+----
+green
+orange
+red
+yellow
 
-statement ok
+query T rowsort
 SELECT min(col) FROM enumtest;
+----
+red
 
-statement ok
+query T rowsort
 SELECT max(col) FROM enumtest;
+----
+purple
 
-statement ok
+query T rowsort
 SELECT max(col) FROM enumtest WHERE col < 'green';
+----
+yellow
 
 statement ok
 DROP INDEX enumtest_btree;
@@ -272,8 +367,10 @@ DROP INDEX enumtest_btree;
 statement ok
 CREATE INDEX enumtest_hash ON enumtest USING hash (col);
 
-statement ok
+query T rowsort
 SELECT * FROM enumtest WHERE col = 'orange';
+----
+orange
 
 statement ok
 DROP INDEX enumtest_hash;
@@ -287,50 +384,76 @@ RESET enable_bitmapscan;
 statement ok
 SELECT 'red'::rgb;
 
-statement ok
+statement error
 SELECT 'purple'::rgb;
 
-statement ok
+statement error
 SELECT 'purple'::rainbow::rgb;
 
-statement ok
+query T rowsort
 SELECT '{red,green,blue}'::rainbow[];
+----
+{red,green,blue}
 
-statement ok
+query T rowsort
 SELECT ('{red,green,blue}'::rainbow[])[2];
+----
+green
 
-statement ok
+query T rowsort
 SELECT 'red' = ANY ('{red,green,blue}'::rainbow[]);
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'yellow' = ANY ('{red,green,blue}'::rainbow[]);
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'red' = ALL ('{red,green,blue}'::rainbow[]);
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'red' = ALL ('{red,red}'::rainbow[]);
+----
+t
 
-statement ok
+query T rowsort
 SELECT enum_first(NULL::rainbow);
+----
+red
 
-statement ok
+query T rowsort
 SELECT enum_last('green'::rainbow);
+----
+purple
 
-statement ok
+query T rowsort
 SELECT enum_range(NULL::rainbow);
+----
+{red,orange,yellow,green,blue,purple}
 
-statement ok
+query T rowsort
 SELECT enum_range('orange'::rainbow, 'green'::rainbow);
+----
+{orange,yellow,green}
 
-statement ok
+query T rowsort
 SELECT enum_range(NULL, 'green'::rainbow);
+----
+{red,orange,yellow,green}
 
-statement ok
+query T rowsort
 SELECT enum_range('orange'::rainbow, NULL);
+----
+{orange,yellow,green,blue,purple}
 
-statement ok
+query T rowsort
 SELECT enum_range(NULL::rainbow, NULL);
+----
+{red,orange,yellow,green,blue,purple}
 
 statement ok
 END
@@ -357,10 +480,10 @@ INSERT INTO enumtest_parent VALUES ('red');
 statement ok
 INSERT INTO enumtest_child VALUES ('red');
 
-statement ok
+statement error
 INSERT INTO enumtest_child VALUES ('blue');  -- fail
 
-statement ok
+statement error
 DELETE FROM enumtest_parent;  -- fail
 
 statement ok
@@ -378,7 +501,7 @@ ORDER BY 2;
 statement ok
 ALTER TYPE rainbow RENAME VALUE 'red' TO 'crimson';
 
-statement ok
+statement error
 ALTER TYPE rainbow RENAME VALUE 'blue' TO 'green';
 
 statement ok
@@ -396,7 +519,7 @@ ROLLBACK TO x;
 statement ok
 SELECT enum_first(null::bogus);  -- safe
 
-statement ok
+statement error
 SELECT enum_last(null::bogus);  -- unsafe
 
 statement ok
@@ -408,14 +531,19 @@ SELECT enum_range(null::bogus);  -- unsafe
 statement ok
 ROLLBACK TO x;
 
-statement ok
+query T rowsort
 SELECT 'new'::bogus;  -- now safe
+----
+new
 
-statement ok
+query TT rowsort
 SELECT enumlabel, enumsortorder
 FROM pg_enum
 WHERE enumtypid = 'bogus'::regtype
 ORDER BY 2;
+----
+good	1
+new	2
 
 statement ok
 ALTER TYPE bogus RENAME TO bogon;
@@ -429,8 +557,10 @@ SELECT 'bad'::bogon;
 statement ok
 ALTER TYPE bogus RENAME VALUE 'good' to 'bad';
 
-statement ok
+query T rowsort
 SELECT 'bad'::bogus;
+----
+bad
 
 statement ok
 ALTER TYPE bogus RENAME TO bogon;
@@ -459,8 +589,10 @@ DROP TABLE enumtest_parent;
 statement ok
 DROP TABLE enumtest;
 
-statement ok
+query T rowsort
 SELECT COUNT(*) FROM pg_type WHERE typname = 'rainbow';
+----
+0
 
 statement ok
 SELECT * FROM pg_enum WHERE NOT EXISTS

@@ -149,13 +149,13 @@ SELECT size, pg_size_bytes(size) FROM
 statement error
 SELECT pg_size_bytes('1 AB');
 
-statement ok
+statement error
 SELECT pg_size_bytes('1 AB A');
 
-statement ok
+statement error
 SELECT pg_size_bytes('1 AB A    ');
 
-statement ok
+statement error
 SELECT pg_size_bytes('9223372036854775807.9');
 
 statement error
@@ -167,7 +167,7 @@ SELECT pg_size_bytes('1e1000000000000000000');
 statement error
 SELECT pg_size_bytes('1 byte');  -- the singular "byte" is not supported
 
-statement ok
+statement error
 SELECT pg_size_bytes('');
 
 statement error
@@ -191,5 +191,5 @@ SELECT pg_size_bytes('.+912');
 statement error
 SELECT pg_size_bytes('+912+ kB');
 
-statement ok
+statement error
 SELECT pg_size_bytes('++123 kB');

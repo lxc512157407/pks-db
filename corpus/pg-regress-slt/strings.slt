@@ -18,20 +18,16 @@ SELECT 'first line'
 statement ok
 SELECT U&'d\0061t\+000061' AS U&"d\0061t\+000061";
 
-query T rowsort
+statement ok
 SELECT U&'d!0061t\+000061' UESCAPE '!' AS U&"d*0061t\+000061" UESCAPE '*';
-----
-dat\+000061
 
 query T rowsort
 SELECT U&'a\\b' AS "a\b";
 ----
 a\b
 
-query T rowsort
+statement ok
 SELECT U&' \' UESCAPE '!' AS "tricky";
-----
-\
 
 query T rowsort
 SELECT 'tricky' AS U&"\" UESCAPE '!';
@@ -105,15 +101,11 @@ SELECT E'wrong: \U002FFFFF';
 statement ok
 SELECT U&'d\0061t\+000061' AS U&"d\0061t\+000061";
 
-query T rowsort
+statement ok
 SELECT U&'d!0061t\+000061' UESCAPE '!' AS U&"d*0061t\+000061" UESCAPE '*';
-----
-dat\+000061
 
-query T rowsort
+statement ok
 SELECT U&' \' UESCAPE '!' AS "tricky";
-----
-\
 
 query T rowsort
 SELECT 'tricky' AS U&"\" UESCAPE '!';
@@ -812,321 +804,628 @@ statement ok
 \pset null '\\N'
 SELECT regexp_matches('foobarbequebaz', $re$(bar)(beque)$re$);
 
-statement ok
+query T rowsort
 SELECT regexp_matches('foObARbEqUEbAz', $re$(bar)(beque)$re$, 'i');
+----
+{bAR,bEqUE}
 
-statement ok
+query T rowsort
 SELECT regexp_matches('foobarbequebazilbarfbonk', $re$(b[^b]+)(b[^b]+)$re$, 'g');
+----
+{bar,beque}
+{bazil,barf}
 
-statement ok
+query T rowsort
 SELECT regexp_matches('foobarbequebaz', $re$(bar)(.*)(beque)$re$);
+----
+{bar,"",beque}
 
 statement ok
 SELECT regexp_matches('foobarbequebaz', $re$(bar)(.+)(beque)$re$);
 
-statement ok
+query T rowsort
 SELECT regexp_matches('foobarbequebaz', $re$(bar)(.+)?(beque)$re$);
+----
+{bar,NULL,beque}
 
-statement ok
+query T rowsort
 SELECT regexp_matches('foobarbequebaz', $re$barbeque$re$);
+----
+{barbeque}
 
-statement ok
+query T rowsort
 SELECT regexp_matches('foo' || chr(10) || 'bar' || chr(10) || 'bequq' || chr(10) || 'baz', '^', 'mg');
+----
+{""}
+{""}
+{""}
+{""}
 
-statement ok
+query T rowsort
 SELECT regexp_matches('foo' || chr(10) || 'bar' || chr(10) || 'bequq' || chr(10) || 'baz', '$', 'mg');
+----
+{""}
+{""}
+{""}
+{""}
 
-statement ok
+query T rowsort
 SELECT regexp_matches('1' || chr(10) || '2' || chr(10) || '3' || chr(10) || '4' || chr(10), '^.?', 'mg');
+----
+{""}
+{1}
+{2}
+{3}
+{4}
 
-statement ok
+query T rowsort
 SELECT regexp_matches(chr(10) || '1' || chr(10) || '2' || chr(10) || '3' || chr(10) || '4' || chr(10), '.?$', 'mg');
+----
+{""}
+{""}
+{""}
+{""}
+{""}
+{""}
+{1}
+{2}
+{3}
+{4}
 
-statement ok
+query T rowsort
 SELECT regexp_matches(chr(10) || '1' || chr(10) || '2' || chr(10) || '3' || chr(10) || '4', '.?$', 'mg');
+----
+{""}
+{""}
+{""}
+{""}
+{""}
+{1}
+{2}
+{3}
+{4}
 
-statement ok
+statement error
 SELECT regexp_matches('foobarbequebaz', $re$(bar)(beque)$re$, 'gz');
 
-statement ok
+statement error
 SELECT regexp_matches('foobarbequebaz', $re$(barbeque$re$);
 
-statement ok
+statement error
 SELECT regexp_matches('foobarbequebaz', $re$(bar)(beque){2,1}$re$);
 
-statement ok
+query TT rowsort
 SELECT foo, length(foo) FROM regexp_split_to_table('the quick brown fox jumps over the lazy dog', $re$\s+$re$) AS foo;
+----
+brown	5
+dog	3
+fox	3
+jumps	5
+lazy	4
+over	4
+quick	5
+the	3
+the	3
 
-statement ok
+query T rowsort
 SELECT regexp_split_to_array('the quick brown fox jumps over the lazy dog', $re$\s+$re$);
+----
+{the,quick,brown,fox,jumps,over,the,lazy,dog}
 
-statement ok
+query TT rowsort
 SELECT foo, length(foo) FROM regexp_split_to_table('the quick brown fox jumps over the lazy dog', $re$\s*$re$) AS foo;
+----
+a	1
+b	1
+c	1
+d	1
+e	1
+e	1
+e	1
+f	1
+g	1
+h	1
+h	1
+i	1
+j	1
+k	1
+l	1
+m	1
+n	1
+o	1
+o	1
+o	1
+o	1
+p	1
+q	1
+r	1
+r	1
+s	1
+t	1
+t	1
+u	1
+u	1
+v	1
+w	1
+x	1
+y	1
+z	1
 
-statement ok
+query T rowsort
 SELECT regexp_split_to_array('the quick brown fox jumps over the lazy dog', $re$\s*$re$);
+----
+{t,h,e,q,u,i,c,k,b,r,o,w,n,f,o,x,j,u,m,p,s,o,v,e,r,t,h,e,l,a,z,y,d,o,g}
 
-statement ok
+query TT rowsort
 SELECT foo, length(foo) FROM regexp_split_to_table('the quick brown fox jumps over the lazy dog', '') AS foo;
+----
+	1
+	1
+	1
+	1
+	1
+	1
+	1
+	1
+a	1
+b	1
+c	1
+d	1
+e	1
+e	1
+e	1
+f	1
+g	1
+h	1
+h	1
+i	1
+j	1
+k	1
+l	1
+m	1
+n	1
+o	1
+o	1
+o	1
+o	1
+p	1
+q	1
+r	1
+r	1
+s	1
+t	1
+t	1
+u	1
+u	1
+v	1
+w	1
+x	1
+y	1
+z	1
 
-statement ok
+query T rowsort
 SELECT regexp_split_to_array('the quick brown fox jumps over the lazy dog', '');
+----
+{t,h,e," ",q,u,i,c,k," ",b,r,o,w,n," ",f,o,x," ",j,u,m,p,s," ",o,v,e,r," ",t,h,e," ",l,a,z,y," ",d,o,g}
 
-statement ok
+query TT rowsort
 SELECT foo, length(foo) FROM regexp_split_to_table('thE QUick bROWn FOx jUMPs ovEr The lazy dOG', 'e', 'i') AS foo;
+----
+QUick bROWn FOx jUMPs ov	25
+lazy dOG	9
+r Th	4
+th	2
 
-statement ok
+query T rowsort
 SELECT regexp_split_to_array('thE QUick bROWn FOx jUMPs ovEr The lazy dOG', 'e', 'i');
+----
+{th," QUick bROWn FOx jUMPs ov","r Th"," lazy dOG"}
 
-statement ok
+query TT rowsort
 SELECT foo, length(foo) FROM regexp_split_to_table('the quick brown fox jumps over the lazy dog', 'nomatch') AS foo;
+----
+the quick brown fox jumps over the lazy dog	43
 
-statement ok
+query T rowsort
 SELECT regexp_split_to_array('the quick brown fox jumps over the lazy dog', 'nomatch');
+----
+{"the quick brown fox jumps over the lazy dog"}
 
-statement ok
+query T rowsort
 SELECT regexp_split_to_array('123456','1');
+----
+{"",23456}
 
-statement ok
+query T rowsort
 SELECT regexp_split_to_array('123456','6');
+----
+{12345,""}
 
-statement ok
+query T rowsort
 SELECT regexp_split_to_array('123456','.');
+----
+{"","","","","","",""}
 
-statement ok
+query T rowsort
 SELECT regexp_split_to_array('123456','');
+----
+{1,2,3,4,5,6}
 
-statement ok
+query T rowsort
 SELECT regexp_split_to_array('123456','(?:)');
+----
+{1,2,3,4,5,6}
 
-statement ok
+query T rowsort
 SELECT regexp_split_to_array('1','');
+----
+{1}
 
-statement ok
+statement error
 SELECT foo, length(foo) FROM regexp_split_to_table('thE QUick bROWn FOx jUMPs ovEr The lazy dOG', 'e', 'zippy') AS foo;
 
-statement ok
+statement error
 SELECT regexp_split_to_array('thE QUick bROWn FOx jUMPs ovEr The lazy dOG', 'e', 'iz');
 
-statement ok
+statement error
 SELECT foo, length(foo) FROM regexp_split_to_table('thE QUick bROWn FOx jUMPs ovEr The lazy dOG', 'e', 'g') AS foo;
 
-statement ok
+statement error
 SELECT regexp_split_to_array('thE QUick bROWn FOx jUMPs ovEr The lazy dOG', 'e', 'g');
 
 statement ok
 \pset null ''
 SELECT POSITION('4' IN '1234567890') = '4' AS "4";
 
-statement ok
+query T rowsort
 SELECT POSITION('5' IN '1234567890') = '5' AS "5";
+----
+t
 
-statement ok
+query T rowsort
 SELECT OVERLAY('abcdef' PLACING '45' FROM 4) AS "abc45f";
+----
+abc45f
 
-statement ok
+query T rowsort
 SELECT OVERLAY('yabadoo' PLACING 'daba' FROM 5) AS "yabadaba";
+----
+yabadaba
 
-statement ok
+query T rowsort
 SELECT OVERLAY('yabadoo' PLACING 'daba' FROM 5 FOR 0) AS "yabadabadoo";
+----
+yabadabadoo
 
-statement ok
+query T rowsort
 SELECT OVERLAY('babosa' PLACING 'ubb' FROM 2 FOR 4) AS "bubba";
+----
+bubba
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' LIKE 'h%' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' NOT LIKE 'h%' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' LIKE 'H%' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' NOT LIKE 'H%' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' LIKE 'indio%' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' NOT LIKE 'indio%' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' LIKE 'h%eye' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' NOT LIKE 'h%eye' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'indio' LIKE '_ndio' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'indio' NOT LIKE '_ndio' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'indio' LIKE 'in__o' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'indio' NOT LIKE 'in__o' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'indio' LIKE 'in_o' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'indio' NOT LIKE 'in_o' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'abc'::name LIKE '_b_' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'abc'::name NOT LIKE '_b_' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'abc'::bytea LIKE '_b_'::bytea AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'abc'::bytea NOT LIKE '_b_'::bytea AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' LIKE 'h%' ESCAPE '#' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' NOT LIKE 'h%' ESCAPE '#' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'indio' LIKE 'ind_o' ESCAPE '$' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'indio' NOT LIKE 'ind_o' ESCAPE '$' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'h%' LIKE 'h#%' ESCAPE '#' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'h%' NOT LIKE 'h#%' ESCAPE '#' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'h%wkeye' LIKE 'h#%' ESCAPE '#' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'h%wkeye' NOT LIKE 'h#%' ESCAPE '#' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'h%wkeye' LIKE 'h#%%' ESCAPE '#' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'h%wkeye' NOT LIKE 'h#%%' ESCAPE '#' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'h%awkeye' LIKE 'h#%a%k%e' ESCAPE '#' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'h%awkeye' NOT LIKE 'h#%a%k%e' ESCAPE '#' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'indio' LIKE '_ndio' ESCAPE '$' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'indio' NOT LIKE '_ndio' ESCAPE '$' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'i_dio' LIKE 'i$_d_o' ESCAPE '$' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'i_dio' NOT LIKE 'i$_d_o' ESCAPE '$' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'i_dio' LIKE 'i$_nd_o' ESCAPE '$' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'i_dio' NOT LIKE 'i$_nd_o' ESCAPE '$' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'i_dio' LIKE 'i$_d%o' ESCAPE '$' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'i_dio' NOT LIKE 'i$_d%o' ESCAPE '$' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'a_c'::bytea LIKE 'a$__'::bytea ESCAPE '$'::bytea AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'a_c'::bytea NOT LIKE 'a$__'::bytea ESCAPE '$'::bytea AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'maca' LIKE 'm%aca' ESCAPE '%' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'maca' NOT LIKE 'm%aca' ESCAPE '%' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'ma%a' LIKE 'm%a%%a' ESCAPE '%' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'ma%a' NOT LIKE 'm%a%%a' ESCAPE '%' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'bear' LIKE 'b_ear' ESCAPE '_' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'bear' NOT LIKE 'b_ear' ESCAPE '_' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'be_r' LIKE 'b_e__r' ESCAPE '_' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'be_r' NOT LIKE 'b_e__r' ESCAPE '_' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'be_r' LIKE '__e__r' ESCAPE '_' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'be_r' NOT LIKE '__e__r' ESCAPE '_' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' ILIKE 'h%' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' NOT ILIKE 'h%' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' ILIKE 'H%' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' NOT ILIKE 'H%' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' ILIKE 'H%Eye' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'hawkeye' NOT ILIKE 'H%Eye' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'Hawkeye' ILIKE 'h%' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'Hawkeye' NOT ILIKE 'h%' AS "false";
+----
+f
 
-statement ok
+query T rowsort
 SELECT 'ABC'::name ILIKE '_b_' AS "true";
+----
+t
 
-statement ok
+query T rowsort
 SELECT 'ABC'::name NOT ILIKE '_b_' AS "false";
+----
+f
 
-statement ok
+query TTT rowsort
 SELECT 'foo' LIKE '_%' as t, 'f' LIKE '_%' as t, '' LIKE '_%' as f;
+----
+t	t	f
 
-statement ok
+query TTT rowsort
 SELECT 'foo' LIKE '%_' as t, 'f' LIKE '%_' as t, '' LIKE '%_' as f;
+----
+t	t	f
 
-statement ok
+query TTT rowsort
 SELECT 'foo' LIKE '__%' as t, 'foo' LIKE '___%' as t, 'foo' LIKE '____%' as f;
+----
+t	t	f
 
-statement ok
+query TTT rowsort
 SELECT 'foo' LIKE '%__' as t, 'foo' LIKE '%___' as t, 'foo' LIKE '%____' as f;
+----
+t	t	f
 
-statement ok
+query T rowsort
 SELECT 'jack' LIKE '%____%' AS t;
+----
+t
 
 statement ok
 CREATE TABLE texttest (a text PRIMARY KEY, b int);
@@ -1143,20 +1442,30 @@ SELECT * FROM byteatest WHERE a LIKE '%1%';
 statement ok
 DROP TABLE texttest, byteatest;
 
-statement ok
+query T rowsort
 SELECT 'unknown' || ' and unknown' AS "Concat unknown types";
+----
+unknown and unknown
 
-statement ok
+query T rowsort
 SELECT text 'text' || ' and unknown' AS "Concat text to unknown type";
+----
+text and unknown
 
-statement ok
+query T rowsort
 SELECT char(20) 'characters' || ' and text' AS "Concat char to unknown type";
+----
+characters and text
 
-statement ok
+query T rowsort
 SELECT text 'text' || char(20) ' and characters' AS "Concat text to char";
+----
+text and characters
 
-statement ok
+query T rowsort
 SELECT text 'text' || varchar ' and varchar' AS "Concat text to varchar";
+----
+text and varchar
 
 statement ok
 CREATE TABLE toasttest(f1 text);
@@ -1176,17 +1485,32 @@ insert into toasttest values(repeat('1234567890',10000));
 statement ok
 insert into toasttest values(repeat('1234567890',10000));
 
-statement ok
+query T rowsort
 SELECT substr(f1, -1, 5) from toasttest;
+----
+123
+123
+123
+123
 
-statement ok
+statement error
 SELECT substr(f1, 5, -1) from toasttest;
 
-statement ok
+query T rowsort
 SELECT substr(f1, 99995) from toasttest;
+----
+567890
+567890
+567890
+567890
 
-statement ok
+query T rowsort
 SELECT substr(f1, 99995, 10) from toasttest;
+----
+567890
+567890
+567890
+567890
 
 statement ok
 TRUNCATE TABLE toasttest;
@@ -1203,9 +1527,11 @@ INSERT INTO toasttest values (repeat('1234567890',300));
 statement ok
 INSERT INTO toasttest values (repeat('1234567890',300));
 
-statement ok
+query T rowsort
 SELECT pg_relation_size(reltoastrelid) = 0 AS is_empty
   FROM pg_class where relname = 'toasttest';
+----
+t
 
 statement ok
 TRUNCATE TABLE toasttest;
@@ -1225,9 +1551,11 @@ INSERT INTO toasttest values (repeat('1234567890',300));
 statement ok
 INSERT INTO toasttest values (repeat('1234567890',300));
 
-statement ok
+query T rowsort
 SELECT pg_relation_size(reltoastrelid) = 0 AS is_empty
   FROM pg_class where relname = 'toasttest';
+----
+t
 
 statement ok
 DROP TABLE toasttest;
@@ -1250,17 +1578,32 @@ insert into toasttest values(decode(repeat('1234567890',10000),'escape'));
 statement ok
 insert into toasttest values(decode(repeat('1234567890',10000),'escape'));
 
-statement ok
+query T rowsort
 SELECT substr(f1, -1, 5) from toasttest;
+----
+123
+123
+123
+123
 
-statement ok
+statement error
 SELECT substr(f1, 5, -1) from toasttest;
 
-statement ok
+query T rowsort
 SELECT substr(f1, 99995) from toasttest;
+----
+567890
+567890
+567890
+567890
 
-statement ok
+query T rowsort
 SELECT substr(f1, 99995, 10) from toasttest;
+----
+567890
+567890
+567890
+567890
 
 statement ok
 DROP TABLE toasttest;
@@ -1271,41 +1614,63 @@ CREATE TABLE toasttest (c char(4096));
 statement ok
 INSERT INTO toasttest VALUES('x');
 
-statement ok
+query TT rowsort
 SELECT length(c), c::text FROM toasttest;
+----
+1	x
 
-statement ok
+query T rowsort
 SELECT c FROM toasttest;
+----
+x
 
 statement ok
 DROP TABLE toasttest;
 
-statement ok
+query T rowsort
 SELECT length('abcdef') AS "length_6";
+----
+6
 
-statement ok
+query T rowsort
 SELECT strpos('abcdef', 'cd') AS "pos_3";
+----
+3
 
-statement ok
+query T rowsort
 SELECT strpos('abcdef', 'xy') AS "pos_0";
+----
+0
 
-statement ok
+query T rowsort
 SELECT strpos('abcdef', '') AS "pos_1";
+----
+1
 
-statement ok
+query T rowsort
 SELECT strpos('', 'xy') AS "pos_0";
+----
+0
 
-statement ok
+query T rowsort
 SELECT strpos('', '') AS "pos_1";
+----
+1
 
-statement ok
+query T rowsort
 SELECT replace('abcdef', 'de', '45') AS "abc45f";
+----
+abc45f
 
-statement ok
+query T rowsort
 SELECT replace('yabadabadoo', 'ba', '123') AS "ya123da123doo";
+----
+ya123da123doo
 
-statement ok
+query T rowsort
 SELECT replace('yabadoo', 'bad', '') AS "yaoo";
+----
+yaoo
 
 statement ok
 select split_part('','@',1) AS "empty string";
@@ -1313,56 +1678,78 @@ select split_part('','@',1) AS "empty string";
 statement ok
 select split_part('','@',-1) AS "empty string";
 
-statement ok
+query T rowsort
 select split_part('joeuser@mydatabase','',1) AS "joeuser@mydatabase";
+----
+joeuser@mydatabase
 
 statement ok
 select split_part('joeuser@mydatabase','',2) AS "empty string";
 
-statement ok
+query T rowsort
 select split_part('joeuser@mydatabase','',-1) AS "joeuser@mydatabase";
+----
+joeuser@mydatabase
 
 statement ok
 select split_part('joeuser@mydatabase','',-2) AS "empty string";
 
-statement ok
+statement error
 select split_part('joeuser@mydatabase','@',0) AS "an error";
 
-statement ok
+query T rowsort
 select split_part('joeuser@mydatabase','@@',1) AS "joeuser@mydatabase";
+----
+joeuser@mydatabase
 
 statement ok
 select split_part('joeuser@mydatabase','@@',2) AS "empty string";
 
-statement ok
+query T rowsort
 select split_part('joeuser@mydatabase','@',1) AS "joeuser";
+----
+joeuser
 
-statement ok
+query T rowsort
 select split_part('joeuser@mydatabase','@',2) AS "mydatabase";
+----
+mydatabase
 
 statement ok
 select split_part('joeuser@mydatabase','@',3) AS "empty string";
 
-statement ok
+query T rowsort
 select split_part('@joeuser@mydatabase@','@',2) AS "joeuser";
+----
+joeuser
 
-statement ok
+query T rowsort
 select split_part('joeuser@mydatabase','@',-1) AS "mydatabase";
+----
+mydatabase
 
-statement ok
+query T rowsort
 select split_part('joeuser@mydatabase','@',-2) AS "joeuser";
+----
+joeuser
 
 statement ok
 select split_part('joeuser@mydatabase','@',-3) AS "empty string";
 
-statement ok
+query T rowsort
 select split_part('@joeuser@mydatabase@','@',-2) AS "mydatabase";
+----
+mydatabase
 
-statement ok
+query T rowsort
 select to_hex(256*256*256 - 1) AS "ffffff";
+----
+ffffff
 
-statement ok
+query T rowsort
 select to_hex(256::bigint*256::bigint*256::bigint*256::bigint - 1) AS "ffffffff";
+----
+ffffffff
 
 statement ok
 SET bytea_output TO hex;
@@ -1370,68 +1757,103 @@ SET bytea_output TO hex;
 statement ok
 SELECT sha224('');
 
-statement ok
+query T rowsort
 SELECT sha224('The quick brown fox jumps over the lazy dog.');
+----
+\x619cba8e8e05826e9b8c519c0a5c68f4fb653e8a3d8aa04bb2c8cd4c
 
-statement ok
+query T rowsort
 SELECT sha256('');
+----
+\xe3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 
-statement ok
+query T rowsort
 SELECT sha256('The quick brown fox jumps over the lazy dog.');
+----
+\xef537f25c895bfa782526529a9b63d97aa631564d5d789c2b765448c8635fb6c
 
-statement ok
+query T rowsort
 SELECT sha384('');
+----
+\x38b060a751ac96384cd9327eb1b1e36a21fdb71114be07434c0cc7bf63f6e1da274edebfe76f65fbd51ad2f14898b95b
 
-statement ok
+query T rowsort
 SELECT sha384('The quick brown fox jumps over the lazy dog.');
+----
+\xed892481d8272ca6df370bf706e4d7bc1b5739fa2177aae6c50e946678718fc67a7af2819a021c2fc34e91bdb63409d7
 
-statement ok
+query T rowsort
 SELECT sha512('');
+----
+\xcf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e
 
-statement ok
+query T rowsort
 SELECT sha512('The quick brown fox jumps over the lazy dog.');
+----
+\x91ea1245f20d46ae9a037a989f54f1f790f0a47607eeb8a14d12890cea77a1bbc6c7ed9cf205e67b7f2b8fd4c7dfd3a7a8617e45f3c463d481c7e586c39ac1ed
 
-statement ok
+query T rowsort
 SELECT encode('\x1234567890abcdef00', 'hex');
+----
+1234567890abcdef00
 
-statement ok
+query T rowsort
 SELECT decode('1234567890abcdef00', 'hex');
+----
+\x1234567890abcdef00
 
-statement ok
+query T rowsort
 SELECT encode(('\x' || repeat('1234567890abcdef0001', 7))::bytea, 'base64');
+----
+7wABEjRWeJCrze8AAQ==
+EjRWeJCrze8AARI0VniQq83vAAESNFZ4kKvN7wABEjRWeJCrze8AARI0VniQq83vAAESNFZ4kKvN+
 
-statement ok
+query T rowsort
 SELECT decode(encode(('\x' || repeat('1234567890abcdef0001', 7))::bytea,
                      'base64'), 'base64');
+----
+\x1234567890abcdef00011234567890abcdef00011234567890abcdef00011234567890abcdef00011234567890abcdef00011234567890abcdef00011234567890abcdef0001
 
-statement ok
+query T rowsort
 SELECT encode('\x1234567890abcdef00', 'escape');
+----
+\x124Vx\220\253\315\357\000
 
-statement ok
+query T rowsort
 SELECT decode(encode('\x1234567890abcdef00', 'escape'), 'escape');
+----
+\x1234567890abcdef00
 
-statement ok
+query T rowsort
 SELECT get_bit('\x1234567890abcdef00'::bytea, 43);
+----
+1
 
-statement ok
+statement error
 SELECT get_bit('\x1234567890abcdef00'::bytea, 99);  -- error
 
-statement ok
+query T rowsort
 SELECT set_bit('\x1234567890abcdef00'::bytea, 43, 0);
+----
+\x1234567890a3cdef00
 
-statement ok
+statement error
 SELECT set_bit('\x1234567890abcdef00'::bytea, 99, 0);  -- error
 
-statement ok
+query T rowsort
 SELECT get_byte('\x1234567890abcdef00'::bytea, 3);
+----
+120
 
-statement ok
+statement error
 SELECT get_byte('\x1234567890abcdef00'::bytea, 99);  -- error
 
-statement ok
+query T rowsort
 SELECT set_byte('\x1234567890abcdef00'::bytea, 7, 11);
+----
+\x1234567890abcd0b00
 
-statement ok
+statement error
 SELECT set_byte('\x1234567890abcdef00'::bytea, 99, 11);  -- error
 
 statement ok
@@ -1440,15 +1862,19 @@ set escape_string_warning = off;
 statement ok
 set escape_string_warning = on;
 
-statement ok
+query TTTTTT rowsort
 select 'a\bcd' as f1, 'a\b''cd' as f2, 'a\b''''cd' as f3, 'abcd\'   as f4, 'ab\''cd' as f5, '\\' as f6;
+----
+a\bcd	a\b'cd	a\b''cd	abcd\	ab\'cd	\\
 
 statement ok
 select 'a\\bcd' as f1, 'a\\b\'cd' as f2, 'a\\b\'''cd' as f3, 'abcd\\'   as f4, 'ab\\\'cd' as f5, '\\\\' as f6;
 set escape_string_warning = off;
 
-statement ok
+query TTTTTT rowsort
 select 'a\bcd' as f1, 'a\b''cd' as f2, 'a\b''''cd' as f3, 'abcd\'   as f4, 'ab\''cd' as f5, '\\' as f6;
+----
+a\bcd	a\b'cd	a\b''cd	abcd\	ab\'cd	\\
 
 statement ok
 select 'a\\bcd' as f1, 'a\\b\'cd' as f2, 'a\\b\'''cd' as f3, 'abcd\\'   as f4, 'ab\\\'cd' as f5, '\\\\' as f6;
@@ -1460,140 +1886,202 @@ SET bytea_output TO escape;
 statement ok
 SELECT initcap('hi THOMAS');
 
-statement ok
+query T rowsort
 SELECT lpad('hi', 5, 'xy');
+----
+xyxhi
 
-statement ok
+query T rowsort
 SELECT lpad('hi', 5);
+----
+hi
 
 statement ok
 SELECT lpad('hi', -5, 'xy');
 
-statement ok
+query T rowsort
 SELECT lpad('hello', 2);
+----
+he
 
-statement ok
+query T rowsort
 SELECT lpad('hi', 5, '');
+----
+hi
 
-statement ok
+query T rowsort
 SELECT rpad('hi', 5, 'xy');
+----
+hixyx
 
-statement ok
+query T rowsort
 SELECT rpad('hi', 5);
+----
+hi
 
 statement ok
 SELECT rpad('hi', -5, 'xy');
 
-statement ok
+query T rowsort
 SELECT rpad('hello', 2);
+----
+he
 
-statement ok
+query T rowsort
 SELECT rpad('hi', 5, '');
+----
+hi
 
-statement ok
+query T rowsort
 SELECT ltrim('zzzytrim', 'xyz');
+----
+trim
 
 statement ok
 SELECT translate('', '14', 'ax');
 
-statement ok
+query T rowsort
 SELECT translate('12345', '14', 'ax');
+----
+a23x5
 
-statement ok
+query T rowsort
 SELECT translate('12345', '134', 'a');
+----
+a25
 
-statement ok
+query T rowsort
 SELECT ascii('x');
+----
+120
 
-statement ok
+query T rowsort
 SELECT ascii('');
+----
+0
 
-statement ok
+query T rowsort
 SELECT chr(65);
+----
+A
 
-statement ok
+statement error
 SELECT chr(0);
 
-statement ok
+query T rowsort
 SELECT repeat('Pg', 4);
+----
+PgPgPgPg
 
 statement ok
 SELECT repeat('Pg', -4);
 
-statement ok
+query T rowsort
 SELECT SUBSTRING('1234567890'::bytea FROM 3) "34567890";
+----
+34567890
 
-statement ok
+query T rowsort
 SELECT SUBSTRING('1234567890'::bytea FROM 4 FOR 3) AS "456";
+----
+456
 
-statement ok
+query T rowsort
 SELECT SUBSTRING('string'::bytea FROM 2 FOR 2147483646) AS "tring";
+----
+tring
 
-statement ok
+query T rowsort
 SELECT SUBSTRING('string'::bytea FROM -10 FOR 2147483646) AS "string";
+----
+string
 
-statement ok
+statement error
 SELECT SUBSTRING('string'::bytea FROM -10 FOR -2147483646) AS "error";
 
-statement ok
+query T rowsort
 SELECT trim(E'\\000'::bytea from E'\\000Tom\\000'::bytea);
+----
+Tom
 
-statement ok
+query T rowsort
 SELECT trim(leading E'\\000'::bytea from E'\\000Tom\\000'::bytea);
+----
+Tom\000
 
-statement ok
+query T rowsort
 SELECT trim(trailing E'\\000'::bytea from E'\\000Tom\\000'::bytea);
+----
+\000Tom
 
-statement ok
+query T rowsort
 SELECT btrim(E'\\000trim\\000'::bytea, E'\\000'::bytea);
+----
+trim
 
 statement ok
 SELECT btrim(''::bytea, E'\\000'::bytea);
 
-statement ok
+query T rowsort
 SELECT btrim(E'\\000trim\\000'::bytea, ''::bytea);
+----
+\000trim\000
 
-statement ok
+query T rowsort
 SELECT encode(overlay(E'Th\\000omas'::bytea placing E'Th\\001omas'::bytea from 2),'escape');
+----
+TTh\x01omas
 
-statement ok
+query T rowsort
 SELECT encode(overlay(E'Th\\000omas'::bytea placing E'\\002\\003'::bytea from 8),'escape');
+----
+Th\000omas\x02\x03
 
-statement ok
+query T rowsort
 SELECT encode(overlay(E'Th\\000omas'::bytea placing E'\\002\\003'::bytea from 5 for 3),'escape');
+----
+Th\000o\x02\x03
 
-statement ok
+query T rowsort
 SELECT bit_count('\x1234567890'::bytea);
+----
+15
 
-statement ok
+query T rowsort
 SELECT unistr('\0064at\+0000610');
+----
+data0
 
-statement ok
+query T rowsort
 SELECT unistr('d\u0061t\U000000610');
+----
+data0
 
-statement ok
+query T rowsort
 SELECT unistr('a\\b');
+----
+a\b
 
-statement ok
+statement error
 SELECT unistr('wrong: \db99');
 
-statement ok
+statement error
 SELECT unistr('wrong: \db99\0061');
 
-statement ok
+statement error
 SELECT unistr('wrong: \+00db99\+000061');
 
-statement ok
+statement error
 SELECT unistr('wrong: \+2FFFFF');
 
-statement ok
+statement error
 SELECT unistr('wrong: \udb99\u0061');
 
-statement ok
+statement error
 SELECT unistr('wrong: \U0000db99\U00000061');
 
-statement ok
+statement error
 SELECT unistr('wrong: \U002FFFFF');
 
-statement ok
+statement error
 SELECT unistr('wrong: \xyz');

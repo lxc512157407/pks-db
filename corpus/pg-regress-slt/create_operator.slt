@@ -1,17 +1,21 @@
 # Converted from PostgreSQL regress: create_operator.sql
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
-statement ok
+query T rowsort
 SELECT @#@ 24;
+----
+620448401733239439360000
 
 statement ok
 SELECT !=- 10;
 
-statement ok
+statement error
 SELECT 10 !=-;
 
-statement ok
+query TT rowsort
 SELECT 2 !=/**/ 1, 2 !=/**/ 2;
+----
+t	f
 
 statement ok
 SELECT 2 !=-- comment to be removed by psql

@@ -1890,11 +1890,19 @@ INSERT INTO fract_only VALUES (9, 'NaN');
 statement ok
 INSERT INTO fract_only VALUES (10, 'Inf');	-- should fail
 
-statement ok
+statement error
 INSERT INTO fract_only VALUES (11, '-Inf');	-- should fail
 
-statement ok
+query TT rowsort
 SELECT * FROM fract_only;
+----
+1	0.0000
+2	0.1000
+4	-0.9999
+5	0.9999
+7	0.0000
+8	0.0002
+9	NaN
 
 statement ok
 DROP TABLE fract_only;
@@ -3139,375 +3147,638 @@ SELECT scale(millions), * FROM num_typemod_test ORDER BY millions;
 statement error
 INSERT INTO num_typemod_test (millions) VALUES ('inf');
 
-statement ok
+statement error
 INSERT INTO num_typemod_test (millions) VALUES (999500000);
 
-statement ok
+statement error
 INSERT INTO num_typemod_test (thousands) VALUES (999500);
 
-statement ok
+statement error
 INSERT INTO num_typemod_test (units) VALUES (999.5);
 
-statement ok
+statement error
 INSERT INTO num_typemod_test (thousandths) VALUES (0.9995);
 
-statement ok
+statement error
 INSERT INTO num_typemod_test (millionths) VALUES (0.0009995);
 
-statement ok
+query T rowsort
 select 4790999999999999999999999999999999999999999999999999999999999999999999999999999999999999 * 9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999;
+----
+47909999999999999999999999999999999999999999999999999999999999999999999999999999999999985209000000000000000000000000000000000000000000000000000000000000000000000000000000000001
 
-statement ok
+query T rowsort
 select 4789999999999999999999999999999999999999999999999999999999999999999999999999999999999999 * 9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999;
+----
+47899999999999999999999999999999999999999999999999999999999999999999999999999999999999985210000000000000000000000000000000000000000000000000000000000000000000000000000000000001
 
-statement ok
+query T rowsort
 select 4770999999999999999999999999999999999999999999999999999999999999999999999999999999999999 * 9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999;
+----
+47709999999999999999999999999999999999999999999999999999999999999999999999999999999999985229000000000000000000000000000000000000000000000000000000000000000000000000000000000001
 
-statement ok
+query T rowsort
 select 4769999999999999999999999999999999999999999999999999999999999999999999999999999999999999 * 9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999;
+----
+47699999999999999999999999999999999999999999999999999999999999999999999999999999999999985230000000000000000000000000000000000000000000000000000000000000000000000000000000000001
 
-statement ok
+query T rowsort
 select trim_scale((0.1 - 2e-16383) * (0.1 - 3e-16383));
+----
+0.01
 
-statement ok
+query T rowsort
 select 999999999999999999999::numeric/1000000000000000000000;
+----
+1.00000000000000000000
 
-statement ok
+query T rowsort
 select div(999999999999999999999::numeric,1000000000000000000000);
+----
+0
 
-statement ok
+query T rowsort
 select mod(999999999999999999999::numeric,1000000000000000000000);
+----
+999999999999999999999
 
-statement ok
+query T rowsort
 select div(-9999999999999999999999::numeric,1000000000000000000000);
+----
+-9
 
-statement ok
+query T rowsort
 select mod(-9999999999999999999999::numeric,1000000000000000000000);
+----
+-999999999999999999999
 
-statement ok
+query T rowsort
 select div(-9999999999999999999999::numeric,1000000000000000000000)*1000000000000000000000 + mod(-9999999999999999999999::numeric,1000000000000000000000);
+----
+-9999999999999999999999
 
-statement ok
+query T rowsort
 select mod (70.0,70) ;
+----
+0.0
 
-statement ok
+query T rowsort
 select div (70.0,70) ;
+----
+1
 
-statement ok
+query T rowsort
 select 70.0 / 70 ;
+----
+1.00000000000000000000
 
-statement ok
+query T rowsort
 select 12345678901234567890 % 123;
+----
+78
 
-statement ok
+query T rowsort
 select 12345678901234567890 / 123;
+----
+100371373180768845
 
-statement ok
+query T rowsort
 select div(12345678901234567890, 123);
+----
+100371373180768844
 
-statement ok
+query T rowsort
 select div(12345678901234567890, 123) * 123 + 12345678901234567890 % 123;
+----
+12345678901234567890
 
-statement ok
+query T rowsort
 select sqrt(1.000000000000003::numeric);
+----
+1.000000000000001
 
-statement ok
+query T rowsort
 select sqrt(1.000000000000004::numeric);
+----
+1.000000000000002
 
-statement ok
+query T rowsort
 select sqrt(96627521408608.56340355805::numeric);
+----
+9829929.87811248648
 
-statement ok
+query T rowsort
 select sqrt(96627521408608.56340355806::numeric);
+----
+9829929.87811248649
 
-statement ok
+query T rowsort
 select sqrt(515549506212297735.073688290367::numeric);
+----
+718017761.766585921184
 
-statement ok
+query T rowsort
 select sqrt(515549506212297735.073688290368::numeric);
+----
+718017761.766585921185
 
-statement ok
+query T rowsort
 select sqrt(8015491789940783531003294973900306::numeric);
+----
+89529278953540017
 
-statement ok
+query T rowsort
 select sqrt(8015491789940783531003294973900307::numeric);
+----
+89529278953540018
 
-statement ok
+query T rowsort
 select 10.0 ^ -2147483648 as rounds_to_zero;
+----
+0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 
-statement ok
+query T rowsort
 select 10.0 ^ -2147483647 as rounds_to_zero;
+----
+0.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 
-statement ok
+statement error
 select 10.0 ^ 2147483647 as overflows;
 
-statement ok
+statement error
 select 117743296169.0 ^ 1000000000 as overflows;
 
-statement ok
+query T rowsort
 select 3.789 ^ 21.0000000000000000;
+----
+1409343026052.8716016316022141
 
-statement ok
+query T rowsort
 select 3.789 ^ 35.0000000000000000;
+----
+177158169650516670809.3820586142670135
 
-statement ok
+query T rowsort
 select 1.2 ^ 345;
+----
+2077446682327378559843444695.6
 
-statement ok
+query T rowsort
 select 0.12 ^ (-20);
+----
+2608405330458882702.55
 
-statement ok
+query T rowsort
 select 1.000000000123 ^ (-2147483648);
+----
+0.7678656556403084
 
-statement ok
+query T rowsort
 select coalesce(nullif(0.9999999999 ^ 23300000000000, 0), 0) as rounds_to_zero;
+----
+0
 
-statement ok
+query T rowsort
 select round(((1 - 1.500012345678e-1000) ^ 1.45e1003) * 1e1000);
+----
+25218976308958387188077465658068501556514992509509282366
 
-statement ok
+query T rowsort
 select 0.12 ^ (-25);
+----
+104825960103961013959336.50
 
-statement ok
+query T rowsort
 select 0.5678 ^ (-85);
+----
+782333637740774446257.7719
 
-statement ok
+query T rowsort
 select coalesce(nullif(0.9999999999 ^ 70000000000000, 0), 0) as underflows;
+----
+0
 
-statement ok
+query T rowsort
 select (-1.0) ^ 2147483646;
+----
+1.0000000000000000
 
-statement ok
+query T rowsort
 select (-1.0) ^ 2147483647;
+----
+-1.0000000000000000
 
-statement ok
+query T rowsort
 select (-1.0) ^ 2147483648;
+----
+1.0000000000000000
 
-statement ok
+query T rowsort
 select (-1.0) ^ 1000000000000000;
+----
+1.0000000000000000
 
-statement ok
+query T rowsort
 select (-1.0) ^ 1000000000000001;
+----
+-1.0000000000000000
 
-statement ok
+query TTT rowsort
 select n, 10.0 ^ n as "10^n", (10.0 ^ n) * (10.0 ^ (-n)) = 1 as ok
 from generate_series(-20, 20) n;
+----
+-1	0.10000000000000000	t
+-10	0.00000000010000000000000000	t
+-11	0.000000000010000000000000000	t
+-12	0.0000000000010000000000000000	t
+-13	0.00000000000010000000000000000	t
+-14	0.000000000000010000000000000000	t
+-15	0.0000000000000010000000000000000	t
+-16	0.00000000000000010000000000000000	t
+-17	0.000000000000000010000000000000000	t
+-18	0.0000000000000000010000000000000000	t
+-19	0.00000000000000000010000000000000000	t
+-2	0.010000000000000000	t
+-20	0.000000000000000000010000000000000000	t
+-3	0.0010000000000000000	t
+-4	0.00010000000000000000	t
+-5	0.000010000000000000000	t
+-6	0.0000010000000000000000	t
+-7	0.00000010000000000000000	t
+-8	0.000000010000000000000000	t
+-9	0.0000000010000000000000000	t
+0	1.0000000000000000	t
+1	10.000000000000000	t
+10	10000000000.000000	t
+11	100000000000.00000	t
+12	1000000000000.0000	t
+13	10000000000000.000	t
+14	100000000000000.00	t
+15	1000000000000000.0	t
+16	10000000000000000.0	t
+17	100000000000000000.0	t
+18	1000000000000000000.0	t
+19	10000000000000000000.0	t
+2	100.00000000000000	t
+20	100000000000000000000.0	t
+3	1000.0000000000000	t
+4	10000.000000000000	t
+5	100000.00000000000	t
+6	1000000.0000000000	t
+7	10000000.000000000	t
+8	100000000.00000000	t
+9	1000000000.0000000	t
 
-statement ok
+query T rowsort
 select 0.0 ^ 0.0;
+----
+1.0000000000000000
 
-statement ok
+query T rowsort
 select (-12.34) ^ 0.0;
+----
+1.0000000000000000
 
-statement ok
+query T rowsort
 select 12.34 ^ 0.0;
+----
+1.0000000000000000
 
-statement ok
+query T rowsort
 select 0.0 ^ 12.34;
+----
+0.0000000000000000
 
-statement ok
+query T rowsort
 select 'NaN'::numeric ^ 'NaN'::numeric;
+----
+NaN
 
-statement ok
+query T rowsort
 select 'NaN'::numeric ^ 0;
+----
+1
 
-statement ok
+query T rowsort
 select 'NaN'::numeric ^ 1;
+----
+NaN
 
-statement ok
+query T rowsort
 select 0 ^ 'NaN'::numeric;
+----
+NaN
 
-statement ok
+query T rowsort
 select 1 ^ 'NaN'::numeric;
+----
+1
 
-statement ok
+statement error
 select 0.0 ^ (-12.34);
 
-statement ok
+statement error
 select (-12.34) ^ 1.2;
 
-statement ok
+query T rowsort
 select 32.1 ^ 9.8;
+----
+580429286790711.10
 
-statement ok
+query T rowsort
 select 32.1 ^ (-9.8);
+----
+0.000000000000001722862754788209
 
-statement ok
+query T rowsort
 select 12.3 ^ 45.6;
+----
+50081010321492803393171165777624533697036806969694.9
 
-statement ok
+query T rowsort
 select 12.3 ^ (-45.6);
+----
+0.00000000000000000000000000000000000000000000000001996764828785491
 
-statement ok
+query T rowsort
 select 1.234 ^ 5678;
+----
+307239295662090741644584872593956173493568238595074141254349565406661439636598896798876823220904084953233015553994854875890890858118656468658643918169805277399402542281777901029346337707622181574346585989613344285010764501017625366742865066948856161360224801370482171458030533346309750557140549621313515752078638620714732831815297168231790779296290266207315344008883935010274044001522606235576584215999260117523114297033944018699691024106823438431754073086813382242140602291215149759520833200152654884259619588924545324.597
 
-statement ok
+query T rowsort
 select exp(0.0);
+----
+1.0000000000000000
 
-statement ok
+query T rowsort
 select exp(1.0);
+----
+2.7182818284590452
 
-statement ok
+query T rowsort
 select exp(1.0::numeric(71,70));
+----
+2.7182818284590452353602874713526624977572470936999595749669676277240766
 
-statement ok
+query T rowsort
 select exp('nan'::numeric);
+----
+NaN
 
-statement ok
+query T rowsort
 select exp('inf'::numeric);
+----
+Infinity
 
-statement ok
+query T rowsort
 select exp('-inf'::numeric);
+----
+0
 
-statement ok
+query T rowsort
 select coalesce(nullif(exp(-5000::numeric), 0), 0) as rounds_to_zero;
+----
+0
 
-statement ok
+query T rowsort
 select coalesce(nullif(exp(-10000::numeric), 0), 0) as underflows;
+----
+0
 
-statement ok
+query T rowsort
 select exp(32.999);
+----
+214429043492155.053
 
-statement ok
+query T rowsort
 select exp(-32.999);
+----
+0.000000000000004663547361468248
 
-statement ok
+query T rowsort
 select exp(123.456);
+----
+413294435277809344957685441227343146614594393746575438.725
 
-statement ok
+query T rowsort
 select exp(-123.456);
+----
+0.000000000000000000000000000000000000000000000000000002419582541264601
 
-statement ok
+query T rowsort
 select exp(1234.5678);
+----
+146549072930959479983482138503979804217622199675223653966270157446954995433819741094410764947112047906012815540251009949604426069672532417736057033099274204598385314594846509975629046864798765888104789074984927709616261452461385220475510438783429612447831614003668421849727379202555580791042606170523016207262965336641214601082882495255771621327088265411334088968112458492660609809762865582162764292604697957813514621259353683899630997077707406305730694385703091201347848855199354307506425820147289848677003277208302716466011827836279231.9667
 
-statement ok
+query T rowsort
 select * from generate_series(0.0::numeric, 4.0::numeric);
+----
+0.0
+1.0
+2.0
+3.0
+4.0
 
-statement ok
+query T rowsort
 select * from generate_series(0.1::numeric, 4.0::numeric, 1.3::numeric);
+----
+0.1
+1.4
+2.7
+4.0
 
-statement ok
+query T rowsort
 select * from generate_series(4.0::numeric, -1.5::numeric, -2.2::numeric);
+----
+-0.4
+1.8
+4.0
 
-statement ok
+statement error
 select * from generate_series(-100::numeric, 100::numeric, 0::numeric);
 
-statement ok
+statement error
 select * from generate_series(-100::numeric, 100::numeric, 'nan'::numeric);
 
-statement ok
+statement error
 select * from generate_series('nan'::numeric, 100::numeric, 10::numeric);
 
-statement ok
+statement error
 select * from generate_series(0::numeric, 'nan'::numeric, 10::numeric);
 
-statement ok
+statement error
 select * from generate_series('inf'::numeric, 'inf'::numeric, 10::numeric);
 
-statement ok
+statement error
 select * from generate_series(0::numeric, 'inf'::numeric, 10::numeric);
 
-statement ok
+statement error
 select * from generate_series(0::numeric, '42'::numeric, '-inf'::numeric);
 
-statement ok
+query T rowsort
 select (i / (10::numeric ^ 131071))::numeric(1,0)
 	from generate_series(6 * (10::numeric ^ 131071),
 			     9 * (10::numeric ^ 131071),
 			     10::numeric ^ 131071) as a(i);
+----
+6
+7
+8
+9
 
-statement ok
+query TT rowsort
 select * from generate_series(1::numeric, 3::numeric) i, generate_series(i,3) j;
+----
+1	1
+1	2
+1	3
+2	2
+2	3
+3	3
 
-statement ok
+query TT rowsort
 select * from generate_series(1::numeric, 3::numeric) i, generate_series(1,i) j;
+----
+1	1
+2	1
+2	2
+3	1
+3	2
+3	3
 
-statement ok
+query TT rowsort
 select * from generate_series(1::numeric, 3::numeric) i, generate_series(1,5,i) j;
+----
+1	1
+1	2
+1	3
+1	4
+1	5
+2	1
+2	3
+2	5
+3	1
+3	4
 
-statement ok
+statement error
 select ln(-12.34);
 
-statement ok
+statement error
 select ln(0.0);
 
-statement ok
+query T rowsort
 select ln(1.2345678e-28);
+----
+-64.26166165451762991204894255882820859
 
-statement ok
+query T rowsort
 select ln(0.0456789);
+----
+-3.0861187944847439
 
-statement ok
+query T rowsort
 select ln(0.349873948359354029493948309745709580730482050975);
+----
+-1.050182336912082775693991697979750253056317885460
 
-statement ok
+query T rowsort
 select ln(0.99949452);
+----
+-0.00050560779808326467
 
-statement ok
+query T rowsort
 select ln(1.00049687395);
+----
+0.00049675054901370394
 
-statement ok
+query T rowsort
 select ln(1234.567890123456789);
+----
+7.1184763012977896
 
-statement ok
+query T rowsort
 select ln(5.80397490724e5);
+----
+13.271468476626518
 
-statement ok
+query T rowsort
 select ln(9.342536355e34);
+----
+80.522470935524187
 
-statement ok
+statement error
 select log(-12.34);
 
-statement ok
+statement error
 select log(0.0);
 
-statement ok
+query T rowsort
 select log(1.234567e-89);
+----
+-88.90848533591373725637496492944925187293052336306443143312825869985819779294142441287021741054275
 
-statement ok
+query T rowsort
 select log(3.4634998359873254962349856073435545);
+----
+0.5395151714070134409152404011959981
 
-statement ok
+query T rowsort
 select log(9.999999999999999999);
+----
+1.000000000000000000
 
-statement ok
+query T rowsort
 select log(10.00000000000000000);
+----
+1.00000000000000000
 
-statement ok
+query T rowsort
 select log(10.00000000000000001);
+----
+1.00000000000000000
 
-statement ok
+query T rowsort
 select log(590489.45235237);
+----
+5.771212144411727
 
-statement ok
+statement error
 select log(-12.34, 56.78);
 
-statement ok
+statement error
 select log(-12.34, -56.78);
 
-statement ok
+statement error
 select log(12.34, -56.78);
 
-statement ok
+statement error
 select log(0.0, 12.34);
 
-statement ok
+statement error
 select log(12.34, 0.0);
 
-statement ok
+statement error
 select log(1.0, 12.34);
 
-statement ok
+query T rowsort
 select log(1.23e-89, 6.4689e45);
+----
+-0.5152489207781856983977054971756484879653568168479201885425588841094788842469115325262329756
 
-statement ok
+query T rowsort
 select log(0.99923, 4.58934e34);
+----
+-103611.55579544132
 
-statement ok
+query T rowsort
 select log(1.000016, 8.452010e18);
+----
+2723830.2877097365
 
-statement ok
+query T rowsort
 select log(3.1954752e47, 9.4792021e-73);
+----
+-1.51613372350688302142917386143459361608600157692779164475351842333265418126982165
 
 statement ok
 select scale(numeric 'NaN');
@@ -3518,98 +3789,160 @@ select scale(numeric 'inf');
 statement ok
 select scale(NULL::numeric);
 
-statement ok
+query T rowsort
 select scale(1.12);
+----
+2
 
-statement ok
+query T rowsort
 select scale(0);
+----
+0
 
-statement ok
+query T rowsort
 select scale(0.00);
+----
+2
 
-statement ok
+query T rowsort
 select scale(1.12345);
+----
+5
 
-statement ok
+query T rowsort
 select scale(110123.12475871856128);
+----
+14
 
-statement ok
+query T rowsort
 select scale(-1123.12471856128);
+----
+11
 
-statement ok
+query T rowsort
 select scale(-13.000000000000000);
+----
+15
 
-statement ok
+query T rowsort
 select min_scale(numeric 'NaN') is NULL; -- should be true
+----
+t
 
-statement ok
+query T rowsort
 select min_scale(numeric 'inf') is NULL; -- should be true
+----
+t
 
-statement ok
+query T rowsort
 select min_scale(0);                     -- no digits
+----
+0
 
-statement ok
+query T rowsort
 select min_scale(0.00);                  -- no digits again
+----
+0
 
-statement ok
+query T rowsort
 select min_scale(1.0);                   -- no scale
+----
+0
 
-statement ok
+query T rowsort
 select min_scale(1.1);                   -- scale 1
+----
+1
 
-statement ok
+query T rowsort
 select min_scale(1.12);                  -- scale 2
+----
+2
 
-statement ok
+query T rowsort
 select min_scale(1.123);                 -- scale 3
+----
+3
 
-statement ok
+query T rowsort
 select min_scale(1.1234);                -- scale 4, filled digit
+----
+4
 
-statement ok
+query T rowsort
 select min_scale(1.12345);               -- scale 5, 2 NDIGITS
+----
+5
 
-statement ok
+query T rowsort
 select min_scale(1.1000);                -- 1 pos in NDIGITS
+----
+1
 
-statement ok
+query T rowsort
 select min_scale(1e100);                 -- very big number
+----
+0
 
-statement ok
+query T rowsort
 select trim_scale(numeric 'NaN');
+----
+NaN
 
-statement ok
+query T rowsort
 select trim_scale(numeric 'inf');
+----
+Infinity
 
-statement ok
+query T rowsort
 select trim_scale(1.120);
+----
+1.12
 
-statement ok
+query T rowsort
 select trim_scale(0);
+----
+0
 
-statement ok
+query T rowsort
 select trim_scale(0.00);
+----
+0
 
-statement ok
+query T rowsort
 select trim_scale(1.1234500);
+----
+1.12345
 
-statement ok
+query T rowsort
 select trim_scale(110123.12475871856128000);
+----
+110123.12475871856128
 
-statement ok
+query T rowsort
 select trim_scale(-1123.124718561280000000);
+----
+-1123.12471856128
 
-statement ok
+query T rowsort
 select trim_scale(-13.00000000000000000000);
+----
+-13
 
-statement ok
+query T rowsort
 select trim_scale(1e100);
+----
+10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 
-statement ok
+query T rowsort
 SELECT SUM(9999::numeric) FROM generate_series(1, 100000);
+----
+999900000
 
-statement ok
+query T rowsort
 SELECT SUM((-9999)::numeric) FROM generate_series(1, 100000);
+----
+-999900000
 
 statement ok
 CREATE TABLE num_variance (a numeric);
@@ -3629,8 +3962,10 @@ INSERT INTO num_variance VALUES (4e-500 - 1e-16383);
 statement ok
 INSERT INTO num_variance VALUES (-4e-500 + 1e-16383);
 
-statement ok
+query T rowsort
 SELECT trim_scale(variance(a) * 1e1000) FROM num_variance;
+----
+12
 
 statement ok
 ALTER TABLE num_variance SET (parallel_workers = 4);
@@ -3641,8 +3976,10 @@ SET LOCAL parallel_setup_cost = 0;
 statement ok
 SET LOCAL max_parallel_workers_per_gather = 4;
 
-statement ok
+query T rowsort
 SELECT trim_scale(variance(a) * 1e1000) FROM num_variance;
+----
+12
 
 statement ok
 DELETE FROM num_variance;
@@ -3650,8 +3987,10 @@ DELETE FROM num_variance;
 statement ok
 INSERT INTO num_variance SELECT 9e131071 + x FROM generate_series(1, 5) x;
 
-statement ok
+query T rowsort
 SELECT variance(a) FROM num_variance;
+----
+2.5000000000000000
 
 statement ok
 ALTER TABLE num_variance SET (parallel_workers = 4);
@@ -3662,13 +4001,15 @@ SET LOCAL parallel_setup_cost = 0;
 statement ok
 SET LOCAL max_parallel_workers_per_gather = 4;
 
-statement ok
+query T rowsort
 SELECT variance(a) FROM num_variance;
+----
+2.5000000000000000
 
 statement ok
 DROP TABLE num_variance;
 
-statement ok
+query TTTTTT rowsort
 SELECT a, b, gcd(a, b), gcd(a, -b), gcd(-b, a), gcd(-b, -a)
 FROM (VALUES (0::numeric, 0::numeric),
              (0::numeric, numeric 'NaN'),
@@ -3680,8 +4021,18 @@ FROM (VALUES (0::numeric, 0::numeric),
              ('inf', '42'),
              ('inf', 'inf')
      ) AS v(a, b);
+----
+0	0	0	0	0	0
+0	46375	46375	46375	46375	46375
+0	NaN	NaN	NaN	NaN	NaN
+4331.250	463.75000	8.75000	8.75000	8.75000	8.75000
+43312.5	4637.5	87.5	87.5	87.5	87.5
+433125	46375	875	875	875	875
+Infinity	0	NaN	NaN	NaN	NaN
+Infinity	42	NaN	NaN	NaN	NaN
+Infinity	Infinity	NaN	NaN	NaN	NaN
 
-statement ok
+query TTTTTT rowsort
 SELECT a,b, lcm(a, b), lcm(a, -b), lcm(-b, a), lcm(-b, -a)
 FROM (VALUES (0::numeric, 0::numeric),
              (0::numeric, numeric 'NaN'),
@@ -3694,39 +4045,62 @@ FROM (VALUES (0::numeric, 0::numeric),
              ('inf', '42'),
              ('inf', 'inf')
      ) AS v(a, b);
+----
+0	0	0	0	0	0
+0	13272	0	0	0	0
+0	NaN	NaN	NaN	NaN	NaN
+13272	13272	13272	13272	13272	13272
+4232.820	132.72000	118518.96000	118518.96000	118518.96000	118518.96000
+42328.2	1327.2	1185189.6	1185189.6	1185189.6	1185189.6
+423282	13272	11851896	11851896	11851896	11851896
+Infinity	0	NaN	NaN	NaN	NaN
+Infinity	42	NaN	NaN	NaN	NaN
+Infinity	Infinity	NaN	NaN	NaN	NaN
 
-statement ok
+statement error
 SELECT lcm(9999 * (10::numeric)^131068 + (10::numeric^131068 - 1), 2); -- overflow
 
-statement ok
+query T rowsort
 SELECT factorial(4);
+----
+24
 
-statement ok
+query T rowsort
 SELECT factorial(15);
+----
+1307674368000
 
-statement ok
+statement error
 SELECT factorial(100000);
 
-statement ok
+query T rowsort
 SELECT factorial(0);
+----
+1
 
-statement ok
+statement error
 SELECT factorial(-4);
 
-statement ok
+query T rowsort
 SELECT pg_lsn(23783416::numeric);
+----
+0/16AE7F8
 
-statement ok
+query T rowsort
 SELECT pg_lsn(0::numeric);
+----
+0/0
 
-statement ok
+query T rowsort
 SELECT pg_lsn(18446744073709551615::numeric);
+----
+FFFFFFFF/FFFFFFFF
 
-statement ok
+statement error
 SELECT pg_lsn(-1::numeric);
 
-statement ok
+statement error
 SELECT pg_lsn(18446744073709551616::numeric);
 
-statement ok
+statement error
 SELECT pg_lsn('NaN'::numeric);

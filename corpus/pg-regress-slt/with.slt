@@ -90,7 +90,7 @@ UNION ALL
 )
 SELECT n, pg_typeof(n) FROM t;
 
-statement ok
+statement error
 WITH RECURSIVE t(n) AS (
     SELECT '7'
 UNION ALL

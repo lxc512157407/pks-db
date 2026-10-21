@@ -397,8 +397,10 @@ $?(@ like_regex "pattern" flag "ismxq")
 statement error
 select '$ ? (@ like_regex "pattern" flag "a")'::jsonpath;
 
-statement ok
+query T rowsort
 select '$ < 1'::jsonpath;
+----
+($ < 1)
 
 query TTT rowsort
 select '($ < 1) || $.a.b <= $x'::jsonpath;

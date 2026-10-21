@@ -11,49 +11,49 @@ SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test'::regclass;
 statement error
 CREATE TABLE reloptions_test2(i INT) WITH (fillfactor=2);
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (fillfactor=110);
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_analyze_scale_factor = -10.0);
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_analyze_scale_factor = 110.0);
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (not_existing_option=2);
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (not_existing_namespace.fillfactor=2);
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (fillfactor=-30.1);
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (fillfactor='string');
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (fillfactor=true);
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_enabled=12);
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_enabled=30.5);
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_enabled='string');
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_analyze_scale_factor='string');
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (autovacuum_analyze_scale_factor=true);
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (fillfactor=30, fillfactor=40);
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2(i INT) WITH (fillfactor);
 
 statement ok
@@ -83,7 +83,7 @@ statement ok
 SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test'::regclass AND
        reloptions IS NULL;
 
-statement ok
+statement error
 ALTER TABLE reloptions_test RESET (fillfactor=12);
 
 statement ok
@@ -98,16 +98,18 @@ CREATE TEMP TABLE reloptions_test(i INT NOT NULL, j text)
 statement ok
 SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test'::regclass;
 
-statement ok
+statement error
 INSERT INTO reloptions_test VALUES (1, NULL), (NULL, NULL);
 
 statement ok
 SELECT pg_relation_size('reloptions_test') > 0;
 
-statement ok
+query T rowsort
 SELECT reloptions FROM pg_class WHERE oid =
 	(SELECT reltoastrelid FROM pg_class
 	WHERE oid = 'reloptions_test'::regclass);
+----
+{vacuum_truncate=false}
 
 statement ok
 ALTER TABLE reloptions_test RESET (vacuum_truncate);
@@ -115,7 +117,7 @@ ALTER TABLE reloptions_test RESET (vacuum_truncate);
 statement ok
 SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test'::regclass;
 
-statement ok
+statement error
 INSERT INTO reloptions_test VALUES (1, NULL), (NULL, NULL);
 
 statement ok
@@ -128,10 +130,12 @@ statement ok
 CREATE TABLE reloptions_test (s VARCHAR)
 	WITH (toast.autovacuum_vacuum_cost_delay = 23);
 
-statement ok
+query T rowsort
 SELECT reltoastrelid as toast_oid
 	FROM pg_class WHERE oid = 'reloptions_test'::regclass \gset
 SELECT reloptions FROM pg_class WHERE oid = :toast_oid;
+----
+{autovacuum_vacuum_cost_delay=23}
 
 statement ok
 ALTER TABLE reloptions_test SET (toast.autovacuum_vacuum_cost_delay = 24);
@@ -145,7 +149,7 @@ ALTER TABLE reloptions_test RESET (toast.autovacuum_vacuum_cost_delay);
 statement ok
 SELECT reloptions FROM pg_class WHERE oid = :toast_oid;
 
-statement ok
+statement error
 CREATE TABLE reloptions_test2 (i int) WITH (toast.not_existing_option = 42);
 
 statement ok
@@ -159,9 +163,11 @@ CREATE TABLE reloptions_test (s VARCHAR) WITH
 statement ok
 SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test'::regclass;
 
-statement ok
+query T rowsort
 SELECT reloptions FROM pg_class WHERE oid = (
 	SELECT reltoastrelid FROM pg_class WHERE oid = 'reloptions_test'::regclass);
+----
+{autovacuum_vacuum_cost_delay=23}
 
 statement ok
 CREATE INDEX reloptions_test_idx ON reloptions_test (s) WITH (fillfactor=30);
@@ -169,18 +175,18 @@ CREATE INDEX reloptions_test_idx ON reloptions_test (s) WITH (fillfactor=30);
 statement ok
 SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test_idx'::regclass;
 
-statement ok
+statement error
 CREATE INDEX reloptions_test_idx ON reloptions_test (s)
 	WITH (not_existing_option=2);
 
-statement ok
+statement error
 CREATE INDEX reloptions_test_idx ON reloptions_test (s)
 	WITH (not_existing_ns.fillfactor=2);
 
-statement ok
+statement error
 CREATE INDEX reloptions_test_idx2 ON reloptions_test (s) WITH (fillfactor=1);
 
-statement ok
+statement error
 CREATE INDEX reloptions_test_idx2 ON reloptions_test (s) WITH (fillfactor=130);
 
 statement ok
@@ -195,5 +201,7 @@ CREATE INDEX reloptions_test_idx3 ON reloptions_test (s);
 statement ok
 ALTER INDEX reloptions_test_idx3 SET (fillfactor=40);
 
-statement ok
+query T rowsort
 SELECT reloptions FROM pg_class WHERE oid = 'reloptions_test_idx3'::regclass;
+----
+{fillfactor=40}

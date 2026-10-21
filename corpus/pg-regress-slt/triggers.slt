@@ -90,7 +90,7 @@ insert into fkeys values (50, '5', 2);
 statement error
 insert into fkeys values (70, '5', 1);
 
-statement ok
+statement error
 insert into fkeys values (60, '6', 4);
 
 statement ok
@@ -102,16 +102,27 @@ delete from pkeys where pkey1 = 40 and pkey2 = '4';
 statement ok
 update pkeys set pkey1 = 7, pkey2 = '70' where pkey1 = 50 and pkey2 = '5';
 
-statement ok
+statement error
 update pkeys set pkey1 = 7, pkey2 = '70' where pkey1 = 10 and pkey2 = '1';
 
-statement ok
+query TTTTTTTTTT rowsort
 SELECT trigger_name, event_manipulation, event_object_schema, event_object_table,
        action_order, action_condition, action_orientation, action_timing,
        action_reference_old_table, action_reference_new_table
   FROM information_schema.triggers
   WHERE event_object_table in ('pkeys', 'fkeys', 'fkeys2')
   ORDER BY trigger_name COLLATE "C", 2;
+----
+check_fkeys2_fkey_restrict	DELETE	public	fkeys2	1		ROW	AFTER		
+check_fkeys2_fkey_restrict	UPDATE	public	fkeys2	1		ROW	AFTER		
+check_fkeys2_pkey_exist	INSERT	public	fkeys2	1		ROW	AFTER		
+check_fkeys2_pkey_exist	UPDATE	public	fkeys2	2		ROW	AFTER		
+check_fkeys_pkey2_exist	INSERT	public	fkeys	1		ROW	AFTER		
+check_fkeys_pkey2_exist	UPDATE	public	fkeys	1		ROW	AFTER		
+check_fkeys_pkey_exist	INSERT	public	fkeys	2		ROW	AFTER		
+check_fkeys_pkey_exist	UPDATE	public	fkeys	2		ROW	AFTER		
+check_pkeys_fkey_cascade	DELETE	public	pkeys	1		ROW	AFTER		
+check_pkeys_fkey_cascade	UPDATE	public	pkeys	1		ROW	AFTER		
 
 statement ok
 DROP TABLE pkeys;
@@ -297,8 +308,11 @@ delete from tttest where price_id = 2;
 statement ok
 select * from tttest;
 
-statement ok
+query TTTT rowsort
 select * from tttest where price_off = 999999;
+----
+1	1	10	999999
+3	3	30	999999
 
 statement ok
 update tttest set price_val = 30 where price_id = 3;
@@ -312,8 +326,10 @@ update tttest set price_id = 5 where price_id = 3;
 statement ok
 select * from tttest;
 
-statement ok
+query T rowsort
 select set_ttdummy(0);
+----
+1
 
 statement ok
 delete from tttest where price_id = 5;
@@ -330,23 +346,29 @@ update tttest set price_id = 5 where price_id = 3;
 statement ok
 select * from tttest;
 
-statement ok
+query T rowsort
 select set_ttdummy(1);
+----
+0
 
-statement ok
+statement error
 update tttest set price_on = -1 where price_id = 1;
 
-statement ok
+query T rowsort
 select set_ttdummy(0);
+----
+1
 
-statement ok
+statement error
 update tttest set price_on = -1 where price_id = 1;
 
 statement ok
 select * from tttest;
 
-statement ok
+query TTTT rowsort
 select * from tttest where price_on <= 35 and price_off > 35 and price_id = 5;
+----
+5	3	30	50
 
 statement ok
 drop table tttest;
@@ -453,17 +475,32 @@ DELETE FROM main_table WHERE a IN (123, 456);
 statement ok
 UPDATE main_table SET a = 50, b = 60;
 
-statement ok
+query TT rowsort
 SELECT * FROM main_table ORDER BY a, b;
+----
+	
+21	20
+30	40
+31	10
+50	35
+50	60
+6	10
+81	15
 
-statement ok
+query T rowsort
 SELECT pg_get_triggerdef(oid, true) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_a';
+----
+CREATE TRIGGER modified_a BEFORE UPDATE OF a ON main_table FOR EACH ROW WHEN (old.a <> new.a) EXECUTE FUNCTION trigger_func('modified_a')
 
-statement ok
+query T rowsort
 SELECT pg_get_triggerdef(oid, false) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_a';
+----
+CREATE TRIGGER modified_a BEFORE UPDATE OF a ON public.main_table FOR EACH ROW WHEN ((old.a <> new.a)) EXECUTE FUNCTION trigger_func('modified_a')
 
-statement ok
+query T rowsort
 SELECT pg_get_triggerdef(oid, true) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_any';
+----
+CREATE TRIGGER modified_any BEFORE UPDATE OF a ON main_table FOR EACH ROW WHEN (old.* IS DISTINCT FROM new.*) EXECUTE FUNCTION trigger_func('modified_any')
 
 statement ok
 ALTER TRIGGER modified_a ON main_table RENAME TO modified_modified_a;
@@ -471,8 +508,10 @@ ALTER TRIGGER modified_a ON main_table RENAME TO modified_modified_a;
 statement ok
 SELECT count(*) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_a';
 
-statement ok
+query T rowsort
 SELECT count(*) FROM pg_trigger WHERE tgrelid = 'main_table'::regclass AND tgname = 'modified_modified_a';
+----
+1
 
 statement ok
 DROP TRIGGER modified_modified_a ON main_table;
@@ -570,11 +609,11 @@ statement ok
 CREATE TRIGGER error_upd_and_col BEFORE UPDATE OR UPDATE OF a ON main_table
 FOR EACH ROW EXECUTE PROCEDURE trigger_func('error_upd_and_col');
 
-statement ok
+statement error
 CREATE TRIGGER error_upd_a_a BEFORE UPDATE OF a, a ON main_table
 FOR EACH ROW EXECUTE PROCEDURE trigger_func('error_upd_a_a');
 
-statement ok
+statement error
 CREATE TRIGGER error_ins_a BEFORE INSERT OF a ON main_table
 FOR EACH ROW EXECUTE PROCEDURE trigger_func('error_ins_a');
 
@@ -598,7 +637,7 @@ DROP TRIGGER after_upd_b_row_trig ON main_table;
 statement ok
 DROP TRIGGER after_upd_b_stmt_trig ON main_table;
 
-statement ok
+statement error
 ALTER TABLE main_table DROP COLUMN b;
 
 statement ok

@@ -133,7 +133,7 @@ statement ok
 explain (verbose, costs off)
 select random()::int IN (1, 4, 8.0);
 
-statement ok
+statement error
 select '(0,0)'::point in ('(0,0,0,0)'::box, point(0,0));
 
 statement ok
@@ -147,8 +147,10 @@ select return_int_input(1) in (10, 9, 2, 8, 3, 7, 4, 6, 5, null);
 statement ok
 select return_int_input(1) in (null, null, null, null, null, null, null, null, null, null, null);
 
-statement ok
+query T rowsort
 select return_int_input(1) in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1, null);
+----
+t
 
 statement ok
 select return_int_input(null::int) in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1);
@@ -156,20 +158,28 @@ select return_int_input(null::int) in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1);
 statement ok
 select return_int_input(null::int) in (10, 9, 2, 8, 3, 7, 4, 6, 5, null);
 
-statement ok
+query T rowsort
 select return_text_input('a') in ('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j');
+----
+t
 
-statement ok
+query T rowsort
 select return_int_input(1) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1);
+----
+f
 
-statement ok
+query T rowsort
 select return_int_input(1) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 0);
+----
+t
 
 statement ok
 select return_int_input(1) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 2, null);
 
-statement ok
+query T rowsort
 select return_int_input(1) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1, null);
+----
+f
 
 statement ok
 select return_int_input(1) not in (null, null, null, null, null, null, null, null, null, null, null);
@@ -180,8 +190,10 @@ select return_int_input(null::int) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, 1);
 statement ok
 select return_int_input(null::int) not in (10, 9, 2, 8, 3, 7, 4, 6, 5, null);
 
-statement ok
+query T rowsort
 select return_text_input('a') not in ('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j');
+----
+f
 
 statement ok
 else
@@ -198,12 +210,16 @@ create table inttest (a myint);
 statement ok
 insert into inttest values (null), (0::myint), (1::myint);
 
-statement ok
+query TTT rowsort
 select
   a,
   a in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
   a in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint,9::myint) as hashed
 from inttest;
+----
+		
+0	f	f
+1	t	t
 
 statement ok
 select
@@ -212,12 +228,16 @@ select
   a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
  from inttest;
 
-statement ok
+query TTT rowsort
 select
   a,
   a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
   a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint,9::myint) as hashed
 from inttest;
+----
+		
+0	t	t
+1	f	f
 
 statement ok
 select
@@ -254,12 +274,16 @@ select
   a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
  from inttest;
 
-statement ok
+query TTT rowsort
 select
   a,
   a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
   a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint,9::myint) as hashed
 from inttest;
+----
+		
+0	t	t
+1	f	f
 
 statement ok
 select
@@ -298,7 +322,7 @@ select
   a in (null::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed
  from inttest;
 
-statement ok
+query TTTTT rowsort
 select
   a,
   a not in (1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as not_hashed,
@@ -306,6 +330,10 @@ select
   a not in (0::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint) as not_hashed_zero,
   a not in (0::myint,1::myint,2::myint,3::myint,4::myint,5::myint,6::myint,7::myint,8::myint) as hashed_zero
 from inttest;
+----
+	t	t	f	f
+0	t	t	f	f
+1	f	f	f	f
 
 statement ok
 select

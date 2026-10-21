@@ -42,14 +42,20 @@ INSERT INTO mytab VALUES ('(1,2,3)'), ('(-44,5.5,12)');
 statement ok
 TABLE mytab;
 
-statement ok
+query T rowsort
 select format_type('varchar'::regtype, 42);
+----
+character varying(38)
 
-statement ok
+query T rowsort
 select format_type('bpchar'::regtype, null);
+----
+character
 
-statement ok
+query T rowsort
 select format_type('bpchar'::regtype, -1);
+----
+bpchar
 
 statement ok
 SELECT point '(1,2)' <% widget '(0,0,3)' AS t,
@@ -89,17 +95,23 @@ SELECT typinput, typoutput, typreceive, typsend, typmodin, typmodout,
        typanalyze, typsubscript, typstorage
 FROM pg_type WHERE typname = 'myvarchar';
 
-statement ok
+query TTTTTTTTT rowsort
 SELECT typinput, typoutput, typreceive, typsend, typmodin, typmodout,
        typanalyze, typsubscript, typstorage
 FROM pg_type WHERE typname = '_myvarchar';
+----
+array_in	array_out	array_recv	array_send	varchartypmodin	varchartypmodout	array_typanalyze	array_subscript_handler	x
 
-statement ok
+query TTTTTTTTT rowsort
 SELECT typinput, typoutput, typreceive, typsend, typmodin, typmodout,
        typanalyze, typsubscript, typstorage
 FROM pg_type WHERE typname = 'myvarchardom';
+----
+domain_in	myvarcharout	domain_recv	myvarcharsend	-	-	ts_typanalyze	-	x
 
-statement ok
+query TTTTTTTTT rowsort
 SELECT typinput, typoutput, typreceive, typsend, typmodin, typmodout,
        typanalyze, typsubscript, typstorage
 FROM pg_type WHERE typname = '_myvarchardom';
+----
+array_in	array_out	array_recv	array_send	-	-	array_typanalyze	array_subscript_handler	x

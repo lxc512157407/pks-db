@@ -19,10 +19,10 @@ CREATE TABLE deptest (f1 serial primary key, f2 text);
 statement error
 DROP USER regress_dep_user;
 
-statement ok
+statement error
 DROP GROUP regress_dep_group;
 
-statement ok
+statement error
 DROP GROUP regress_dep_group;
 
 statement error
@@ -31,7 +31,7 @@ DROP USER regress_dep_user;
 statement error
 DROP USER regress_dep_user;
 
-statement ok
+statement error
 DROP USER regress_dep_user2;
 
 statement ok
@@ -63,7 +63,7 @@ SET SESSION AUTHORIZATION regress_dep_user0;
 statement ok
 DROP OWNED BY regress_dep_user1;
 
-statement ok
+statement error
 DROP OWNED BY regress_dep_user0, regress_dep_user2;
 
 statement ok
@@ -111,9 +111,11 @@ ALTER SEQUENCE ss1 OWNED BY deptest2.f1;
 statement ok
 CREATE TYPE deptest_t AS (a int);
 
-statement ok
+query T rowsort
 SELECT typowner = relowner
 FROM pg_type JOIN pg_class c ON typrelid = c.oid WHERE typname = 'deptest_t';
+----
+t
 
 statement ok
 RESET SESSION AUTHORIZATION;
@@ -123,22 +125,22 @@ statement ok
 SELECT typowner = relowner
 FROM pg_type JOIN pg_class c ON typrelid = c.oid WHERE typname = 'deptest_t';
 
-statement ok
+statement error
 DROP USER regress_dep_user1;
 
 statement ok
 DROP OWNED BY regress_dep_user1;
 
-statement ok
+statement error
 DROP USER regress_dep_user1;
 
-statement ok
+statement error
 DROP USER regress_dep_user2;
 
 statement ok
 DROP OWNED BY regress_dep_user2, regress_dep_user0;
 
-statement ok
+statement error
 DROP USER regress_dep_user2;
 
 statement ok

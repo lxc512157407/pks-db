@@ -82,7 +82,7 @@ DROP FOREIGN DATA WRAPPER foo;
 statement ok
 SET ROLE regress_test_role;
 
-statement ok
+statement error
 CREATE FOREIGN DATA WRAPPER foo; -- ERROR
 
 statement ok
@@ -95,7 +95,7 @@ statement ok
 \dew+
 CREATE FOREIGN DATA WRAPPER test_fdw HANDLER invalid_fdw_handler;  -- ERROR
 
-statement ok
+statement error
 CREATE FOREIGN DATA WRAPPER test_fdw HANDLER test_fdw_handler HANDLER invalid_fdw_handler;  -- ERROR
 
 statement ok
@@ -110,10 +110,10 @@ DROP FOREIGN DATA WRAPPER test_fdw;
 statement ok
 ALTER FOREIGN DATA WRAPPER foo OPTIONS (nonexistent 'fdw');         -- ERROR
 
-statement ok
+statement error
 ALTER FOREIGN DATA WRAPPER foo;                             -- ERROR
 
-statement ok
+statement error
 ALTER FOREIGN DATA WRAPPER foo VALIDATOR bar;               -- ERROR
 
 statement ok
@@ -126,7 +126,7 @@ ALTER FOREIGN DATA WRAPPER foo OPTIONS (a '1', b '2');
 statement ok
 ALTER FOREIGN DATA WRAPPER foo OPTIONS (SET c '4');         -- ERROR
 
-statement ok
+statement error
 ALTER FOREIGN DATA WRAPPER foo OPTIONS (DROP c);            -- ERROR
 
 statement ok
@@ -183,7 +183,7 @@ ALTER FOREIGN DATA WRAPPER foo1 RENAME TO foo;
 statement ok
 ALTER FOREIGN DATA WRAPPER foo HANDLER invalid_fdw_handler;  -- ERROR
 
-statement ok
+statement error
 ALTER FOREIGN DATA WRAPPER foo HANDLER test_fdw_handler HANDLER anything;  -- ERROR
 
 statement ok
@@ -221,7 +221,7 @@ CREATE SERVER s1 FOREIGN DATA WRAPPER foo;
 statement ok
 CREATE USER MAPPING FOR current_user SERVER s1;
 
-statement ok
+statement error
 CREATE USER MAPPING FOR current_user SERVER s1;				-- ERROR
 
 statement ok
@@ -461,7 +461,7 @@ statement ok
 \deu
 CREATE USER MAPPING FOR regress_test_missing_role SERVER s1;  -- ERROR
 
-statement ok
+statement error
 CREATE USER MAPPING FOR current_user SERVER s1;             -- ERROR
 
 statement ok
@@ -1070,7 +1070,7 @@ ALTER FOREIGN DATA WRAPPER foo OPTIONS (gotcha 'true');         -- ERROR
 statement ok
 ALTER FOREIGN DATA WRAPPER foo OWNER TO regress_unprivileged_role; -- ERROR
 
-statement ok
+statement error
 DROP FOREIGN DATA WRAPPER foo;                                  -- ERROR
 
 statement ok
@@ -1103,7 +1103,7 @@ CREATE FOREIGN DATA WRAPPER foobar;                             -- ERROR
 statement ok
 ALTER FOREIGN DATA WRAPPER foo OPTIONS (gotcha 'true');         -- ERROR
 
-statement ok
+statement error
 DROP FOREIGN DATA WRAPPER foo;                                  -- ERROR
 
 statement ok

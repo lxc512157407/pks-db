@@ -155,43 +155,43 @@ rw_view16	b	YES
 statement error
 DELETE FROM ro_view1;
 
-statement ok
+statement error
 DELETE FROM ro_view2;
 
-statement ok
+statement error
 DELETE FROM ro_view3;
 
-statement ok
+statement error
 DELETE FROM ro_view4;
 
-statement ok
+statement error
 DELETE FROM ro_view5;
 
-statement ok
+statement error
 DELETE FROM ro_view6;
 
-statement ok
+statement error
 UPDATE ro_view7 SET a=a+1;
 
-statement ok
+statement error
 UPDATE ro_view8 SET a=a+1;
 
-statement ok
+statement error
 UPDATE ro_view9 SET a=a+1;
 
-statement ok
+statement error
 UPDATE ro_view10 SET a=a+1;
 
-statement ok
+statement error
 UPDATE ro_view11 SET a=a+1;
 
-statement ok
+statement error
 UPDATE ro_view12 SET a=a+1;
 
-statement ok
+statement error
 INSERT INTO ro_view13 VALUES (3, 'Row 3');
 
-statement ok
+statement error
 INSERT INTO rw_view14 VALUES (null, 3, 'Row 3'); -- should fail
 
 statement ok
@@ -218,29 +218,64 @@ INSERT INTO rw_view15 (a) VALUES (3); -- should be OK
 statement ok
 INSERT INTO rw_view15 (a) VALUES (3) ON CONFLICT DO NOTHING; -- succeeds
 
-statement ok
+query TT rowsort
 SELECT * FROM rw_view15;
+----
+-1	ROW -1
+-2	ROW -2
+0	ROW 0
+1	ROW 1
+2	ROW 2
+3	UNSPECIFIED
 
 statement ok
 INSERT INTO rw_view15 (a) VALUES (3) ON CONFLICT (a) DO NOTHING; -- succeeds
 
-statement ok
+query TT rowsort
 SELECT * FROM rw_view15;
+----
+-1	ROW -1
+-2	ROW -2
+0	ROW 0
+1	ROW 1
+2	ROW 2
+3	UNSPECIFIED
 
 statement ok
 INSERT INTO rw_view15 (a) VALUES (3) ON CONFLICT (a) DO UPDATE set a = excluded.a; -- succeeds
 
-statement ok
+query TT rowsort
 SELECT * FROM rw_view15;
+----
+-1	ROW -1
+-2	ROW -2
+0	ROW 0
+1	ROW 1
+2	ROW 2
+3	UNSPECIFIED
 
-statement ok
+statement error
 INSERT INTO rw_view15 (a) VALUES (3) ON CONFLICT (a) DO UPDATE set upper = 'blarg'; -- fails
 
-statement ok
+query TT rowsort
 SELECT * FROM rw_view15;
+----
+-1	ROW -1
+-2	ROW -2
+0	ROW 0
+1	ROW 1
+2	ROW 2
+3	UNSPECIFIED
 
-statement ok
+query TT rowsort
 SELECT * FROM rw_view15;
+----
+-1	ROW -1
+-2	ROW -2
+0	ROW 0
+1	ROW 1
+2	ROW 2
+3	UNSPECIFIED
 
 statement ok
 ALTER VIEW rw_view15 ALTER COLUMN upper SET DEFAULT 'NOT SET';
@@ -248,10 +283,10 @@ ALTER VIEW rw_view15 ALTER COLUMN upper SET DEFAULT 'NOT SET';
 statement ok
 INSERT INTO rw_view15 (a) VALUES (4); -- should fail
 
-statement ok
+statement error
 UPDATE rw_view15 SET upper='ROW 3' WHERE a=3; -- should fail
 
-statement ok
+statement error
 UPDATE rw_view15 SET upper=DEFAULT WHERE a=3; -- should fail
 
 statement ok
@@ -281,25 +316,25 @@ SELECT * FROM base_tbl;
 statement ok
 DELETE FROM rw_view16 WHERE a=-3; -- should be OK
 
-statement ok
+statement error
 INSERT INTO ro_view17 VALUES (3, 'ROW 3');
 
-statement ok
+statement error
 DELETE FROM ro_view18;
 
-statement ok
+statement error
 UPDATE ro_view19 SET last_value=1000;
 
-statement ok
+statement error
 UPDATE ro_view20 SET b=upper(b);
 
 statement ok
 INSERT INTO rw_view16 (a, b) VALUES (3, 'Row 3'); -- should fail
 
-statement ok
+statement error
 UPDATE rw_view16 SET b='ROW 2' WHERE a=2; -- should fail
 
-statement ok
+statement error
 DELETE FROM rw_view16 WHERE a=2; -- should fail
 
 statement ok
@@ -325,16 +360,21 @@ SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name = 'rw_view1';
 
-statement ok
+query TTT rowsort
 SELECT table_name, is_updatable, is_insertable_into
   FROM information_schema.views
  WHERE table_name = 'rw_view1';
+----
+rw_view1	YES	YES
 
-statement ok
+query TTT rowsort
 SELECT table_name, column_name, is_updatable
   FROM information_schema.columns
  WHERE table_name = 'rw_view1'
  ORDER BY ordinal_position;
+----
+rw_view1	a	YES
+rw_view1	b	YES
 
 statement ok
 INSERT INTO rw_view1 VALUES (3, 'Row 3');
@@ -360,10 +400,12 @@ EXPLAIN (costs off) DELETE FROM rw_view1 WHERE a=5;
 statement ok
 CREATE TABLE base_tbl_hist(ts timestamptz default now(), a int, b text);
 
-statement ok
+query TTT rowsort
 SELECT table_name, is_updatable, is_insertable_into
   FROM information_schema.views
  WHERE table_name = 'rw_view1';
+----
+rw_view1	YES	YES
 
 statement ok
 INSERT INTO rw_view1 VALUES (9, DEFAULT), (10, DEFAULT);
@@ -389,21 +431,28 @@ CREATE VIEW rw_view1 AS SELECT b AS bb, a AS aa FROM base_tbl WHERE a>0;
 statement ok
 CREATE VIEW rw_view2 AS SELECT aa AS aaa, bb AS bbb FROM rw_view1 WHERE aa<10;
 
-statement ok
+query TT rowsort
 SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name = 'rw_view2';
+----
+rw_view2	YES
 
-statement ok
+query TTT rowsort
 SELECT table_name, is_updatable, is_insertable_into
   FROM information_schema.views
  WHERE table_name = 'rw_view2';
+----
+rw_view2	YES	YES
 
-statement ok
+query TTT rowsort
 SELECT table_name, column_name, is_updatable
   FROM information_schema.columns
  WHERE table_name = 'rw_view2'
  ORDER BY ordinal_position;
+----
+rw_view2	aaa	YES
+rw_view2	bbb	YES
 
 statement ok
 INSERT INTO rw_view2 VALUES (3, 'Row 3');
@@ -444,11 +493,14 @@ CREATE VIEW rw_view1 AS SELECT * FROM base_tbl WHERE a>0 OFFSET 0; -- not updata
 statement ok
 CREATE VIEW rw_view2 AS SELECT * FROM rw_view1 WHERE a<10;
 
-statement ok
+query TT rowsort
 SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name LIKE 'rw_view%'
  ORDER BY table_name;
+----
+rw_view1	NO
+rw_view2	NO
 
 statement ok
 SELECT table_name, is_updatable, is_insertable_into
@@ -462,11 +514,14 @@ SELECT table_name, column_name, is_updatable
  WHERE table_name LIKE 'rw_view%'
  ORDER BY table_name, ordinal_position;
 
-statement ok
+query TT rowsort
 SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name LIKE 'rw_view%'
  ORDER BY table_name;
+----
+rw_view1	NO
+rw_view2	NO
 
 statement ok
 SELECT table_name, is_updatable, is_insertable_into
@@ -480,11 +535,14 @@ SELECT table_name, column_name, is_updatable
  WHERE table_name LIKE 'rw_view%'
  ORDER BY table_name, ordinal_position;
 
-statement ok
+query TT rowsort
 SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name LIKE 'rw_view%'
  ORDER BY table_name;
+----
+rw_view1	NO
+rw_view2	NO
 
 statement ok
 SELECT table_name, is_updatable, is_insertable_into
@@ -498,11 +556,14 @@ SELECT table_name, column_name, is_updatable
  WHERE table_name LIKE 'rw_view%'
  ORDER BY table_name, ordinal_position;
 
-statement ok
+query TT rowsort
 SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name LIKE 'rw_view%'
  ORDER BY table_name;
+----
+rw_view1	NO
+rw_view2	NO
 
 statement ok
 SELECT table_name, is_updatable, is_insertable_into
@@ -552,11 +613,14 @@ CREATE VIEW rw_view1 AS SELECT * FROM base_tbl WHERE a>0 OFFSET 0; -- not updata
 statement ok
 CREATE VIEW rw_view2 AS SELECT * FROM rw_view1 WHERE a<10;
 
-statement ok
+query TT rowsort
 SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name LIKE 'rw_view%'
  ORDER BY table_name;
+----
+rw_view1	NO
+rw_view2	NO
 
 statement ok
 SELECT table_name, is_updatable, is_insertable_into,
@@ -600,11 +664,14 @@ statement ok
 CREATE TRIGGER rw_view1_ins_trig INSTEAD OF INSERT ON rw_view1
   FOR EACH ROW EXECUTE PROCEDURE rw_view1_trig_fn();
 
-statement ok
+query TT rowsort
 SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name LIKE 'rw_view%'
  ORDER BY table_name;
+----
+rw_view1	NO
+rw_view2	NO
 
 statement ok
 SELECT table_name, is_updatable, is_insertable_into,
@@ -624,11 +691,14 @@ statement ok
 CREATE TRIGGER rw_view1_upd_trig INSTEAD OF UPDATE ON rw_view1
   FOR EACH ROW EXECUTE PROCEDURE rw_view1_trig_fn();
 
-statement ok
+query TT rowsort
 SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name LIKE 'rw_view%'
  ORDER BY table_name;
+----
+rw_view1	NO
+rw_view2	NO
 
 statement ok
 SELECT table_name, is_updatable, is_insertable_into,
@@ -648,11 +718,14 @@ statement ok
 CREATE TRIGGER rw_view1_del_trig INSTEAD OF DELETE ON rw_view1
   FOR EACH ROW EXECUTE PROCEDURE rw_view1_trig_fn();
 
-statement ok
+query TT rowsort
 SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name LIKE 'rw_view%'
  ORDER BY table_name;
+----
+rw_view1	NO
+rw_view2	NO
 
 statement ok
 SELECT table_name, is_updatable, is_insertable_into,
@@ -752,19 +825,25 @@ CREATE VIEW rw_view2 AS SELECT b AS bb, c AS cc, a AS aa FROM base_tbl;
 statement ok
 SELECT * FROM base_tbl; -- ok
 
-statement ok
+query TTT rowsort
 SELECT * FROM rw_view1; -- ok
+----
+Row 1	1	1
+Row 2	2	2
 
-statement ok
+query TTT rowsort
 SELECT * FROM rw_view2; -- ok
+----
+Row 1	1	1
+Row 2	2	2
 
-statement ok
+statement error
 INSERT INTO base_tbl VALUES (3, 'Row 3', 3.0); -- not allowed
 
-statement ok
+statement error
 INSERT INTO rw_view1 VALUES ('Row 3', 3.0, 3); -- not allowed
 
-statement ok
+statement error
 INSERT INTO rw_view2 VALUES ('Row 3', 3.0, 3); -- not allowed
 
 statement ok
@@ -785,13 +864,13 @@ UPDATE rw_view2 SET aa=aa, cc=cc; -- ok
 statement ok
 UPDATE rw_view2 SET bb=bb; -- not allowed
 
-statement ok
+statement error
 DELETE FROM base_tbl; -- not allowed
 
-statement ok
+statement error
 DELETE FROM rw_view1; -- not allowed
 
-statement ok
+statement error
 DELETE FROM rw_view2; -- not allowed
 
 statement ok
@@ -809,7 +888,7 @@ SET SESSION AUTHORIZATION regress_view_user2;
 statement ok
 INSERT INTO base_tbl VALUES (3, 'Row 3', 3.0); -- ok
 
-statement ok
+statement error
 INSERT INTO rw_view1 VALUES ('Row 4', 4.0, 4); -- not allowed
 
 statement ok
@@ -818,7 +897,7 @@ INSERT INTO rw_view2 VALUES ('Row 4', 4.0, 4); -- ok
 statement ok
 DELETE FROM base_tbl WHERE a=1; -- ok
 
-statement ok
+statement error
 DELETE FROM rw_view1 WHERE aa=2; -- not allowed
 
 statement ok
@@ -839,7 +918,7 @@ RESET SESSION AUTHORIZATION;
 statement ok
 SET SESSION AUTHORIZATION regress_view_user2;
 
-statement ok
+statement error
 INSERT INTO base_tbl VALUES (5, 'Row 5', 5.0); -- not allowed
 
 statement ok
@@ -848,7 +927,7 @@ INSERT INTO rw_view1 VALUES ('Row 5', 5.0, 5); -- ok
 statement ok
 INSERT INTO rw_view2 VALUES ('Row 6', 6.0, 6); -- not allowed
 
-statement ok
+statement error
 DELETE FROM base_tbl WHERE a=3; -- not allowed
 
 statement ok
@@ -1046,10 +1125,10 @@ SELECT * FROM base_tbl; -- not allowed
 statement ok
 SELECT * FROM rw_view1; -- not allowed
 
-statement ok
+statement error
 INSERT INTO base_tbl VALUES (3, 'Row 3', 3.0); -- not allowed
 
-statement ok
+statement error
 INSERT INTO rw_view1 VALUES ('Row 3', 3.0, 3); -- not allowed
 
 statement ok
@@ -1058,10 +1137,10 @@ UPDATE base_tbl SET a=a; -- not allowed
 statement ok
 UPDATE rw_view1 SET bb=bb, cc=cc; -- not allowed
 
-statement ok
+statement error
 DELETE FROM base_tbl; -- not allowed
 
-statement ok
+statement error
 DELETE FROM rw_view1; -- not allowed
 
 statement ok
@@ -1073,8 +1152,11 @@ SET SESSION AUTHORIZATION regress_view_user2;
 statement ok
 SELECT * FROM base_tbl; -- ok
 
-statement ok
+query TTT rowsort
 SELECT * FROM rw_view1; -- ok
+----
+Row 1	1	1
+Row 2	2	2
 
 statement ok
 UPDATE base_tbl SET a=a, c=c; -- ok
@@ -1100,13 +1182,13 @@ SET SESSION AUTHORIZATION regress_view_user2;
 statement ok
 INSERT INTO base_tbl VALUES (3, 'Row 3', 3.0); -- ok
 
-statement ok
+statement error
 INSERT INTO rw_view1 VALUES ('Row 4', 4.0, 4); -- not allowed
 
 statement ok
 DELETE FROM base_tbl WHERE a=1; -- ok
 
-statement ok
+statement error
 DELETE FROM rw_view1 WHERE aa=2; -- not allowed
 
 statement ok
@@ -1115,10 +1197,10 @@ SET SESSION AUTHORIZATION regress_view_user1;
 statement ok
 SET SESSION AUTHORIZATION regress_view_user2;
 
-statement ok
+statement error
 INSERT INTO rw_view1 VALUES ('Row 4', 4.0, 4); -- not allowed
 
-statement ok
+statement error
 DELETE FROM rw_view1 WHERE aa=2; -- not allowed
 
 statement ok
@@ -1181,8 +1263,11 @@ RESET SESSION AUTHORIZATION;
 statement ok
 SET SESSION AUTHORIZATION regress_view_user1;
 
-statement ok
+query TTT rowsort
 SELECT * FROM rw_view1; -- ok
+----
+Row 1	1	1
+Row 2	2	2
 
 statement ok
 UPDATE rw_view1 SET aa=aa, bb=bb;  -- ok
@@ -1235,8 +1320,11 @@ RESET SESSION AUTHORIZATION;
 statement ok
 SET SESSION AUTHORIZATION regress_view_user2;
 
-statement ok
+query TTT rowsort
 SELECT * FROM rw_view2;  -- ok
+----
+Row 1	1	1
+Row 2	2	2
 
 statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
@@ -1268,8 +1356,11 @@ RESET SESSION AUTHORIZATION;
 statement ok
 SET SESSION AUTHORIZATION regress_view_user3;
 
-statement ok
+query TTT rowsort
 SELECT * FROM rw_view2;  -- ok
+----
+Row 1	1	1
+Row 2	2	2
 
 statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
@@ -1295,8 +1386,11 @@ UPDATE rw_view1 SET aa=aa;  -- not allowed
 statement ok
 SET SESSION AUTHORIZATION regress_view_user2;
 
-statement ok
+query TTT rowsort
 SELECT * FROM rw_view2;  -- ok
+----
+Row 1	1	1
+Row 2	2	2
 
 statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
@@ -1310,8 +1404,11 @@ UPDATE rw_view2 SET ccc=ccc;  -- ok
 statement ok
 SET SESSION AUTHORIZATION regress_view_user3;
 
-statement ok
+query TTT rowsort
 SELECT * FROM rw_view2;  -- ok
+----
+Row 1	1	1
+Row 2	2	2
 
 statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
@@ -1343,8 +1440,11 @@ UPDATE rw_view2 SET ccc=ccc;  -- not allowed
 statement ok
 SET SESSION AUTHORIZATION regress_view_user3;
 
-statement ok
+query TTT rowsort
 SELECT * FROM rw_view2;  -- ok
+----
+Row 1	1	1
+Row 2	2	2
 
 statement ok
 UPDATE rw_view2 SET aaa=aaa;  -- not allowed
@@ -2193,16 +2293,21 @@ SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name = 'rw_view1';
 
-statement ok
+query TTT rowsort
 SELECT table_name, is_updatable, is_insertable_into
   FROM information_schema.views
  WHERE table_name = 'rw_view1';
+----
+rw_view1	YES	YES
 
-statement ok
+query TTT rowsort
 SELECT table_name, column_name, is_updatable
   FROM information_schema.columns
  WHERE table_name = 'rw_view1'
  ORDER BY ordinal_position;
+----
+rw_view1	a	YES
+rw_view1	b	YES
 
 statement ok
 SELECT * FROM rw_view1 WHERE snoop(person);
@@ -2226,21 +2331,28 @@ statement ok
 CREATE VIEW rw_view2 WITH (security_barrier = true) AS
   SELECT * FROM rw_view1 WHERE snoop(person);
 
-statement ok
+query TT rowsort
 SELECT table_name, is_insertable_into
   FROM information_schema.tables
  WHERE table_name = 'rw_view2';
+----
+rw_view2	YES
 
-statement ok
+query TTT rowsort
 SELECT table_name, is_updatable, is_insertable_into
   FROM information_schema.views
  WHERE table_name = 'rw_view2';
+----
+rw_view2	YES	YES
 
-statement ok
+query TTT rowsort
 SELECT table_name, column_name, is_updatable
   FROM information_schema.columns
  WHERE table_name = 'rw_view2'
  ORDER BY ordinal_position;
+----
+rw_view2	aaa	YES
+rw_view2	bbb	YES
 
 statement ok
 SELECT * FROM rw_view2 WHERE snoop(person);

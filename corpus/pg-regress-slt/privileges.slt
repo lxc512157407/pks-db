@@ -93,7 +93,7 @@ RESET ROLE;
 statement ok
 SET ROLE regress_priv_user3;
 
-statement ok
+statement error
 ALTER GROUP regress_priv_user1 ADD USER regress_priv_user5; -- fail
 
 statement ok
@@ -279,7 +279,7 @@ SET SESSION AUTHORIZATION regress_priv_user3;
 statement error
 ALTER GROUP regress_priv_group2 ADD USER regress_priv_user2;	-- fail
 
-statement ok
+statement error
 ALTER GROUP regress_priv_group2 DROP USER regress_priv_user2;	-- fail
 
 statement ok
@@ -1119,13 +1119,13 @@ UPDATE t1 SET c2 = 1; -- fail, but row not shown
 statement error
 INSERT INTO t1 (c1, c2) VALUES (null, null); -- fail, but see columns being inserted
 
-statement ok
+statement error
 INSERT INTO t1 (c3) VALUES (null); -- fail, but see columns being inserted or have SELECT
 
-statement ok
+statement error
 INSERT INTO t1 (c1) VALUES (5); -- fail, but see columns being inserted or have SELECT
 
-statement ok
+statement error
 UPDATE t1 SET c3 = 10; -- fail, but see columns with SELECT rights, or being modified
 
 statement ok
@@ -1159,16 +1159,16 @@ SET SESSION AUTHORIZATION regress_priv_user2;
 statement error
 INSERT INTO errtst (a, b) VALUES ('aaa', NULL);
 
-statement ok
+statement error
 UPDATE errtst SET b = NULL;
 
-statement ok
+statement error
 UPDATE errtst SET a = 'aaa', b = NULL;
 
-statement ok
+statement error
 UPDATE errtst SET a = 'aaaa', b = NULL;
 
-statement ok
+statement error
 UPDATE errtst SET a = 'aaaa', b = NULL WHERE a = 'aaa';
 
 statement ok
@@ -1189,7 +1189,7 @@ SET SESSION AUTHORIZATION regress_priv_user4;
 statement ok
 SELECT atest6 FROM atest6; -- fail
 
-statement ok
+statement error
 SELECT one FROM atest5 NATURAL JOIN atest6; -- fail
 
 statement ok
@@ -1216,10 +1216,10 @@ ALTER TABLE atest6 DROP COLUMN two;
 statement ok
 SET SESSION AUTHORIZATION regress_priv_user4;
 
-statement ok
+statement error
 SELECT * FROM atest6; -- fail
 
-statement ok
+statement error
 SELECT 1 FROM atest6; -- fail
 
 statement ok
@@ -1258,7 +1258,7 @@ SELECT atestp2 FROM atestp2; -- ok
 statement ok
 SELECT tableoid FROM atestp2; -- ok
 
-statement ok
+statement error
 SELECT fy FROM atestc; -- fail
 
 statement ok
@@ -1288,7 +1288,7 @@ SET SESSION AUTHORIZATION regress_priv_user2;
 statement ok
 SELECT f2 FROM atestp1; -- ok
 
-statement ok
+statement error
 SELECT f2 FROM atestc; -- fail
 
 statement ok
@@ -1312,7 +1312,7 @@ TRUNCATE atestc; -- fail
 statement ok
 LOCK atestp1;
 
-statement ok
+statement error
 LOCK atestc;
 
 statement ok
@@ -1325,8 +1325,10 @@ SET SESSION AUTHORIZATION regress_priv_user2;
 statement ok
 SELECT priv_testfunc1(5), priv_testfunc2(5); -- ok
 
-statement ok
+query T rowsort
 SELECT priv_testagg1(x) FROM (VALUES (1), (2), (3)) _(x); -- ok
+----
+6
 
 statement ok
 CALL priv_testproc1(6); -- ok
@@ -1334,20 +1336,22 @@ CALL priv_testproc1(6); -- ok
 statement ok
 SET SESSION AUTHORIZATION regress_priv_user3;
 
-statement ok
+statement error
 SELECT priv_testfunc1(5); -- fail
 
-statement ok
+statement error
 SELECT priv_testagg1(x) FROM (VALUES (1), (2), (3)) _(x); -- fail
 
-statement ok
+statement error
 CALL priv_testproc1(6); -- fail
 
-statement ok
+statement error
 SELECT col1 FROM atest2 WHERE col2 = true; -- fail
 
-statement ok
+query T rowsort
 SELECT priv_testfunc4(true); -- ok
+----
+bar
 
 statement ok
 SET SESSION AUTHORIZATION regress_priv_user4;
@@ -1355,8 +1359,10 @@ SET SESSION AUTHORIZATION regress_priv_user4;
 statement ok
 SELECT priv_testfunc1(5); -- ok
 
-statement ok
+query T rowsort
 SELECT priv_testagg1(x) FROM (VALUES (1), (2), (3)) _(x); -- ok
+----
+6
 
 statement ok
 CALL priv_testproc1(6); -- ok
@@ -1381,10 +1387,10 @@ CREATE TYPE priv_testtype1 AS (a int, b text);
 statement ok
 SET SESSION AUTHORIZATION regress_priv_user1;
 
-statement ok
+statement error
 CREATE TABLE test5a (a int, b priv_testdomain1);
 
-statement ok
+statement error
 CREATE TABLE test6a OF priv_testtype1;
 
 statement ok
@@ -1393,7 +1399,7 @@ CREATE TABLE test6a2 (a int, b text);
 statement ok
 ALTER TABLE test6a2 OF priv_testtype1;
 
-statement ok
+statement error
 CREATE TABLE test10a (a int[], b priv_testtype1[]);
 
 statement ok
@@ -1402,13 +1408,13 @@ CREATE TABLE test9a (a int, b int);
 statement ok
 ALTER TABLE test9a ADD COLUMN c priv_testdomain1;
 
-statement ok
+statement error
 ALTER TABLE test9a ALTER COLUMN b TYPE priv_testdomain1;
 
-statement ok
+statement error
 CREATE INDEX ON test9a ((a::priv_testdomain1));
 
-statement ok
+statement error
 CREATE TYPE test7a AS (a int, b priv_testdomain1);
 
 statement ok
@@ -1417,25 +1423,25 @@ CREATE TYPE test8a AS (a int, b int);
 statement ok
 ALTER TYPE test8a ADD ATTRIBUTE c priv_testdomain1;
 
-statement ok
+statement error
 ALTER TYPE test8a ALTER ATTRIBUTE b TYPE priv_testdomain1;
 
-statement ok
+statement error
 CREATE TABLE test11a AS (SELECT 1::priv_testdomain1 AS a);
 
-statement ok
+statement error
 CREATE VIEW test16a AS SELECT ('(0,1)'::priv_testtype1).a;
 
-statement ok
+statement error
 CREATE TABLE test17a (a int) PARTITION BY RANGE ((a + ('(0,1)'::priv_testtype1).a));
 
-statement ok
+statement error
 CREATE POLICY priv_testpolicy1a ON test9a USING (('(0,1)'::priv_testtype1).a > 0);
 
-statement ok
+statement error
 CREATE TABLE test12 (c int DEFAULT 0 CHECK (c > 0 AND '(0,1)'::priv_testtype1 IS NOT NULL));
 
-statement ok
+statement error
 CREATE TABLE test13 (c int DEFAULT ('(0,1)'::priv_testtype1).a);
 
 statement ok
@@ -1492,10 +1498,10 @@ CREATE TABLE test17b (a int) PARTITION BY RANGE ((a + ('(0,1)'::priv_testtype1).
 statement ok
 CREATE POLICY priv_testpolicy1b ON test9b USING (('(0,1)'::priv_testtype1).a > 0);
 
-statement ok
+statement error
 CREATE TABLE test12 (c int DEFAULT 0 CHECK (c > 0 AND '(0,1)'::priv_testtype1 IS NOT NULL));
 
-statement ok
+statement error
 CREATE TABLE test13 (c int DEFAULT ('(0,1)'::priv_testtype1).a);
 
 statement ok
@@ -1508,13 +1514,13 @@ ALTER TABLE test12 ALTER COLUMN c TYPE bigint;
 statement ok
 ALTER TYPE test8b ALTER ATTRIBUTE a TYPE bigint CASCADE;
 
-statement ok
+statement error
 ALTER TABLE test12 ALTER COLUMN c SET DEFAULT ('(0,1)'::priv_testtype1).a;
 
-statement ok
+statement error
 CREATE TABLE test14 (LIKE test12 INCLUDING CONSTRAINTS);
 
-statement ok
+statement error
 CREATE TABLE test15 (LIKE test13 INCLUDING DEFAULTS);
 
 statement ok
@@ -1554,23 +1560,25 @@ SET SESSION AUTHORIZATION regress_priv_user5;
 statement ok
 TRUNCATE atest2; -- ok
 
-statement ok
+statement error
 TRUNCATE atest3; -- fail
 
 statement ok
 select has_table_privilege(NULL,'pg_authid','select');
 
-statement ok
+statement error
 select has_table_privilege('pg_shad','select');
 
-statement ok
+statement error
 select has_table_privilege('nosuchuser','pg_authid','select');
 
-statement ok
+statement error
 select has_table_privilege('pg_authid','sel');
 
-statement ok
+query T rowsort
 select has_table_privilege(-999999,'pg_authid','update');
+----
+f
 
 statement ok
 select has_table_privilege(1,'select');
@@ -1579,51 +1587,75 @@ statement ok
 \c -
 select has_table_privilege(current_user,'pg_authid','select');
 
-statement ok
+query T rowsort
 select has_table_privilege(current_user,'pg_authid','insert');
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege(t2.oid,'pg_authid','update')
 from (select oid from pg_roles where rolname = current_user) as t2;
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege(t2.oid,'pg_authid','delete')
 from (select oid from pg_roles where rolname = current_user) as t2;
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege(current_user,t1.oid,'rule')
 from (select oid from pg_class where relname = 'pg_authid') as t1;
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege(current_user,t1.oid,'references')
 from (select oid from pg_class where relname = 'pg_authid') as t1;
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege(t2.oid,t1.oid,'select')
 from (select oid from pg_class where relname = 'pg_authid') as t1,
   (select oid from pg_roles where rolname = current_user) as t2;
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege(t2.oid,t1.oid,'insert')
 from (select oid from pg_class where relname = 'pg_authid') as t1,
   (select oid from pg_roles where rolname = current_user) as t2;
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege('pg_authid','update');
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege('pg_authid','delete');
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege('pg_authid','truncate');
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege(t1.oid,'select')
 from (select oid from pg_class where relname = 'pg_authid') as t1;
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege(t1.oid,'trigger')
 from (select oid from pg_class where relname = 'pg_authid') as t1;
+----
+t
 
 statement ok
 SET SESSION AUTHORIZATION regress_priv_user3;
@@ -1631,97 +1663,143 @@ SET SESSION AUTHORIZATION regress_priv_user3;
 statement ok
 select has_table_privilege(current_user,'pg_class','select');
 
-statement ok
+query T rowsort
 select has_table_privilege(current_user,'pg_class','insert');
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege(t2.oid,'pg_class','update')
 from (select oid from pg_roles where rolname = current_user) as t2;
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege(t2.oid,'pg_class','delete')
 from (select oid from pg_roles where rolname = current_user) as t2;
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege(current_user,t1.oid,'references')
 from (select oid from pg_class where relname = 'pg_class') as t1;
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege(t2.oid,t1.oid,'select')
 from (select oid from pg_class where relname = 'pg_class') as t1,
   (select oid from pg_roles where rolname = current_user) as t2;
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege(t2.oid,t1.oid,'insert')
 from (select oid from pg_class where relname = 'pg_class') as t1,
   (select oid from pg_roles where rolname = current_user) as t2;
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege('pg_class','update');
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege('pg_class','delete');
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege('pg_class','truncate');
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege(t1.oid,'select')
 from (select oid from pg_class where relname = 'pg_class') as t1;
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege(t1.oid,'trigger')
 from (select oid from pg_class where relname = 'pg_class') as t1;
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege(current_user,'atest1','select');
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege(current_user,'atest1','insert');
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege(t2.oid,'atest1','update')
 from (select oid from pg_roles where rolname = current_user) as t2;
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege(t2.oid,'atest1','delete')
 from (select oid from pg_roles where rolname = current_user) as t2;
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege(current_user,t1.oid,'references')
 from (select oid from pg_class where relname = 'atest1') as t1;
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege(t2.oid,t1.oid,'select')
 from (select oid from pg_class where relname = 'atest1') as t1,
   (select oid from pg_roles where rolname = current_user) as t2;
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege(t2.oid,t1.oid,'insert')
 from (select oid from pg_class where relname = 'atest1') as t1,
   (select oid from pg_roles where rolname = current_user) as t2;
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege('atest1','update');
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege('atest1','delete');
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege('atest1','truncate');
+----
+f
 
-statement ok
+query T rowsort
 select has_table_privilege(t1.oid,'select')
 from (select oid from pg_class where relname = 'atest1') as t1;
+----
+t
 
-statement ok
+query T rowsort
 select has_table_privilege(t1.oid,'trigger')
 from (select oid from pg_class where relname = 'atest1') as t1;
+----
+f
 
 statement ok
 select has_column_privilege('pg_authid',NULL,'select');
 
-statement ok
+statement error
 select has_column_privilege('pg_authid','nosuchcol','select');
 
 statement ok
@@ -1742,7 +1820,7 @@ create temp table mytable(f1 int, f2 int, f3 int);
 statement ok
 alter table mytable drop column f2;
 
-statement ok
+statement error
 select has_column_privilege('mytable','f2','select');
 
 statement ok
@@ -1775,17 +1853,23 @@ SET SESSION AUTHORIZATION regress_priv_user2;
 statement ok
 SET SESSION AUTHORIZATION regress_priv_user1;
 
-statement ok
+query T rowsort
 SELECT has_table_privilege('regress_priv_user3', 'atest4', 'SELECT'); -- true
+----
+t
 
 statement ok
 SELECT has_table_privilege('regress_priv_user2', 'atest4', 'SELECT'); -- true
 
-statement ok
+query T rowsort
 SELECT has_table_privilege('regress_priv_user3', 'atest4', 'SELECT'); -- false
+----
+f
 
-statement ok
+query T rowsort
 SELECT has_table_privilege('regress_priv_user1', 'atest4', 'SELECT WITH GRANT OPTION'); -- true
+----
+t
 
 statement ok
 \c -
@@ -1830,8 +1914,10 @@ CREATE INDEX sro_brin ON sro_tab USING brin ((sro_ifun(a) + sro_ifun(0)));
 statement ok
 SELECT brin_desummarize_range('sro_brin', 0);
 
-statement ok
+query T rowsort
 SELECT brin_summarize_range('sro_brin', 0);
+----
+1
 
 statement ok
 DROP TABLE sro_tab;
@@ -1861,7 +1947,7 @@ SET SESSION AUTHORIZATION regress_sro_user;
 statement ok
 CREATE MATERIALIZED VIEW sro_mv AS SELECT mv_action() WITH NO DATA;
 
-statement ok
+statement error
 REFRESH MATERIALIZED VIEW sro_mv;
 
 statement ok
@@ -1882,7 +1968,7 @@ statement ok
 CREATE OR REPLACE FUNCTION mv_action() RETURNS bool LANGUAGE sql AS
 	'INSERT INTO sro_trojan_table DEFAULT VALUES; SELECT true';
 
-statement ok
+statement error
 REFRESH MATERIALIZED VIEW sro_mv;
 
 statement ok

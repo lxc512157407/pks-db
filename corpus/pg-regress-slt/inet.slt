@@ -61,17 +61,35 @@ INSERT INTO INET_TBL (c, i) VALUES ('::ffff:1.2.3.4', '::4.3.2.1/24');
 statement error
 INSERT INTO INET_TBL (c, i) VALUES ('192.168.1.2/30', '192.168.1.226');
 
-statement ok
+statement error
 INSERT INTO INET_TBL (c, i) VALUES ('1234::1234::1234', '::1.2.3.4');
 
 statement error
 INSERT INTO INET_TBL (c, i) VALUES (cidr('192.168.1.2/30'), '192.168.1.226');
 
-statement ok
+statement error
 INSERT INTO INET_TBL (c, i) VALUES (cidr('ffff:ffff:ffff:ffff::/24'), '::192.168.1.226');
 
-statement ok
+query TT rowsort
 SELECT c AS cidr, i AS inet FROM INET_TBL;
+----
+10.0.0.0/32	10.1.2.3/8
+10.0.0.0/8	10.1.2.3/8
+10.0.0.0/8	10.1.2.3/8
+10.0.0.0/8	11.1.2.3/8
+10.0.0.0/8	9.1.2.3/8
+10.1.0.0/16	10.1.2.3/16
+10.1.2.0/24	10.1.2.3/24
+10.1.2.3/32	10.1.2.3
+10:23::8000/113	10:23::ffff
+10:23::f1/128	10:23::f1/64
+192.168.1.0/24	192.168.1.0/24
+192.168.1.0/24	192.168.1.0/25
+192.168.1.0/24	192.168.1.226/24
+192.168.1.0/24	192.168.1.255/24
+192.168.1.0/24	192.168.1.255/25
+192.168.1.0/26	192.168.1.226
+::ffff:1.2.3.4/128	::4.3.2.1/24
 
 query TTTT rowsort
 SELECT i AS inet, host(i), text(i), family(i) FROM INET_TBL;

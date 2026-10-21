@@ -591,8 +591,11 @@ ORDER BY q2,q1;
 statement error
 SELECT q1 FROM int8_tbl EXCEPT SELECT q2 FROM int8_tbl ORDER BY q2 LIMIT 1;
 
-statement ok
+query T rowsort
 SELECT q1 FROM int8_tbl EXCEPT (((SELECT q2 FROM int8_tbl ORDER BY q2 LIMIT 1))) ORDER BY 1;
+----
+123
+4567890123456789
 
 statement ok
 (((((select * from int8_tbl)))));
@@ -676,13 +679,18 @@ reset enable_hashagg;
 statement ok
 reset enable_sort;
 
-statement ok
+query T rowsort
 SELECT a.f1 FROM (SELECT 'test' AS f1 FROM varchar_tbl) a
 UNION
 SELECT b.f1 FROM (SELECT f1 FROM varchar_tbl) b
 ORDER BY 1;
+----
+a
+ab
+abcd
+test
 
-statement ok
+statement error
 SELECT '3.4'::numeric UNION SELECT 'foo';
 
 statement ok
@@ -813,13 +821,15 @@ SELECT * FROM
 WHERE x < 4
 ORDER BY x;
 
-statement ok
+query TT rowsort
 SELECT * FROM
   (SELECT 1 AS t, 2 AS x
    UNION
    SELECT 2 AS t, 4 AS x) ss
 WHERE x < 4
 ORDER BY x;
+----
+1	2
 
 statement ok
 explain (costs off)
@@ -830,13 +840,17 @@ SELECT * FROM
 WHERE x < 4
 ORDER BY x;
 
-statement ok
+query TT rowsort
 SELECT * FROM
   (SELECT 1 AS t, generate_series(1,10) AS x
    UNION
    SELECT 2 AS t, 4 AS x) ss
 WHERE x < 4
 ORDER BY x;
+----
+1	1
+1	2
+1	3
 
 statement ok
 explain (costs off)
@@ -847,13 +861,15 @@ SELECT * FROM
 WHERE x > 3
 ORDER BY x;
 
-statement ok
+query TT rowsort
 SELECT * FROM
   (SELECT 1 AS t, (random()*3)::int AS x
    UNION
    SELECT 2 AS t, 4 AS x) ss
 WHERE x > 3
 ORDER BY x;
+----
+2	4
 
 statement ok
 explain (costs off)
@@ -863,12 +879,15 @@ select distinct q1 from
    select distinct * from int8_tbl i82) ss
 where q2 = q2;
 
-statement ok
+query T rowsort
 select distinct q1 from
   (select distinct * from int8_tbl i81
    union all
    select distinct * from int8_tbl i82) ss
 where q2 = q2;
+----
+123
+4567890123456789
 
 statement ok
 explain (costs off)
@@ -878,12 +897,14 @@ select distinct q1 from
    select distinct * from int8_tbl i82) ss
 where -q1 = q2;
 
-statement ok
+query T rowsort
 select distinct q1 from
   (select distinct * from int8_tbl i81
    union all
    select distinct * from int8_tbl i82) ss
 where -q1 = q2;
+----
+4567890123456789
 
 statement ok
 create temp table t3 as select generate_series(-1000,1000) as x;
@@ -897,10 +918,13 @@ select * from
   (select * from t3 a union all select * from t3 b) ss
   join int4_tbl on f1 = expensivefunc(x);
 
-statement ok
+query TT rowsort
 select * from
   (select * from t3 a union all select * from t3 b) ss
   join int4_tbl on f1 = expensivefunc(x);
+----
+0	0
+0	0
 
 statement ok
 drop table t3;
@@ -913,9 +937,16 @@ select * from
    select *, 1 as x from int8_tbl b) ss
 where (x = 0) or (q1 >= q2 and q1 <= q2);
 
-statement ok
+query TTT rowsort
 select * from
   (select *, 0 as x from int8_tbl a
    union all
    select *, 1 as x from int8_tbl b) ss
 where (x = 0) or (q1 >= q2 and q1 <= q2);
+----
+123	456	0
+123	4567890123456789	0
+4567890123456789	-4567890123456789	0
+4567890123456789	123	0
+4567890123456789	4567890123456789	0
+4567890123456789	4567890123456789	1

@@ -55,7 +55,7 @@ SELECT * FROM FKTABLE;
 statement ok
 DROP TABLE FKTABLE;
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -98,16 +98,16 @@ INSERT INTO FKTABLE VALUES (3, 6, 12);
 statement ok
 INSERT INTO FKTABLE VALUES (NULL, NULL, 0);
 
-statement ok
+statement error
 INSERT INTO FKTABLE VALUES (100, 2, 4);
 
-statement ok
+statement error
 INSERT INTO FKTABLE VALUES (2, 2, 4);
 
-statement ok
+statement error
 INSERT INTO FKTABLE VALUES (NULL, 2, 4);
 
-statement ok
+statement error
 INSERT INTO FKTABLE VALUES (1, NULL, 4);
 
 statement ok
@@ -131,7 +131,7 @@ UPDATE PKTABLE SET ptest1=1 WHERE ptest1=2;
 statement ok
 SELECT * FROM FKTABLE;
 
-statement ok
+statement error
 UPDATE FKTABLE SET ftest1 = NULL WHERE ftest1 = 1;
 
 statement ok
@@ -198,16 +198,16 @@ INSERT INTO FKTABLE VALUES (3, 6, 12);
 statement ok
 INSERT INTO FKTABLE VALUES (NULL, NULL, 0);
 
-statement ok
+statement error
 INSERT INTO FKTABLE VALUES (100, 2, 4);
 
-statement ok
+statement error
 INSERT INTO FKTABLE VALUES (2, 2, 4);
 
-statement ok
+statement error
 INSERT INTO FKTABLE VALUES (NULL, 2, 4);
 
-statement ok
+statement error
 INSERT INTO FKTABLE VALUES (1, NULL, 4);
 
 statement ok
@@ -231,7 +231,7 @@ UPDATE PKTABLE SET ptest1=1 WHERE ptest1=2;
 statement ok
 SELECT * FROM FKTABLE;
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -291,7 +291,7 @@ DELETE FROM PKTABLE WHERE ptest1=5;
 statement ok
 SELECT * FROM PKTABLE;
 
-statement ok
+statement error
 UPDATE PKTABLE SET ptest1=0 WHERE ptest1=2;
 
 statement ok
@@ -303,7 +303,7 @@ SELECT * FROM PKTABLE;
 statement ok
 DROP TABLE FKTABLE;
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -318,13 +318,13 @@ INSERT INTO PKTABLE VALUES (1, 2);
 statement ok
 INSERT INTO FKTABLE VALUES (1, NULL);
 
-statement ok
+statement error
 ALTER TABLE FKTABLE ADD FOREIGN KEY(ftest1, ftest2) REFERENCES PKTABLE MATCH FULL;
 
 statement ok
 DROP TABLE FKTABLE;
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -361,7 +361,7 @@ INSERT INTO FKTABLE VALUES (NULL, 2, 7, 4);
 statement ok
 INSERT INTO FKTABLE VALUES (NULL, 3, 4, 5);
 
-statement ok
+statement error
 INSERT INTO FKTABLE VALUES (1, 2, 7, 6);
 
 statement ok
@@ -373,7 +373,7 @@ UPDATE PKTABLE set ptest2=5 where ptest2=2;
 statement ok
 UPDATE PKTABLE set ptest1=1 WHERE ptest2=3;
 
-statement ok
+statement error
 DELETE FROM PKTABLE where ptest1=1 and ptest2=2 and ptest3=3;
 
 statement ok
@@ -388,7 +388,7 @@ SELECT * from FKTABLE;
 statement ok
 DROP TABLE FKTABLE;
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -422,7 +422,7 @@ SELECT * FROM FKTABLE;
 statement ok
 DROP TABLE FKTABLE;
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -460,7 +460,7 @@ INSERT INTO FKTABLE VALUES (NULL, 2, 7, 4);
 statement ok
 INSERT INTO FKTABLE VALUES (NULL, 3, 4, 5);
 
-statement ok
+statement error
 INSERT INTO FKTABLE VALUES (1, 2, 7, 6);
 
 statement ok
@@ -499,7 +499,7 @@ SELECT * from FKTABLE;
 statement ok
 DROP TABLE FKTABLE;
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -540,7 +540,7 @@ INSERT INTO FKTABLE VALUES (NULL, 2, 7, 4);
 statement ok
 INSERT INTO FKTABLE VALUES (NULL, 3, 4, 5);
 
-statement ok
+statement error
 INSERT INTO FKTABLE VALUES (1, 2, 7, 6);
 
 statement ok
@@ -579,7 +579,7 @@ SELECT * from FKTABLE;
 statement ok
 DROP TABLE FKTABLE;
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -626,7 +626,7 @@ INSERT INTO FKTABLE VALUES (NULL, 2, 7, 4);
 statement ok
 INSERT INTO FKTABLE VALUES (NULL, 3, 4, 5);
 
-statement ok
+statement error
 INSERT INTO FKTABLE VALUES (1, 2, 7, 6);
 
 statement ok
@@ -671,7 +671,7 @@ SELECT * from FKTABLE;
 statement ok
 DROP TABLE FKTABLE;
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -680,10 +680,10 @@ CREATE TABLE PKTABLE (tid int, id int, PRIMARY KEY (tid, id));
 statement ok
 CREATE TABLE FKTABLE (tid int, id int, foo int, FOREIGN KEY (tid, id) REFERENCES PKTABLE ON DELETE SET NULL (bar));
 
-statement ok
+statement error
 CREATE TABLE FKTABLE (tid int, id int, foo int, FOREIGN KEY (tid, id) REFERENCES PKTABLE ON DELETE SET NULL (foo));
 
-statement ok
+statement error
 CREATE TABLE FKTABLE (tid int, id int, foo int, FOREIGN KEY (tid, foo) REFERENCES PKTABLE ON UPDATE SET NULL (foo));
 
 statement ok
@@ -715,7 +715,7 @@ SELECT * FROM FKTABLE ORDER BY id;
 statement ok
 DROP TABLE FKTABLE;
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -733,7 +733,7 @@ CREATE TABLE FKTABLE_FAIL3 ( ftest1 int, CONSTRAINT fkfail1 FOREIGN KEY (tableoi
 statement ok
 CREATE TABLE FKTABLE_FAIL4 ( ftest1 oid, CONSTRAINT fkfail1 FOREIGN KEY (ftest1) REFERENCES PKTABLE(tableoid));
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -745,7 +745,7 @@ CREATE TABLE FKTABLE_FAIL1 (ftest1 int REFERENCES pktable(ptest1));
 statement ok
 DROP TABLE FKTABLE_FAIL1;
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -781,7 +781,7 @@ DROP TABLE FKTABLE;
 statement ok
 CREATE TABLE FKTABLE (ftest1 numeric REFERENCES pktable);
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -808,7 +808,7 @@ UPDATE FKTABLE SET ftest1 = ftest1 + 1;	-- should fail
 statement ok
 DROP TABLE FKTABLE;
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
@@ -841,21 +841,21 @@ CREATE TABLE FKTABLE (ftest1 int, ftest2 inet, FOREIGN KEY(ftest1, ftest2) REFER
 statement ok
 DROP TABLE FKTABLE;
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
 CREATE TABLE PKTABLE (ptest1 int, ptest2 inet, ptest3 int, ptest4 inet, PRIMARY KEY(ptest1, ptest2), FOREIGN KEY(ptest3,
 ptest4) REFERENCES pktable(ptest1, ptest2));
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok
 CREATE TABLE PKTABLE (ptest1 int, ptest2 inet, ptest3 int, ptest4 inet, PRIMARY KEY(ptest1, ptest2), FOREIGN KEY(ptest3,
 ptest4) REFERENCES pktable);
 
-statement ok
+statement error
 DROP TABLE PKTABLE;
 
 statement ok

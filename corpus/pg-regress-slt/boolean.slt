@@ -428,38 +428,60 @@ statement ok
 \pset null '(null)'
 SELECT istrue AND isnul AND istrue FROM booltbl4;
 
-statement ok
+query T rowsort
 SELECT istrue AND istrue AND isnul FROM booltbl4;
+----
+(null)
 
-statement ok
+query T rowsort
 SELECT isnul AND istrue AND istrue FROM booltbl4;
+----
+(null)
 
-statement ok
+query T rowsort
 SELECT isfalse AND isnul AND istrue FROM booltbl4;
+----
+f
 
-statement ok
+query T rowsort
 SELECT istrue AND isfalse AND isnul FROM booltbl4;
+----
+f
 
-statement ok
+query T rowsort
 SELECT isnul AND istrue AND isfalse FROM booltbl4;
+----
+f
 
-statement ok
+query T rowsort
 SELECT isfalse OR isnul OR isfalse FROM booltbl4;
+----
+(null)
 
-statement ok
+query T rowsort
 SELECT isfalse OR isfalse OR isnul FROM booltbl4;
+----
+(null)
 
-statement ok
+query T rowsort
 SELECT isnul OR isfalse OR isfalse FROM booltbl4;
+----
+(null)
 
-statement ok
+query T rowsort
 SELECT isfalse OR isnul OR istrue FROM booltbl4;
+----
+t
 
-statement ok
+query T rowsort
 SELECT istrue OR isfalse OR isnul FROM booltbl4;
+----
+t
 
-statement ok
+query T rowsort
 SELECT isnul OR istrue OR isfalse FROM booltbl4;
+----
+t
 
 statement ok
 DROP TABLE  BOOLTBL1;

@@ -23,8 +23,10 @@ SELECT '"\u000g"'::jsonpath;	-- ERROR, g is not a hex digit
 statement error
 SELECT '"\u0000"'::jsonpath;	-- OK, legal escape
 
-statement ok
+query T rowsort
 SELECT '"\uaBcD"'::jsonpath;	-- OK, uppercase and lower case both OK
+----
+"ꯍ"
 
 query T rowsort
 select '"\ud83d\ude04\ud83d\udc36"'::jsonpath as correct_in_utf8;
@@ -34,71 +36,91 @@ select '"\ud83d\ude04\ud83d\udc36"'::jsonpath as correct_in_utf8;
 statement error
 select '"\ud83d\ud83d"'::jsonpath; -- 2 high surrogates in a row
 
-statement ok
+statement error
 select '"\ude04\ud83d"'::jsonpath; -- surrogates in wrong order
 
-statement ok
+statement error
 select '"\ud83dX"'::jsonpath; -- orphan high surrogate
 
-statement ok
+statement error
 select '"\ude04X"'::jsonpath; -- orphan low surrogate
 
-statement ok
+query T rowsort
 select '"the Copyright \u00a9 sign"'::jsonpath as correct_in_utf8;
+----
+"the Copyright © sign"
 
-statement ok
+query T rowsort
 select '"dollar \u0024 character"'::jsonpath as correct_everywhere;
+----
+"dollar $ character"
 
-statement ok
+query T rowsort
 select '"dollar \\u0024 character"'::jsonpath as not_an_escape;
+----
+"dollar \\u0024 character"
 
-statement ok
+statement error
 select '"null \u0000 escape"'::jsonpath as not_unescaped;
 
-statement ok
+query T rowsort
 select '"null \\u0000 escape"'::jsonpath as not_an_escape;
+----
+"null \\u0000 escape"
 
-statement ok
+statement error
 SELECT '$."\u"'::jsonpath;		-- ERROR, incomplete escape
 
-statement ok
+statement error
 SELECT '$."\u00"'::jsonpath;	-- ERROR, incomplete escape
 
-statement ok
+statement error
 SELECT '$."\u000g"'::jsonpath;	-- ERROR, g is not a hex digit
 
-statement ok
+statement error
 SELECT '$."\u0000"'::jsonpath;	-- OK, legal escape
 
-statement ok
+query T rowsort
 SELECT '$."\uaBcD"'::jsonpath;	-- OK, uppercase and lower case both OK
+----
+$."ꯍ"
 
-statement ok
+query T rowsort
 select '$."\ud83d\ude04\ud83d\udc36"'::jsonpath as correct_in_utf8;
+----
+$."😄🐶"
 
-statement ok
+statement error
 select '$."\ud83d\ud83d"'::jsonpath; -- 2 high surrogates in a row
 
-statement ok
+statement error
 select '$."\ude04\ud83d"'::jsonpath; -- surrogates in wrong order
 
-statement ok
+statement error
 select '$."\ud83dX"'::jsonpath; -- orphan high surrogate
 
-statement ok
+statement error
 select '$."\ude04X"'::jsonpath; -- orphan low surrogate
 
-statement ok
+query T rowsort
 select '$."the Copyright \u00a9 sign"'::jsonpath as correct_in_utf8;
+----
+$."the Copyright © sign"
 
-statement ok
+query T rowsort
 select '$."dollar \u0024 character"'::jsonpath as correct_everywhere;
+----
+$."dollar $ character"
 
-statement ok
+query T rowsort
 select '$."dollar \\u0024 character"'::jsonpath as not_an_escape;
+----
+$."dollar \\u0024 character"
 
-statement ok
+statement error
 select '$."null \u0000 escape"'::jsonpath as not_unescaped;
 
-statement ok
+query T rowsort
 select '$."null \\u0000 escape"'::jsonpath as not_an_escape;
+----
+$."null \\u0000 escape"

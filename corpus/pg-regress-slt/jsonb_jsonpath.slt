@@ -405,11 +405,13 @@ select jsonb '42' @@ '$"no_such_var" == 1';
 statement error
 select * from jsonb_path_query('{"a": 10}', '$ ? (@.a < $value)', '1');
 
-statement ok
+statement error
 select * from jsonb_path_query('{"a": 10}', '$ ? (@.a < $value)', '[{"value" : 13}]');
 
-statement ok
+query T rowsort
 select * from jsonb_path_query('{"a": 10}', '$ ? (@.a < $value)', '{"value" : 13}');
+----
+{"a": 10}
 
 statement ok
 select * from jsonb_path_query('{"a": 10}', '$ ? (@.a < $value)', '{"value" : 8}');
@@ -1391,8 +1393,10 @@ select jsonb_path_query('"12:34"', '$.datetime("aaa")');
 statement error
 select jsonb_path_query('"aaaa"', '$.datetime("HH24")');
 
-statement ok
+query T rowsort
 select jsonb '"10-03-2017"' @? '$.datetime("dd-mm-yyyy")';
+----
+t
 
 query T rowsort
 select jsonb_path_query('"10-03-2017"', '$.datetime("dd-mm-yyyy")');

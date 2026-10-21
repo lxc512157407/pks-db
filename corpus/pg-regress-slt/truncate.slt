@@ -40,7 +40,7 @@ CREATE TABLE trunc_e (a int REFERENCES truncate_a, b int REFERENCES trunc_c);
 statement error
 TRUNCATE TABLE truncate_a;		-- fail
 
-statement ok
+statement error
 TRUNCATE TABLE truncate_a,trunc_b;		-- fail
 
 statement ok
@@ -49,10 +49,10 @@ TRUNCATE TABLE truncate_a,trunc_b,trunc_e;	-- ok
 statement ok
 TRUNCATE TABLE truncate_a,trunc_e;		-- fail
 
-statement ok
+statement error
 TRUNCATE TABLE trunc_c;		-- fail
 
-statement ok
+statement error
 TRUNCATE TABLE trunc_c,trunc_d;		-- fail
 
 statement ok
@@ -91,13 +91,13 @@ INSERT INTO trunc_e VALUES (1,1);
 statement ok
 TRUNCATE TABLE trunc_c;
 
-statement ok
+statement error
 TRUNCATE TABLE trunc_c,truncate_a;
 
-statement ok
+statement error
 TRUNCATE TABLE trunc_c,truncate_a,trunc_d;
 
-statement ok
+statement error
 TRUNCATE TABLE trunc_c,truncate_a,trunc_d,trunc_e;
 
 statement ok

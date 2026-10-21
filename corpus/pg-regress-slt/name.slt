@@ -126,10 +126,10 @@ SELECT parse_ident(' ');
 statement error
 SELECT parse_ident(' .aaa');
 
-statement ok
+statement error
 SELECT parse_ident(' aaa . ');
 
-statement ok
+statement error
 SELECT parse_ident('aaa.a%b');
 
 statement error
@@ -160,8 +160,8 @@ SELECT parse_ident('10.20');
 statement error
 SELECT parse_ident('.');
 
-statement ok
+statement error
 SELECT parse_ident('.1020');
 
-statement ok
+statement error
 SELECT parse_ident('xxx.1020');

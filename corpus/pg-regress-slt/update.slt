@@ -272,7 +272,7 @@ EXPLAIN (costs off) UPDATE range_parted set c = c - 50 WHERE c > 97;
 statement error
 UPDATE part_c_100_200 set c = c - 20, d = c WHERE c = 105;
 
-statement ok
+statement error
 UPDATE part_b_10_b_20 set a = 'a';
 
 statement ok
@@ -290,7 +290,7 @@ UPDATE part_b_10_b_20 set c = c + 20 returning c, b, a;
 statement ok
 :show_data;
 
-statement ok
+statement error
 UPDATE part_b_10_b_20 set b = b - 6 WHERE c > 116 returning *;
 
 statement ok
@@ -311,10 +311,10 @@ CREATE VIEW upview AS SELECT * FROM range_parted WHERE (select c > c1 FROM minta
 statement ok
 UPDATE upview set c = 199 WHERE b = 4;
 
-statement ok
+statement error
 UPDATE upview set c = 120 WHERE b = 4;
 
-statement ok
+statement error
 UPDATE upview set a = 'b', b = 15, c = 120 WHERE b = 4;
 
 statement ok
@@ -451,7 +451,7 @@ statement ok
 statement ok
 SET SESSION AUTHORIZATION regress_range_parted_user;
 
-statement ok
+statement error
 UPDATE range_parted set a = 'b', c = 151 WHERE a = 'a' and c = 200;
 
 statement ok
@@ -471,7 +471,7 @@ statement ok
 statement ok
 SET SESSION AUTHORIZATION regress_range_parted_user;
 
-statement ok
+statement error
 UPDATE range_parted set a = 'b', c = 151 WHERE a = 'a' and c = 200;
 
 statement ok
@@ -483,7 +483,7 @@ statement ok
 statement ok
 SET SESSION AUTHORIZATION regress_range_parted_user;
 
-statement ok
+statement error
 UPDATE range_parted set a = 'b', c = 150 WHERE a = 'a' and c = 200;
 
 statement ok
@@ -506,7 +506,7 @@ CREATE POLICY policy_range_parted_subplan on range_parted
 statement ok
 SET SESSION AUTHORIZATION regress_range_parted_user;
 
-statement ok
+statement error
 UPDATE range_parted set a = 'b', c = 122 WHERE a = 'a' and c = 200;
 
 statement ok
@@ -537,7 +537,7 @@ statement ok
 statement ok
 SET SESSION AUTHORIZATION regress_range_parted_user;
 
-statement ok
+statement error
 UPDATE range_parted set a = 'b', c = 116 WHERE a = 'a' and c = 200;
 
 statement ok
@@ -668,13 +668,13 @@ insert into range_parted values ('c', 9);
 statement ok
 update part_def set a = 'd' where a = 'c';
 
-statement ok
+statement error
 update part_def set a = 'a' where a = 'd';
 
 statement ok
 :show_data;
 
-statement ok
+statement error
 UPDATE part_a_10_a_20 set a = 'ad' WHERE a = 'a';
 
 statement ok
@@ -716,7 +716,7 @@ INSERT into list_part1 VALUES ('a', 1);
 statement ok
 INSERT into list_default VALUES ('d', 10);
 
-statement ok
+statement error
 UPDATE list_default set a = 'a' WHERE a = 'd';
 
 statement ok
@@ -747,7 +747,7 @@ statement ok
 insert into utrtest values (1, 'foo')
   returning *, tableoid::regclass, xmin = pg_current_xact_id()::xid as xmin_ok;
 
-statement ok
+statement error
 insert into utrtest values (2, 'bar')
   returning *, tableoid::regclass, xmin = pg_current_xact_id()::xid as xmin_ok;  -- fails
 
@@ -759,7 +759,7 @@ statement ok
 update utrtest set b = b || b from (values (1), (2)) s(x) where a = s.x
   returning *, tableoid::regclass, xmin = pg_current_xact_id()::xid as xmin_ok;
 
-statement ok
+statement error
 update utrtest set a = 3 - a from (values (1), (2)) s(x) where a = s.x
   returning *, tableoid::regclass, xmin = pg_current_xact_id()::xid as xmin_ok;  -- fails
 
@@ -810,17 +810,21 @@ INSERT into sub_parted VALUES (1,1,60);
 statement ok
 INSERT into sub_parted VALUES (1,2,10);
 
-statement ok
+statement error
 UPDATE sub_parted set a = 2 WHERE c = 10;
 
-statement ok
+query TTTT rowsort
 SELECT tableoid::regclass::text, * FROM list_parted WHERE a = 2 ORDER BY 1;
+----
+list_part1	2	5	50
 
 statement ok
 UPDATE list_parted set b = c + a WHERE a = 2;
 
-statement ok
+query TTTT rowsort
 SELECT tableoid::regclass::text, * FROM list_parted WHERE a = 2 ORDER BY 1;
+----
+list_part1	2	5	50
 
 statement ok
 return NEW;
@@ -919,7 +923,7 @@ insert into hpart2 values (2, 5);
 statement ok
 insert into hpart4 values (3, 4);
 
-statement ok
+statement error
 update hpart1 set a = 3, b=4 where a = 1;
 
 statement ok

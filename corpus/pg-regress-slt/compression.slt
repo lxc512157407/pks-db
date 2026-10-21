@@ -28,14 +28,24 @@ SELECT pg_column_compression(f1) FROM cmdata;
 statement ok
 SELECT pg_column_compression(f1) FROM cmdata1;
 
-statement ok
+query T rowsort
 SELECT SUBSTR(f1, 200, 5) FROM cmdata;
+----
+01234
 
-statement ok
+query T rowsort
 SELECT SUBSTR(f1, 2000, 50) FROM cmdata1;
+----
+01234567890123456789012345678901234567890123456789
 
-statement ok
+query T rowsort
 SELECT * INTO cmmove1 FROM cmdata;
+----
+--------+------+-----------+----------+---------+----------+-------------+--------------+-------------
+Column	Type	Collation	Nullable	Default	Storage	Compression	Stats target	Description
+Table "public.cmmove1"
+\d+ cmmove1
+f1	text				extended			
 
 statement ok
 \d+ cmmove1
@@ -60,7 +70,7 @@ statement ok
 \d+ cmdata2
 DROP TABLE cmdata2;
 
-statement ok
+statement error
 CREATE TABLE cmdata2 (f1 int COMPRESSION pglz);
 
 statement ok
@@ -69,14 +79,18 @@ CREATE TABLE cmmove2(f1 text COMPRESSION pglz);
 statement ok
 INSERT INTO cmmove2 VALUES (repeat('1234567890', 1004));
 
-statement ok
+query T rowsort
 SELECT pg_column_compression(f1) FROM cmmove2;
+----
+pglz
 
 statement ok
 UPDATE cmmove2 SET f1 = cmdata1.f1 FROM cmdata1;
 
-statement ok
+query T rowsort
 SELECT pg_column_compression(f1) FROM cmmove2;
+----
+pglz
 
 statement ok
 CREATE OR REPLACE FUNCTION large_val() RETURNS TEXT LANGUAGE SQL AS
@@ -97,11 +111,16 @@ INSERT INTO cmdata1 SELECT large_val() || repeat('a', 4000);
 statement ok
 SELECT pg_column_compression(f1) FROM cmdata1;
 
-statement ok
+query T rowsort
 SELECT SUBSTR(f1, 200, 5) FROM cmdata1;
+----
+01234
+79026
 
-statement ok
+query T rowsort
 SELECT SUBSTR(f1, 200, 5) FROM cmdata2;
+----
+79026
 
 statement ok
 DROP TABLE cmdata2;
@@ -142,8 +161,11 @@ statement ok
 \d+ compressmv
 SELECT pg_column_compression(f1) FROM cmdata1;
 
-statement ok
+query T rowsort
 SELECT pg_column_compression(x) FROM compressmv;
+----
+lz4
+lz4
 
 statement ok
 CREATE TABLE cmpart(f1 text COMPRESSION lz4) PARTITION BY HASH(f1);
@@ -175,10 +197,10 @@ CREATE TABLE cminh() INHERITS(cmdata, cmdata1);
 statement ok
 CREATE TABLE cminh(f1 TEXT COMPRESSION lz4) INHERITS(cmdata);
 
-statement ok
+statement error
 SET default_toast_compression = '';
 
-statement ok
+statement error
 SET default_toast_compression = 'I do not exist compression';
 
 statement ok
@@ -242,22 +264,35 @@ statement ok
 INSERT INTO cmdata2 VALUES((SELECT array_agg(fipshash(g::TEXT))::TEXT FROM
 generate_series(1, 50) g), VERSION());
 
-statement ok
+query T rowsort
 SELECT length(f1) FROM cmdata;
+----
+10000
+36036
 
-statement ok
+query T rowsort
 SELECT length(f1) FROM cmdata1;
+----
+10040
+12449
 
-statement ok
+query T rowsort
 SELECT length(f1) FROM cmmove1;
+----
+10000
 
-statement ok
+query T rowsort
 SELECT length(f1) FROM cmmove2;
+----
+10040
 
-statement ok
+query T rowsort
 SELECT length(f1) FROM cmmove3;
+----
+10000
+10040
 
-statement ok
+statement error
 CREATE TABLE badcompresstbl (a text COMPRESSION I_Do_Not_Exist_Compression); -- fails
 
 statement ok

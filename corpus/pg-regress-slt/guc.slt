@@ -190,7 +190,7 @@ SET special."weird name" = 'foo';  -- could be allowed, but we choose not to
 statement ok
 SET plpgsql.extra_foo_warnings = true;  -- allowed if plpgsql is not loaded yet
 
-statement ok
+statement error
 SET plpgsql.extra_foo_warnings = true;  -- now, it's an error
 
 statement ok
@@ -349,8 +349,10 @@ set work_mem = '1MB';
 statement ok
 select myfunc(0);
 
-statement ok
+query T rowsort
 select current_setting('work_mem');
+----
+3MB
 
 query TT rowsort
 select myfunc(1), current_setting('work_mem');

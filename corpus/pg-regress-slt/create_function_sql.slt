@@ -359,7 +359,7 @@ DROP TABLE functest2 CASCADE;
 statement ok
 CREATE OR REPLACE FUNCTION functest1(a int) RETURNS int LANGUAGE SQL WINDOW AS 'SELECT $1';
 
-statement ok
+statement error
 CREATE OR REPLACE PROCEDURE functest1(a int) LANGUAGE SQL AS 'SELECT $1';
 
 statement ok

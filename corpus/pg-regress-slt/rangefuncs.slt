@@ -1356,8 +1356,10 @@ create temp table tt(f1 serial, data text);
 statement ok
 select insert_tt('foo');
 
-statement ok
+query T rowsort
 select insert_tt('bar');
+----
+2
 
 statement ok
 select * from tt;
@@ -1381,14 +1383,19 @@ language sql;
 statement ok
 select insert_tt2('foolish','barrish');
 
-statement ok
+query T rowsort
 select * from insert_tt2('baz','quux');
+----
+7
+8
 
 statement ok
 select * from tt;
 
-statement ok
+query T rowsort
 select insert_tt2('foolish','barrish') limit 1;
+----
+9
 
 statement ok
 select * from tt;
@@ -1407,37 +1414,56 @@ select * from tt;
 statement ok
 create temp table tt_log(f1 int, data text);
 
-statement ok
+query T rowsort
 select insert_tt2('foollog','barlog') limit 1;
+----
+------------
+13
+NOTICE:  noticetrigger 13 foollog
+NOTICE:  noticetrigger 14 barlog
+insert_tt2
 
 statement ok
 select * from tt;
 
-statement ok
+query TT rowsort
 select * from tt_log;
+----
+15	foollog
+16	barlog
 
 statement ok
 set work_mem='64kB';
 
-statement ok
+query TTT rowsort
 select t.a, t, t.a from rngfunc1(10000) t limit 1;
+----
+foo 1	("foo 1","bar 1")	foo 1
 
 statement ok
 reset work_mem;
 
-statement ok
+query TTT rowsort
 select t.a, t, t.a from rngfunc1(10000) t limit 1;
+----
+foo 1	("foo 1","bar 1")	foo 1
 
-statement ok
+query TT rowsort
 select * from array_to_set(array['one', 'two']) as t(f1 int,f2 text);
+----
+1	one
+2	two
 
-statement ok
+statement error
 select * from array_to_set(array['one', 'two']); -- fail
 
-statement ok
+query TT rowsort
 select * from array_to_set(array['one', 'two']) as t(f1 numeric(4,2),f2 text);
+----
+1.00	one
+2.00	two
 
-statement ok
+statement error
 select * from array_to_set(array['one', 'two']) as t(f1 point,f2 text);
 
 statement ok
@@ -1450,13 +1476,19 @@ create or replace function array_to_set(anyarray) returns setof record as $$
 $$ language sql immutable;
 select array_to_set(array['one', 'two']);
 
-statement ok
+query TT rowsort
 select * from array_to_set(array['one', 'two']) as t(f1 int,f2 text);
+----
+1	one
+2	two
 
-statement ok
+query TT rowsort
 select * from array_to_set(array['one', 'two']) as t(f1 numeric(4,2),f2 text);
+----
+1.00	one
+2.00	two
 
-statement ok
+statement error
 select * from array_to_set(array['one', 'two']) as t(f1 point,f2 text);
 
 statement ok
@@ -1473,7 +1505,7 @@ select testrngfunc();
 statement ok
 select * from testrngfunc() as t(f1 int8,f2 int8);
 
-statement ok
+statement error
 select * from testrngfunc(); -- fail
 
 statement ok
@@ -1483,7 +1515,7 @@ select testrngfunc();
 statement ok
 select * from testrngfunc() as t(f1 int8,f2 int8);
 
-statement ok
+statement error
 select * from testrngfunc(); -- fail
 
 statement ok
@@ -1576,13 +1608,13 @@ select * from testrngfunc();
 statement ok
 select * from testrngfunc();
 
-statement ok
+statement error
 select * from testrngfunc() as t(f1 int8,f2 int8);  -- fail, composite result
 
-statement ok
+statement error
 select * from pg_get_keywords() as t(f1 int8,f2 int8);  -- fail, OUT params
 
-statement ok
+statement error
 select * from sin(3) as t(f1 int8,f2 int8);  -- fail, scalar result type
 
 statement ok
@@ -1605,8 +1637,10 @@ language sql stable;
 statement ok
 SELECT get_first_user();
 
-statement ok
+query TTTTT rowsort
 SELECT * FROM get_first_user();
+----
+id	1	email	11	t
 
 statement ok
 create or replace function get_users() returns setof users as
@@ -1616,17 +1650,29 @@ language sql stable;
 statement ok
 SELECT get_users();
 
-statement ok
+query TTTTT rowsort
 SELECT * FROM get_users();
+----
+id	1	email	11	t
+id2	2	email2	12	t
 
-statement ok
+query TTTTTT rowsort
 SELECT * FROM get_users() WITH ORDINALITY;   -- make sure ordinality copes
+----
+id	1	email	11	t	1
+id2	2	email2	12	t	2
 
-statement ok
+query TTTTTTT rowsort
 SELECT * FROM ROWS FROM(generate_series(10,11), get_users()) WITH ORDINALITY;
+----
+10	id	1	email	11	t	1
+11	id2	2	email2	12	t	2
 
-statement ok
+query TTTTTTT rowsort
 SELECT * FROM ROWS FROM(get_users(), generate_series(10,11)) WITH ORDINALITY;
+----
+id	1	email	11	t	10	1
+id2	2	email2	12	t	11	2
 
 statement ok
 create temp view usersview as
@@ -1641,7 +1687,7 @@ alter table users add column junk text;
 statement ok
 select * from usersview;
 
-statement ok
+statement error
 alter table users drop column moredrop;  -- fail, view has reference
 
 statement ok
@@ -1691,8 +1737,11 @@ language sql stable;
 statement ok
 select rngfuncbar();
 
-statement ok
+query T rowsort
 select * from rngfuncbar();
+----
+bar
+foo
 
 statement ok
 explain (verbose, costs off) select * from rngfuncbar();
@@ -1701,8 +1750,11 @@ statement ok
 create or replace function rngfuncbar(out integer, out numeric) as
 $$ select (1, 2.1) $$ language sql;
 
-statement ok
+query T rowsort
 select * from rngfuncbar();
+----
+bar
+foo
 
 statement ok
 create or replace function rngfuncbar(out integer, out numeric) as
@@ -1733,11 +1785,18 @@ create type rngfunc2 as (a integer, b text);
 statement ok
 select *, row_to_json(u) from unnest(array[(1,'foo')::rngfunc2, null::rngfunc2]) u;
 
-statement ok
+query TTT rowsort
 select *, row_to_json(u) from unnest(array[null::rngfunc2, null::rngfunc2]) u;
+----
+		{"a":null,"b":null}
+		{"a":null,"b":null}
 
-statement ok
+query TTT rowsort
 select *, row_to_json(u) from unnest(array[null::rngfunc2, (1,'foo')::rngfunc2, null::rngfunc2]) u;
+----
+		{"a":null,"b":null}
+		{"a":null,"b":null}
+1	foo	{"a":1,"b":"foo"}
 
 statement ok
 select *, row_to_json(u) from unnest(array[]::rngfunc2[]) u;
@@ -1750,24 +1809,26 @@ select * from
         as unnested_modules(module)) as ss,
   jsonb_to_recordset(ss.lecture) as j (id text);
 
-statement ok
+query TT rowsort
 select * from
   (select jsonb_path_query_array(module->'lectures', '$[*]') as lecture
    from unnest(array['{"lectures": [{"id": "1"}]}'::jsonb])
         as unnested_modules(module)) as ss,
   jsonb_to_recordset(ss.lecture) as j (id text);
+----
+[{"id": "1"}]	1
 
-statement ok
+statement error
 with a(b) as (values (row(1,2,3)))
 select * from a, coalesce(b) as c(d int, e int);  -- fail
 
-statement ok
+statement error
 with a(b) as (values (row(1,2,3)))
 select * from a, coalesce(b) as c(d int, e int, f int, g int);  -- fail
 
-statement ok
+statement error
 with a(b) as (values (row(1,2,3)))
 select * from a, coalesce(b) as c(d int, e int, f float);  -- fail
 
-statement ok
+statement error
 select * from int8_tbl, coalesce(row(1)) as (a int, b int);  -- fail

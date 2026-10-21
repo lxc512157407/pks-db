@@ -95,77 +95,171 @@ insert into t values(3,array[3],'a');
 statement ok
 insert into t values(3,array[3],'b');
 
-statement ok
+query TT rowsort
 select f3, myaggp01a(*) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggp03a(*) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggp03b(*) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggp05a(f1) from t group by f3 order by f3;
+----
+a	{1,2,3}
+b	{1,2,3}
+c	{1,2}
 
-statement ok
+query TT rowsort
 select f3, myaggp06a(f1) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggp08a(f1) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggp09a(f1) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggp09b(f1) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggp10a(f1) from t group by f3 order by f3;
+----
+a	{1,2,3}
+b	{1,2,3}
+c	{1,2}
 
-statement ok
+query TT rowsort
 select f3, myaggp10b(f1) from t group by f3 order by f3;
+----
+a	{1,2,3}
+b	{1,2,3}
+c	{1,2}
 
-statement ok
+query TT rowsort
 select f3, myaggp20a(f1) from t group by f3 order by f3;
+----
+a	{1,2,3}
+b	{1,2,3}
+c	{1,2}
 
-statement ok
+query TT rowsort
 select f3, myaggp20b(f1) from t group by f3 order by f3;
+----
+a	{1,2,3}
+b	{1,2,3}
+c	{1,2}
 
-statement ok
+query TT rowsort
 select f3, myaggn01a(*) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggn01b(*) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggn03a(*) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggn05a(f1) from t group by f3 order by f3;
+----
+a	{1,2,3}
+b	{1,2,3}
+c	{1,2}
 
-statement ok
+query TT rowsort
 select f3, myaggn05b(f1) from t group by f3 order by f3;
+----
+a	{1,2,3}
+b	{1,2,3}
+c	{1,2}
 
-statement ok
+query TT rowsort
 select f3, myaggn06a(f1) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggn06b(f1) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggn08a(f1) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggn08b(f1) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggn09a(f1) from t group by f3 order by f3;
+----
+a	{}
+b	{}
+c	{}
 
-statement ok
+query TT rowsort
 select f3, myaggn10a(f1) from t group by f3 order by f3;
+----
+a	{1,2,3}
+b	{1,2,3}
+c	{1,2}
 
-statement ok
+query T rowsort
 select mysum2(f1, f1 + 1) from t;
+----
+38
 
 statement ok
 return $1;
@@ -178,9 +272,11 @@ statement ok
 SELECT array_larger_accum(i)
 FROM (VALUES (ARRAY[1,2]), (ARRAY[3,4])) as t(i);
 
-statement ok
+query T rowsort
 SELECT array_larger_accum(i)
 FROM (VALUES (ARRAY[row(1,2),row(3,4)]), (ARRAY[row(5,6),row(7,8)])) as t(i);
+----
+{"(5,6)","(7,8)"}
 
 statement ok
 end if;
@@ -205,45 +301,81 @@ select build_group(q1,3) from int8_tbl;
 statement ok
 select first_el_agg_f8(x::float8) from generate_series(1,10) x;
 
-statement ok
+query T rowsort
 select first_el_agg_any(x) from generate_series(1,10) x;
+----
+1
 
-statement ok
+query T rowsort
 select first_el_agg_f8(x::float8) over(order by x) from generate_series(1,10) x;
+----
+1
+1
+1
+1
+1
+1
+1
+1
+1
+1
 
-statement ok
+query T rowsort
 select first_el_agg_any(x) over(order by x) from generate_series(1,10) x;
+----
+1
+1
+1
+1
+1
+1
+1
+1
+1
+1
 
-statement ok
+query T rowsort
 select distinct array_ndims(histogram_bounds) from pg_stats
 where histogram_bounds is not null;
+----
+1
 
-statement ok
+statement error
 select max(histogram_bounds) from pg_stats where tablename = 'pg_am';
 
-statement ok
+query T rowsort
 select array_in('{1,2,3}','int4'::regtype,-1);  -- this has historically worked
+----
+{1,2,3}
 
-statement ok
+statement error
 select * from array_in('{1,2,3}','int4'::regtype,-1);  -- this not
 
-statement ok
+statement error
 select anyrange_in('[10,20)','int4range'::regtype,-1);
 
-statement ok
+query T rowsort
 select myleast(1.1, 0.22, 0.55);
+----
+0.22
 
-statement ok
+query T rowsort
 select myleast('z'::text);
+----
+z
 
-statement ok
+statement error
 select myleast(); -- fail
 
-statement ok
+query T rowsort
 select myleast(variadic array[1,2,3,4,-1]);
+----
+-1
 
-statement ok
+query T rowsort
 select myleast(variadic array[1.1, -5.5]);
+----
+-5.5
 
 statement ok
 select myleast(variadic array[]::int[]);
@@ -252,11 +384,15 @@ statement ok
 $$ language sql immutable strict;
 select concat('%', 1, 2, 3, 4, 5);
 
-statement ok
+query TTT rowsort
 select concat('|', 'a'::text, 'b', 'c');
+----
+a	b	c
 
-statement ok
+query TTT rowsort
 select concat('|', variadic array[1,2,33]);
+----
+1	2	33
 
 statement ok
 select concat('|', variadic array[]::int[]);
@@ -265,44 +401,62 @@ statement ok
 $$ language sql immutable strict;
 select formarray(1,2,3,4,5);
 
-statement ok
+query T rowsort
 select formarray(1.1, variadic array[1.2,55.5]);
+----
+{1.1,1.2,55.5}
 
-statement ok
+statement error
 select formarray(1.1, array[1.2,55.5]); -- fail without variadic
 
-statement ok
+statement error
 select formarray(1, 'x'::text); -- fail, type mismatch
 
-statement ok
+statement error
 select formarray(1, variadic array['x'::text]); -- fail, type mismatch
 
 statement ok
 select pg_typeof(null);           -- unknown
 
-statement ok
+query T rowsort
 select pg_typeof(0);              -- integer
+----
+integer
 
-statement ok
+query T rowsort
 select pg_typeof(0.0);            -- numeric
+----
+numeric
 
-statement ok
+query T rowsort
 select pg_typeof(1+1 = 2);        -- boolean
+----
+boolean
 
-statement ok
+query T rowsort
 select pg_typeof('x');            -- unknown
+----
+unknown
 
-statement ok
+query T rowsort
 select pg_typeof('' || '');       -- text
+----
+text
 
-statement ok
+query T rowsort
 select pg_typeof(pg_typeof(0));   -- regtype
+----
+regtype
 
-statement ok
+query T rowsort
 select pg_typeof(array[1.2,55.5]); -- numeric[]
+----
+numeric[]
 
-statement ok
+query T rowsort
 select pg_typeof(myleast(10, 1, 20, 33));  -- polymorphic input
+----
+integer
 
 statement ok
 $$ language sql;
@@ -311,10 +465,12 @@ select dfunc();
 statement ok
 select dfunc(10);
 
-statement ok
+query T rowsort
 select dfunc(10, 20);
+----
+30
 
-statement ok
+statement error
 select dfunc(10, 20, 30);  -- fail
 
 statement ok
@@ -331,57 +487,77 @@ statement ok
 $$ language sql;
 select dfunc();  -- fail: which dfunc should be called? int or text
 
-statement ok
+query T rowsort
 select dfunc('Hi');  -- ok
+----
+Hi, World
 
-statement ok
+query T rowsort
 select dfunc('Hi', 'City');  -- ok
+----
+Hi, City
 
-statement ok
+query T rowsort
 select dfunc(0);  -- ok
+----
+-1
 
-statement ok
+query T rowsort
 select dfunc(10, 20);  -- ok
+----
+30
 
 statement ok
 $$ language sql;
 $$ language sql;
 select dfunc();  -- fail
 
-statement ok
+statement error
 select dfunc(1);  -- fail
 
-statement ok
+statement error
 select dfunc(1, 2);  -- fail
 
-statement ok
+query T rowsort
 select dfunc(1, 2, 3);  -- ok
+----
+4
 
-statement ok
+query T rowsort
 select dfunc(1, 2, 3, 4);  -- ok
+----
+4
 
 statement ok
 $$ language sql;
 $$ language sql;
 select dfunc();
 
-statement ok
+query T rowsort
 select dfunc(0);
+----
+Hello, 0
 
-statement ok
+query T rowsort
 select dfunc(to_date('20081215','YYYYMMDD'));
+----
+Hello, 12-15-2008
 
-statement ok
+query T rowsort
 select dfunc('City'::text);
+----
+Hello, City
 
-statement ok
+statement error
 select dfunc();  -- fail
 
 statement ok
 select dfunc(10);
 
-statement ok
+query T rowsort
 select dfunc(10,20);
+----
+2
 
 statement ok
 create or replace function dfunc(a variadic int[] default array[]::int[]) returns int as
@@ -393,10 +569,12 @@ select dfunc();  -- now ok
 statement ok
 select dfunc(10);
 
-statement ok
+query T rowsort
 select dfunc(10,20);
+----
+2
 
-statement ok
+statement error
 create or replace function dfunc(a variadic int[]) returns int as
 $$ select array_upper($1, 1) $$ language sql;
 
@@ -407,92 +585,128 @@ $$ language sql;
 $$ language sql;
 select dfunc(1);  -- fail
 
-statement ok
+query T rowsort
 select dfunc('Hi');
+----
+Hi
 
 statement ok
 $$ language sql;
 select (dfunc(10,20,30)).*;
 
-statement ok
+query TTTT rowsort
 select (dfunc(a := 10, b := 20, c := 30)).*;
+----
+10	20	30	0
 
-statement ok
+query TTTT rowsort
 select * from dfunc(a := 10, b := 20);
+----
+10	20	0	0
 
-statement ok
+query TTTT rowsort
 select * from dfunc(b := 10, a := 20);
+----
+20	10	0	0
 
-statement ok
+statement error
 select * from dfunc(0);  -- fail
 
-statement ok
+query TTTT rowsort
 select * from dfunc(1,2);
+----
+1	2	0	0
 
-statement ok
+query TTTT rowsort
 select * from dfunc(1,2,c := 3);
+----
+1	2	3	0
 
-statement ok
+query TTTT rowsort
 select * from dfunc(1,2,d := 3);
+----
+1	2	0	3
 
-statement ok
+statement error
 select * from dfunc(x := 20, b := 10, x := 30);  -- fail, duplicate name
 
-statement ok
+statement error
 select * from dfunc(10, b := 20, 30);  -- fail, named args must be last
 
-statement ok
+statement error
 select * from dfunc(x := 10, b := 20, c := 30);  -- fail, unknown param
 
-statement ok
+statement error
 select * from dfunc(10, 10, a := 20);  -- fail, a overlaps positional parameter
 
-statement ok
+statement error
 select * from dfunc(1,c := 2,d := 3); -- fail, no value for b
 
 statement ok
 $$ language sql;
 select (dfunc('Hello World', 20, '2009-07-25'::date)).*;
 
-statement ok
+query TTT rowsort
 select * from dfunc('Hello World', 20, '2009-07-25'::date);
+----
+Hello World	20	07-25-2009
 
-statement ok
+query TTT rowsort
 select * from dfunc(c := '2009-07-25'::date, a := 'Hello World', b := 20);
+----
+Hello World	20	07-25-2009
 
-statement ok
+query TTT rowsort
 select * from dfunc('Hello World', b := 20, c := '2009-07-25'::date);
+----
+Hello World	20	07-25-2009
 
-statement ok
+query TTT rowsort
 select * from dfunc('Hello World', c := '2009-07-25'::date, b := 20);
+----
+Hello World	20	07-25-2009
 
-statement ok
+statement error
 select * from dfunc('Hello World', c := 20, b := '2009-07-25'::date);  -- fail
 
 statement ok
 $$ language sql;
 select (dfunc()).*;
 
-statement ok
+query TT rowsort
 select * from dfunc();
+----
+def a	
 
-statement ok
+query TT rowsort
 select * from dfunc('Hello', 100);
+----
+Hello	100
 
-statement ok
+query TT rowsort
 select * from dfunc(a := 'Hello', c := 100);
+----
+Hello	100
 
-statement ok
+query TT rowsort
 select * from dfunc(c := 100, a := 'Hello');
+----
+Hello	100
 
-statement ok
+query TT rowsort
 select * from dfunc('Hello');
+----
+Hello	
 
-statement ok
+query TT rowsort
 select * from dfunc('Hello', c := 100);
+----
+Hello	100
 
-statement ok
+query TT rowsort
 select * from dfunc(c := 100);
+----
+def a	100
 
 statement ok
 create or replace function dfunc(a varchar = 'def a', out _a varchar, x numeric = NULL, out _c numeric)
@@ -509,90 +723,140 @@ statement ok
 $$ language sql;
 select testpolym(37);
 
-statement ok
+query T rowsort
 select * from testpolym(37);
+----
+37
 
 statement ok
 $$ language sql;
 select dfunc(1,2);
 
-statement ok
+query T rowsort
 select dfunc('a'::text, 'b'); -- positional notation with default
+----
+a
 
-statement ok
+query T rowsort
 select dfunc(a := 1, b := 2);
+----
+1
 
-statement ok
+query T rowsort
 select dfunc(a := 'a'::text, b := 'b');
+----
+a
 
-statement ok
+query T rowsort
 select dfunc(a := 'a'::text, b := 'b', flag := false); -- named notation
+----
+b
 
-statement ok
+query T rowsort
 select dfunc(b := 'b'::text, a := 'a'); -- named notation with default
+----
+a
 
-statement ok
+query T rowsort
 select dfunc(a := 'a'::text, flag := true); -- named notation with default
+----
+a
 
 statement ok
 select dfunc(a := 'a'::text, flag := false); -- named notation with default
 
-statement ok
+query T rowsort
 select dfunc(b := 'b'::text, a := 'a', flag := true); -- named notation
+----
+a
 
-statement ok
+query T rowsort
 select dfunc('a'::text, 'b', false); -- full positional notation
+----
+b
 
-statement ok
+query T rowsort
 select dfunc('a'::text, 'b', flag := false); -- mixed notation
+----
+b
 
-statement ok
+query T rowsort
 select dfunc('a'::text, 'b', true); -- full positional notation
+----
+a
 
-statement ok
+query T rowsort
 select dfunc('a'::text, 'b', flag := true); -- mixed notation
+----
+a
 
-statement ok
+query T rowsort
 select dfunc(a => 1, b => 2);
+----
+1
 
-statement ok
+query T rowsort
 select dfunc(a => 'a'::text, b => 'b');
+----
+a
 
-statement ok
+query T rowsort
 select dfunc(a => 'a'::text, b => 'b', flag => false); -- named notation
+----
+b
 
-statement ok
+query T rowsort
 select dfunc(b => 'b'::text, a => 'a'); -- named notation with default
+----
+a
 
-statement ok
+query T rowsort
 select dfunc(a => 'a'::text, flag => true); -- named notation with default
+----
+a
 
 statement ok
 select dfunc(a => 'a'::text, flag => false); -- named notation with default
 
-statement ok
+query T rowsort
 select dfunc(b => 'b'::text, a => 'a', flag => true); -- named notation
+----
+a
 
-statement ok
+query T rowsort
 select dfunc('a'::text, 'b', false); -- full positional notation
+----
+b
 
-statement ok
+query T rowsort
 select dfunc('a'::text, 'b', flag => false); -- mixed notation
+----
+b
 
-statement ok
+query T rowsort
 select dfunc('a'::text, 'b', true); -- full positional notation
+----
+a
 
-statement ok
+query T rowsort
 select dfunc('a'::text, 'b', flag => true); -- mixed notation
+----
+a
 
-statement ok
+query T rowsort
 select dfunc(a =>-1);
+----
+-1
 
-statement ok
+query T rowsort
 select dfunc(a =>+1);
+----
+1
 
-statement ok
+query T rowsort
 select dfunc(a =>/**/1);
+----
+1
 
 statement ok
 select dfunc(a =>--comment to be removed by psql

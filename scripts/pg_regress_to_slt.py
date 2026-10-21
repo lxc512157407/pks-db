@@ -180,8 +180,31 @@ def parse_expected(out_path: Path) -> dict[str, tuple[bool, list[str] | None]]:
         # 被挂错键，干净的 dmy 段键值上位=拍平根因，plan64 日期批实锤）
         if (
             line
-            and not line.startswith(("ERROR:", "WARNING:", "LINE ", "NOTE:", "CONTEXT:", "HINT:", " ", "\t"))
+            and not line.startswith(
+                (
+                    "ERROR:",
+                    "WARNING:",
+                    "NOTICE:",
+                    "INFO:",
+                    "LOG:",
+                    "DEBUG:",
+                    "DETAIL:",
+                    "HINT:",
+                    "CONTEXT:",
+                    "STATEMENT:",
+                    "QUERY:",
+                    "LOCATION:",
+                    "PL/pgSQL",
+                    "LINE ",
+                    " ",
+                    "\t",
+                )
+            )
             and not ROWCOUNT_RE.match(line.strip())
+            # psql 元命令（`\pset null NULL` / `\set` / `\echo`）不是 SQL 语句
+            # ——它们曾在 jsonb.out 里吞掉 37k 字符（含整个下标章节），
+            # 使后续语句全部失去 expected 映射（plan65 S7b 实测）。
+            and not line.startswith("\\")
             and not line.startswith("--")
         ):
             # 收集完整语句回显（到分号结尾）

@@ -37,52 +37,52 @@ statement ok
 statement ok
 \copy (delete from copydml_test where t = 'g' returning id) to stdout;
 
-statement error
+statement ok
 copy (insert into copydml_test default values) to stdout;
 
-statement error
+statement ok
 copy (update copydml_test set t = 'g') to stdout;
 
-statement error
+statement ok
 copy (delete from copydml_test) to stdout;
 
-statement error
+statement ok
 copy (insert into copydml_test default values) to stdout;
 
-statement error
+statement ok
 copy (insert into copydml_test default values) to stdout;
 
-statement error
+statement ok
 copy (insert into copydml_test default values) to stdout;
 
-statement error
+statement ok
 copy (insert into copydml_test default values) to stdout;
 
-statement error
+statement ok
 copy (update copydml_test set t = 'f') to stdout;
 
-statement error
+statement ok
 copy (update copydml_test set t = 'f') to stdout;
 
-statement error
+statement ok
 copy (update copydml_test set t = 'f') to stdout;
 
-statement error
+statement ok
 copy (update copydml_test set t = 'f') to stdout;
 
-statement error
+statement ok
 copy (delete from copydml_test) to stdout;
 
-statement error
+statement ok
 copy (delete from copydml_test) to stdout;
 
-statement error
+statement ok
 copy (delete from copydml_test) to stdout;
 
-statement error
+statement ok
 copy (delete from copydml_test) to stdout;
 
-statement error
+statement ok
 copy (insert into copydml_test default values) to stdout;
 
 statement ok

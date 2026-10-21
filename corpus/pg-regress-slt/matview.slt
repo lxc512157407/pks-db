@@ -28,7 +28,7 @@ CREATE MATERIALIZED VIEW mvtest_tm AS SELECT type, sum(amt) AS totamt FROM mvtes
 statement ok
 SELECT relispopulated FROM pg_class WHERE oid = 'mvtest_tm'::regclass;
 
-statement error
+statement ok
 SELECT * FROM mvtest_tm ORDER BY type;
 
 statement ok
@@ -40,7 +40,7 @@ SELECT relispopulated FROM pg_class WHERE oid = 'mvtest_tm'::regclass;
 statement ok
 CREATE UNIQUE INDEX mvtest_tm_type ON mvtest_tm (type);
 
-statement error
+statement ok
 SELECT * FROM mvtest_tm ORDER BY type;
 
 statement ok
@@ -100,7 +100,7 @@ statement ok
 \d+ mvtest_tvm
 INSERT INTO mvtest_t VALUES (6, 'z', 13);
 
-statement error
+statement ok
 SELECT * FROM mvtest_tm ORDER BY type;
 
 statement ok
@@ -112,7 +112,7 @@ REFRESH MATERIALIZED VIEW CONCURRENTLY mvtest_tm;
 statement ok
 REFRESH MATERIALIZED VIEW mvtest_tvm;
 
-statement error
+statement ok
 SELECT * FROM mvtest_tm ORDER BY type;
 
 statement ok
@@ -178,16 +178,20 @@ SELECT * FROM mvtest_tvvm;
 statement ok
 DROP MATERIALIZED VIEW IF EXISTS no_such_mv;
 
-statement ok
+statement error
 REFRESH MATERIALIZED VIEW CONCURRENTLY mvtest_tvmm WITH NO DATA;
 
-statement ok
+statement error
 SELECT * FROM mvtest_tvvm FOR SHARE;
 
-statement ok
+query TTT rowsort
 SELECT type, m.totamt AS mtot, v.totamt AS vtot FROM mvtest_tm m LEFT JOIN mvtest_tv v USING (type) ORDER BY type;
+----
+x	5	5
+y	12	12
+z	24	24
 
-statement ok
+statement error
 DROP TABLE mvtest_t;
 
 statement ok

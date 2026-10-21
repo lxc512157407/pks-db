@@ -613,7 +613,7 @@ COPY rls_t1 TO stdout;
 statement ok
 COPY rls_t1 (a, b, c) TO stdout;
 
-statement ok
+statement error
 COPY rls_t1 (c) TO stdout;
 
 statement ok
@@ -631,7 +631,7 @@ CREATE TABLE instead_of_insert_tbl(id serial, name text);
 statement ok
 CREATE VIEW instead_of_insert_tbl_view AS SELECT ''::text AS str;
 
-statement ok
+statement error
 COPY instead_of_insert_tbl_view FROM stdin; -- fail
 
 statement ok
@@ -727,7 +727,7 @@ select id, text_value, ts_value from copy_default;
 statement ok
 truncate copy_default;
 
-statement ok
+statement error
 copy copy_default from stdin with (format binary, default '\D');
 
 statement ok
@@ -776,7 +776,7 @@ select id, text_value, ts_value from copy_default;
 statement ok
 truncate copy_default;
 
-statement ok
+statement error
 copy copy_default from stdin with (format csv, default '\D');
 
 statement ok
@@ -789,7 +789,7 @@ select id, text_value, ts_value from copy_default;
 statement ok
 truncate copy_default;
 
-statement ok
+statement error
 copy copy_default from stdin with (default '\D');
 
 statement ok
@@ -802,7 +802,7 @@ select id, text_value, ts_value from copy_default;
 statement ok
 truncate copy_default;
 
-statement ok
+statement error
 copy copy_default from stdin with (format csv, default '\D');
 
 statement ok
@@ -815,5 +815,5 @@ select id, text_value, ts_value from copy_default;
 statement ok
 truncate copy_default;
 
-statement ok
+statement error
 copy (select 1 as test) TO stdout with (default '\D');

@@ -94,10 +94,13 @@ BEGIN TRANSACTION;
 statement ok
 LOCK TABLE lock_view1 IN EXCLUSIVE MODE;
 
-statement ok
+query T rowsort
 select relname from pg_locks l, pg_class c
  where l.relation = c.oid and relname like '%lock_%' and mode = 'ExclusiveLock'
  order by relname;
+----
+lock_tbl1
+lock_view1
 
 statement ok
 BEGIN TRANSACTION;
@@ -105,10 +108,13 @@ BEGIN TRANSACTION;
 statement ok
 LOCK TABLE lock_view2 IN EXCLUSIVE MODE;
 
-statement ok
+query T rowsort
 select relname from pg_locks l, pg_class c
  where l.relation = c.oid and relname like '%lock_%' and mode = 'ExclusiveLock'
  order by relname;
+----
+lock_tbl1
+lock_view1
 
 statement ok
 BEGIN TRANSACTION;
@@ -116,10 +122,13 @@ BEGIN TRANSACTION;
 statement ok
 LOCK TABLE lock_view3 IN EXCLUSIVE MODE;
 
-statement ok
+query T rowsort
 select relname from pg_locks l, pg_class c
  where l.relation = c.oid and relname like '%lock_%' and mode = 'ExclusiveLock'
  order by relname;
+----
+lock_tbl1
+lock_view1
 
 statement ok
 BEGIN TRANSACTION;
@@ -127,10 +136,13 @@ BEGIN TRANSACTION;
 statement ok
 LOCK TABLE lock_view4 IN EXCLUSIVE MODE;
 
-statement ok
+query T rowsort
 select relname from pg_locks l, pg_class c
  where l.relation = c.oid and relname like '%lock_%' and mode = 'ExclusiveLock'
  order by relname;
+----
+lock_tbl1
+lock_view1
 
 statement ok
 BEGIN TRANSACTION;
@@ -138,10 +150,13 @@ BEGIN TRANSACTION;
 statement ok
 LOCK TABLE lock_view5 IN EXCLUSIVE MODE;
 
-statement ok
+query T rowsort
 select relname from pg_locks l, pg_class c
  where l.relation = c.oid and relname like '%lock_%' and mode = 'ExclusiveLock'
  order by relname;
+----
+lock_tbl1
+lock_view1
 
 statement ok
 BEGIN TRANSACTION;
@@ -149,10 +164,13 @@ BEGIN TRANSACTION;
 statement ok
 LOCK TABLE lock_view6 IN EXCLUSIVE MODE;
 
-statement ok
+query T rowsort
 select relname from pg_locks l, pg_class c
  where l.relation = c.oid and relname like '%lock_%' and mode = 'ExclusiveLock'
  order by relname;
+----
+lock_tbl1
+lock_view1
 
 statement ok
 CREATE OR REPLACE VIEW lock_view2 AS SELECT * from lock_view3;
@@ -214,10 +232,15 @@ SET ROLE regress_rol_lock1;
 statement ok
 LOCK TABLE lock_view1 IN ACCESS EXCLUSIVE MODE;
 
-statement ok
+query T rowsort
 select relname from pg_locks l, pg_class c
  where l.relation = c.oid and relname like '%lock_%' and mode = 'AccessExclusiveLock'
  order by relname;
+----
+lock_tbl1
+lock_tbl2
+lock_tbl3
+lock_view1
 
 statement ok
 RESET ROLE;
@@ -246,10 +269,15 @@ RESET ROLE;
 statement ok
 LOCK TABLE lock_view8 IN ACCESS EXCLUSIVE MODE;
 
-statement ok
+query T rowsort
 select relname from pg_locks l, pg_class c
  where l.relation = c.oid and relname like '%lock_%' and mode = 'AccessExclusiveLock'
  order by relname;
+----
+lock_tbl1
+lock_tbl2
+lock_tbl3
+lock_view1
 
 statement ok
 RESET ROLE;
@@ -296,5 +324,7 @@ DROP ROLE regress_rol_lock1;
 statement ok
 RESET search_path;
 
-statement ok
+query T rowsort
 SELECT test_atomic_ops();
+----
+t

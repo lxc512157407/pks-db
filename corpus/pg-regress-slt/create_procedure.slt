@@ -142,7 +142,7 @@ CALL ptest9(NULL);
 statement ok
 CALL ptest9(1/0);  -- no error
 
-statement ok
+statement error
 CALL ptest9(1./0.);  -- error
 
 statement ok
@@ -169,19 +169,19 @@ statement ok
 \df ptest10
 CALL version();  -- error: not a procedure
 
-statement ok
+statement error
 CALL sum(1);  -- error: not a procedure
 
-statement ok
+statement error
 ALTER PROCEDURE ptest1(text) STRICT;
 
-statement ok
+statement error
 ALTER FUNCTION ptest1(text) VOLATILE;  -- error: not a function
 
-statement ok
+statement error
 ALTER PROCEDURE cp_testfunc1(int) VOLATILE;  -- error: not a procedure
 
-statement ok
+statement error
 ALTER PROCEDURE nonexistent() VOLATILE;
 
 statement ok
@@ -190,7 +190,7 @@ CREATE USER regress_cp_user1;
 statement ok
 SET ROLE regress_cp_user1;
 
-statement ok
+statement error
 CALL ptest1('a');  -- error
 
 statement ok

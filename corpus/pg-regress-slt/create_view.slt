@@ -216,17 +216,40 @@ CREATE VIEW v9 AS SELECT seq1.is_called FROM seq1;
 statement ok
 CREATE VIEW v13_temp AS SELECT seq1_temp.is_called FROM seq1_temp;
 
-statement ok
+query T rowsort
 SELECT relname FROM pg_class
     WHERE relname LIKE 'v_'
     AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'temp_view_test')
     ORDER BY relname;
+----
+v1
+v2
+v3
+v4
+v5
+v6
+v7
+v8
+v9
 
-statement ok
+query T rowsort
 SELECT relname FROM pg_class
     WHERE relname LIKE 'v%'
     AND relnamespace IN (SELECT oid FROM pg_namespace WHERE nspname LIKE 'pg_temp%')
     ORDER BY relname;
+----
+v10_temp
+v11_temp
+v12_temp
+v13_temp
+v1_temp
+v2_temp
+v4_temp
+v5_temp
+v6_temp
+v7_temp
+v8_temp
+v9_temp
 
 statement ok
 CREATE SCHEMA testviewschm2;
@@ -264,17 +287,27 @@ CREATE VIEW nontemp4 AS SELECT * FROM t1 LEFT JOIN t2 ON t1.num = t2.num2 AND t2
 statement ok
 CREATE VIEW temporal4 AS SELECT * FROM t1 LEFT JOIN tt ON t1.num = tt.num2 AND tt.value = 'xxx';
 
-statement ok
+query T rowsort
 SELECT relname FROM pg_class
     WHERE relname LIKE 'nontemp%'
     AND relnamespace = (SELECT oid FROM pg_namespace WHERE nspname = 'testviewschm2')
     ORDER BY relname;
+----
+nontemp1
+nontemp2
+nontemp3
+nontemp4
 
-statement ok
+query T rowsort
 SELECT relname FROM pg_class
     WHERE relname LIKE 'temporal%'
     AND relnamespace IN (SELECT oid FROM pg_namespace WHERE nspname LIKE 'pg_temp%')
     ORDER BY relname;
+----
+temporal1
+temporal2
+temporal3
+temporal4
 
 statement ok
 CREATE TABLE tbl1 ( a int, b int);

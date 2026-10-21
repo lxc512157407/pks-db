@@ -478,8 +478,10 @@ insert into d values('test','one','two','three');
 statement ok
 alter table a alter column aa type integer using bit_length(aa);
 
-statement ok
+query TTTT rowsort
 select * from d;
+----
+32	one	two	three
 
 statement ok
 create temp table parent1(f1 int, f2 int);
@@ -505,8 +507,11 @@ alter table p1 add constraint p1chk check (ff1 > 0) no inherit;
 statement ok
 alter table p1 add constraint p2chk check (ff1 > 10);
 
-statement ok
+query TTTTTT rowsort
 select pc.relname, pgc.conname, pgc.contype, pgc.conislocal, pgc.coninhcount, pgc.connoinherit from pg_class as pc inner join pg_constraint as pgc on (pgc.conrelid = pc.oid) where pc.relname = 'p1' order by 1,2;
+----
+p1	p1chk	c	t	0	t
+p1	p2chk	c	t	0	f
 
 statement ok
 create table c1 () inherits (p1);

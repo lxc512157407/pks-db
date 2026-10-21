@@ -115,22 +115,22 @@ on conflict (key) do update set (fruit, key) = (excluded.fruit, excluded.key);
 statement error
 insert into insertconflicttest values (1, 'Apple') on conflict (key) do update set fruit = excluded.fruit RETURNING excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (1, 'Apple') on conflict (keyy) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (1, 'Apple') on conflict (key) do update set fruit = excluded.fruitt;
 
-statement ok
+statement error
 insert into insertconflicttest values (3, 'Kiwi') on conflict (key, fruit) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (4, 'Mango') on conflict (fruit, key) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (5, 'Lemon') on conflict (fruit) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (6, 'Passionfruit') on conflict (lower(fruit)) do update set fruit = excluded.fruit;
 
 statement ok
@@ -139,7 +139,7 @@ insert into insertconflicttest AS ict values (6, 'Passionfruit') on conflict (ke
 statement ok
 insert into insertconflicttest AS ict values (6, 'Passionfruit') on conflict (key) do update set fruit = ict.fruit; -- ok, alias
 
-statement ok
+statement error
 insert into insertconflicttest AS ict values (6, 'Passionfruit') on conflict (key) do update set fruit = insertconflicttest.fruit; -- error, references aliased away name
 
 statement ok
@@ -154,16 +154,16 @@ insert into insertconflicttest values (7, 'Raspberry') on conflict (key, fruit) 
 statement ok
 insert into insertconflicttest values (8, 'Lime') on conflict (fruit, key) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (9, 'Banana') on conflict (key) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (10, 'Blueberry') on conflict (key, key, key) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (11, 'Cherry') on conflict (key, lower(fruit)) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (12, 'Date') on conflict (lower(fruit), key) do update set fruit = excluded.fruit;
 
 statement ok
@@ -175,22 +175,22 @@ create unique index part_comp_key_index on insertconflicttest(key, fruit) where 
 statement ok
 create unique index expr_part_comp_key_index on insertconflicttest(key, lower(fruit)) where key < 5;
 
-statement ok
+statement error
 insert into insertconflicttest values (13, 'Grape') on conflict (key, fruit) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (14, 'Raisin') on conflict (fruit, key) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (15, 'Cranberry') on conflict (key) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (16, 'Melon') on conflict (key, key, key) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (17, 'Mulberry') on conflict (key, lower(fruit)) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (18, 'Pineapple') on conflict (lower(fruit), key) do update set fruit = excluded.fruit;
 
 statement ok
@@ -208,10 +208,10 @@ insert into insertconflicttest values (20, 'Quince') on conflict (lower(fruit)) 
 statement ok
 insert into insertconflicttest values (21, 'Pomegranate') on conflict (lower(fruit), lower(fruit)) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (22, 'Apricot') on conflict (upper(fruit)) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (23, 'Blackberry') on conflict (fruit) do update set fruit = excluded.fruit;
 
 statement ok
@@ -232,13 +232,13 @@ insert into insertconflicttest values (25, 'Peach') on conflict (lower(fruit), k
 statement ok
 explain (costs off) insert into insertconflicttest values (26, 'Fig') on conflict (lower(fruit), key, lower(fruit), key) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (27, 'Prune') on conflict (key, upper(fruit)) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (28, 'Redcurrant') on conflict (fruit, key) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (29, 'Nectarine') on conflict (key) do update set fruit = excluded.fruit;
 
 statement ok
@@ -256,7 +256,7 @@ create unique index fruit_index on insertconflicttest(fruit);
 statement ok
 insert into insertconflicttest values (26, 'Fig') on conflict (key) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (26, 'Peach') on conflict (key) do update set fruit = excluded.fruit;
 
 statement ok
@@ -280,13 +280,13 @@ insert into insertconflicttest as t values (23, 'Blackberry') on conflict (key) 
 statement ok
 insert into insertconflictview as t values (23, 'Blackberry') on conflict (key) where fruit like '%berry' and t.fruit = 'inconsequential' do nothing;
 
-statement ok
+statement error
 insert into insertconflicttest values (23, 'Blackberry') on conflict (key) do update set fruit = excluded.fruit;
 
-statement ok
+statement error
 insert into insertconflicttest values (23, 'Blackberry') on conflict (key) where fruit like '%berry' or fruit = 'consequential' do nothing;
 
-statement ok
+statement error
 insert into insertconflicttest values (23, 'Blackberry') on conflict (fruit) where fruit like '%berry' do update set fruit = excluded.fruit;
 
 statement ok
@@ -332,7 +332,7 @@ create table syscolconflicttest(key int4, data text);
 statement ok
 insert into syscolconflicttest values (1);
 
-statement ok
+statement error
 insert into syscolconflicttest values (1) on conflict (key) do update set data = excluded.ctid::text;
 
 statement ok

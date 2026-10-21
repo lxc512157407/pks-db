@@ -56,22 +56,22 @@ ALTER PUBLICATION testpub_foralltables SET (publish = 'insert, update');
 statement ok
 CREATE TABLE testpub_tbl2 (id serial primary key, data text);
 
-statement ok
+statement error
 ALTER PUBLICATION testpub_foralltables ADD TABLE testpub_tbl2;
 
-statement ok
+statement error
 ALTER PUBLICATION testpub_foralltables DROP TABLE testpub_tbl2;
 
-statement ok
+statement error
 ALTER PUBLICATION testpub_foralltables SET TABLE pub_test.testpub_nopk;
 
-statement ok
+statement error
 ALTER PUBLICATION testpub_foralltables ADD TABLES IN SCHEMA pub_test;
 
-statement ok
+statement error
 ALTER PUBLICATION testpub_foralltables DROP TABLES IN SCHEMA pub_test;
 
-statement ok
+statement error
 ALTER PUBLICATION testpub_foralltables SET TABLES IN SCHEMA pub_test;
 
 statement ok

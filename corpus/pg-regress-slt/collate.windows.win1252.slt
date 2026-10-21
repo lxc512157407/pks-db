@@ -813,11 +813,15 @@ statement ok
 \d collate_dep_test2
 DROP TABLE collate_dep_test1, collate_dep_test4t;
 
-statement ok
+query T rowsort
 select textrange_c('A','Z') @> 'b'::text;
+----
+f
 
-statement ok
+query T rowsort
 select textrange_en_us('A','Z') @> 'b'::text;
+----
+t
 
 statement ok
 DROP SCHEMA collate_tests CASCADE;

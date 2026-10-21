@@ -65,7 +65,7 @@ select -g, 'f' || repeat('o', 100-g) || 'surprise' from generate_series(1, 100) 
 statement error
 create index spgist_point_idx2 on spgist_point_tbl using spgist(p) with (fillfactor = 9);
 
-statement ok
+statement error
 create index spgist_point_idx2 on spgist_point_tbl using spgist(p) with (fillfactor = 101);
 
 statement ok
@@ -84,8 +84,10 @@ statement ok
 explain (costs off)
 select * from spgist_domain_tbl where f1 = 'fo';
 
-statement ok
+query T rowsort
 select * from spgist_domain_tbl where f1 = 'fo';
+----
+fo
 
 statement ok
 create unlogged table spgist_unlogged_tbl(id serial, b box);

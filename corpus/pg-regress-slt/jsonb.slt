@@ -17,8 +17,10 @@ SELECT '""'::jsonb;				-- OK.
 statement error
 SELECT $$''$$::jsonb;			-- ERROR, single quotes are not allowed
 
-statement ok
+query T rowsort
 SELECT '"abc"'::jsonb;			-- OK
+----
+"abc"
 
 statement error
 SELECT '"abc'::jsonb;			-- ERROR, quotes not closed
@@ -31,82 +33,106 @@ SELECT '"\n\"\\"'::jsonb;		-- OK, legal escapes
 statement error
 SELECT '"\v"'::jsonb;			-- ERROR, not a valid JSON escape
 
-statement ok
+query T rowsort
 SELECT '1'::jsonb;				-- OK
+----
+1
 
-statement ok
+query T rowsort
 SELECT '0'::jsonb;				-- OK
+----
+0
 
-statement ok
+statement error
 SELECT '01'::jsonb;				-- ERROR, not valid according to JSON spec
 
-statement ok
+query T rowsort
 SELECT '0.1'::jsonb;				-- OK
+----
+0.1
 
-statement ok
+query T rowsort
 SELECT '9223372036854775808'::jsonb;	-- OK, even though it's too large for int8
+----
+9223372036854775808
 
-statement ok
+query T rowsort
 SELECT '1e100'::jsonb;			-- OK
+----
+10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 
-statement ok
+query T rowsort
 SELECT '1.3e100'::jsonb;			-- OK
+----
+13000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 
-statement ok
+statement error
 SELECT '1f2'::jsonb;				-- ERROR
 
-statement ok
+statement error
 SELECT '0.x1'::jsonb;			-- ERROR
 
-statement ok
+statement error
 SELECT '1.3ex100'::jsonb;		-- ERROR
 
-statement ok
+query T rowsort
 SELECT '[]'::jsonb;				-- OK
+----
+[]
 
-statement ok
+query T rowsort
 SELECT '[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]'::jsonb;  -- OK
+----
+[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
 
-statement ok
+query T rowsort
 SELECT '[1,2]'::jsonb;			-- OK
+----
+[1, 2]
 
-statement ok
+statement error
 SELECT '[1,2,]'::jsonb;			-- ERROR, trailing comma
 
-statement ok
+statement error
 SELECT '[1,2'::jsonb;			-- ERROR, no closing bracket
 
-statement ok
+statement error
 SELECT '[1,[2]'::jsonb;			-- ERROR, no closing bracket
 
-statement ok
+query T rowsort
 SELECT '{}'::jsonb;				-- OK
+----
+{}
 
-statement ok
+statement error
 SELECT '{"abc"}'::jsonb;			-- ERROR, no value
 
-statement ok
+query T rowsort
 SELECT '{"abc":1}'::jsonb;		-- OK
+----
+{"abc": 1}
 
-statement ok
+statement error
 SELECT '{1:"abc"}'::jsonb;		-- ERROR, keys must be strings
 
-statement ok
+statement error
 SELECT '{"abc",1}'::jsonb;		-- ERROR, wrong separator
 
-statement ok
+statement error
 SELECT '{"abc"=1}'::jsonb;		-- ERROR, totally wrong separator
 
-statement ok
+statement error
 SELECT '{"abc"::1}'::jsonb;		-- ERROR, another wrong separator
 
-statement ok
+query T rowsort
 SELECT '{"abc":1,"def":2,"ghi":[3,4],"hij":{"klm":5,"nop":[6]}}'::jsonb; -- OK
+----
+{"abc": 1, "def": 2, "ghi": [3, 4], "hij": {"klm": 5, "nop": [6]}}
 
-statement ok
+statement error
 SELECT '{"abc":1:2}'::jsonb;		-- ERROR, colon in wrong spot
 
-statement ok
+statement error
 SELECT '{"abc":1,3}'::jsonb;		-- ERROR, no value
 
 statement ok
@@ -115,7 +141,7 @@ SET max_stack_depth = '100kB';
 statement ok
 SELECT repeat('[', 10000)::jsonb;
 
-statement ok
+statement error
 SELECT repeat('{"a":', 10000)::jsonb;
 
 statement ok
@@ -124,31 +150,37 @@ RESET max_stack_depth;
 statement ok
 SELECT 'true'::jsonb;			-- OK
 
-statement ok
+query T rowsort
 SELECT 'false'::jsonb;			-- OK
+----
+false
 
-statement ok
+query T rowsort
 SELECT 'null'::jsonb;			-- OK
+----
+null
 
-statement ok
+query T rowsort
 SELECT ' true '::jsonb;			-- OK, even with extra whitespace
+----
+true
 
-statement ok
+statement error
 SELECT 'true false'::jsonb;		-- ERROR, too many values
 
-statement ok
+statement error
 SELECT 'true, false'::jsonb;		-- ERROR, too many values
 
-statement ok
+statement error
 SELECT 'truf'::jsonb;			-- ERROR, not a keyword
 
-statement ok
+statement error
 SELECT 'trues'::jsonb;			-- ERROR, not a keyword
 
-statement ok
+statement error
 SELECT ''::jsonb;				-- ERROR, no value
 
-statement ok
+statement error
 SELECT '    '::jsonb;			-- ERROR, no value
 
 statement ok
@@ -168,71 +200,100 @@ SELECT '{
 		"averyveryveryveryveryveryveryveryveryverylongfieldname":}'::jsonb;
 select * from pg_input_error_info('{"a":true', 'jsonb');
 
-statement ok
+query TTTT rowsort
 select * from pg_input_error_info('{"a":1e1000000}', 'jsonb');
+----
+value overflows numeric format			22003
 
-statement ok
+query T rowsort
 SELECT array_to_json(ARRAY [jsonb '{"a":1}', jsonb '{"b":[2,3]}']);
+----
+[{"a": 1},{"b": [2, 3]}]
 
 statement ok
 CREATE TEMP TABLE rows AS
 SELECT x, 'txt' || x as y
 FROM generate_series(1,3) AS x;
 
-statement ok
+query TT rowsort
 select attname, to_jsonb(histogram_bounds) histogram_bounds
 from pg_stats
 where tablename = 'rows' and
       schemaname = pg_my_temp_schema()::regnamespace::text
 order by 1;
+----
+x	[1, 2, 3]
+y	["txt1", "txt2", "txt3"]
 
-statement ok
+query T rowsort
 select to_jsonb(timestamp '2014-05-28 12:22:35.614298');
+----
+"2014-05-28T12:22:35.614298"
 
 statement ok
 SET LOCAL TIME ZONE 10.5;
 
-statement ok
+query T rowsort
 select to_jsonb(timestamptz '2014-05-28 12:22:35.614298-04');
+----
+"2014-05-29T02:52:35.614298+10:30"
 
 statement ok
 SET LOCAL TIME ZONE -8;
 
-statement ok
+query T rowsort
 select to_jsonb(timestamptz '2014-05-28 12:22:35.614298-04');
+----
+"2014-05-29T02:52:35.614298+10:30"
 
 statement ok
 select to_jsonb(date '2014-05-28');
 
-statement ok
+query T rowsort
 select to_jsonb(date 'Infinity');
+----
+"infinity"
 
-statement ok
+query T rowsort
 select to_jsonb(date '-Infinity');
+----
+"-infinity"
 
-statement ok
+query T rowsort
 select to_jsonb(timestamp 'Infinity');
+----
+"infinity"
 
-statement ok
+query T rowsort
 select to_jsonb(timestamp '-Infinity');
+----
+"-infinity"
 
-statement ok
+query T rowsort
 select to_jsonb(timestamptz 'Infinity');
+----
+"infinity"
 
-statement ok
+query T rowsort
 select to_jsonb(timestamptz '-Infinity');
+----
+"-infinity"
 
-statement ok
+query T rowsort
 SELECT jsonb_agg(q)
   FROM ( SELECT $$a$$ || x AS b, y AS c,
                ARRAY[ROW(x.*,ARRAY[1,2,3]),
                ROW(y.*,ARRAY[4,5,6])] AS z
          FROM generate_series(1,2) x,
               generate_series(4,5) y) q;
+----
+[{"b": "a1", "c": 4, "z": [{"f1": 1, "f2": [1, 2, 3]}, {"f1": 4, "f2": [4, 5, 6]}]}, {"b": "a1", "c": 5, "z": [{"f1": 1, "f2": [1, 2, 3]}, {"f1": 5, "f2": [4, 5, 6]}]}, {"b": "a2", "c": 4, "z": [{"f1": 2, "f2": [1, 2, 3]}, {"f1": 4, "f2": [4, 5, 6]}]}, {"b": "a2", "c": 5, "z": [{"f1": 2, "f2": [1, 2, 3]}, {"f1": 5, "f2": [4, 5, 6]}]}]
 
-statement ok
+query T rowsort
 SELECT jsonb_agg(q ORDER BY x, y)
   FROM rows q;
+----
+[{"x": 1, "y": "txt1"}, {"x": 2, "y": "txt2"}, {"x": 3, "y": "txt3"}]
 
 statement ok
 UPDATE rows SET x = NULL WHERE x = 1;
@@ -262,8 +323,10 @@ SELECT test_json -> 'x' FROM test_jsonb WHERE json_type = 'array';
 statement ok
 SELECT test_json -> 'x' FROM test_jsonb WHERE json_type = 'object';
 
-statement ok
+query T rowsort
 SELECT test_json -> 'field2' FROM test_jsonb WHERE json_type = 'object';
+----
+"val2"
 
 statement ok
 SELECT test_json ->> 'field2' FROM test_jsonb WHERE json_type = 'scalar';
@@ -271,14 +334,18 @@ SELECT test_json ->> 'field2' FROM test_jsonb WHERE json_type = 'scalar';
 statement ok
 SELECT test_json ->> 'field2' FROM test_jsonb WHERE json_type = 'array';
 
-statement ok
+query T rowsort
 SELECT test_json ->> 'field2' FROM test_jsonb WHERE json_type = 'object';
+----
+val2
 
 statement ok
 SELECT test_json -> 2 FROM test_jsonb WHERE json_type = 'scalar';
 
-statement ok
+query T rowsort
 SELECT test_json -> 2 FROM test_jsonb WHERE json_type = 'array';
+----
+"two"
 
 statement ok
 SELECT test_json -> 9 FROM test_jsonb WHERE json_type = 'array';
@@ -286,50 +353,77 @@ SELECT test_json -> 9 FROM test_jsonb WHERE json_type = 'array';
 statement ok
 SELECT test_json -> 2 FROM test_jsonb WHERE json_type = 'object';
 
-statement ok
+query T rowsort
 SELECT test_json ->> 6 FROM test_jsonb WHERE json_type = 'array';
+----
+[1, 2, 3]
 
-statement ok
+query T rowsort
 SELECT test_json ->> 7 FROM test_jsonb WHERE json_type = 'array';
+----
+{"f1": 9}
 
-statement ok
+query T rowsort
 SELECT test_json ->> 'field4' FROM test_jsonb WHERE json_type = 'object';
+----
+4
 
-statement ok
+query T rowsort
 SELECT test_json ->> 'field5' FROM test_jsonb WHERE json_type = 'object';
+----
+[1, 2, 3]
 
-statement ok
+query T rowsort
 SELECT test_json ->> 'field6' FROM test_jsonb WHERE json_type = 'object';
+----
+{"f1": 9}
 
 statement ok
 SELECT test_json ->> 2 FROM test_jsonb WHERE json_type = 'scalar';
 
-statement ok
+query T rowsort
 SELECT test_json ->> 2 FROM test_jsonb WHERE json_type = 'array';
+----
+two
 
 statement ok
 SELECT test_json ->> 2 FROM test_jsonb WHERE json_type = 'object';
 
-statement ok
+statement error
 SELECT jsonb_object_keys(test_json) FROM test_jsonb WHERE json_type = 'scalar';
 
-statement ok
+statement error
 SELECT jsonb_object_keys(test_json) FROM test_jsonb WHERE json_type = 'array';
 
-statement ok
+query T rowsort
 SELECT jsonb_object_keys(test_json) FROM test_jsonb WHERE json_type = 'object';
+----
+field1
+field2
+field3
+field4
+field5
+field6
 
-statement ok
+query T rowsort
 SELECT (test_json->'field3') IS NULL AS expect_false FROM test_jsonb WHERE json_type = 'object';
+----
+f
 
-statement ok
+query T rowsort
 SELECT (test_json->>'field3') IS NULL AS expect_true FROM test_jsonb WHERE json_type = 'object';
+----
+t
 
-statement ok
+query T rowsort
 SELECT (test_json->3) IS NULL AS expect_false FROM test_jsonb WHERE json_type = 'array';
+----
+f
 
-statement ok
+query T rowsort
 SELECT (test_json->>3) IS NULL AS expect_true FROM test_jsonb WHERE json_type = 'array';
+----
+t
 
 statement ok
 select '{"a": [{"b": "c"}, {"b": "cc"}]}'::jsonb -> null::text;
@@ -346,8 +440,10 @@ select '{"a": [{"b": "c"}, {"b": "cc"}]}'::jsonb -> 'z';
 statement ok
 select '{"a": [{"b": "c"}, {"b": "cc"}]}'::jsonb -> '';
 
-statement ok
+query T rowsort
 select '[{"b": "c"}, {"b": "cc"}]'::jsonb -> 1;
+----
+{"b": "cc"}
 
 statement ok
 select '[{"b": "c"}, {"b": "cc"}]'::jsonb -> 3;
@@ -355,8 +451,10 @@ select '[{"b": "c"}, {"b": "cc"}]'::jsonb -> 3;
 statement ok
 select '[{"b": "c"}, {"b": "cc"}]'::jsonb -> 'z';
 
-statement ok
+query T rowsort
 select '{"a": "c", "b": null}'::jsonb -> 'b';
+----
+null
 
 statement ok
 select '"foo"'::jsonb -> 1;
@@ -379,8 +477,10 @@ select '{"a": [{"b": "c"}, {"b": "cc"}]}'::jsonb ->> 'z';
 statement ok
 select '{"a": [{"b": "c"}, {"b": "cc"}]}'::jsonb ->> '';
 
-statement ok
+query T rowsort
 select '[{"b": "c"}, {"b": "cc"}]'::jsonb ->> 1;
+----
+{"b": "cc"}
 
 statement ok
 select '[{"b": "c"}, {"b": "cc"}]'::jsonb ->> 3;
@@ -397,418 +497,691 @@ select '"foo"'::jsonb ->> 1;
 statement ok
 select '"foo"'::jsonb ->> 'z';
 
-statement ok
+query T rowsort
 SELECT '{"x":"y"}'::jsonb = '{"x":"y"}'::jsonb;
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"x":"y"}'::jsonb = '{"x":"z"}'::jsonb;
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"x":"y"}'::jsonb <> '{"x":"y"}'::jsonb;
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"x":"y"}'::jsonb <> '{"x":"z"}'::jsonb;
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_contains('{"a":"b", "b":1, "c":null}', '{"a":"b"}');
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_contains('{"a":"b", "b":1, "c":null}', '{"a":"b", "c":null}');
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_contains('{"a":"b", "b":1, "c":null}', '{"a":"b", "g":null}');
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_contains('{"a":"b", "b":1, "c":null}', '{"g":null}');
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_contains('{"a":"b", "b":1, "c":null}', '{"a":"c"}');
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_contains('{"a":"b", "b":1, "c":null}', '{"a":"b"}');
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_contains('{"a":"b", "b":1, "c":null}', '{"a":"b", "c":"q"}');
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"a":"b", "b":1, "c":null}'::jsonb @> '{"a":"b"}';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":"b", "b":1, "c":null}'::jsonb @> '{"a":"b", "c":null}';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":"b", "b":1, "c":null}'::jsonb @> '{"a":"b", "g":null}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"a":"b", "b":1, "c":null}'::jsonb @> '{"g":null}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"a":"b", "b":1, "c":null}'::jsonb @> '{"a":"c"}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"a":"b", "b":1, "c":null}'::jsonb @> '{"a":"b"}';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":"b", "b":1, "c":null}'::jsonb @> '{"a":"b", "c":"q"}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '[1,2]'::jsonb @> '[1,2,2]'::jsonb;
+----
+t
 
-statement ok
+query T rowsort
 SELECT '[1,1,2]'::jsonb @> '[1,2,2]'::jsonb;
+----
+t
 
-statement ok
+query T rowsort
 SELECT '[[1,2]]'::jsonb @> '[[1,2,2]]'::jsonb;
+----
+t
 
-statement ok
+query T rowsort
 SELECT '[1,2,2]'::jsonb <@ '[1,2]'::jsonb;
+----
+t
 
-statement ok
+query T rowsort
 SELECT '[1,2,2]'::jsonb <@ '[1,1,2]'::jsonb;
+----
+t
 
-statement ok
+query T rowsort
 SELECT '[[1,2,2]]'::jsonb <@ '[[1,2]]'::jsonb;
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_contained('{"a":"b"}', '{"a":"b", "b":1, "c":null}');
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_contained('{"a":"b", "c":null}', '{"a":"b", "b":1, "c":null}');
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_contained('{"a":"b", "g":null}', '{"a":"b", "b":1, "c":null}');
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_contained('{"g":null}', '{"a":"b", "b":1, "c":null}');
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_contained('{"a":"c"}', '{"a":"b", "b":1, "c":null}');
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_contained('{"a":"b"}', '{"a":"b", "b":1, "c":null}');
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_contained('{"a":"b", "c":"q"}', '{"a":"b", "b":1, "c":null}');
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"a":"b"}'::jsonb <@ '{"a":"b", "b":1, "c":null}';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":"b", "c":null}'::jsonb <@ '{"a":"b", "b":1, "c":null}';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":"b", "g":null}'::jsonb <@ '{"a":"b", "b":1, "c":null}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"g":null}'::jsonb <@ '{"a":"b", "b":1, "c":null}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"a":"c"}'::jsonb <@ '{"a":"b", "b":1, "c":null}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"a":"b"}'::jsonb <@ '{"a":"b", "b":1, "c":null}';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":"b", "c":"q"}'::jsonb <@ '{"a":"b", "b":1, "c":null}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '[5]'::jsonb @> '[5]';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '5'::jsonb @> '5';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '[5]'::jsonb @> '5';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '5'::jsonb @> '[5]';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '["9", ["7", "3"], 1]'::jsonb @> '["9", ["7", "3"], 1]'::jsonb;
+----
+t
 
-statement ok
+query T rowsort
 SELECT '["9", ["7", "3"], ["1"]]'::jsonb @> '["9", ["7", "3"], ["1"]]'::jsonb;
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{ "name": "Bob", "tags": [ "enim", "qui"]}'::jsonb @> '{"tags":["qu"]}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_array_length('[1,2,3,{"f1":1,"f2":[5,6]},4]');
+----
+5
 
-statement ok
+query T rowsort
 SELECT jsonb_array_length('[]');
+----
+0
 
-statement ok
+statement error
 SELECT jsonb_array_length('{"f1":1,"f2":[5,6]}');
 
-statement ok
+statement error
 SELECT jsonb_array_length('4');
 
-statement ok
+query T rowsort
 SELECT jsonb_each('{"f1":[1,2,3],"f2":{"f3":1},"f4":null}');
+----
+(f1,"[1, 2, 3]")
+(f2,"{""f3"": 1}")
+(f4,null)
 
-statement ok
+query T rowsort
 SELECT jsonb_each('{"a":{"b":"c","c":"b","1":"first"},"b":[1,2],"c":"cc","1":"first","n":null}'::jsonb) AS q;
+----
+(1,"""first""")
+(a,"{""1"": ""first"", ""b"": ""c"", ""c"": ""b""}")
+(b,"[1, 2]")
+(c,"""cc""")
+(n,null)
 
-statement ok
+query TT rowsort
 SELECT * FROM jsonb_each('{"f1":[1,2,3],"f2":{"f3":1},"f4":null,"f5":99,"f6":"stringy"}') q;
+----
+f1	[1, 2, 3]
+f2	{"f3": 1}
+f4	null
+f5	99
+f6	"stringy"
 
-statement ok
+query TT rowsort
 SELECT * FROM jsonb_each('{"a":{"b":"c","c":"b","1":"first"},"b":[1,2],"c":"cc","1":"first","n":null}'::jsonb) AS q;
+----
+1	"first"
+a	{"1": "first", "b": "c", "c": "b"}
+b	[1, 2]
+c	"cc"
+n	null
 
-statement ok
+query T rowsort
 SELECT jsonb_each_text('{"f1":[1,2,3],"f2":{"f3":1},"f4":null,"f5":"null"}');
+----
+(f1,"[1, 2, 3]")
+(f2,"{""f3"": 1}")
+(f4,)
+(f5,null)
 
-statement ok
+query T rowsort
 SELECT jsonb_each_text('{"a":{"b":"c","c":"b","1":"first"},"b":[1,2],"c":"cc","1":"first","n":null}'::jsonb) AS q;
+----
+(1,first)
+(a,"{""1"": ""first"", ""b"": ""c"", ""c"": ""b""}")
+(b,"[1, 2]")
+(c,cc)
+(n,)
 
-statement ok
+query TT rowsort
 SELECT * FROM jsonb_each_text('{"f1":[1,2,3],"f2":{"f3":1},"f4":null,"f5":99,"f6":"stringy"}') q;
+----
+f1	[1, 2, 3]
+f2	{"f3": 1}
+f4	
+f5	99
+f6	stringy
 
-statement ok
+query TT rowsort
 SELECT * FROM jsonb_each_text('{"a":{"b":"c","c":"b","1":"first"},"b":[1,2],"c":"cc","1":"first","n":null}'::jsonb) AS q;
+----
+1	first
+a	{"1": "first", "b": "c", "c": "b"}
+b	[1, 2]
+c	cc
+n	
 
-statement ok
+query T rowsort
 SELECT jsonb_exists('{"a":null, "b":"qq"}', 'a');
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_exists('{"a":null, "b":"qq"}', 'b');
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_exists('{"a":null, "b":"qq"}', 'c');
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_exists('{"a":"null", "b":"qq"}', 'a');
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ? 'a';
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ? 'b';
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ? 'c';
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":"null", "b":"qq"}' ? 'a';
+----
+t
 
-statement ok
+query T rowsort
 SELECT count(*) from testjsonb  WHERE j->'array' ? 'bar';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) from testjsonb  WHERE j->'array' ? '5'::text;
+----
+0
 
-statement ok
+query T rowsort
 SELECT count(*) from testjsonb  WHERE j->'array' @> '5'::jsonb;
+----
+1
 
-statement ok
+query T rowsort
 SELECT jsonb_exists_any('{"a":null, "b":"qq"}', ARRAY['a','b']);
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_exists_any('{"a":null, "b":"qq"}', ARRAY['b','a']);
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_exists_any('{"a":null, "b":"qq"}', ARRAY['c','a']);
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_exists_any('{"a":null, "b":"qq"}', ARRAY['c','d']);
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_exists_any('{"a":null, "b":"qq"}', '{}'::text[]);
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ?| ARRAY['a','b'];
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ?| ARRAY['b','a'];
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ?| ARRAY['c','a'];
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ?| ARRAY['c','d'];
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ?| '{}'::text[];
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_exists_all('{"a":null, "b":"qq"}', ARRAY['a','b']);
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_exists_all('{"a":null, "b":"qq"}', ARRAY['b','a']);
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_exists_all('{"a":null, "b":"qq"}', ARRAY['c','a']);
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_exists_all('{"a":null, "b":"qq"}', ARRAY['c','d']);
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_exists_all('{"a":null, "b":"qq"}', '{}'::text[]);
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ?& ARRAY['a','b'];
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ?& ARRAY['b','a'];
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ?& ARRAY['c','a'];
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ?& ARRAY['c','d'];
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ?& ARRAY['a','a', 'b', 'b', 'b'];
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb '{"a":null, "b":"qq"}' ?& '{}'::text[];
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('{}') AS object;
+----
+object
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('{"c":3,"p":"o"}') AS object;
+----
+object
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('[]') AS array;
+----
+array
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('["a", 1]') AS array;
+----
+array
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('null') AS "null";
+----
+null
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('1') AS number;
+----
+number
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('-1') AS number;
+----
+number
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('1.0') AS number;
+----
+number
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('1e2') AS number;
+----
+number
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('-1.0') AS number;
+----
+number
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('true') AS boolean;
+----
+boolean
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('false') AS boolean;
+----
+boolean
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('"hello"') AS string;
+----
+string
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('"true"') AS string;
+----
+string
 
-statement ok
+query T rowsort
 SELECT jsonb_typeof('"1.0"') AS string;
+----
+string
 
-statement ok
+query T rowsort
 SELECT jsonb_build_array('a',1,'b',1.2,'c',true,'d',null,'e',json '{"x": 3, "y": [1,2,3]}');
+----
+["a", 1, "b", 1.2, "c", true, "d", null, "e", {"x": 3, "y": [1, 2, 3]}]
 
-statement ok
+query T rowsort
 SELECT jsonb_build_array('a', NULL); -- ok
+----
+["a", null]
 
 statement ok
 SELECT jsonb_build_array(VARIADIC NULL::text[]); -- ok
 
-statement ok
+query T rowsort
 SELECT jsonb_build_array(VARIADIC '{}'::text[]); -- ok
+----
+[]
 
-statement ok
+query T rowsort
 SELECT jsonb_build_array(VARIADIC '{a,b,c}'::text[]); -- ok
+----
+["a", "b", "c"]
 
-statement ok
+query T rowsort
 SELECT jsonb_build_array(VARIADIC ARRAY['a', NULL]::text[]); -- ok
+----
+["a", null]
 
-statement ok
+query T rowsort
 SELECT jsonb_build_array(VARIADIC '{1,2,3,4}'::text[]); -- ok
+----
+["1", "2", "3", "4"]
 
-statement ok
+query T rowsort
 SELECT jsonb_build_array(VARIADIC '{1,2,3,4}'::int[]); -- ok
+----
+[1, 2, 3, 4]
 
-statement ok
+query T rowsort
 SELECT jsonb_build_array(VARIADIC '{{1,4},{2,5},{3,6}}'::int[][]); -- ok
+----
+[1, 4, 2, 5, 3, 6]
 
-statement ok
+query T rowsort
 SELECT jsonb_build_object('a',1,'b',1.2,'c',true,'d',null,'e',json '{"x": 3, "y": [1,2,3]}');
+----
+{"a": 1, "b": 1.2, "c": true, "d": null, "e": {"x": 3, "y": [1, 2, 3]}}
 
-statement ok
+query T rowsort
 SELECT jsonb_build_object(
        'a', jsonb_build_object('b',false,'c',99),
        'd', jsonb_build_object('e',array[9,8,7]::int[],
            'f', (select row_to_json(r) from ( select relkind, oid::regclass as name from pg_class where relname = 'pg_class') r)));
+----
+{"a": {"b": false, "c": 99}, "d": {"e": [9, 8, 7], "f": {"name": "pg_class", "relkind": "r"}}}
 
-statement ok
+statement error
 SELECT jsonb_build_object('{a,b,c}'::text[]); -- error
 
-statement ok
+statement error
 SELECT jsonb_build_object('{a,b,c}'::text[], '{d,e,f}'::text[]); -- error, key cannot be array
 
-statement ok
+statement error
 SELECT jsonb_build_object('a', 'b', 'c'); -- error
 
-statement ok
+statement error
 SELECT jsonb_build_object(NULL, 'a'); -- error, key cannot be NULL
 
-statement ok
+query T rowsort
 SELECT jsonb_build_object('a', NULL); -- ok
+----
+{"a": null}
 
 statement ok
 SELECT jsonb_build_object(VARIADIC NULL::text[]); -- ok
 
-statement ok
+query T rowsort
 SELECT jsonb_build_object(VARIADIC '{}'::text[]); -- ok
+----
+{}
 
-statement ok
+statement error
 SELECT jsonb_build_object(VARIADIC '{a,b,c}'::text[]); -- error
 
-statement ok
+query T rowsort
 SELECT jsonb_build_object(VARIADIC ARRAY['a', NULL]::text[]); -- ok
+----
+{"a": null}
 
-statement ok
+statement error
 SELECT jsonb_build_object(VARIADIC ARRAY[NULL, 'a']::text[]); -- error, key cannot be NULL
 
-statement ok
+query T rowsort
 SELECT jsonb_build_object(VARIADIC '{1,2,3,4}'::text[]); -- ok
+----
+{"1": "2", "3": "4"}
 
-statement ok
+query T rowsort
 SELECT jsonb_build_object(VARIADIC '{1,2,3,4}'::int[]); -- ok
+----
+{"1": 2, "3": 4}
 
-statement ok
+query T rowsort
 SELECT jsonb_build_object(VARIADIC '{{1,4},{2,5},{3,6}}'::int[][]); -- ok
+----
+{"1": 4, "2": 5, "3": 6}
 
-statement ok
+query T rowsort
 SELECT jsonb_build_array();
+----
+[]
 
-statement ok
+query T rowsort
 SELECT jsonb_build_object();
+----
+{}
 
-statement ok
+query T rowsort
 SELECT jsonb_build_object(1,2);
+----
+{"1": 2}
 
-statement ok
+statement error
 SELECT jsonb_build_object(null,2);
 
-statement ok
+statement error
 SELECT jsonb_build_object(r,2) FROM (SELECT 1 AS a, 2 AS b) r;
 
-statement ok
+statement error
 SELECT jsonb_build_object(json '{"a":1,"b":2}', 3);
 
-statement ok
+statement error
 SELECT jsonb_build_object('{1,2,3}'::int[], 3);
 
-statement ok
+query T rowsort
 SELECT jsonb_object_agg(1, NULL::jsonb);
+----
+{"1": null}
 
-statement ok
+statement error
 SELECT jsonb_object_agg(NULL, '{"a":1}');
 
 statement ok
@@ -823,141 +1196,213 @@ INSERT INTO foo VALUES (847002,'t16','GE1043');
 statement ok
 INSERT INTO foo VALUES (847003,'sub-alpha','GESS90');
 
-statement ok
+query T rowsort
 SELECT jsonb_build_object('turbines',jsonb_object_agg(serial_num,jsonb_build_object('name',name,'type',type)))
 FROM foo;
+----
+{"turbines": {"847001": {"name": "t15", "type": "GE1043"}, "847002": {"name": "t16", "type": "GE1043"}, "847003": {"name": "sub-alpha", "type": "GESS90"}}}
 
-statement ok
+query T rowsort
 SELECT jsonb_object_agg(name, type) FROM foo;
+----
+{"t15": "GE1043", "t16": "GE1043", "sub-alpha": "GESS90"}
 
 statement ok
 INSERT INTO foo VALUES (999999, NULL, 'bar');
 
-statement ok
+query T rowsort
 SELECT jsonb_object_agg(name, type) FROM foo;
+----
+{"t15": "GE1043", "t16": "GE1043", "sub-alpha": "GESS90"}
 
-statement ok
+query T rowsort
 SELECT jsonb_object_agg(DISTINCT 'a', 'abc');
+----
+{"a": "abc"}
 
-statement ok
+query T rowsort
 SELECT jsonb_object('{}');
+----
+{}
 
-statement ok
+query T rowsort
 SELECT jsonb_object('{}', '{}');
+----
+{}
 
-statement ok
+query T rowsort
 SELECT jsonb_object('{a,1,b,2,3,NULL,"d e f","a b c"}');
+----
+{"3": null, "a": "1", "b": "2", "d e f": "a b c"}
 
-statement ok
+query T rowsort
 SELECT jsonb_object('{{a,1},{b,2},{3,NULL},{"d e f","a b c"}}');
+----
+{"3": null, "a": "1", "b": "2", "d e f": "a b c"}
 
-statement ok
+statement error
 SELECT jsonb_object('{a,b,c}');
 
-statement ok
+statement error
 SELECT jsonb_object('{{a},{b}}');
 
-statement ok
+statement error
 SELECT jsonb_object('{{a,b,c},{b,c,d}}');
 
-statement ok
+statement error
 SELECT jsonb_object('{{{a,b},{c,d}},{{b,c},{d,e}}}');
 
-statement ok
+query T rowsort
 select jsonb_object('{a,b,c,"d e f"}','{1,2,3,"a b c"}');
+----
+{"a": "1", "b": "2", "c": "3", "d e f": "a b c"}
 
-statement ok
+statement error
 SELECT jsonb_object('{{a,1},{b,2},{3,NULL},{"d e f","a b c"}}', '{{a,1},{b,2},{3,NULL},{"d e f","a b c"}}');
 
-statement ok
+statement error
 select jsonb_object('{a,b,c,"d e f",g}','{1,2,3,"a b c"}');
 
-statement ok
+statement error
 select jsonb_object('{a,b,c,"d e f"}','{1,2,3,"a b c",g}');
 
-statement ok
+statement error
 select jsonb_object('{a,b,NULL,"d e f"}','{1,2,3,"a b c"}');
 
-statement ok
+query T rowsort
 select jsonb_object('{a,b,"","d e f"}','{1,2,3,"a b c"}');
+----
+{"": "3", "a": "1", "b": "2", "d e f": "a b c"}
 
-statement ok
+query T rowsort
 SELECT jsonb_extract_path('{"f2":{"f3":1},"f4":{"f5":99,"f6":"stringy"}}','f4','f6');
+----
+"stringy"
 
-statement ok
+query T rowsort
 SELECT jsonb_extract_path('{"f2":{"f3":1},"f4":{"f5":99,"f6":"stringy"}}','f2');
+----
+{"f3": 1}
 
-statement ok
+query T rowsort
 SELECT jsonb_extract_path('{"f2":["f3",1],"f4":{"f5":99,"f6":"stringy"}}','f2',0::text);
+----
+"f3"
 
-statement ok
+query T rowsort
 SELECT jsonb_extract_path('{"f2":["f3",1],"f4":{"f5":99,"f6":"stringy"}}','f2',1::text);
+----
+1
 
-statement ok
+query T rowsort
 SELECT jsonb_extract_path_text('{"f2":{"f3":1},"f4":{"f5":99,"f6":"stringy"}}','f4','f6');
+----
+stringy
 
-statement ok
+query T rowsort
 SELECT jsonb_extract_path_text('{"f2":{"f3":1},"f4":{"f5":99,"f6":"stringy"}}','f2');
+----
+{"f3": 1}
 
-statement ok
+query T rowsort
 SELECT jsonb_extract_path_text('{"f2":["f3",1],"f4":{"f5":99,"f6":"stringy"}}','f2',0::text);
+----
+f3
 
-statement ok
+query T rowsort
 SELECT jsonb_extract_path_text('{"f2":["f3",1],"f4":{"f5":99,"f6":"stringy"}}','f2',1::text);
+----
+1
 
-statement ok
+query T rowsort
 SELECT jsonb_extract_path('{"f2":{"f3":1},"f4":{"f5":null,"f6":"stringy"}}','f4','f5') IS NULL AS expect_false;
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_extract_path_text('{"f2":{"f3":1},"f4":{"f5":null,"f6":"stringy"}}','f4','f5') IS NULL AS expect_true;
+----
+t
 
-statement ok
+query T rowsort
 SELECT jsonb_extract_path('{"f2":{"f3":1},"f4":[0,1,2,null]}','f4','3') IS NULL AS expect_false;
+----
+f
 
-statement ok
+query T rowsort
 SELECT jsonb_extract_path_text('{"f2":{"f3":1},"f4":[0,1,2,null]}','f4','3') IS NULL AS expect_true;
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"f2":{"f3":1},"f4":{"f5":99,"f6":"stringy"}}'::jsonb#>array['f4','f6'];
+----
+"stringy"
 
-statement ok
+query T rowsort
 SELECT '{"f2":{"f3":1},"f4":{"f5":99,"f6":"stringy"}}'::jsonb#>array['f2'];
+----
+{"f3": 1}
 
-statement ok
+query T rowsort
 SELECT '{"f2":["f3",1],"f4":{"f5":99,"f6":"stringy"}}'::jsonb#>array['f2','0'];
+----
+"f3"
 
-statement ok
+query T rowsort
 SELECT '{"f2":["f3",1],"f4":{"f5":99,"f6":"stringy"}}'::jsonb#>array['f2','1'];
+----
+1
 
-statement ok
+query T rowsort
 SELECT '{"f2":{"f3":1},"f4":{"f5":99,"f6":"stringy"}}'::jsonb#>>array['f4','f6'];
+----
+stringy
 
-statement ok
+query T rowsort
 SELECT '{"f2":{"f3":1},"f4":{"f5":99,"f6":"stringy"}}'::jsonb#>>array['f2'];
+----
+{"f3": 1}
 
-statement ok
+query T rowsort
 SELECT '{"f2":["f3",1],"f4":{"f5":99,"f6":"stringy"}}'::jsonb#>>array['f2','0'];
+----
+f3
 
-statement ok
+query T rowsort
 SELECT '{"f2":["f3",1],"f4":{"f5":99,"f6":"stringy"}}'::jsonb#>>array['f2','1'];
+----
+1
 
-statement ok
+query T rowsort
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #> '{}';
+----
+{"a": {"b": {"c": "foo"}}}
 
-statement ok
+query T rowsort
 select '[1,2,3]'::jsonb #> '{}';
+----
+[1, 2, 3]
 
-statement ok
+query T rowsort
 select '"foo"'::jsonb #> '{}';
+----
+"foo"
 
-statement ok
+query T rowsort
 select '42'::jsonb #> '{}';
+----
+42
 
-statement ok
+query T rowsort
 select 'null'::jsonb #> '{}';
+----
+null
 
-statement ok
+query T rowsort
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #> array['a'];
+----
+{"b": {"c": "foo"}}
 
 statement ok
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #> array['a', null];
@@ -965,11 +1410,15 @@ select '{"a": {"b":{"c": "foo"}}}'::jsonb #> array['a', null];
 statement ok
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #> array['a', ''];
 
-statement ok
+query T rowsort
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #> array['a','b'];
+----
+{"c": "foo"}
 
-statement ok
+query T rowsort
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #> array['a','b','c'];
+----
+"foo"
 
 statement ok
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #> array['a','b','c','d'];
@@ -977,20 +1426,26 @@ select '{"a": {"b":{"c": "foo"}}}'::jsonb #> array['a','b','c','d'];
 statement ok
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #> array['a','z','c'];
 
-statement ok
+query T rowsort
 select '{"a": [{"b": "c"}, {"b": "cc"}]}'::jsonb #> array['a','1','b'];
+----
+"cc"
 
 statement ok
 select '{"a": [{"b": "c"}, {"b": "cc"}]}'::jsonb #> array['a','z','b'];
 
-statement ok
+query T rowsort
 select '[{"b": "c"}, {"b": "cc"}]'::jsonb #> array['1','b'];
+----
+"cc"
 
 statement ok
 select '[{"b": "c"}, {"b": "cc"}]'::jsonb #> array['z','b'];
 
-statement ok
+query T rowsort
 select '[{"b": "c"}, {"b": null}]'::jsonb #> array['1','b'];
+----
+null
 
 statement ok
 select '"foo"'::jsonb #> array['z'];
@@ -1001,23 +1456,33 @@ select '42'::jsonb #> array['f2'];
 statement ok
 select '42'::jsonb #> array['0'];
 
-statement ok
+query T rowsort
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #>> '{}';
+----
+{"a": {"b": {"c": "foo"}}}
 
-statement ok
+query T rowsort
 select '[1,2,3]'::jsonb #>> '{}';
+----
+[1, 2, 3]
 
-statement ok
+query T rowsort
 select '"foo"'::jsonb #>> '{}';
+----
+foo
 
-statement ok
+query T rowsort
 select '42'::jsonb #>> '{}';
+----
+42
 
 statement ok
 select 'null'::jsonb #>> '{}';
 
-statement ok
+query T rowsort
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #>> array['a'];
+----
+{"b": {"c": "foo"}}
 
 statement ok
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #>> array['a', null];
@@ -1025,11 +1490,15 @@ select '{"a": {"b":{"c": "foo"}}}'::jsonb #>> array['a', null];
 statement ok
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #>> array['a', ''];
 
-statement ok
+query T rowsort
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #>> array['a','b'];
+----
+{"c": "foo"}
 
-statement ok
+query T rowsort
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #>> array['a','b','c'];
+----
+foo
 
 statement ok
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #>> array['a','b','c','d'];
@@ -1037,14 +1506,18 @@ select '{"a": {"b":{"c": "foo"}}}'::jsonb #>> array['a','b','c','d'];
 statement ok
 select '{"a": {"b":{"c": "foo"}}}'::jsonb #>> array['a','z','c'];
 
-statement ok
+query T rowsort
 select '{"a": [{"b": "c"}, {"b": "cc"}]}'::jsonb #>> array['a','1','b'];
+----
+cc
 
 statement ok
 select '{"a": [{"b": "c"}, {"b": "cc"}]}'::jsonb #>> array['a','z','b'];
 
-statement ok
+query T rowsort
 select '[{"b": "c"}, {"b": "cc"}]'::jsonb #>> array['1','b'];
+----
+cc
 
 statement ok
 select '[{"b": "c"}, {"b": "cc"}]'::jsonb #>> array['z','b'];
@@ -1061,17 +1534,39 @@ select '42'::jsonb #>> array['f2'];
 statement ok
 select '42'::jsonb #>> array['0'];
 
-statement ok
+query T rowsort
 SELECT jsonb_array_elements('[1,true,[1,[2,3]],null,{"f1":1,"f2":[7,8,9]},false]');
+----
+1
+[1, [2, 3]]
+false
+null
+true
+{"f1": 1, "f2": [7, 8, 9]}
 
-statement ok
+query T rowsort
 SELECT * FROM jsonb_array_elements('[1,true,[1,[2,3]],null,{"f1":1,"f2":[7,8,9]},false]') q;
+----
+1
+[1, [2, 3]]
+false
+null
+true
+{"f1": 1, "f2": [7, 8, 9]}
 
-statement ok
+query T rowsort
 SELECT jsonb_array_elements_text('[1,true,[1,[2,3]],null,{"f1":1,"f2":[7,8,9]},false,"stringy"]');
+----
+1
+[1, [2, 3]]
+true
 
-statement ok
+query T rowsort
 SELECT * FROM jsonb_array_elements_text('[1,true,[1,[2,3]],null,{"f1":1,"f2":[7,8,9]},false,"stringy"]') q;
+----
+1
+[1, [2, 3]]
+true
 
 statement ok
 CREATE TYPE jbpop AS (a text, b int, c timestamp);
@@ -1105,311 +1600,446 @@ CREATE TYPE jsbrec_i_not_null AS (
 	i	jsb_int_not_null
 );
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_record(NULL::jbpop,'{"a":"blurfl","x":43.2}') q;
+----
+blurfl		
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_record(row('x',3,'2012-12-31 15:30:56')::jbpop,'{"a":"blurfl","x":43.2}') q;
+----
+blurfl	3	Mon Dec 31 15:30:56 2012
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_record(NULL::jbpop,'{"a":"blurfl","x":43.2}') q;
+----
+blurfl		
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_record(row('x',3,'2012-12-31 15:30:56')::jbpop,'{"a":"blurfl","x":43.2}') q;
+----
+blurfl	3	Mon Dec 31 15:30:56 2012
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_record(NULL::jbpop,'{"a":[100,200,false],"x":43.2}') q;
+----
+[100, 200, false]		
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_record(row('x',3,'2012-12-31 15:30:56')::jbpop,'{"a":[100,200,false],"x":43.2}') q;
+----
+[100, 200, false]	3	Mon Dec 31 15:30:56 2012
 
-statement ok
+statement error
 SELECT * FROM jsonb_populate_record(row('x',3,'2012-12-31 15:30:56')::jbpop,'{"c":[100,200,false],"x":43.2}') q;
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_record(row('x',3,'2012-12-31 15:30:56')::jbpop, '{}') q;
+----
+x	3	Mon Dec 31 15:30:56 2012
 
-statement ok
+statement error
 SELECT i FROM jsonb_populate_record(NULL::jsbrec_i_not_null, '{"x": 43.2}') q;
 
-statement ok
+statement error
 SELECT i FROM jsonb_populate_record(NULL::jsbrec_i_not_null, '{"i": null}') q;
 
-statement ok
+query T rowsort
 SELECT i FROM jsonb_populate_record(NULL::jsbrec_i_not_null, '{"i": 12345}') q;
+----
+12345
 
 statement ok
 SELECT ia FROM jsonb_populate_record(NULL::jsbrec, '{"ia": null}') q;
 
-statement ok
+statement error
 SELECT ia FROM jsonb_populate_record(NULL::jsbrec, '{"ia": 123}') q;
 
-statement ok
+query T rowsort
 SELECT ia FROM jsonb_populate_record(NULL::jsbrec, '{"ia": [1, "2", null, 4]}') q;
+----
+{1,2,NULL,4}
 
-statement ok
+query T rowsort
 SELECT ia FROM jsonb_populate_record(NULL::jsbrec, '{"ia": [[1, 2], [3, 4]]}') q;
+----
+{{1,2},{3,4}}
 
-statement ok
+statement error
 SELECT ia FROM jsonb_populate_record(NULL::jsbrec, '{"ia": [[1], 2]}') q;
 
-statement ok
+statement error
 SELECT ia FROM jsonb_populate_record(NULL::jsbrec, '{"ia": [[1], [2, 3]]}') q;
 
-statement ok
+query T rowsort
 SELECT ia FROM jsonb_populate_record(NULL::jsbrec, '{"ia": "{1,2,3}"}') q;
+----
+{1,2,3}
 
 statement ok
 SELECT ia1 FROM jsonb_populate_record(NULL::jsbrec, '{"ia1": null}') q;
 
-statement ok
+statement error
 SELECT ia1 FROM jsonb_populate_record(NULL::jsbrec, '{"ia1": 123}') q;
 
-statement ok
+query T rowsort
 SELECT ia1 FROM jsonb_populate_record(NULL::jsbrec, '{"ia1": [1, "2", null, 4]}') q;
+----
+{1,2,NULL,4}
 
-statement ok
+query T rowsort
 SELECT ia1 FROM jsonb_populate_record(NULL::jsbrec, '{"ia1": [[1, 2, 3]]}') q;
+----
+{{1,2,3}}
 
 statement ok
 SELECT ia1d FROM jsonb_populate_record(NULL::jsbrec, '{"ia1d": null}') q;
 
-statement ok
+statement error
 SELECT ia1d FROM jsonb_populate_record(NULL::jsbrec, '{"ia1d": 123}') q;
 
-statement ok
+statement error
 SELECT ia1d FROM jsonb_populate_record(NULL::jsbrec, '{"ia1d": [1, "2", null, 4]}') q;
 
-statement ok
+query T rowsort
 SELECT ia1d FROM jsonb_populate_record(NULL::jsbrec, '{"ia1d": [1, "2", null]}') q;
+----
+{1,2,NULL}
 
-statement ok
+query T rowsort
 SELECT ia2 FROM jsonb_populate_record(NULL::jsbrec, '{"ia2": [1, "2", null, 4]}') q;
+----
+{1,2,NULL,4}
 
-statement ok
+query T rowsort
 SELECT ia2 FROM jsonb_populate_record(NULL::jsbrec, '{"ia2": [[1, 2], [null, 4]]}') q;
+----
+{{1,2},{NULL,4}}
 
-statement ok
+query T rowsort
 SELECT ia2 FROM jsonb_populate_record(NULL::jsbrec, '{"ia2": [[], []]}') q;
+----
+{}
 
-statement ok
+statement error
 SELECT ia2 FROM jsonb_populate_record(NULL::jsbrec, '{"ia2": [[1, 2], [3]]}') q;
 
-statement ok
+statement error
 SELECT ia2 FROM jsonb_populate_record(NULL::jsbrec, '{"ia2": [[1, 2], 3, 4]}') q;
 
-statement ok
+statement error
 SELECT ia2d FROM jsonb_populate_record(NULL::jsbrec, '{"ia2d": [[1, "2"], [null, 4]]}') q;
 
-statement ok
+query T rowsort
 SELECT ia2d FROM jsonb_populate_record(NULL::jsbrec, '{"ia2d": [[1, "2", 3], [null, 5, 6]]}') q;
+----
+{{1,2,3},{NULL,5,6}}
 
-statement ok
+query T rowsort
 SELECT ia3 FROM jsonb_populate_record(NULL::jsbrec, '{"ia3": [1, "2", null, 4]}') q;
+----
+{1,2,NULL,4}
 
-statement ok
+query T rowsort
 SELECT ia3 FROM jsonb_populate_record(NULL::jsbrec, '{"ia3": [[1, 2], [null, 4]]}') q;
+----
+{{1,2},{NULL,4}}
 
-statement ok
+query T rowsort
 SELECT ia3 FROM jsonb_populate_record(NULL::jsbrec, '{"ia3": [ [[], []], [[], []], [[], []] ]}') q;
+----
+{}
 
-statement ok
+query T rowsort
 SELECT ia3 FROM jsonb_populate_record(NULL::jsbrec, '{"ia3": [ [[1, 2]], [[3, 4]] ]}') q;
+----
+{{{1,2}},{{3,4}}}
 
-statement ok
+query T rowsort
 SELECT ia3 FROM jsonb_populate_record(NULL::jsbrec, '{"ia3": [ [[1, 2], [3, 4]], [[5, 6], [7, 8]] ]}') q;
+----
+{{{1,2},{3,4}},{{5,6},{7,8}}}
 
-statement ok
+statement error
 SELECT ia3 FROM jsonb_populate_record(NULL::jsbrec, '{"ia3": [ [[1, 2], [3, 4]], [[5, 6], [7, 8], [9, 10]] ]}') q;
 
 statement ok
 SELECT ta FROM jsonb_populate_record(NULL::jsbrec, '{"ta": null}') q;
 
-statement ok
+statement error
 SELECT ta FROM jsonb_populate_record(NULL::jsbrec, '{"ta": 123}') q;
 
-statement ok
+query T rowsort
 SELECT ta FROM jsonb_populate_record(NULL::jsbrec, '{"ta": [1, "2", null, 4]}') q;
+----
+{1,2,NULL,4}
 
-statement ok
+statement error
 SELECT ta FROM jsonb_populate_record(NULL::jsbrec, '{"ta": [[1, 2, 3], {"k": "v"}]}') q;
 
 statement ok
 SELECT c FROM jsonb_populate_record(NULL::jsbrec, '{"c": null}') q;
 
-statement ok
+query T rowsort
 SELECT c FROM jsonb_populate_record(NULL::jsbrec, '{"c": "aaa"}') q;
+----
+aaa
 
-statement ok
+query T rowsort
 SELECT c FROM jsonb_populate_record(NULL::jsbrec, '{"c": "aaaaaaaaaa"}') q;
+----
+aaaaaaaaaa
 
-statement ok
+statement error
 SELECT c FROM jsonb_populate_record(NULL::jsbrec, '{"c": "aaaaaaaaaaaaa"}') q;
 
 statement ok
 SELECT ca FROM jsonb_populate_record(NULL::jsbrec, '{"ca": null}') q;
 
-statement ok
+statement error
 SELECT ca FROM jsonb_populate_record(NULL::jsbrec, '{"ca": 123}') q;
 
-statement ok
+query T rowsort
 SELECT ca FROM jsonb_populate_record(NULL::jsbrec, '{"ca": [1, "2", null, 4]}') q;
+----
+{"1         ","2         ",NULL,"4         "}
 
-statement ok
+statement error
 SELECT ca FROM jsonb_populate_record(NULL::jsbrec, '{"ca": ["aaaaaaaaaaaaaaaa"]}') q;
 
-statement ok
+statement error
 SELECT ca FROM jsonb_populate_record(NULL::jsbrec, '{"ca": [[1, 2, 3], {"k": "v"}]}') q;
 
 statement ok
 SELECT js FROM jsonb_populate_record(NULL::jsbrec, '{"js": null}') q;
 
-statement ok
+query T rowsort
 SELECT js FROM jsonb_populate_record(NULL::jsbrec, '{"js": true}') q;
+----
+true
 
-statement ok
+query T rowsort
 SELECT js FROM jsonb_populate_record(NULL::jsbrec, '{"js": 123.45}') q;
+----
+123.45
 
-statement ok
+query T rowsort
 SELECT js FROM jsonb_populate_record(NULL::jsbrec, '{"js": "123.45"}') q;
+----
+"123.45"
 
-statement ok
+query T rowsort
 SELECT js FROM jsonb_populate_record(NULL::jsbrec, '{"js": "abc"}') q;
+----
+"abc"
 
-statement ok
+query T rowsort
 SELECT js FROM jsonb_populate_record(NULL::jsbrec, '{"js": [123, "123", null, {"key": "value"}]}') q;
+----
+[123, "123", null, {"key": "value"}]
 
-statement ok
+query T rowsort
 SELECT js FROM jsonb_populate_record(NULL::jsbrec, '{"js": {"a": "bbb", "b": null, "c": 123.45}}') q;
+----
+{"a": "bbb", "b": null, "c": 123.45}
 
 statement ok
 SELECT jsb FROM jsonb_populate_record(NULL::jsbrec, '{"jsb": null}') q;
 
-statement ok
+query T rowsort
 SELECT jsb FROM jsonb_populate_record(NULL::jsbrec, '{"jsb": true}') q;
+----
+true
 
-statement ok
+query T rowsort
 SELECT jsb FROM jsonb_populate_record(NULL::jsbrec, '{"jsb": 123.45}') q;
+----
+123.45
 
-statement ok
+query T rowsort
 SELECT jsb FROM jsonb_populate_record(NULL::jsbrec, '{"jsb": "123.45"}') q;
+----
+"123.45"
 
-statement ok
+query T rowsort
 SELECT jsb FROM jsonb_populate_record(NULL::jsbrec, '{"jsb": "abc"}') q;
+----
+"abc"
 
-statement ok
+query T rowsort
 SELECT jsb FROM jsonb_populate_record(NULL::jsbrec, '{"jsb": [123, "123", null, {"key": "value"}]}') q;
+----
+[123, "123", null, {"key": "value"}]
 
-statement ok
+query T rowsort
 SELECT jsb FROM jsonb_populate_record(NULL::jsbrec, '{"jsb": {"a": "bbb", "b": null, "c": 123.45}}') q;
+----
+{"a": "bbb", "b": null, "c": 123.45}
 
 statement ok
 SELECT jsa FROM jsonb_populate_record(NULL::jsbrec, '{"jsa": null}') q;
 
-statement ok
+statement error
 SELECT jsa FROM jsonb_populate_record(NULL::jsbrec, '{"jsa": 123}') q;
 
-statement ok
+query T rowsort
 SELECT jsa FROM jsonb_populate_record(NULL::jsbrec, '{"jsa": [1, "2", null, 4]}') q;
+----
+{1,"\"2\"",NULL,4}
 
-statement ok
+query T rowsort
 SELECT jsa FROM jsonb_populate_record(NULL::jsbrec, '{"jsa": ["aaa", null, [1, 2, "3", {}], { "k" : "v" }]}') q;
+----
+{"\"aaa\"",NULL,"[1, 2, \"3\", {}]","{\"k\": \"v\"}"}
 
-statement ok
+statement error
 SELECT rec FROM jsonb_populate_record(NULL::jsbrec, '{"rec": 123}') q;
 
-statement ok
+statement error
 SELECT rec FROM jsonb_populate_record(NULL::jsbrec, '{"rec": [1, 2]}') q;
 
-statement ok
+query T rowsort
 SELECT rec FROM jsonb_populate_record(NULL::jsbrec, '{"rec": {"a": "abc", "c": "01.02.2003", "x": 43.2}}') q;
+----
+(abc,,"Thu Jan 02 00:00:00 2003")
 
-statement ok
+query T rowsort
 SELECT rec FROM jsonb_populate_record(NULL::jsbrec, '{"rec": "(abc,42,01.02.2003)"}') q;
+----
+(abc,42,"Thu Jan 02 00:00:00 2003")
 
-statement ok
+statement error
 SELECT reca FROM jsonb_populate_record(NULL::jsbrec, '{"reca": 123}') q;
 
-statement ok
+statement error
 SELECT reca FROM jsonb_populate_record(NULL::jsbrec, '{"reca": [1, 2]}') q;
 
-statement ok
+query T rowsort
 SELECT reca FROM jsonb_populate_record(NULL::jsbrec, '{"reca": [{"a": "abc", "b": 456}, null, {"c": "01.02.2003", "x": 43.2}]}') q;
+----
+{"(abc,456,)",NULL,"(,,\"Thu Jan 02 00:00:00 2003\")"}
 
-statement ok
+query T rowsort
 SELECT reca FROM jsonb_populate_record(NULL::jsbrec, '{"reca": ["(abc,42,01.02.2003)"]}') q;
+----
+{"(abc,42,\"Thu Jan 02 00:00:00 2003\")"}
 
-statement ok
+query T rowsort
 SELECT reca FROM jsonb_populate_record(NULL::jsbrec, '{"reca": "{\"(abc,42,01.02.2003)\"}"}') q;
+----
+{"(abc,42,\"Thu Jan 02 00:00:00 2003\")"}
 
-statement ok
+query T rowsort
 SELECT rec FROM jsonb_populate_record(
 	row(NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,
 		row('x',3,'2012-12-31 15:30:56')::jbpop,NULL)::jsbrec,
 	'{"rec": {"a": "abc", "c": "01.02.2003", "x": 43.2}}'
 ) q;
+----
+(abc,3,"Thu Jan 02 00:00:00 2003")
 
-statement ok
+statement error
 SELECT jsonb_populate_record(null::record, '{"x": 0, "y": 1}');
 
-statement ok
+query T rowsort
 SELECT jsonb_populate_record(row(1,2), '{"f1": 0, "f2": 1}');
+----
+(0,1)
 
-statement ok
+query TT rowsort
 SELECT * FROM
   jsonb_populate_record(null::record, '{"x": 776}') AS (x int, y int);
+----
+776	
 
-statement ok
+query T rowsort
 SELECT jsonb_populate_record(null::jb_ordered_pair, '{"x": 0, "y": 1}');
+----
+(0,1)
 
-statement ok
+query T rowsort
 SELECT jsonb_populate_record(row(1,2)::jb_ordered_pair, '{"x": 0}');
+----
+(0,2)
 
-statement ok
+statement error
 SELECT jsonb_populate_record(row(1,2)::jb_ordered_pair, '{"x": 1, "y": 0}');
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_recordset(NULL::jbpop,'[{"a":"blurfl","x":43.2},{"b":3,"c":"2012-01-20 10:42:53"}]') q;
+----
+	3	Fri Jan 20 10:42:53 2012
+blurfl		
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_recordset(row('def',99,NULL)::jbpop,'[{"a":"blurfl","x":43.2},{"b":3,"c":"2012-01-20 10:42:53"}]') q;
+----
+blurfl	99	
+def	3	Fri Jan 20 10:42:53 2012
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_recordset(NULL::jbpop,'[{"a":"blurfl","x":43.2},{"b":3,"c":"2012-01-20 10:42:53"}]') q;
+----
+	3	Fri Jan 20 10:42:53 2012
+blurfl		
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_recordset(row('def',99,NULL)::jbpop,'[{"a":"blurfl","x":43.2},{"b":3,"c":"2012-01-20 10:42:53"}]') q;
+----
+blurfl	99	
+def	3	Fri Jan 20 10:42:53 2012
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_recordset(row('def',99,NULL)::jbpop,'[{"a":[100,200,300],"x":43.2},{"a":{"z":true},"b":3,"c":"2012-01-20 10:42:53"}]') q;
+----
+[100, 200, 300]	99	
+{"z": true}	3	Fri Jan 20 10:42:53 2012
 
-statement ok
+statement error
 SELECT * FROM jsonb_populate_recordset(row('def',99,NULL)::jbpop,'[{"c":[100,200,300],"x":43.2},{"a":{"z":true},"b":3,"c":"2012-01-20 10:42:53"}]') q;
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_recordset(NULL::jbpop,'[{"a":"blurfl","x":43.2},{"b":3,"c":"2012-01-20 10:42:53"}]') q;
+----
+	3	Fri Jan 20 10:42:53 2012
+blurfl		
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_recordset(row('def',99,NULL)::jbpop,'[{"a":"blurfl","x":43.2},{"b":3,"c":"2012-01-20 10:42:53"}]') q;
+----
+blurfl	99	
+def	3	Fri Jan 20 10:42:53 2012
 
-statement ok
+query TTT rowsort
 SELECT * FROM jsonb_populate_recordset(row('def',99,NULL)::jbpop,'[{"a":[100,200,300],"x":43.2},{"a":{"z":true},"b":3,"c":"2012-01-20 10:42:53"}]') q;
+----
+[100, 200, 300]	99	
+{"z": true}	3	Fri Jan 20 10:42:53 2012
 
-statement ok
+statement error
 SELECT jsonb_populate_recordset(null::record, '[{"x": 0, "y": 1}]');
 
-statement ok
+query T rowsort
 SELECT jsonb_populate_recordset(row(1,2), '[{"f1": 0, "f2": 1}]');
+----
+(0,1)
 
-statement ok
+query TT rowsort
 SELECT i, jsonb_populate_recordset(row(i,50), '[{"f1":"42"},{"f2":"43"}]')
 FROM (VALUES (1),(2)) v(i);
+----
+1	(1,43)
+1	(42,50)
+2	(2,43)
+2	(42,50)
 
-statement ok
+query TT rowsort
 SELECT * FROM
   jsonb_populate_recordset(null::record, '[{"x": 776}]') AS (x int, y int);
+----
+776	
 
-statement ok
+statement error
 SELECT jsonb_populate_recordset(null::record, '[]');
 
 statement ok
@@ -1422,89 +2052,125 @@ statement ok
 SELECT * FROM
   jsonb_populate_recordset(null::record, '[]') AS (x int, y int);
 
-statement ok
+query T rowsort
 SELECT jsonb_populate_recordset(null::jb_ordered_pair, '[{"x": 0, "y": 1}]');
+----
+(0,1)
 
-statement ok
+query T rowsort
 SELECT jsonb_populate_recordset(row(1,2)::jb_ordered_pair, '[{"x": 0}, {"y": 3}]');
+----
+(0,2)
+(1,3)
 
-statement ok
+statement error
 SELECT jsonb_populate_recordset(row(1,2)::jb_ordered_pair, '[{"x": 1, "y": 0}]');
 
-statement ok
+statement error
 select * from jsonb_populate_recordset(row(0::int),'[{"a":"1","b":"2"},{"a":"3"}]') q (a text, b text);
 
-statement ok
+statement error
 select * from jsonb_populate_recordset(row(0::int,0::int),'[{"a":"1","b":"2"},{"a":"3"}]') q (a text, b text);
 
-statement ok
+statement error
 select * from jsonb_populate_recordset(row(0::int,0::int,0::int),'[{"a":"1","b":"2"},{"a":"3"}]') q (a text, b text);
 
-statement ok
+statement error
 select * from jsonb_populate_recordset(row(1000000000::int,50::int),'[{"b":"2"},{"a":"3"}]') q (a text, b text);
 
-statement ok
+query TTT rowsort
 select * from jsonb_to_record('{"a":1,"b":"foo","c":"bar"}')
     as x(a int, b text, d text);
+----
+1	foo	
 
-statement ok
+query TTT rowsort
 select * from jsonb_to_recordset('[{"a":1,"b":"foo","d":false},{"a":2,"b":"bar","c":true}]')
     as x(a int, b text, c boolean);
+----
+1	foo	
+2	bar	t
 
-statement ok
+query TTTTTTTT rowsort
 select *, c is null as c_is_null
 from jsonb_to_record('{"a":1, "b":{"c":16, "d":2}, "x":8, "ca": ["1 2", 3], "ia": [[1,2],[3,4]], "r": {"a": "aaa", "b": 123}}'::jsonb)
     as t(a int, b jsonb, c text, x int, ca char(5)[], ia int[][], r jbpop);
+----
+1	{"c": 16, "d": 2}		8	{"1 2  ","3    "}	{{1,2},{3,4}}	(aaa,123,)	t
 
-statement ok
+query TTTTT rowsort
 select *, c is null as c_is_null
 from jsonb_to_recordset('[{"a":1, "b":{"c":16, "d":2}, "x":8}]'::jsonb)
     as t(a int, b jsonb, c text, x int);
+----
+1	{"c": 16, "d": 2}		8	t
 
 statement ok
 select * from jsonb_to_record('{"ia": null}') as x(ia _int4);
 
-statement ok
+statement error
 select * from jsonb_to_record('{"ia": 123}') as x(ia _int4);
 
-statement ok
+query T rowsort
 select * from jsonb_to_record('{"ia": [1, "2", null, 4]}') as x(ia _int4);
+----
+{1,2,NULL,4}
 
-statement ok
+query T rowsort
 select * from jsonb_to_record('{"ia": [[1, 2], [3, 4]]}') as x(ia _int4);
+----
+{{1,2},{3,4}}
 
-statement ok
+statement error
 select * from jsonb_to_record('{"ia": [[1], 2]}') as x(ia _int4);
 
-statement ok
+statement error
 select * from jsonb_to_record('{"ia": [[1], [2, 3]]}') as x(ia _int4);
 
-statement ok
+query T rowsort
 select * from jsonb_to_record('{"ia2": [1, 2, 3]}') as x(ia2 int[][]);
+----
+{1,2,3}
 
-statement ok
+query T rowsort
 select * from jsonb_to_record('{"ia2": [[1, 2], [3, 4]]}') as x(ia2 int4[][]);
+----
+{{1,2},{3,4}}
 
-statement ok
+query T rowsort
 select * from jsonb_to_record('{"ia2": [[[1], [2], [3]]]}') as x(ia2 int4[][]);
+----
+{{{1},{2},{3}}}
 
-statement ok
+query T rowsort
 select * from jsonb_to_record('{"out": {"key": 1}}') as x(out json);
+----
+{"key": 1}
 
-statement ok
+query T rowsort
 select * from jsonb_to_record('{"out": [{"key": 1}]}') as x(out json);
+----
+[{"key": 1}]
 
-statement ok
+query T rowsort
 select * from jsonb_to_record('{"out": "{\"key\": 1}"}') as x(out json);
+----
+"{\"key\": 1}"
 
-statement ok
+query T rowsort
 select * from jsonb_to_record('{"out": {"key": 1}}') as x(out jsonb);
+----
+{"key": 1}
 
-statement ok
+query T rowsort
 select * from jsonb_to_record('{"out": [{"key": 1}]}') as x(out jsonb);
+----
+[{"key": 1}]
 
-statement ok
+query T rowsort
 select * from jsonb_to_record('{"out": "{\"key\": 1}"}') as x(out jsonb);
+----
+"{\"key\": 1}"
 
 statement ok
 CREATE TEMP TABLE jsbpoptest (js jsonb);
@@ -1521,86 +2187,140 @@ FROM generate_series(1, 3);
 statement ok
 SELECT (jsonb_populate_record(NULL::jsbrec, js)).* FROM jsbpoptest;
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"wait":null}';
+----
+1
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"wait":"CC"}';
+----
+15
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"wait":"CC", "public":true}';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"age":25}';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"age":25.0}';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j ? 'public';
+----
+194
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j ? 'bar';
+----
+0
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j ?| ARRAY['public','disabled'];
+----
+337
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j ?& ARRAY['public','disabled'];
+----
+42
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.wait == null';
+----
+1
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '"CC" == $.wait';
+----
+15
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.wait == "CC" && true == $.public';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.age == 25';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.age == 25.0';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($)';
+----
+1012
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.public)';
+----
+194
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.bar)';
+----
+0
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.public) || exists($.disabled)';
+----
+337
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.public) && exists($.disabled)';
+----
+42
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.wait ? (@ == null)';
+----
+1
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.wait ? ("CC" == @)';
+----
+15
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$ ? (@.wait == "CC" && true == @.public)';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.age ? (@ == 25)';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$ ? (@.age == 25.0)';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$';
+----
+1012
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.public';
+----
+194
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.bar';
+----
+0
 
 statement ok
 CREATE INDEX jidx ON testjsonb USING gin (j);
@@ -1608,145 +2328,231 @@ CREATE INDEX jidx ON testjsonb USING gin (j);
 statement ok
 SET enable_seqscan = off;
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"wait":null}';
+----
+1
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"wait":"CC"}';
+----
+15
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"wait":"CC", "public":true}';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"age":25}';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"age":25.0}';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"array":["foo"]}';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"array":["bar"]}';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{}';
+----
+1012
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j ? 'public';
+----
+194
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j ? 'bar';
+----
+0
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j ?| ARRAY['public','disabled'];
+----
+337
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j ?& ARRAY['public','disabled'];
+----
+42
 
 statement ok
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM testjsonb WHERE j @@ '$.wait == null';
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.wait == null';
+----
+1
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($ ? (@.wait == null))';
+----
+1
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.wait ? (@ == null))';
+----
+1
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '"CC" == $.wait';
+----
+15
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.wait == "CC" && true == $.public';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.age == 25';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.age == 25.0';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.array[*] == "foo"';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.array[*] == "bar"';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($ ? (@.array[*] == "bar"))';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.array ? (@[*] == "bar"))';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.array[*] ? (@ == "bar"))';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($)';
+----
+1012
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.public)';
+----
+194
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.bar)';
+----
+0
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.public) || exists($.disabled)';
+----
+337
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.public) && exists($.disabled)';
+----
+42
 
 statement ok
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM testjsonb WHERE j @? '$.wait ? (@ == null)';
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.wait ? (@ == null)';
+----
+1
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.wait ? ("CC" == @)';
+----
+15
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$ ? (@.wait == "CC" && true == @.public)';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.age ? (@ == 25)';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$ ? (@.age == 25.0)';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$ ? (@.array[*] == "bar")';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.array ? (@[*] == "bar")';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.array[*] ? (@ == "bar")';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$';
+----
+1012
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.public';
+----
+194
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.bar';
+----
+0
 
 statement ok
 CREATE INDEX jidx_array ON testjsonb USING gin((j->'array'));
 
-statement ok
+query T rowsort
 SELECT count(*) from testjsonb  WHERE j->'array' ? 'bar';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) from testjsonb  WHERE j->'array' ? '5'::text;
+----
+0
 
-statement ok
+query T rowsort
 SELECT count(*) from testjsonb  WHERE j->'array' @> '5'::jsonb;
+----
+1
 
 statement ok
 RESET enable_seqscan;
@@ -1754,17 +2560,48 @@ RESET enable_seqscan;
 statement ok
 SELECT count(*) FROM (SELECT (jsonb_each(j)).key FROM testjsonb) AS wow;
 
-statement ok
+query TT rowsort
 SELECT key, count(*) FROM (SELECT (jsonb_each(j)).key FROM testjsonb) AS wow GROUP BY key ORDER BY count DESC, key;
+----
+abstract	161
+age	2
+array	5
+auth	168
+bad	179
+cleaned	180
+coauthors	188
+date	179
+disabled	185
+foo	2
+fool	1
+indexed	184
+line	884
+node	202
+org	189
+pos	203
+public	194
+query	207
+space	197
+state	172
+status	195
+subtitle	169
+title	190
+user	189
+wait	190
+world	176
 
-statement ok
+query T rowsort
 SELECT count(distinct j) FROM testjsonb;
+----
+894
 
 statement ok
 SET enable_hashagg = off;
 
-statement ok
+query T rowsort
 SELECT count(*) FROM (SELECT j FROM (SELECT * FROM testjsonb UNION ALL SELECT * FROM testjsonb) js GROUP BY j) js2;
+----
+894
 
 statement ok
 SET enable_hashagg = on;
@@ -1772,11 +2609,15 @@ SET enable_hashagg = on;
 statement ok
 SET enable_sort = off;
 
-statement ok
+query T rowsort
 SELECT count(*) FROM (SELECT j FROM (SELECT * FROM testjsonb UNION ALL SELECT * FROM testjsonb) js GROUP BY j) js2;
+----
+894
 
-statement ok
+query T rowsort
 SELECT distinct * FROM (values (jsonb '{}' || ''::text),('{}')) v(j);
+----
+{}
 
 statement ok
 SET enable_sort = on;
@@ -1799,11 +2640,15 @@ CREATE INDEX jidx ON testjsonb USING btree (j);
 statement ok
 SET enable_seqscan = off;
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j > '{"p":1}';
+----
+884
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j = '{"pos":98, "line":371, "node":"CBA", "indexed":true}';
+----
+1
 
 statement ok
 DROP INDEX jidx;
@@ -1814,99 +2659,159 @@ CREATE INDEX jidx ON testjsonb USING gin (j jsonb_path_ops);
 statement ok
 SET enable_seqscan = off;
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"wait":null}';
+----
+1
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"wait":"CC"}';
+----
+15
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"wait":"CC", "public":true}';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"age":25}';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{"age":25.0}';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @> '{}';
+----
+1012
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.wait == null';
+----
+1
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($ ? (@.wait == null))';
+----
+1
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.wait ? (@ == null))';
+----
+1
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '"CC" == $.wait';
+----
+15
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.wait == "CC" && true == $.public';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.age == 25';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.age == 25.0';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.array[*] == "foo"';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ '$.array[*] == "bar"';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($ ? (@.array[*] == "bar"))';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.array ? (@[*] == "bar"))';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($.array[*] ? (@ == "bar"))';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @@ 'exists($)';
+----
+1012
 
 statement ok
 EXPLAIN (COSTS OFF)
 SELECT count(*) FROM testjsonb WHERE j @? '$.wait ? (@ == null)';
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.wait ? (@ == null)';
+----
+1
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.wait ? ("CC" == @)';
+----
+15
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$ ? (@.wait == "CC" && true == @.public)';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.age ? (@ == 25)';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$ ? (@.age == 25.0)';
+----
+2
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$ ? (@.array[*] == "bar")';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.array ? (@[*] == "bar")';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.array[*] ? (@ == "bar")';
+----
+3
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$';
+----
+1012
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.public';
+----
+194
 
-statement ok
+query T rowsort
 SELECT count(*) FROM testjsonb WHERE j @? '$.bar';
+----
+0
 
 statement ok
 RESET enable_seqscan;
@@ -1914,82 +2819,130 @@ RESET enable_seqscan;
 statement ok
 DROP INDEX jidx;
 
-statement ok
+query T rowsort
 SELECT '{"ff":{"a":12,"b":16}}'::jsonb;
+----
+{"ff": {"a": 12, "b": 16}}
 
-statement ok
+query T rowsort
 SELECT '{"ff":{"a":12,"b":16},"qq":123}'::jsonb;
+----
+{"ff": {"a": 12, "b": 16}, "qq": 123}
 
-statement ok
+query T rowsort
 SELECT '{"aa":["a","aaa"],"qq":{"a":12,"b":16,"c":["c1","c2"],"d":{"d1":"d1","d2":"d2","d1":"d3"}}}'::jsonb;
+----
+{"aa": ["a", "aaa"], "qq": {"a": 12, "b": 16, "c": ["c1", "c2"], "d": {"d1": "d3", "d2": "d2"}}}
 
-statement ok
+query T rowsort
 SELECT '{"aa":["a","aaa"],"qq":{"a":"12","b":"16","c":["c1","c2"],"d":{"d1":"d1","d2":"d2"}}}'::jsonb;
+----
+{"aa": ["a", "aaa"], "qq": {"a": "12", "b": "16", "c": ["c1", "c2"], "d": {"d1": "d1", "d2": "d2"}}}
 
-statement ok
+query T rowsort
 SELECT '{"aa":["a","aaa"],"qq":{"a":"12","b":"16","c":["c1","c2",["c3"],{"c4":4}],"d":{"d1":"d1","d2":"d2"}}}'::jsonb;
+----
+{"aa": ["a", "aaa"], "qq": {"a": "12", "b": "16", "c": ["c1", "c2", ["c3"], {"c4": 4}], "d": {"d1": "d1", "d2": "d2"}}}
 
-statement ok
+query T rowsort
 SELECT '{"ff":["a","aaa"]}'::jsonb;
+----
+{"ff": ["a", "aaa"]}
 
-statement ok
+query TTTTT rowsort
 SELECT
   '{"ff":{"a":12,"b":16},"qq":123,"x":[1,2],"Y":null}'::jsonb -> 'ff',
   '{"ff":{"a":12,"b":16},"qq":123,"x":[1,2],"Y":null}'::jsonb -> 'qq',
   ('{"ff":{"a":12,"b":16},"qq":123,"x":[1,2],"Y":null}'::jsonb -> 'Y') IS NULL AS f,
   ('{"ff":{"a":12,"b":16},"qq":123,"x":[1,2],"Y":null}'::jsonb ->> 'Y') IS NULL AS t,
    '{"ff":{"a":12,"b":16},"qq":123,"x":[1,2],"Y":null}'::jsonb -> 'x';
+----
+{"a": 12, "b": 16}	123	f	t	[1, 2]
 
-statement ok
+query T rowsort
 SELECT '{"a":[1,2],"c":"b"}'::jsonb @> '{"a":[1,2]}';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":[2,1],"c":"b"}'::jsonb @> '{"a":[1,2]}';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":{"1":2},"c":"b"}'::jsonb @> '{"a":[1,2]}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"a":{"2":1},"c":"b"}'::jsonb @> '{"a":[1,2]}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"a":{"1":2},"c":"b"}'::jsonb @> '{"a":{"1":2}}';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":{"2":1},"c":"b"}'::jsonb @> '{"a":{"1":2}}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '["a","b"]'::jsonb @> '["a","b","c","b"]';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '["a","b","c","b"]'::jsonb @> '["a","b"]';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '["a","b","c",[1,2]]'::jsonb @> '["a",[1,2]]';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '["a","b","c",[1,2]]'::jsonb @> '["b",[1,2]]';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":[1,2],"c":"b"}'::jsonb @> '{"a":[1]}';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":[1,2],"c":"b"}'::jsonb @> '{"a":[2]}';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":[1,2],"c":"b"}'::jsonb @> '{"a":[3]}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"a":[1,2,{"c":3,"x":4}],"c":"b"}'::jsonb @> '{"a":[{"c":3}]}';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":[1,2,{"c":3,"x":4}],"c":"b"}'::jsonb @> '{"a":[{"x":4}]}';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"a":[1,2,{"c":3,"x":4}],"c":"b"}'::jsonb @> '{"a":[{"x":4},3]}';
+----
+f
 
-statement ok
+query T rowsort
 SELECT '{"a":[1,2,{"c":3,"x":4}],"c":"b"}'::jsonb @> '{"a":[{"x":4},1]}';
+----
+t
 
 statement ok
 create temp table nestjsonb (j jsonb);
@@ -2012,14 +2965,21 @@ set enable_seqscan = on;
 statement ok
 set enable_bitmapscan = off;
 
-statement ok
+query T rowsort
 select * from nestjsonb where j @> '{"a":[[{"x":2}]]}'::jsonb;
+----
+{"a": [["b", {"x": 1}], ["b", {"x": 2}]], "c": 3}
 
-statement ok
+query T rowsort
 select * from nestjsonb where j @> '{"c":3}';
+----
+{"a": [["b", {"x": 1}], ["b", {"x": 2}]], "c": 3}
 
-statement ok
+query T rowsort
 select * from nestjsonb where j @> '[[14]]';
+----
+[1, [14, 2, 3]]
+[[14, 2, 3]]
 
 statement ok
 set enable_seqscan = off;
@@ -2027,14 +2987,21 @@ set enable_seqscan = off;
 statement ok
 set enable_bitmapscan = on;
 
-statement ok
+query T rowsort
 select * from nestjsonb where j @> '{"a":[[{"x":2}]]}'::jsonb;
+----
+{"a": [["b", {"x": 1}], ["b", {"x": 2}]], "c": 3}
 
-statement ok
+query T rowsort
 select * from nestjsonb where j @> '{"c":3}';
+----
+{"a": [["b", {"x": 1}], ["b", {"x": 2}]], "c": 3}
 
-statement ok
+query T rowsort
 select * from nestjsonb where j @> '[[14]]';
+----
+[1, [14, 2, 3]]
+[[14, 2, 3]]
 
 statement ok
 reset enable_seqscan;
@@ -2042,23 +3009,35 @@ reset enable_seqscan;
 statement ok
 reset enable_bitmapscan;
 
-statement ok
+query T rowsort
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb -> 'n';
+----
+null
 
-statement ok
+query T rowsort
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb -> 'a';
+----
+1
 
-statement ok
+query T rowsort
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb -> 'b';
+----
+[1, 2]
 
-statement ok
+query T rowsort
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb -> 'c';
+----
+{"1": 2}
 
-statement ok
+query T rowsort
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb -> 'd';
+----
+{"1": [2, 3]}
 
-statement ok
+query T rowsort
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb -> 'd' -> '1';
+----
+[2, 3]
 
 statement ok
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb -> 'e';
@@ -2066,32 +3045,48 @@ SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb -> 'e';
 statement ok
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb -> 0; --expecting error
 
-statement ok
+query T rowsort
 SELECT '["a","b","c",[1,2],null]'::jsonb -> 0;
+----
+"a"
 
-statement ok
+query T rowsort
 SELECT '["a","b","c",[1,2],null]'::jsonb -> 1;
+----
+"b"
 
-statement ok
+query T rowsort
 SELECT '["a","b","c",[1,2],null]'::jsonb -> 2;
+----
+"c"
 
-statement ok
+query T rowsort
 SELECT '["a","b","c",[1,2],null]'::jsonb -> 3;
+----
+[1, 2]
 
-statement ok
+query T rowsort
 SELECT '["a","b","c",[1,2],null]'::jsonb -> 3 -> 1;
+----
+2
 
-statement ok
+query T rowsort
 SELECT '["a","b","c",[1,2],null]'::jsonb -> 4;
+----
+null
 
 statement ok
 SELECT '["a","b","c",[1,2],null]'::jsonb -> 5;
 
-statement ok
+query T rowsort
 SELECT '["a","b","c",[1,2],null]'::jsonb -> -1;
+----
+null
 
-statement ok
+query T rowsort
 SELECT '["a","b","c",[1,2],null]'::jsonb -> -5;
+----
+"a"
 
 statement ok
 SELECT '["a","b","c",[1,2],null]'::jsonb -> -6;
@@ -2099,474 +3094,784 @@ SELECT '["a","b","c",[1,2],null]'::jsonb -> -6;
 statement ok
 SELECT '{"a":"b","c":[1,2,3]}'::jsonb #> '{0}';
 
-statement ok
+query T rowsort
 SELECT '{"a":"b","c":[1,2,3]}'::jsonb #> '{a}';
+----
+"b"
 
-statement ok
+query T rowsort
 SELECT '{"a":"b","c":[1,2,3]}'::jsonb #> '{c}';
+----
+[1, 2, 3]
 
-statement ok
+query T rowsort
 SELECT '{"a":"b","c":[1,2,3]}'::jsonb #> '{c,0}';
+----
+1
 
-statement ok
+query T rowsort
 SELECT '{"a":"b","c":[1,2,3]}'::jsonb #> '{c,1}';
+----
+2
 
-statement ok
+query T rowsort
 SELECT '{"a":"b","c":[1,2,3]}'::jsonb #> '{c,2}';
+----
+3
 
 statement ok
 SELECT '{"a":"b","c":[1,2,3]}'::jsonb #> '{c,3}';
 
-statement ok
+query T rowsort
 SELECT '{"a":"b","c":[1,2,3]}'::jsonb #> '{c,-1}';
+----
+3
 
-statement ok
+query T rowsort
 SELECT '{"a":"b","c":[1,2,3]}'::jsonb #> '{c,-3}';
+----
+1
 
 statement ok
 SELECT '{"a":"b","c":[1,2,3]}'::jsonb #> '{c,-4}';
 
-statement ok
+query T rowsort
 SELECT '[0,1,2,[3,4],{"5":"five"}]'::jsonb #> '{0}';
+----
+0
 
-statement ok
+query T rowsort
 SELECT '[0,1,2,[3,4],{"5":"five"}]'::jsonb #> '{3}';
+----
+[3, 4]
 
-statement ok
+query T rowsort
 SELECT '[0,1,2,[3,4],{"5":"five"}]'::jsonb #> '{4}';
+----
+{"5": "five"}
 
-statement ok
+query T rowsort
 SELECT '[0,1,2,[3,4],{"5":"five"}]'::jsonb #> '{4,5}';
+----
+"five"
 
-statement ok
+query T rowsort
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb ? 'n';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb ? 'a';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb ? 'b';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb ? 'c';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb ? 'd';
+----
+t
 
-statement ok
+query T rowsort
 SELECT '{"n":null,"a":1,"b":[1,2],"c":{"1":2},"d":{"1":[2,3]}}'::jsonb ? 'e';
+----
+f
 
 statement ok
 select jsonb_strip_nulls(null);
 
-statement ok
+query T rowsort
 select jsonb_strip_nulls('1');
+----
+1
 
-statement ok
+query T rowsort
 select jsonb_strip_nulls('"a string"');
+----
+"a string"
 
-statement ok
+query T rowsort
 select jsonb_strip_nulls('null');
+----
+null
 
-statement ok
+query T rowsort
 select jsonb_strip_nulls('[1,2,null,3,4]');
+----
+[1, 2, null, 3, 4]
 
-statement ok
+query T rowsort
 select jsonb_strip_nulls('{"a":1,"b":null,"c":[2,null,3],"d":{"e":4,"f":null}}');
+----
+{"a": 1, "c": [2, null, 3], "d": {"e": 4}}
 
-statement ok
+query T rowsort
 select jsonb_strip_nulls('[1,{"a":1,"b":null,"c":2},3]');
+----
+[1, {"a": 1, "c": 2}, 3]
 
-statement ok
+query T rowsort
 select jsonb_strip_nulls('{"a": {"b": null, "c": null}, "d": {} }');
+----
+{"a": {}, "d": {}}
 
-statement ok
+query T rowsort
 select jsonb_pretty('{"a": "test", "b": [1, 2, 3], "c": "test3", "d":{"dd": "test4", "dd2":{"ddd": "test5"}}}');
+----
+"a": "test",          +
+"b": [                +
+"c": "test3",         +
+"d": {                +
+"dd": "test4",    +
+"dd2": {          +
+"ddd": "test5"+
+1,                +
+2,                +
+3                 +
+],                    +
+{                         +
+}
+}                     +
+}                 +
 
-statement ok
+query T rowsort
 select jsonb_pretty('[{"f1":1,"f2":null},2,null,[[{"x":true},6,7],8],3]');
+----
+"f1": 1,         +
+"f2": null       +
+"x": true+
+2,                   +
+3                    +
+6,           +
+7            +
+8                +
+[                        +
+[                    +
+[                +
+]
+],                   +
+],               +
+null,                +
+{                    +
+{            +
+},                   +
+},           +
 
-statement ok
+query T rowsort
 select jsonb_pretty('{"a":["b", "c"], "d": {"e":"f"}}');
+----
+"a": [      +
+"b",    +
+"c"     +
+"d": {      +
+"e": "f"+
+],          +
+{               +
+}
+}           +
 
-statement ok
+query T rowsort
 select jsonb_concat('{"d": "test", "a": [1, 2]}', '{"g": "test2", "c": {"c1":1, "c2":2}}');
+----
+{"a": [1, 2], "c": {"c1": 1, "c2": 2}, "d": "test", "g": "test2"}
 
-statement ok
+query T rowsort
 select '{"aa":1 , "b":2, "cq":3}'::jsonb || '{"cq":"l", "b":"g", "fg":false}';
+----
+{"b": "g", "aa": 1, "cq": "l", "fg": false}
 
-statement ok
+query T rowsort
 select '{"aa":1 , "b":2, "cq":3}'::jsonb || '{"aq":"l"}';
+----
+{"b": 2, "aa": 1, "aq": "l", "cq": 3}
 
-statement ok
+query T rowsort
 select '{"aa":1 , "b":2, "cq":3}'::jsonb || '{"aa":"l"}';
+----
+{"b": 2, "aa": "l", "cq": 3}
 
-statement ok
+query T rowsort
 select '{"aa":1 , "b":2, "cq":3}'::jsonb || '{}';
+----
+{"b": 2, "aa": 1, "cq": 3}
 
-statement ok
+query T rowsort
 select '["a", "b"]'::jsonb || '["c"]';
+----
+["a", "b", "c"]
 
-statement ok
+query T rowsort
 select '["a", "b"]'::jsonb || '["c", "d"]';
+----
+["a", "b", "c", "d"]
 
-statement ok
+query T rowsort
 select '["c"]' || '["a", "b"]'::jsonb;
+----
+["c", "a", "b"]
 
-statement ok
+query T rowsort
 select '["a", "b"]'::jsonb || '"c"';
+----
+["a", "b", "c"]
 
-statement ok
+query T rowsort
 select '"c"' || '["a", "b"]'::jsonb;
+----
+["c", "a", "b"]
 
-statement ok
+query T rowsort
 select '[]'::jsonb || '["a"]'::jsonb;
+----
+["a"]
 
-statement ok
+query T rowsort
 select '[]'::jsonb || '"a"'::jsonb;
+----
+["a"]
 
-statement ok
+query T rowsort
 select '"b"'::jsonb || '"a"'::jsonb;
+----
+["b", "a"]
 
-statement ok
+query T rowsort
 select '{}'::jsonb || '{"a":"b"}'::jsonb;
+----
+{"a": "b"}
 
-statement ok
+query T rowsort
 select '[]'::jsonb || '{"a":"b"}'::jsonb;
+----
+[{"a": "b"}]
 
-statement ok
+query T rowsort
 select '{"a":"b"}'::jsonb || '[]'::jsonb;
+----
+[{"a": "b"}]
 
-statement ok
+query T rowsort
 select '"a"'::jsonb || '{"a":1}';
+----
+["a", {"a": 1}]
 
-statement ok
+query T rowsort
 select '{"a":1}' || '"a"'::jsonb;
+----
+[{"a": 1}, "a"]
 
-statement ok
+query T rowsort
 select '[3]'::jsonb || '{}'::jsonb;
+----
+[3, {}]
 
-statement ok
+query T rowsort
 select '3'::jsonb || '[]'::jsonb;
+----
+[3]
 
-statement ok
+query T rowsort
 select '3'::jsonb || '4'::jsonb;
+----
+[3, 4]
 
-statement ok
+query T rowsort
 select '3'::jsonb || '{}'::jsonb;
+----
+[3, {}]
 
-statement ok
+query T rowsort
 select '["a", "b"]'::jsonb || '{"c":1}';
+----
+["a", "b", {"c": 1}]
 
-statement ok
+query T rowsort
 select '{"c": 1}'::jsonb || '["a", "b"]';
+----
+[{"c": 1}, "a", "b"]
 
-statement ok
+query T rowsort
 select '{}'::jsonb || '{"cq":"l", "b":"g", "fg":false}';
+----
+{"b": "g", "cq": "l", "fg": false}
 
-statement ok
+query T rowsort
 select pg_column_size('{}'::jsonb || '{}'::jsonb) = pg_column_size('{}'::jsonb);
+----
+t
 
-statement ok
+query T rowsort
 select pg_column_size('{"aa":1}'::jsonb || '{"b":2}'::jsonb) = pg_column_size('{"aa":1, "b":2}'::jsonb);
+----
+t
 
-statement ok
+query T rowsort
 select pg_column_size('{"aa":1, "b":2}'::jsonb || '{}'::jsonb) = pg_column_size('{"aa":1, "b":2}'::jsonb);
+----
+t
 
-statement ok
+query T rowsort
 select pg_column_size('{}'::jsonb || '{"aa":1, "b":2}'::jsonb) = pg_column_size('{"aa":1, "b":2}'::jsonb);
+----
+t
 
-statement ok
+query T rowsort
 select jsonb_delete('{"a":1 , "b":2, "c":3}'::jsonb, 'a');
+----
+{"b": 2, "c": 3}
 
-statement ok
+query T rowsort
 select jsonb_delete('{"a":null , "b":2, "c":3}'::jsonb, 'a');
+----
+{"b": 2, "c": 3}
 
-statement ok
+query T rowsort
 select jsonb_delete('{"a":1 , "b":2, "c":3}'::jsonb, 'b');
+----
+{"a": 1, "c": 3}
 
-statement ok
+query T rowsort
 select jsonb_delete('{"a":1 , "b":2, "c":3}'::jsonb, 'c');
+----
+{"a": 1, "b": 2}
 
-statement ok
+query T rowsort
 select jsonb_delete('{"a":1 , "b":2, "c":3}'::jsonb, 'd');
+----
+{"a": 1, "b": 2, "c": 3}
 
-statement ok
+query T rowsort
 select '{"a":1 , "b":2, "c":3}'::jsonb - 'a';
+----
+{"b": 2, "c": 3}
 
-statement ok
+query T rowsort
 select '{"a":null , "b":2, "c":3}'::jsonb - 'a';
+----
+{"b": 2, "c": 3}
 
-statement ok
+query T rowsort
 select '{"a":1 , "b":2, "c":3}'::jsonb - 'b';
+----
+{"a": 1, "c": 3}
 
-statement ok
+query T rowsort
 select '{"a":1 , "b":2, "c":3}'::jsonb - 'c';
+----
+{"a": 1, "b": 2}
 
-statement ok
+query T rowsort
 select '{"a":1 , "b":2, "c":3}'::jsonb - 'd';
+----
+{"a": 1, "b": 2, "c": 3}
 
-statement ok
+query T rowsort
 select pg_column_size('{"a":1 , "b":2, "c":3}'::jsonb - 'b') = pg_column_size('{"a":1, "b":2}'::jsonb);
+----
+t
 
-statement ok
+query T rowsort
 select '["a","b","c"]'::jsonb - 3;
+----
+["a", "b", "c"]
 
-statement ok
+query T rowsort
 select '["a","b","c"]'::jsonb - 2;
+----
+["a", "b"]
 
-statement ok
+query T rowsort
 select '["a","b","c"]'::jsonb - 1;
+----
+["a", "c"]
 
-statement ok
+query T rowsort
 select '["a","b","c"]'::jsonb - 0;
+----
+["b", "c"]
 
-statement ok
+query T rowsort
 select '["a","b","c"]'::jsonb - -1;
+----
+["a", "b"]
 
-statement ok
+query T rowsort
 select '["a","b","c"]'::jsonb - -2;
+----
+["a", "c"]
 
-statement ok
+query T rowsort
 select '["a","b","c"]'::jsonb - -3;
+----
+["b", "c"]
 
-statement ok
+query T rowsort
 select '["a","b","c"]'::jsonb - -4;
+----
+["a", "b", "c"]
 
-statement ok
+query T rowsort
 select '{"a":1 , "b":2, "c":3}'::jsonb - '{b}'::text[];
+----
+{"a": 1, "c": 3}
 
-statement ok
+query T rowsort
 select '{"a":1 , "b":2, "c":3}'::jsonb - '{c,b}'::text[];
+----
+{"a": 1}
 
-statement ok
+query T rowsort
 select '{"a":1 , "b":2, "c":3}'::jsonb - '{}'::text[];
+----
+{"a": 1, "b": 2, "c": 3}
 
-statement ok
+query T rowsort
 select jsonb_set('{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb, '{n}', '[1,2,3]');
+----
+{"a": 1, "b": [1, 2], "c": {"1": 2}, "d": {"1": [2, 3]}, "n": [1, 2, 3]}
 
-statement ok
+query T rowsort
 select jsonb_set('{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb, '{b,-1}', '[1,2,3]');
+----
+{"a": 1, "b": [1, [1, 2, 3]], "c": {"1": 2}, "d": {"1": [2, 3]}, "n": null}
 
-statement ok
+query T rowsort
 select jsonb_set('{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb, '{d,1,0}', '[1,2,3]');
+----
+{"a": 1, "b": [1, 2], "c": {"1": 2}, "d": {"1": [[1, 2, 3], 3]}, "n": null}
 
-statement ok
+statement error
 select jsonb_set('{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb, '{d,NULL,0}', '[1,2,3]');
 
-statement ok
+query T rowsort
 select jsonb_set('{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb, '{n}', '{"1": 2}');
+----
+{"a": 1, "b": [1, 2], "c": {"1": 2}, "d": {"1": [2, 3]}, "n": {"1": 2}}
 
-statement ok
+query T rowsort
 select jsonb_set('{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb, '{b,-1}', '{"1": 2}');
+----
+{"a": 1, "b": [1, {"1": 2}], "c": {"1": 2}, "d": {"1": [2, 3]}, "n": null}
 
-statement ok
+query T rowsort
 select jsonb_set('{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb, '{d,1,0}', '{"1": 2}');
+----
+{"a": 1, "b": [1, 2], "c": {"1": 2}, "d": {"1": [{"1": 2}, 3]}, "n": null}
 
-statement ok
+statement error
 select jsonb_set('{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb, '{d,NULL,0}', '{"1": 2}');
 
-statement ok
+query T rowsort
 select jsonb_set('{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb, '{b,-1}', '"test"');
+----
+{"a": 1, "b": [1, "test"], "c": {"1": 2}, "d": {"1": [2, 3]}, "n": null}
 
-statement ok
+query T rowsort
 select jsonb_set('{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb, '{b,-1}', '{"f": "test"}');
+----
+{"a": 1, "b": [1, {"f": "test"}], "c": {"1": 2}, "d": {"1": [2, 3]}, "n": null}
 
-statement ok
+query T rowsort
 select jsonb_delete_path('{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}', '{n}');
+----
+{"a": 1, "b": [1, 2], "c": {"1": 2}, "d": {"1": [2, 3]}}
 
-statement ok
+query T rowsort
 select jsonb_delete_path('{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}', '{b,-1}');
+----
+{"a": 1, "b": [1], "c": {"1": 2}, "d": {"1": [2, 3]}, "n": null}
 
-statement ok
+query T rowsort
 select jsonb_delete_path('{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}', '{d,1,0}');
+----
+{"a": 1, "b": [1, 2], "c": {"1": 2}, "d": {"1": [3]}, "n": null}
 
-statement ok
+query T rowsort
 select '{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb #- '{n}';
+----
+{"a": 1, "b": [1, 2], "c": {"1": 2}, "d": {"1": [2, 3]}}
 
-statement ok
+query T rowsort
 select '{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb #- '{b,-1}';
+----
+{"a": 1, "b": [1], "c": {"1": 2}, "d": {"1": [2, 3]}, "n": null}
 
-statement ok
+statement error
 select '{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb #- '{b,-1e}'; -- invalid array subscript
 
-statement ok
+query T rowsort
 select '{"n":null, "a":1, "b":[1,2], "c":{"1":2}, "d":{"1":[2,3]}}'::jsonb #- '{d,1,0}';
+----
+{"a": 1, "b": [1, 2], "c": {"1": 2}, "d": {"1": [3]}, "n": null}
 
-statement ok
+statement error
 select '"a"'::jsonb - 'a'; -- error
 
-statement ok
+query T rowsort
 select '{}'::jsonb - 'a';
+----
+{}
 
-statement ok
+query T rowsort
 select '[]'::jsonb - 'a';
+----
+[]
 
-statement ok
+statement error
 select '"a"'::jsonb - 1; -- error
 
-statement ok
+statement error
 select '{}'::jsonb -  1; -- error
 
-statement ok
+query T rowsort
 select '[]'::jsonb - 1;
+----
+[]
 
-statement ok
+statement error
 select '"a"'::jsonb #- '{a}'; -- error
 
-statement ok
+query T rowsort
 select '{}'::jsonb #- '{a}';
+----
+{}
 
-statement ok
+query T rowsort
 select '[]'::jsonb #- '{a}';
+----
+[]
 
-statement ok
+statement error
 select jsonb_set('"a"','{a}','"b"'); --error
 
-statement ok
+query T rowsort
 select jsonb_set('{}','{a}','"b"', false);
+----
+{}
 
-statement ok
+query T rowsort
 select jsonb_set('[]','{1}','"b"', false);
+----
+[]
 
-statement ok
+query T rowsort
 select jsonb_set('[{"f1":1,"f2":null},2,null,3]', '{0}','[2,3,4]', false);
+----
+[[2, 3, 4], 2, null, 3]
 
-statement ok
+query T rowsort
 select jsonb_set('{"a":1,"b":[0,1,2],"c":{"d":4}}','{b,-33}','{"foo":123}');
+----
+{"a": 1, "b": [{"foo": 123}, 0, 1, 2], "c": {"d": 4}}
 
-statement ok
+query T rowsort
 select jsonb_set('{"a":1,"b":[0,1,2],"c":{"d":4}}','{b,33}','{"foo":123}');
+----
+{"a": 1, "b": [0, 1, 2, {"foo": 123}], "c": {"d": 4}}
 
-statement ok
+query T rowsort
 select jsonb_set('{"a":1,"b":[4,5,[0,1,2],6,7],"c":{"d":4}}','{b,2,33}','{"foo":123}');
+----
+{"a": 1, "b": [4, 5, [0, 1, 2, {"foo": 123}], 6, 7], "c": {"d": 4}}
 
-statement ok
+query T rowsort
 select jsonb_set('{"a":1,"b":[0,1,2],"c":{"d":4}}','{c,e}','{"foo":123}');
+----
+{"a": 1, "b": [0, 1, 2], "c": {"d": 4, "e": {"foo": 123}}}
 
-statement ok
+query T rowsort
 select jsonb_set('{"a":1,"b":[0,1,2],"c":{"d":4}}','{x,-33}','{"foo":123}');
+----
+{"a": 1, "b": [0, 1, 2], "c": {"d": 4}}
 
-statement ok
+query T rowsort
 select jsonb_set('{"a":1,"b":[0,1,2],"c":{"d":4}}','{x,y}','{"foo":123}');
+----
+{"a": 1, "b": [0, 1, 2], "c": {"d": 4}}
 
-statement ok
+query T rowsort
 select jsonb_set('{}','{x}','{"foo":123}');
+----
+{"x": {"foo": 123}}
 
-statement ok
+query T rowsort
 select jsonb_set('[]','{0}','{"foo":123}');
+----
+[{"foo": 123}]
 
-statement ok
+query T rowsort
 select jsonb_set('[]','{99}','{"foo":123}');
+----
+[{"foo": 123}]
 
-statement ok
+query T rowsort
 select jsonb_set('[]','{-99}','{"foo":123}');
+----
+[{"foo": 123}]
 
-statement ok
+statement error
 select jsonb_set('{"a": [1, 2, 3]}', '{a, non_integer}', '"new_value"');
 
-statement ok
+statement error
 select jsonb_set('{"a": {"b": [1, 2, 3]}}', '{a, b, non_integer}', '"new_value"');
 
-statement ok
+statement error
 select jsonb_set('{"a": {"b": [1, 2, 3]}}', '{a, b, NULL}', '"new_value"');
 
 statement ok
 \pset null NULL
 select jsonb_set_lax('{"a":1,"b":2}','{b}','5') ;
 
-statement ok
+query T rowsort
 select jsonb_set_lax('{"a":1,"b":2}','{d}','6', true) ;
+----
+{"a": 1, "b": 2, "d": 6}
 
-statement ok
+query T rowsort
 select jsonb_set_lax('{"a":1,"b":2}','{b}',null);
+----
+{"a": 1, "b": null}
 
-statement ok
+query T rowsort
 select jsonb_set_lax('{"a":1,"b":2}','{d}',null,true);
+----
+{"a": 1, "b": 2, "d": null}
 
-statement ok
+statement error
 select jsonb_set_lax('{"a":1,"b":2}', '{b}', null, true, null);
 
-statement ok
+statement error
 select jsonb_set_lax('{"a":1,"b":2}', '{b}', null, true, 'no_such_treatment');
 
-statement ok
+statement error
 select jsonb_set_lax('{"a":1,"b":2}', '{b}', null, null_value_treatment => 'raise_exception') as raise_exception;
 
-statement ok
+query T rowsort
 select jsonb_set_lax('{"a":1,"b":2}', '{b}', null, null_value_treatment => 'return_target') as return_target;
+----
+{"a": 1, "b": 2}
 
-statement ok
+query T rowsort
 select jsonb_set_lax('{"a":1,"b":2}', '{b}', null, null_value_treatment => 'delete_key') as delete_key;
+----
+{"a": 1}
 
-statement ok
+query T rowsort
 select jsonb_set_lax('{"a":1,"b":2}', '{b}', null, null_value_treatment => 'use_json_null') as use_json_null;
+----
+{"a": 1, "b": null}
 
 statement ok
 \pset null ''
 select jsonb_insert('{"a": [0,1,2]}', '{a, 1}', '"new_value"');
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": [0,1,2]}', '{a, 1}', '"new_value"', true);
+----
+{"a": [0, 1, "new_value", 2]}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": {"b": {"c": [0, 1, "test1", "test2"]}}}', '{a, b, c, 2}', '"new_value"');
+----
+{"a": {"b": {"c": [0, 1, "new_value", "test1", "test2"]}}}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": {"b": {"c": [0, 1, "test1", "test2"]}}}', '{a, b, c, 2}', '"new_value"', true);
+----
+{"a": {"b": {"c": [0, 1, "test1", "new_value", "test2"]}}}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": [0,1,2]}', '{a, 1}', '{"b": "value"}');
+----
+{"a": [0, {"b": "value"}, 1, 2]}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": [0,1,2]}', '{a, 1}', '["value1", "value2"]');
+----
+{"a": [0, ["value1", "value2"], 1, 2]}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": [0,1,2]}', '{a, 0}', '"new_value"');
+----
+{"a": ["new_value", 0, 1, 2]}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": [0,1,2]}', '{a, 0}', '"new_value"', true);
+----
+{"a": [0, "new_value", 1, 2]}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": [0,1,2]}', '{a, 2}', '"new_value"');
+----
+{"a": [0, 1, "new_value", 2]}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": [0,1,2]}', '{a, 2}', '"new_value"', true);
+----
+{"a": [0, 1, 2, "new_value"]}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": [0,1,2]}', '{a, -1}', '"new_value"');
+----
+{"a": [0, 1, "new_value", 2]}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": [0,1,2]}', '{a, -1}', '"new_value"', true);
+----
+{"a": [0, 1, 2, "new_value"]}
 
-statement ok
+query T rowsort
 select jsonb_insert('[]', '{1}', '"new_value"');
+----
+["new_value"]
 
-statement ok
+query T rowsort
 select jsonb_insert('[]', '{1}', '"new_value"', true);
+----
+["new_value"]
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": []}', '{a, 1}', '"new_value"');
+----
+{"a": ["new_value"]}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": []}', '{a, 1}', '"new_value"', true);
+----
+{"a": ["new_value"]}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": [0,1,2]}', '{a, 10}', '"new_value"');
+----
+{"a": [0, 1, 2, "new_value"]}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": [0,1,2]}', '{a, -10}', '"new_value"');
+----
+{"a": ["new_value", 0, 1, 2]}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": {"b": "value"}}', '{a, c}', '"new_value"');
+----
+{"a": {"b": "value", "c": "new_value"}}
 
-statement ok
+query T rowsort
 select jsonb_insert('{"a": {"b": "value"}}', '{a, c}', '"new_value"', true);
+----
+{"a": {"b": "value", "c": "new_value"}}
 
-statement ok
+statement error
 select jsonb_insert('{"a": {"b": "value"}}', '{a, b}', '"new_value"');
 
-statement ok
+statement error
 select jsonb_insert('{"a": {"b": "value"}}', '{a, b}', '"new_value"', true);
 
 statement ok
@@ -2578,8 +3883,10 @@ select ('123'::jsonb)[0];
 statement ok
 select ('123'::jsonb)[NULL];
 
-statement ok
+query T rowsort
 select ('{"a": 1}'::jsonb)['a'];
+----
+1
 
 statement ok
 select ('{"a": 1}'::jsonb)[0];
@@ -2593,23 +3900,31 @@ select ('{"a": 1}'::jsonb)[NULL];
 statement ok
 select ('[1, "2", null]'::jsonb)['a'];
 
-statement ok
+query T rowsort
 select ('[1, "2", null]'::jsonb)[0];
+----
+1
 
-statement ok
+query T rowsort
 select ('[1, "2", null]'::jsonb)['1'];
+----
+"2"
 
-statement ok
+statement error
 select ('[1, "2", null]'::jsonb)[1.0];
 
-statement ok
+query T rowsort
 select ('[1, "2", null]'::jsonb)[2];
+----
+null
 
 statement ok
 select ('[1, "2", null]'::jsonb)[3];
 
-statement ok
+query T rowsort
 select ('[1, "2", null]'::jsonb)[-2];
+----
+"2"
 
 statement ok
 select ('[1, "2", null]'::jsonb)[1]['a'];
@@ -2617,46 +3932,60 @@ select ('[1, "2", null]'::jsonb)[1]['a'];
 statement ok
 select ('[1, "2", null]'::jsonb)[1][0];
 
-statement ok
+query T rowsort
 select ('{"a": 1, "b": "c", "d": [1, 2, 3]}'::jsonb)['b'];
+----
+"c"
 
-statement ok
+query T rowsort
 select ('{"a": 1, "b": "c", "d": [1, 2, 3]}'::jsonb)['d'];
+----
+[1, 2, 3]
 
-statement ok
+query T rowsort
 select ('{"a": 1, "b": "c", "d": [1, 2, 3]}'::jsonb)['d'][1];
+----
+2
 
 statement ok
 select ('{"a": 1, "b": "c", "d": [1, 2, 3]}'::jsonb)['d']['a'];
 
-statement ok
+query T rowsort
 select ('{"a": {"a1": {"a2": "aaa"}}, "b": "bbb", "c": "ccc"}'::jsonb)['a']['a1'];
+----
+{"a2": "aaa"}
 
-statement ok
+query T rowsort
 select ('{"a": {"a1": {"a2": "aaa"}}, "b": "bbb", "c": "ccc"}'::jsonb)['a']['a1']['a2'];
+----
+"aaa"
 
 statement ok
 select ('{"a": {"a1": {"a2": "aaa"}}, "b": "bbb", "c": "ccc"}'::jsonb)['a']['a1']['a2']['a3'];
 
-statement ok
+query T rowsort
 select ('{"a": ["a1", {"b1": ["aaa", "bbb", "ccc"]}], "b": "bb"}'::jsonb)['a'][1]['b1'];
+----
+["aaa", "bbb", "ccc"]
 
-statement ok
+query T rowsort
 select ('{"a": ["a1", {"b1": ["aaa", "bbb", "ccc"]}], "b": "bb"}'::jsonb)['a'][1]['b1'][2];
+----
+"ccc"
 
-statement ok
+statement error
 select ('{"a": 1}'::jsonb)['a':'b'];
 
-statement ok
+statement error
 select ('[1, "2", null]'::jsonb)[1:2];
 
-statement ok
+statement error
 select ('[1, "2", null]'::jsonb)[:2];
 
-statement ok
+statement error
 select ('[1, "2", null]'::jsonb)[1:];
 
-statement ok
+statement error
 select ('[1, "2", null]'::jsonb)[:];
 
 statement ok
@@ -2700,8 +4029,10 @@ update test_jsonb_subscript set test_json['a'] = '[1, 2, 3]'::jsonb;
 statement ok
 select * from test_jsonb_subscript;
 
-statement ok
+query TT rowsort
 select * from test_jsonb_subscript where test_json['key'] = '"value"';
+----
+2	{"a": [1, 2, 3], "key": "value"}
 
 statement ok
 select * from test_jsonb_subscript where test_json['key_doesnt_exists'] = '"value"';
@@ -2709,7 +4040,7 @@ select * from test_jsonb_subscript where test_json['key_doesnt_exists'] = '"valu
 statement ok
 select * from test_jsonb_subscript where test_json['key'] = '"wrong_value"';
 
-statement ok
+statement error
 update test_jsonb_subscript set test_json[NULL] = '1';
 
 statement ok
@@ -2730,7 +4061,7 @@ select * from test_jsonb_subscript;
 statement ok
 update test_jsonb_subscript set test_json = NULL where id = 3;
 
-statement ok
+statement error
 update test_jsonb_subscript set test_json[0] = '1';
 
 statement ok
@@ -2754,7 +4085,7 @@ update test_jsonb_subscript set test_json[-4] = '1';
 statement ok
 select * from test_jsonb_subscript;
 
-statement ok
+statement error
 update test_jsonb_subscript set test_json[-8] = '1';
 
 statement ok
@@ -2910,19 +4241,19 @@ delete from test_jsonb_subscript;
 statement ok
 insert into test_jsonb_subscript values (1, '{"a": 1}');
 
-statement ok
+statement error
 update test_jsonb_subscript set test_json['a']['b'] = '1';
 
-statement ok
+statement error
 update test_jsonb_subscript set test_json['a']['b']['c'] = '1';
 
-statement ok
+statement error
 update test_jsonb_subscript set test_json['a'][0] = '1';
 
-statement ok
+statement error
 update test_jsonb_subscript set test_json['a'][0]['c'] = '1';
 
-statement ok
+statement error
 update test_jsonb_subscript set test_json['a'][0][0] = '1';
 
 statement ok
@@ -2931,10 +4262,10 @@ delete from test_jsonb_subscript;
 statement ok
 insert into test_jsonb_subscript values (1, 'null');
 
-statement ok
+statement error
 update test_jsonb_subscript set test_json[0] = '1';
 
-statement ok
+statement error
 update test_jsonb_subscript set test_json[0][0] = '1';
 
 statement ok
@@ -2970,50 +4301,80 @@ statement ok
 \x
 select to_tsvector('{"a": "aaa bbb ddd ccc", "b": ["eee fff ggg"], "c": {"d": "hhh iii"}}'::jsonb);
 
-statement ok
+query T rowsort
 select to_tsvector('simple', '{"a": "aaa bbb ddd ccc", "b": ["eee fff ggg"], "c": {"d": "hhh iii"}}'::jsonb);
+----
+'aaa':1 'bbb':2 'ccc':4 'ddd':3 'eee':6 'fff':7 'ggg':8 'hhh':10 'iii':11
 
-statement ok
+query T rowsort
 select to_tsvector('english', '{"a": "aaa in bbb ddd ccc", "b": ["the eee fff ggg"], "c": {"d": "hhh. iii"}}'::jsonb);
+----
+'aaa':1 'bbb':3 'ccc':5 'ddd':4 'eee':8 'fff':9 'ggg':10 'hhh':12 'iii':13
 
-statement ok
+query T rowsort
 select to_tsvector('english', '{"a": "aaa in bbb ddd ccc", "b": 123, "c": 456}'::jsonb);
+----
+'aaa':1 'bbb':3 'ccc':5 'ddd':4
 
-statement ok
+query T rowsort
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '"all"');
+----
+'123':8 '456':12 'aaa':2 'b':6 'bbb':4 'c':10 'd':14 'f':18 'fals':20 'g':22 'true':16
 
-statement ok
+query T rowsort
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '"key"');
+----
+'b':2 'c':4 'd':6 'f':8 'g':10
 
-statement ok
+query T rowsort
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '"string"');
+----
+'aaa':1 'bbb':3
 
-statement ok
+query T rowsort
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '"numeric"');
+----
+'123':1 '456':3
 
-statement ok
+query T rowsort
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '"boolean"');
+----
+'fals':3 'true':1
 
-statement ok
+query T rowsort
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '["string", "numeric"]');
+----
+'123':5 '456':7 'aaa':1 'bbb':3
 
-statement ok
+query T rowsort
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '"all"');
+----
+'123':8 '456':12 'aaa':2 'b':6 'bbb':4 'c':10 'd':14 'f':18 'fals':20 'g':22 'true':16
 
-statement ok
+query T rowsort
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '"key"');
+----
+'b':2 'c':4 'd':6 'f':8 'g':10
 
-statement ok
+query T rowsort
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '"string"');
+----
+'aaa':1 'bbb':3
 
-statement ok
+query T rowsort
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '"numeric"');
+----
+'123':1 '456':3
 
-statement ok
+query T rowsort
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '"boolean"');
+----
+'fals':3 'true':1
 
-statement ok
+query T rowsort
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '["string", "numeric"]');
+----
+'123':5 '456':7 'aaa':1 'bbb':3
 
 statement ok
 select to_tsvector('""'::jsonb);
@@ -3039,98 +4400,144 @@ select jsonb_to_tsvector('[]'::jsonb, '"all"');
 statement ok
 select jsonb_to_tsvector('null'::jsonb, '"all"');
 
-statement ok
+statement error
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '""');
 
-statement ok
+statement error
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '{}');
 
 statement ok
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '[]');
 
-statement ok
+statement error
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, 'null');
 
-statement ok
+statement error
 select jsonb_to_tsvector('english', '{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}'::jsonb, '["all", null]');
 
-statement ok
+query T rowsort
 select ts_headline('{"a": "aaa bbb", "b": {"c": "ccc ddd fff", "c1": "ccc1 ddd1"}, "d": ["ggg hhh", "iii jjj"]}'::jsonb, tsquery('bbb & ddd & hhh'));
+----
+{"a": "aaa <b>bbb</b>", "b": {"c": "ccc <b>ddd</b> fff", "c1": "ccc1 ddd1"}, "d": ["ggg <b>hhh</b>", "iii jjj"]}
 
-statement ok
+query T rowsort
 select ts_headline('english', '{"a": "aaa bbb", "b": {"c": "ccc ddd fff"}, "d": ["ggg hhh", "iii jjj"]}'::jsonb, tsquery('bbb & ddd & hhh'));
+----
+{"a": "aaa <b>bbb</b>", "b": {"c": "ccc <b>ddd</b> fff"}, "d": ["ggg <b>hhh</b>", "iii jjj"]}
 
-statement ok
+query T rowsort
 select ts_headline('{"a": "aaa bbb", "b": {"c": "ccc ddd fff", "c1": "ccc1 ddd1"}, "d": ["ggg hhh", "iii jjj"]}'::jsonb, tsquery('bbb & ddd & hhh'), 'StartSel = <, StopSel = >');
+----
+{"a": "aaa <bbb>", "b": {"c": "ccc <ddd> fff", "c1": "ccc1 ddd1"}, "d": ["ggg <hhh>", "iii jjj"]}
 
-statement ok
+query T rowsort
 select ts_headline('english', '{"a": "aaa bbb", "b": {"c": "ccc ddd fff", "c1": "ccc1 ddd1"}, "d": ["ggg hhh", "iii jjj"]}'::jsonb, tsquery('bbb & ddd & hhh'), 'StartSel = <, StopSel = >');
+----
+{"a": "aaa <bbb>", "b": {"c": "ccc <ddd> fff", "c1": "ccc1 ddd1"}, "d": ["ggg <hhh>", "iii jjj"]}
 
-statement ok
+query T rowsort
 select ts_headline('null'::jsonb, tsquery('aaa & bbb'));
+----
+null
 
-statement ok
+query T rowsort
 select ts_headline('{}'::jsonb, tsquery('aaa & bbb'));
+----
+{}
 
-statement ok
+query T rowsort
 select ts_headline('[]'::jsonb, tsquery('aaa & bbb'));
+----
+[]
 
-statement ok
+query T rowsort
 select 'true'::jsonb::bool;
+----
+t
 
-statement ok
+statement error
 select '[]'::jsonb::bool;
 
-statement ok
+query T rowsort
 select '1.0'::jsonb::float;
+----
+1
 
-statement ok
+statement error
 select '[1.0]'::jsonb::float;
 
-statement ok
+query T rowsort
 select '12345'::jsonb::int4;
+----
+12345
 
-statement ok
+statement error
 select '"hello"'::jsonb::int4;
 
-statement ok
+query T rowsort
 select '12345'::jsonb::numeric;
+----
+12345
 
-statement ok
+statement error
 select '{}'::jsonb::numeric;
 
-statement ok
+query T rowsort
 select '12345.05'::jsonb::numeric;
+----
+12345.05
 
-statement ok
+query T rowsort
 select '12345.05'::jsonb::float4;
+----
+12345.05
 
-statement ok
+query T rowsort
 select '12345.05'::jsonb::float8;
+----
+12345.05
 
-statement ok
+query T rowsort
 select '12345.05'::jsonb::int2;
+----
+12345
 
-statement ok
+query T rowsort
 select '12345.05'::jsonb::int4;
+----
+12345
 
-statement ok
+query T rowsort
 select '12345.05'::jsonb::int8;
+----
+12345
 
-statement ok
+query T rowsort
 select '12345.0000000000000000000000000000000000000000000005'::jsonb::numeric;
+----
+12345.0000000000000000000000000000000000000000000005
 
-statement ok
+query T rowsort
 select '12345.0000000000000000000000000000000000000000000005'::jsonb::float4;
+----
+12345
 
-statement ok
+query T rowsort
 select '12345.0000000000000000000000000000000000000000000005'::jsonb::float8;
+----
+12345
 
-statement ok
+query T rowsort
 select '12345.0000000000000000000000000000000000000000000005'::jsonb::int2;
+----
+12345
 
-statement ok
+query T rowsort
 select '12345.0000000000000000000000000000000000000000000005'::jsonb::int4;
+----
+12345
 
-statement ok
+query T rowsort
 select '12345.0000000000000000000000000000000000000000000005'::jsonb::int8;
+----
+12345

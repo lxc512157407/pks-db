@@ -148,8 +148,15 @@ statement ok
 end$$ language plpgsql;
 select cachebug();
 
-statement ok
+query T rowsort
 select cachebug();
+----
+----------
+NOTICE:  1
+NOTICE:  2
+NOTICE:  3
+NOTICE:  drop cascades to view vv
+cachebug
 
 statement ok
 create table pc_list_parted (a int) partition by list(a);

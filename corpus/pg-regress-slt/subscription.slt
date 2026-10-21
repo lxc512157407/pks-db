@@ -80,13 +80,13 @@ ALTER SUBSCRIPTION regress_testsub SET (password_required = true);
 statement ok
 ALTER SUBSCRIPTION regress_testsub SET (run_as_owner = false);
 
-statement ok
+statement error
 ALTER SUBSCRIPTION regress_testsub SET (slot_name = '');
 
-statement ok
+statement error
 ALTER SUBSCRIPTION regress_doesnotexist CONNECTION 'dbname=regress_doesnotexist2';
 
-statement ok
+statement error
 ALTER SUBSCRIPTION regress_testsub SET (create_slot = false);
 
 statement ok
@@ -96,7 +96,7 @@ statement ok
 \dRs+
 ALTER SUBSCRIPTION regress_testsub SKIP (lsn = NONE);
 
-statement ok
+statement error
 ALTER SUBSCRIPTION regress_testsub SKIP (lsn = '0/0');
 
 statement ok
@@ -159,7 +159,7 @@ statement ok
 \dRs+
 ALTER SUBSCRIPTION regress_testsub ADD PUBLICATION testpub WITH (refresh = false);
 
-statement ok
+statement error
 ALTER SUBSCRIPTION regress_testsub ADD PUBLICATION testpub1, testpub1 WITH (refresh = false);
 
 statement ok
@@ -172,10 +172,10 @@ statement ok
 \dRs+
 ALTER SUBSCRIPTION regress_testsub DROP PUBLICATION testpub1, testpub1 WITH (refresh = false);
 
-statement ok
+statement error
 ALTER SUBSCRIPTION regress_testsub DROP PUBLICATION testpub, testpub1, testpub2 WITH (refresh = false);
 
-statement ok
+statement error
 ALTER SUBSCRIPTION regress_testsub DROP PUBLICATION testpub3 WITH (refresh = false);
 
 statement ok
@@ -188,7 +188,7 @@ ALTER SUBSCRIPTION regress_testsub ENABLE;
 statement ok
 ALTER SUBSCRIPTION regress_testsub SET PUBLICATION mypub WITH (refresh = true);
 
-statement ok
+statement error
 ALTER SUBSCRIPTION regress_testsub REFRESH PUBLICATION;
 
 statement ok
@@ -244,7 +244,7 @@ RESET SESSION AUTHORIZATION;
 statement ok
 SET SESSION AUTHORIZATION regress_subscription_user3;
 
-statement ok
+statement error
 ALTER SUBSCRIPTION regress_testsub OWNER TO regress_subscription_user;
 
 statement ok
