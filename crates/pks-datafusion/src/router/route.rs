@@ -1003,6 +1003,24 @@ impl PksSqlRouter {
             None => (sql, stmt),
         };
 
+        // ===== AT TIME ZONE 改写（plan65 S1 残差，BATCH-114）=====
+        // `Expr::AtTimeZone` 按左操作数是否 ::timestamptz 分派双向 UDF
+        // （naive→timestamptz / tz-aware→timestamp）。AST 与文本同源
+        // （同 df_jsonop 纪律）；无命中零开销。
+        let attz_buf: Option<(String, sqlparser::ast::Statement)> = match stmt {
+            Some(s) if super::df_attimezone::needs_at_time_zone_rewrite(s) => {
+                let mut s2 = s.clone();
+                super::df_attimezone::rewrite_at_time_zone(&mut s2);
+                let text = super::df_compat::sanitize_rendered_sql(&s2.to_string());
+                Some((text, s2))
+            }
+            _ => None,
+        };
+        let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &attz_buf {
+            Some((s, st)) => (s.as_str(), Some(st)),
+            None => (sql, stmt),
+        };
+
         // ===== D 项（2026-10-21）：PL/pgSQL 函数调用拦截 =====
         // `SELECT plpgsql_func(args)` 若已在 UDF 目录登记为 PL/pgSQL 解释体，在此
         // 解释执行并返回单行列批次，避免落入 DSQP 翻译（无 FROM 的标量函数翻译路径

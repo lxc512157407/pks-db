@@ -424,6 +424,11 @@ impl PksSessionContext {
         // plan65 S2a：PG make_timestamptz（6/7 参；tz 参数受理数字偏移/
         // IANA/POSIX/缩写，±16 域与无符号数字按 PG 报错——pinned 三条）
         ctx.register_udf(crate::sql_compat::date_functions::make_timestamptz_udf());
+        // plan65 S1 残差（BATCH-114）：PG AT TIME ZONE 双向转换
+        // （naive→timestamptz / tz-aware→timestamp；由 df_attimezone 改写
+        // Expr::AtTimeZone 分派到此对 UDF）
+        ctx.register_udf(crate::sql_compat::date_functions::at_time_zone_to_timestamptz_udf());
+        ctx.register_udf(crate::sql_compat::date_functions::at_time_zone_to_timestamp_udf());
         // plan65 S2b：pg_sleep 限长 no-op（对齐 sleep 的语料策略：真睡会拖
         // 全量跑批；上限 5s 防真等，>5s 报错拒挂死）+ date_subtract 别名
         // （PG14 语义 timestamptz − interval；DF 内置 date_sub 语义面兼容）

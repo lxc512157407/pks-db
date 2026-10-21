@@ -882,3 +882,44 @@ json.slt query 113/251（+5）、jsonb.slt 384/639（+5），合计 +10 pass；
 
 
 
+
+### 2026-10-21 S11：`AT TIME ZONE` 双向转换——S2 挂账的 14 条残差收口（BATCH-114）
+
+**背景**：S2 收口日志登记的残差「`AT TIME ZONE 'msk'` 14 条（表达式形态，
+归后续切片——需要 NaiveDateTime→named-zone 的双向转换函数）」。交叉验证：
+全仓 `Expr::AtTimeZone` 处理**零命中**；语料 `timestamptz.slt` 共 59 处
+（28 naive→tz / 24 tz→naive / 7 裸文本），DST 空洞与 MSK 缩写块全部 pinned。
+
+**实现**（两刀）：
+1. **UDF 对**（`sql-compat/date_functions/at_time_zone.rs`）：
+   - `pg_at_time_zone_to_timestamptz`（naive 输入）：`PgTimeZone::local_to_utc`
+     折算 UTC 微秒——DST 空洞按转换后偏移（S1a 同源语义，
+     `'2011-03-27 02:00'::timestamp AT TIME ZONE 'Europe/Moscow'` →
+     `Sat Mar 26 22:00:00 2011 UTC` pinned 实锚）；
+   - `pg_at_time_zone_to_timestamp`（tz-aware 输入）：`to_local` 折算该区
+     本地时刻，输出**无缩写**（`Sun Mar 27 01:00:00 2011`，与 timestamptz
+     渲染的 `… MSK` 区分）；
+   - tz 串三类受理（数字偏移 POSIX 反转/IANA/PG 缩写，与 make_timestamptz
+     同口径）；未知名报 `time zone "…" not recognized`（语料
+     `America/Does_not_exist` statement error 对齐）。
+2. **改写器**（`datafusion/router/df_attimezone.rs`）：VisitorMut 把
+   `Expr::AtTimeZone` 按左操作数是否 `::timestamptz` cast 分派到对应 UDF
+   （裸字符串/`::timestamp` → naive 侧；`make_timestamptz(...)` 返回
+   timestamptz 也归 aware 侧）。挂 route() 改写链（jsonop 之后），
+   AST 与文本同源（同 df_jsonop 纪律）；无命中零开销。
+
+**效果**（`timestamptz.slt`，v19 语料）：query **74/168 = 44.0%**——AT TIME
+ZONE 指纹在错误 Top 20 **完全消失**；抽查实锚全对（America/New_York 双条、
+Europe/Moscow tz→naive 首条、未知时区 statement error）。与 S2 时的 48/152
+不可直比（分母随 S7 语料重生成 152→168），口径见 §〇警示。
+回归：time.slt 8/20、interval.slt **55/124（≥ S2 记录的 52，+3）**、
+timestamp.slt 8/41——无回退；新增 mismatch 指纹 0（错误榜全为既有的
+极端年份 cast / make_interval / justify_interval / read_csv 类）。
+
+**验证**：`df_attimezone` 单测 5/5（三分派 + needs 前置 + 无命中 noop）；
+`at_time_zone` 单测 2/2（tz 三类解析 + DST 空洞/回拨双向 pinned）；
+`cargo check -p pks-sql-compat -p pks-datafusion` 0 error。
+
+**诚实边界**：左操作数无 cast 且非裸字符串的形态（列引用）按 naive 分派
+（PG 同判——timestamptz 列在语料中恒带 `::timestamptz`）；裸文本带偏移
+后缀的罕见形态由 `iso_ts_to_micros` 折算 UTC 直用（不二次位移）。

@@ -140,6 +140,7 @@ pub(crate) fn target_days_to_ymd(days: i32) -> Result<(i32, u32, u32), String> {
 }
 
 mod basic_udf;
+mod at_time_zone;
 mod core;
 mod family_entries;
 mod family_name;
@@ -147,12 +148,49 @@ mod make_timestamptz;
 mod mysql_family;
 mod typeof_udf;
 
+pub use at_time_zone::*;
 pub use basic_udf::*;
 pub use core::*;
 pub use family_entries::*;
 pub use make_timestamptz::*;
 pub use mysql_family::*;
 pub use typeof_udf::*;
+
+/// 时间戳 ScalarValue → UTC 微秒（BATCH-114：AT TIME ZONE 双向 UDF 共用）。
+///
+/// 受理 naive 与 tz-aware 两种形态（AT TIME ZONE 两侧的输入本就各异）；
+/// None = NULL。非时间戳类型 → Err（诚实报错）。
+#[cfg(feature = "datafusion-integration")]
+pub(crate) fn ts_micros(sv: &ScalarValue) -> Result<Option<i64>, DataFusionError> {
+    let out = match sv {
+        ScalarValue::Null => None,
+        ScalarValue::TimestampMicrosecond(v, _) => *v,
+        ScalarValue::TimestampMillisecond(v, _) => v.map(|x| x * 1000),
+        ScalarValue::TimestampSecond(v, _) => v.map(|x| x * 1_000_000),
+        ScalarValue::TimestampNanosecond(v, _) => v.map(|x| x / 1000),
+        ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => {
+            // 字符串左操作数（裸 '…' AT TIME ZONE，无 cast）：PG 按 timestamp
+            // （naive）对待，转换语义由 AT TIME ZONE 的 zone 参数承担——这里
+            // 解析出 naive 微秒，时区折算交给 UDF 的 local_to_utc。复用
+            // ExtendedValue::iso_ts_to_micros（含紧凑/偏移形态规范化：带偏移
+            // 后缀的文本已折算 UTC，不二次位移——罕见兜底面）。
+            let micros = pks_common::entity::extended_types::ExtendedValue::iso_ts_to_micros(s)
+                .ok_or_else(|| {
+                    DataFusionError::Execution(format!(
+                        "invalid input syntax for type timestamp: \"{s}\""
+                    ))
+                })?;
+            Some(micros)
+        }
+        other => {
+            return Err(DataFusionError::Execution(format!(
+                "AT TIME ZONE timestamp argument must be a timestamp, got {:?}",
+                other.data_type()
+            )))
+        }
+    };
+    Ok(out)
+}
 
 #[cfg(feature = "datafusion-integration")]
 pub(crate) use mysql_family::mysql_date_family::{
