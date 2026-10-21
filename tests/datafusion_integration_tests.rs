@@ -815,7 +815,6 @@ fn route_row_count(r: &RouteResult) -> usize {
     match r {
         RouteResult::Dsqp(resp) => resp.data.len(),
         RouteResult::DataFusion(b) | RouteResult::DataFusionCacheHit(b) => total_rows(b),
-        RouteResult::Multi(rs) => rs.iter().map(route_row_count).sum(),
     }
 }
 
