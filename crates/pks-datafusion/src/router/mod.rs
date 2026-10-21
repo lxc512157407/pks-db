@@ -182,7 +182,7 @@ pub fn mask_conn_str(conn_str: &str) -> String {
 mod apis;
 mod df_compat;
 mod df_jsonop;
-/// PG `AT TIME ZONE` 双向转换改写（plan65 S1 残差，BATCH-114）。
+/// PG `AT TIME ZONE` 双向转换改写（plan65 S1 残差，BATCH-115）。
 mod df_attimezone;
 mod df_vectorop;
 mod df_decorrelate;

@@ -883,7 +883,7 @@ json.slt query 113/251（+5）、jsonb.slt 384/639（+5），合计 +10 pass；
 
 
 
-### 2026-10-21 S11：`AT TIME ZONE` 双向转换——S2 挂账的 14 条残差收口（BATCH-114）
+### 2026-10-21 S11：`AT TIME ZONE` 双向转换——S2 挂账的 14 条残差收口（BATCH-115）
 
 **背景**：S2 收口日志登记的残差「`AT TIME ZONE 'msk'` 14 条（表达式形态，
 归后续切片——需要 NaiveDateTime→named-zone 的双向转换函数）」。交叉验证：

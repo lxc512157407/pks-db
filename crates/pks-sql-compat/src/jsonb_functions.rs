@@ -1364,6 +1364,12 @@ fn json_quote_text(s: &str) -> String {
     serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""))
 }
 
+/// plan65 S11：timestamp ±infinity 哨兵秒阈值（Arrow Nanosecond cast 域
+/// ±(1677-09-21 ~ 2262-04-11)；`timestamp 'Infinity'` 在 parse 前归一为域
+/// 内侧端点 ISO，to_json 按超阈还原 `"infinity"` 文本）。
+#[cfg(feature = "datafusion-integration")]
+const TS_SENTINEL_INF_SECS: i64 = 9_223_372_000;
+
 /// epoch 秒 + 微秒 → ISO（`T` 分隔）；`with_offset` 时按会话时区折算并追加
 /// `±HH:MM`（固定偏移；命名时区的历史 DST 未建模——挂账，S1 同款边界）。
 #[cfg(feature = "datafusion-integration")]
@@ -1413,12 +1419,12 @@ pub fn to_json_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError
         // `"infinity"`/`"-infinity"`——ScalarValue 该层无穷即字符串
         // "infinity" 承载或哨兵值双形态都归一）。
         ScalarValue::TimestampMicrosecond(Some(us), tz) => {
-            if *us == i64::MIN {
-                json_quote_text("-infinity")
-            } else if *us == i64::MAX {
+            let secs = us.div_euclid(1_000_000);
+            if secs >= TS_SENTINEL_INF_SECS {
                 json_quote_text("infinity")
+            } else if secs <= -TS_SENTINEL_INF_SECS {
+                json_quote_text("-infinity")
             } else {
-                let secs = us.div_euclid(1_000_000);
                 let micros = us.rem_euclid(1_000_000);
                 json_quote_text(&format_ts_json(secs, micros, tz.is_some()))
             }
@@ -1427,17 +1433,16 @@ pub fn to_json_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError
         // 46374 年（`to_json(timestamp '2014-05-28 …')` 实测 46374-10-15）。
         // 秒/纳秒分开取商余，小数取微秒（纳秒/1000）前 6 位。
         ScalarValue::TimestampNanosecond(Some(ns), tz) => {
-            if *ns == i64::MIN {
-                json_quote_text("-infinity")
-            } else if *ns == i64::MAX {
+            let secs = ns.div_euclid(1_000_000_000);
+            if secs >= TS_SENTINEL_INF_SECS {
                 json_quote_text("infinity")
+            } else if secs <= -TS_SENTINEL_INF_SECS {
+                json_quote_text("-infinity")
             } else {
-                let secs = ns.div_euclid(1_000_000_000);
                 let micros = ns.rem_euclid(1_000_000_000) / 1_000;
                 json_quote_text(&format_ts_json(secs, micros, tz.is_some()))
             }
-        }
-        ScalarValue::Date32(Some(days)) => {
+        }        ScalarValue::Date32(Some(days)) => {
             if *days == i32::MIN {
                 json_quote_text("-infinity")
             } else if *days == i32::MAX || *days == 2_932_896 {

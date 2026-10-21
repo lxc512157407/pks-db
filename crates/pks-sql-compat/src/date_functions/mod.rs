@@ -156,7 +156,7 @@ pub use make_timestamptz::*;
 pub use mysql_family::*;
 pub use typeof_udf::*;
 
-/// 时间戳 ScalarValue → UTC 微秒（BATCH-114：AT TIME ZONE 双向 UDF 共用）。
+/// 时间戳 ScalarValue → UTC 微秒（BATCH-115：AT TIME ZONE 双向 UDF 共用）。
 ///
 /// 受理 naive 与 tz-aware 两种形态（AT TIME ZONE 两侧的输入本就各异）；
 /// None = NULL。非时间戳类型 → Err（诚实报错）。

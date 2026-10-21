@@ -1,4 +1,4 @@
-//! PG `AT TIME ZONE` 表达式改写（plan65 S1 残差收口，BATCH-114）。
+//! PG `AT TIME ZONE` 表达式改写（plan65 S1 残差收口，BATCH-115）。
 //!
 //! 语义（PG 两向，corpus/pg-regress-slt/timestamptz.slt 实锚）：
 //! - 左操作数 **timestamp（naive）**：`ts AT TIME ZONE zone` → **timestamptz**
