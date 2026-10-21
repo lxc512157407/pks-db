@@ -60,6 +60,18 @@ pub(super) fn civil_from_days(z: i32) -> (i32, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
+/// 自纪元天数 → ISO 日期串 "YYYY-MM-DD"（[civil_from_days] 的文本化，
+/// [iso_to_days] 的逆变换）。
+///
+/// BATCH-104 §一 B 面：DF 常量折叠把 `date_col = '1957-04-09'` 折成
+/// `Date32(日序数)` 字面量；DSQP 过滤值槽必须回写存储侧的 ISO 串形态
+/// （热区 date 列是 `CompactValue::SmallStr("1957-04-09")`）——字符串列
+/// 与数值探针不走数值等值，日序数槽点查恒 0 行。
+pub fn days_to_iso(days: i32) -> String {
+    let (y, m, d) = civil_from_days(days);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
 /// 当天微秒 → (时, 分, 秒, 微秒)。
 pub(super) fn time_parts_from_us(us: i64) -> (u32, u32, u32, u32) {
     let total = us.rem_euclid(86_400_000_000) as u64;

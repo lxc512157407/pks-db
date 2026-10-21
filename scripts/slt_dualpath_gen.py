@@ -385,6 +385,24 @@ def build_date_tables() -> list[TableSpec]:
     # 不参与任何范围比较——COUNT 可见/过滤不可见的分裂态，BATCH-104 §二）
     rows = [r for r in rows if r[0] != "1997-02-29"]
     rows.append((None,))
+    # 构造边界表（BATCH-104 §一·B 修复后扩面）：源表 15 个日期全唯一，
+    # 等值类缺口在"重复值（多行命中）/纪元零点/闰世纪/远期"——这些形态
+    # 直接决定点查是 1 行还是 N 行（rowsort 可判定）。
+    boundary_rows = [
+        ("1900-01-01",),
+        ("1969-12-31",),   # 纪元前（days<0）
+        ("1970-01-01",),   # 纪元零点
+        ("1970-01-01",),   # 重复值：eq 应 2 行
+        ("1970-01-02",),
+        ("1999-12-31",),
+        ("2000-02-29",),   # 400 年闰世纪
+        ("2000-02-29",),   # 重复值
+        ("2000-03-01",),
+        ("2100-02-28",),   # 100 年非闰世纪（2100-02-29 不存在）
+        ("2100-03-01",),
+        ("2262-04-11",),   # 远期边界
+        (None,),
+    ]
     return [
         TableSpec(
             "DATE_TBL",
@@ -397,7 +415,16 @@ def build_date_tables() -> list[TableSpec]:
                 "BC 行剔除（渲染未验证）；无效历法日期 '1997-02-29' 剔除（BATCH-104 §二）；"
                 "末行 NULL 为构造行"
             ),
-        )
+        ),
+        TableSpec(
+            "DIFF_DATE_BOUNDARY",
+            ["f1"],
+            ["date"],
+            "CREATE TABLE DIFF_DATE_BOUNDARY(f1 date)",
+            boundary_rows,
+            "构造表（date 边界：负日序/纪元零点/闰世纪/重复值/远期；oracle 同行域求值）",
+            note="构造行；重复日期用于等值多行命中，末行 NULL 为构造行",
+        ),
     ]
 
 
@@ -649,26 +676,64 @@ def pred_stream_date(spec: TableSpec) -> Iterator[Predicate]:
     retire_when：FilterOp 增字符串范围承载（或 scan 链类型感知转换）后
     恢复，见 docs/audit/BATCH-104.md §一。保留面：eq / IN / NOT IN /
     ne / IS NULL / IS NOT NULL / no where。
+
+    流长：单表 ≥40 条唯一 WHERE（两张 date 表轮转 ≥75 对；BATCH-104 §一·B
+    修复后 DF 等值面转绿，等值类可放心扩面）。
     """
     c = spec.cols[0]
     uniq = _nonnull([r[0] for r in spec.rows])  # ISO 字符串，字典序 = 时序
+    n = len(uniq)
+    if n == 0:
+        yield (None, lambda r: True, "no where 全表投影")
+        return
+    pick = lambda i: uniq[i % n]  # noqa: E731 — 小表（selftest 4 值）安全取模
     # 等值类（BATCH-104 §一修复后恢复）：eq / eq miss
     for v in uniq:
         yield (f"{c} = '{v}'", lambda r, v=v: r[0] is not None and r[0] == v, f"eq {v}")
-    for m in ("1949-01-01", "2050-06-15"):
+    for m in ("1949-01-01", "2050-06-15", "2099-12-31"):
         yield (f"{c} = '{m}'", lambda r, m=m: r[0] is not None and r[0] == m, f"eq miss {m}")
-    for v in uniq[:3]:
+    for i in range(min(5, n)):
+        v = pick(i)
         yield (f"{c} <> '{v}'", lambda r, v=v: r[0] is not None and r[0] != v, f"ne {v}")
-    # IN / NOT IN（等值类，恢复面）
-    if len(uniq) >= 3:
-        picks = (uniq[0], uniq[1], uniq[-1])
+    yield (f"{c} <> '1949-01-01'",
+           lambda r: r[0] is not None and r[0] != "1949-01-01", "ne miss 1949-01-01")
+    # IN（多值等值）：域内三选 / 跨域对选 / 域外全 miss
+    for a, b, d in ((0, 1, 2), (3, 4, 5), (6, 7, 8), (9, 10, 11)):
+        picks = tuple(dict.fromkeys((pick(a), pick(b), pick(d))))
         picks_sql = ", ".join(f"'{p}'" for p in picks)
-        yield (f"{c} IN ({picks_sql})", lambda r, picks=picks: r[0] in picks, f"in 三选")
-        yield (f"{c} NOT IN ('{uniq[0]}')", lambda r, a=uniq[0]: r[0] is not None and r[0] != a, "not in")
-    # OR-of-eq（等值析取，恢复面）
-    if len(uniq) >= 2:
-        yield (f"{c} = '{uniq[0]}' OR {c} = '{uniq[-1]}'",
-               lambda r, a=uniq[0], b=uniq[-1]: r[0] in (a, b), "or 析取")
+        yield (f"{c} IN ({picks_sql})",
+               lambda r, picks=picks: r[0] in picks, f"in 三选 {picks[0]}…")
+    for a, b in ((0, n - 1), (1, n - 2)):
+        picks = tuple(dict.fromkeys((pick(a), pick(b))))
+        picks_sql = ", ".join(f"'{p}'" for p in picks)
+        yield (f"{c} IN ({picks_sql})",
+               lambda r, picks=picks: r[0] in picks, f"in 对选 {picks[0]}+{picks[-1]}")
+    yield (f"{c} IN ('1949-01-01', '2050-06-15')",
+           lambda r: r[0] in ("1949-01-01", "2050-06-15"), "in 全 miss")
+    # NOT IN（多值不等值）
+    for i in range(min(2, n)):
+        v = pick(i)
+        yield (f"{c} NOT IN ('{v}')",
+               lambda r, v=v: r[0] is not None and r[0] != v, f"not in ({v})")
+    for a, b in ((0, 1), (2, 3)):
+        picks = tuple(dict.fromkeys((pick(a), pick(b))))
+        picks_sql = ", ".join(f"'{p}'" for p in picks)
+        yield (f"{c} NOT IN ({picks_sql})",
+               lambda r, picks=picks: r[0] is not None and r[0] not in picks,
+               f"not in 对 {picks[0]}+{picks[-1]}")
+    yield (f"{c} NOT IN ('1949-01-01', '2050-06-15')",
+           lambda r: r[0] is not None, "not in 全 miss（全非 NULL 命中）")
+    # OR-of-eq（等值析取）：对选 / 三支
+    for a, b in ((0, 1), (2, 3), (4, 5), (0, n - 1)):
+        picks = tuple(dict.fromkeys((pick(a), pick(b))))
+        if len(picks) < 2:
+            continue
+        yield (f"{c} = '{picks[0]}' OR {c} = '{picks[1]}'",
+               lambda r, picks=picks: r[0] in picks, f"or 析取 {picks[0]}+{picks[1]}")
+    for a, b, d in ((0, 2, 4), (1, 3, 5)):
+        picks = tuple(dict.fromkeys((pick(a), pick(b), pick(d))))
+        yield (" OR ".join(f"{c} = '{p}'" for p in picks),
+               lambda r, picks=picks: r[0] in picks, f"or 三支 {picks[0]}…")
     # 范围类（lt/le/gt/ge/BETWEEN/NOT BETWEEN/AND 区间）——BATCH-104 §一
     # 二修裁剪：DSQP 无字符串范围承载（见 docstring），修复后恢复。
     yield (f"{c} IS NULL", lambda r: r[0] is None, "is null（构造 NULL 行）")
@@ -888,9 +953,9 @@ FAMILY_META = {
     },
     "date": {
         "file": "diff_date.slt",
-        "title": "date 族（DATE_TBL）",
-        "sources": "corpus/pg-regress-slt-norm/date.slt",
-        "notes": "源行 + 构造 NULL 行；BC 行与无效历法日期 '1997-02-29' 剔除（BATCH-104 §二）；等值类谓词禁用（date 过滤等值失效，BATCH-104 §一）",
+        "title": "date 族（DATE_TBL + DIFF_DATE_BOUNDARY）",
+        "sources": "corpus/pg-regress-slt-norm/date.slt；DIFF_DATE_BOUNDARY 为构造表",
+        "notes": "源行 + 构造 NULL 行；BC 行与无效历法日期 '1997-02-29' 剔除（BATCH-104 §二）；等值类谓词恢复（§一 折叠修复 + §一·B DF 值槽修复），范围类暂裁（FilterOp f64 单态无字符串字典序，retire_when 见 BATCH-104 §一）；构造边界表覆盖负日序/纪元零点/闰世纪/重复值/远期",
     },
     "float": {
         "file": "diff_float.slt",
@@ -1121,7 +1186,8 @@ def selftest() -> None:
     #    字符串字典序承载，降级 Between(NaN,NaN) 永假）
     d_spec = TableSpec(
         "ST_D", ["f1"], ["date"], "CREATE TABLE ST_D(f1 date)",
-        [("1996-02-28",), ("1996-02-29",), ("1997-03-01",), ("2000-04-01",), (None,)],
+        [("1996-02-28",), ("1996-02-29",), ("1997-03-01",), ("2000-04-01",),
+         ("1970-01-01",), ("1970-01-01",), ("2100-02-28",), ("2262-04-11",), (None,)],
         "selftest",
     )
     d_wheres = [w for (w, _m, _n) in pred_stream_date(d_spec) if w]
@@ -1132,6 +1198,9 @@ def selftest() -> None:
     assert not any(" < '" in w or " > '" in w or " <= '" in w or " >= '" in w for w in d_wheres), d_wheres
     assert any(w.startswith("f1 <> '") for w in d_wheres)
     assert any("IS NULL" in w for w in d_wheres)
+    # 流长门（BATCH-104 §一·B 扩面）：小样 9 行（8 唯一日期 + NULL）≥35 条
+    # 唯一 WHERE；实表 15/10 唯一值分别产更多，两表轮转 ≥75 对。
+    assert len(set(d_wheres)) >= 35, f"date 流长不足: {len(set(d_wheres))}"
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1149,7 +1218,7 @@ def gen_family(fam: str, target: int) -> tuple[list[Pair], list[TableSpec], dict
         fns = [pred_stream_text] * len(specs)
     elif fam == "date":
         specs = build_date_tables()
-        fns = [pred_stream_date]
+        fns = [pred_stream_date] * len(specs)
     elif fam == "float":
         specs = build_float_tables()
         fns = [pred_stream_float_src, pred_stream_float_src, pred_stream_float, pred_stream_float]
@@ -1181,10 +1250,10 @@ def main() -> int:
     all_ok = True
     total = 0
     outputs: dict[str, str] = {}
-    # 族内目标（BATCH-104 §一 二修）：date 族范围类暂裁后模板流耗尽，目标
-    # 临时降为实际流长（等值/IN/ne/IS NULL 面）；恢复范围谓词后回 75。
-    family_targets = {"int": args.target, "text": args.target,
-                      "date": min(args.target, 26), "float": args.target}
+    # 四族同目标（BATCH-104 §一·B 修复后 date 等值类扩面：DATE_TBL +
+    # DIFF_DATE_BOUNDARY 两表轮转，流长 ≥75，恢复 plan66 S1 的 4×75 验收）。
+    family_targets = {fam: args.target for fam in ("int", "text", "date", "float")}
+
     for fam in ("int", "text", "date", "float"):
         tgt = family_targets[fam]
         pairs, specs, stats = gen_family(fam, tgt)

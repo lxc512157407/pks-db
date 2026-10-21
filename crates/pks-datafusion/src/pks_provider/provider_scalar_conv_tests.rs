@@ -144,6 +144,22 @@ fn scalar_to_json_null_variant_none() {
     assert_eq!(scalar_to_json(&ScalarValue::Null), None, "NULL 不下推");
 }
 
+/// BATCH-104 §一 B 面回归：DF 常量折叠后的 Date32 字面量必须回写 ISO 串
+/// （存储热区 date 列形态），不得落日序数数值——数值槽对字符串列等值恒
+/// 不命中，且 `$eq` 声明 Exact 后 FilterExec 已删除，会静默吞结果。
+#[test]
+fn scalar_to_json_date32_renders_iso_string() {
+    assert_eq!(
+        scalar_to_json(&ScalarValue::Date32(Some(-4650))),
+        Some(serde_json::json!("1957-04-09"))
+    );
+    assert_eq!(
+        scalar_to_json(&ScalarValue::Date32(Some(0))),
+        Some(serde_json::json!("1970-01-01"))
+    );
+    assert_eq!(scalar_to_json(&ScalarValue::Date32(None)), None, "NULL 不下推");
+}
+
 #[test]
 fn eval_expr_with_row_arithmetic_matrix() {
     let row = mk_row(vec![

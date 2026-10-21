@@ -155,9 +155,17 @@ pub(crate) fn scalar_to_json(sv: &ScalarValue) -> Option<serde_json::Value> {
         }
         ScalarValue::Utf8(Some(v)) | ScalarValue::LargeUtf8(Some(v)) => Some(serde_json::json!(v)),
         ScalarValue::Boolean(Some(v)) => Some(serde_json::json!(v)),
-        // Date32 日序数（BATCH-15 七期）：JSON 槽放数值占位；hint 侧 Date 臂
-        // 从 ScalarValue 直取（与 Decimal128 的"占位 + 直取"同模式）
-        ScalarValue::Date32(Some(v)) => Some(serde_json::json!(v)),
+        // Date32 日序数（BATCH-15 七期起支持）：**DSQP 过滤值槽必须回写
+        // ISO 串**——存储热区 date 列是 `CompactValue::SmallStr("1957-04-09")`，
+        // 数值探针走 eq_json 的 Str×Number 分支按数值 parse 失败 → `$eq`
+        // 点查 0 行；而该谓词已声明 Exact（provider_trait.rs），FilterExec
+        // 被删除，静默吞掉全部结果（BATCH-104 §一 B 面 CTE/派生 15 条
+        // mismatch 实锤）。范围界剪枝不受此槽影响：build_range_hints 的
+        // Date 臂从 ScalarValue 直取日序数（与 Decimal128 的"占位 + 直取"
+        // 同模式）。
+        ScalarValue::Date32(Some(v)) => Some(serde_json::json!(
+            crate::datafusion::arrow_conv::days_to_iso(*v)
+        )),
         _ => None,
     }
 }

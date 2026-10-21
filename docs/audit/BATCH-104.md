@@ -42,17 +42,33 @@ return None 回退行级同永假）。效果：fail-closed 0 行（不再错答
   （B 面 DF 字典序正确）。语料处置：date/text 族范围类**暂裁**
   （生成器 `pred_stream_date` / `pred_stream_text`，date 目标 75→26 对）；
   retire_when：FilterOp 增字符串范围变体或 scan 链类型感知转换。
-- **DF 侧（B 面）date 等值仍 0 行**（CTE/派生表形态强制走 DF）：
-  `$eq` 声明 Exact → DF 删 FilterExec → `scan_filtered` 点查链上
-  ISO 字符串谓词 vs 存储行的匹配失败点待查（rows_batch Date 臂有
-  ISO→days 转换，批/谓词形态错位细节未定位——探针被同事
-  `df_jsonop.rs` sqlparser 迁移编译红阻断）。差分 B 面 15 mm 钉住。
+- ~~DF 侧（B 面）date 等值仍 0 行~~ → **已修（见下 §一·B）**。
+
+**§一·B DF 侧 date 等值 0 行——已修（2026-10-21，pks_provider 值槽转换）**
+
+探针实证链（`tests/date_df_pushdown_regression_tests.rs` 固化，EXPLAIN
+VERBOSE + 存储/过滤双面对拍）：
+1. 存储热区 date 列是 **ISO 串**（`CompactValue::SmallStr("1957-04-09")`）；
+   `scan_filtered` 用 ISO 串过滤命中 1 行，用日序数数值过滤 **0 行**。
+2. DF 优化器把 `f1 = '1957-04-09'` 常量折叠为 `Date32(日序数)` 字面量
+   （EXPLAIN 末态 `full_filters=[f1 = Date32("1957-04-09")]`）。
+3. `scalar_to_json` 的 Date32 臂把**日序数数值**放进 DSQP 过滤值槽——
+   字符串列对数值探针走 `eq_json` 的 Str×Number 分支按 `parse::<f64>`
+   比较（ISO 串必然失败）→ 点查 0 行。
+4. 该 `$eq` 已声明 **Exact**（`provider_trait.rs`），DF 删除 FilterExec →
+   0 行即最终结果，无兜底（🔴 静默漏数据；差分 B 面 15 条 CTE/派生/
+   DISTINCT 形态全中）。
+
+**修法**：`scalar_to_json` Date32 臂回写 ISO 串（新增
+`arrow_conv::days_to_iso`，`iso_to_days` 逆变换）。范围界剪枝不受影响
+（`build_range_hints` 的 Date 臂从 `ScalarValue` 直取日序数，与 JSON 槽
+解耦）。普通查询 / CTE / 派生表 / DISTINCT 四形态探针全部 1 行；负对照
+0 行。
 
 **时间线（护栏价值实证）**：差分 sweep 600/600 全绿在 01:14（plan65 S1a
 之前）；此后同事 temporal 线连续重构（route.rs / arrow_conv / df_jsonop）。
-**本轮三修正是在其批次间隙完成的**——折叠修复让 date 等值面（A 侧）从
-语料盲区变为常驻回归网；其批次落地后重跑 `slt_pks_native_diff`，
-B 面 15 mm 是首要归因对象。
+**本轮三修正 + §一·B 是在其批次间隙完成的**——折叠修复让 date 等值面（A 侧）
+从语料盲区变为常驻回归网；§一·B 修掉 DF 面后差分回到 100%。
 
 ## 二、无效历法日期 '1997-02-29' 存储后不可比较（🔴 口径分裂）
 
@@ -114,29 +130,37 @@ upstream 口径收敛后恢复。
 ## 验证与锚点
 
 - 探针（三轮）：`target/probes/probe_date_float.slt`（首轮）、
-  `tests/date_filter_probe.rs`（分层三角：executor 直连 / ctx 直连 / router
-  路由归属；调查完删除或留档）、`target/probes/date_eq_range.slt`
-  （02:46 工作区现状）。
+  `target/probes/date_eq_range.slt`（02:46 工作区现状）；
+  分层/机理探针结论已固化进回归测试（见下），临时探针文件已删除。
+- **回归测试**：`tests/date_df_pushdown_regression_tests.rs`——四下发形态
+  （普通/CTE/派生/DISTINCT）等值命中 + 负对照 0 行 + 存储形态与
+  `scan_filtered` ISO/日序数双面对拍。
+- 单测：`arrow_conv::iso_date_tests::days_to_iso_roundtrips_and_anchors`
+  （逆变换锚点与 roundtrip；同时接线此前未挂 `mod` 的孤儿测试文件）、
+  `pks_provider::provider_scalar_conv_tests::scalar_to_json_date32_renders_iso_string`
+  （Date32→ISO 值槽契约）。
 - 差分语料：`corpus/pks-native/differential/diff_date.slt`（行域/谓词类裁剪
   注记在头）；`diff_float.slt`（float4 溢出行剔除注记在头）。
 - 生成器裁剪点：`scripts/slt_dualpath_gen.py`（`build_date_tables` /
   `pred_stream_date` / `build_float_tables` / `column_finite`，均带
   BATCH-104 引用与 retire_when）。
 - 夜巡复验：`slt_pks_native_diff`（100% 门禁）。
+- **收口复验（2026-10-21 08:0x）**：差分 502/502（100%）、全量
+  `pks-native @all` 654/654（100%），0 mismatch / 0 exec_err。
 
-## 待修（按影响排序；①②挂起待 temporal 批次落地复测）
+## 待修（按影响排序；①已修，②挂起）
 
-1. 【已修 2026-10-21 三修】date 过滤等值 0 行——根因 = SELECT translator
-   表名不折叠（parser/extract_table.rs）vs DDL 建表折叠的大写不对称 →
-   大写表 SELECT 永落 DF 暴露 DF 等值缺陷。修复 1（折叠对齐）+ 修复 2
-   （降级目标 Eq(Null)→Between(NaN,NaN)，消除 NULL 行错误放行）已落地。
+1. 【已修 2026-10-21 三修 + §一·B】date 过滤等值 0 行——根因 =
+   SELECT translator 表名不折叠（parser/extract_table.rs）vs DDL 建表折叠的
+   大写不对称 → 大写表 SELECT 永落 DF 暴露 DF 等值缺陷。修复 1（折叠对齐）
+   + 修复 2（降级目标 Eq(Null)→Between(NaN,NaN)，消除 NULL 行错误放行）
+   + 修复 3（DF Date32 字面量值槽回写 ISO 串）已全部落地。
 2. 【挂起-撞车面】DSQP 字符串范围承载缺口（FilterOp f64 单态）：
    date/text 范围谓词 A 面 fail-closed 0 行，语料暂裁（date 75→26 对）；
    FilterOp 增字符串范围变体后恢复。同域 = protocol_types + scan 链。
-3. 【挂起-撞车面】DF 侧（B 面）date 等值 0 行（CTE/派生表强制 DF）：
-   `$eq` Exact 声明 + scan_filtered 点查链匹配失败点待查（探针被
-   df_jsonop.rs 迁移编译红阻断）；差分 B 面 15 mm 钉住。同域 =
-   arrow_conv/pks_provider（temporal 线正在重构）。
+3. 【已修 2026-10-21 §一·B】DF 侧（B 面）date 等值 0 行（CTE/派生表强制
+   DF）：`scalar_to_json` Date32 臂曾回写日序数数值，与存储 ISO 串形态
+   错位 + `$eq` Exact 删除 FilterExec → 静默 0 行。已修为 ISO 串回写。
 4. 【挂起-同上】无效日期/溢出输入的拒绝或饱和语义（PG 口径对齐；涉及
    INSERT 值校验）。
 5. 【已修 2026-10-21】float4 科学计数渲染（§四）：根因在 sweep runner 的

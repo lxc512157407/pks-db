@@ -29,3 +29,9 @@ pub use to_json::*;
 pub use zero_copy::*;
 use builders_prim::*;
 use builders_var::*;
+
+// BATCH-104 §一：`iso_date_tests.rs` 自 2026-09-26 拆分落地后一直未挂
+// `mod`，两条 iso_to_days 断言从未执行（孤儿测试文件）；随 days_to_iso
+// 逆变换回归用例一并接线。
+#[cfg(test)]
+mod iso_date_tests;

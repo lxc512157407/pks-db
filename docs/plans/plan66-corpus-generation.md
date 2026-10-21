@@ -170,13 +170,13 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 精确值（k/2^m，spec §1.4 例外三），非精确值只允许进入空集/仅 0.0 命中的谓词
 （生成侧机械化守卫）。
 
-**验证**（2026-10-21，本机）：
+**验证**（2026-10-21，本机；BATCH-104 修复收口后复验）：
 - 差分 sweep：600/600 = **100%**（0 mismatch / 0 exec_err；22/22 statement ok）。
-- 全量 `slt_pks_native`（@all，含 differential）：16 文件 752/752 = **100%**。
-- 路由 pin：300/300 对通过（B 形态分布 expr 38 / cte 86 / derived 93 / distinct 83）。
-- 格式 lint：4 文件 ERROR 0 / WARN 0；生成确定性（两次生成逐字节一致）。
+- 全量 `slt_pks_native`（@all，含 differential）：16 文件 **752/752 = 100%**。
+- 路由 pin：300/300 对通过（`tests/dualpath_route_pin_tests.rs` 动态解析记录）。
+- 格式 lint：16 文件 ERROR 0 / WARN 0；生成确定性（两次生成逐字节一致）。
 - 生成器单测：`--selftest` 9 组断言（三值逻辑/二元精确守卫/LIKE 转义/投影列数/
-  有限性守卫/date 谓词类纪律）。
+  有限性守卫/date 谓词类纪律 + 流长门）。
 
 **首跑发现（BATCH-104，四组）**：① date 列 WHERE 等值谓词双路径返回 0 行
 （投影上下文正常；IN/OR/NOT IN/退化 BETWEEN 同受影响）；② 无效历法日期
@@ -184,11 +184,17 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 存为 0.0；④ float4 科学计数渲染错位（双通道同错，差分盲区）。受影响行域/
 谓词类已在生成器显式裁剪（retire_when 指向 BATCH-104），非降门禁。
 
+**收口（2026-10-21 08:0x）**：① 已修（三处：SELECT 表名折叠对齐 + 降级目标
+永假 + **DF Date32 值槽回写 ISO**），date 等值类全量恢复——差分 date 族
+75 对（150 query）全绿，无需降目标。③④ 已修/已裁剪。仅剩 date/text **范围类**
+暂裁（FilterOp f64 单态无字符串字典序承载，BATCH-104 §一 retire_when）。
+
 **偏差与边界**（诚实登记）：
 - float 族源表（FLOAT4/FLOAT8）仅 0.0 可断言（其余值非二元精确），体量由构造的
   DIFF_DYADIC8/4 表补齐——数据为构造，oracle 仍为行域求值，属 A1 派生面。
-- date 族等值类谓词缺席（BATCH-104 §一）；date 的安全面为 ne/范围/BETWEEN/
-  NOT BETWEEN/AND 区间。
+- date 族**范围类谓词暂裁**（BATCH-104 §一，FilterOp 字符串范围承载缺口）；
+  等值类已恢复并扩面：源表 DATE_TBL + 构造 DIFF_DATE_BOUNDARY（负日序/纪元
+  零点/闰世纪/重复值/远期，重复日期验证多行命中）。
 - 生成器与语料同批提交；扩面（全量可解析 SELECT / 更多族）按 §四 S2+ 推进。
 
 ### S1 期间发现：DSQP 自动 JOIN（图路径）无跨路径覆盖（S3 扩面项）
