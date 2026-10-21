@@ -82,6 +82,15 @@ async fn tokio_postgres_cleartext_query_and_prepared() {
     assert_eq!(row.get::<_, i64>(0), 2);
     assert_eq!(row.get::<_, &str>(1), "bob");
 
+    // BATCH-112：字符串列参数化（对端无字面量提示）——真推断查实体列类型
+    // 申报 TEXT，驱动绑 &str 通过。BATCH-111 的 INT8 缺省在此形态会被
+    // 驱动拒（&str::accepts(INT8) == false）。
+    let row = client
+        .query_one("SELECT id FROM rd_t WHERE name = $1", &[&"bob"])
+        .await
+        .expect("prepared select by string column");
+    assert_eq!(row.get::<_, i64>(0), 2);
+
     drop(client);
     let _ = conn.await;
 }

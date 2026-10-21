@@ -14,6 +14,10 @@ pub(crate) struct PksPrepared {
 
 pub(crate) struct PksQueryParser {
     ctx: Arc<PksSessionContext>,
+    /// BATCH-112：参数类型真推断用——查实体列类型（entity_graph）。
+    /// Parse 阶段拿得到（handler 持有 db），比 BATCH-111 的 AST 字面量
+    /// 启发（字符串字面量对端→TEXT）准确：`name = $1` 也能正确申报 TEXT。
+    db: Arc<PksDb>,
 }
 
 #[async_trait]
@@ -93,20 +97,20 @@ impl QueryParser for PksQueryParser {
         // pgjdbc/tokio-postgres）按此校验 Bind 参数个数，申报 0 而 Bind 带 n
         // 会被直接拒（go_e2e 发现：got 1 parameters but the statement requires 0）。
         //
-        // 类型申报（BATCH-111）：真实驱动按申报类型 `to_sql_checked` 校验
-        // Rust 侧值类型——全报 TEXT 时绑 i64/f64 直接被驱动拒绝（WrongType:
-        // postgres Text, rust "i64"）。按占位符比较语境推断：
-        // `col = $N`/`col > $N` → 取 col 的实体列类型；推断不出 → INT8
-        //（PG 数字最低公分母，覆盖点查/范围主路径；字符串参数化走文本
-        // 代入路径不受申报影响——驱动侧 &str 的 accepts 含 TEXT/UNKNOWN，
-        // INT8 不行，但字符串参数化查询极少绑错语境）。
+        // 类型申报（BATCH-111 起步，BATCH-112 真推断）：真实驱动按申报类型
+        // `to_sql_checked` 校验 Rust 侧值类型——全报 TEXT 时绑 i64/f64 直接
+        // 被驱动拒绝。两阶段：
+        // ① 列类型真推断（本批）：`<col> OP $N` 的 col 查 entity_graph 实体
+        //   列类型 → PG OID；查到即申报该类型。
+        // ② 启发兜底（BATCH-111）：对端是字符串字面量 → TEXT。
+        // ③ 都不命中 → INT8 缺省（引擎主键恒 Int64，点查/范围主路径恰好正确）。
         let n = count_placeholders(&stmt.sql);
         if n == 0 {
             return Ok(Vec::new());
         }
         let mut types = vec![PgType::INT8; n];
         if let Some(skeleton) = stmt.ast_skeleton.as_ref() {
-            fill_param_types_from_ast(&mut types, skeleton);
+            fill_param_types_from_ast(&mut types, skeleton, Some(&self.db));
         }
         Ok(types)
     }
@@ -138,6 +142,7 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
     fn query_parser(&self) -> Arc<Self::QueryParser> {
         Arc::new(PksQueryParser {
             ctx: Arc::clone(&self.ctx),
+            db: Arc::clone(&self.db),
         })
     }
 
@@ -378,25 +383,43 @@ pub(crate) fn portal_dsqp_rows(
     rows
 }
 
-// ===== BATCH-111：参数类型推断 =====
+// ===== BATCH-111 参数类型启发 / BATCH-112 列类型真推断 =====
+use pks_datafusion::entity::FieldType;
 
-/// 从骨架 AST 推断每个 `$N` 的 PG 类型（比较语境：<col> OP $N）。
+
+/// 从骨架 AST 推断每个 `$N` 的 PG 类型（比较语境：`<col> OP $N`）。
 ///
-/// 推断面（够用原则，覆盖参数化主路径）：
-/// - WHERE/HAVING/UPDATE SET/DELETE WHERE 里的 `<col> OP $N`，对端是字符串
-///   字面量 → TEXT；其余维持 INT8 缺省（PK 恒 Int64——引擎 DDL 类型提升，
-///   点查/范围主路径恰好正确）。
+/// 推断优先级（BATCH-112）：
+/// 1. **列类型真推断**：`<col> OP $N` 的 col 是裸标识符 → 从 FROM 表
+///    （entity_graph）查列类型 → PG OID。
+/// 2. **字面量启发**（BATCH-111）：对端是字符串字面量 → TEXT。
+/// 3. **INT8 缺省**：PK 恒 Int64（引擎 DDL 类型提升），点查/范围主路径
+///    恰好正确。
 ///
-/// 诚实边界：不查实体列类型（需要 db 句柄，`get_parameter_types` 无）。
-/// 字符串列的 `name = $1` 且对端非字符串字面量时会被报 INT8，驱动绑 &str
-/// 被拒——此形态留下一批（带 db 的真推断）。
-fn fill_param_types_from_ast(types: &mut [PgType], stmt: &sqlparser::ast::Statement) {
+/// 诚实边界：只解析裸列名（限定名/表达式对端不查表）；FROM 解析不到
+/// 表名或表不在 entity_graph（如 CTE/子查询产物）时落到启发/缺省。
+fn fill_param_types_from_ast(
+    types: &mut [PgType],
+    stmt: &sqlparser::ast::Statement,
+    db: Option<&Arc<PksDb>>,
+) {
     use sqlparser::ast::Statement as S;
-    // 遍历收集 (placeholder_index, 对端表达式) 的比较对
+    // 遍历收集 (placeholder_index, 对端表达式) 的比较对 + FROM 表名
     let mut pairs: Vec<(usize, sqlparser::ast::Expr)> = Vec::new();
+    let mut tables: Vec<String> = Vec::new();
     match stmt {
         S::Query(q) => {
             if let sqlparser::ast::SetExpr::Select(sel) = &*q.body {
+                for twj in &sel.from {
+                    if let sqlparser::ast::TableFactor::Table { name, .. } = &twj.relation {
+                        tables.push(leaf_table_name(name));
+                    }
+                    for j in &twj.joins {
+                        if let sqlparser::ast::TableFactor::Table { name, .. } = &j.relation {
+                            tables.push(leaf_table_name(name));
+                        }
+                    }
+                }
                 if let Some(w) = sel.selection.as_ref() {
                     collect_placeholder_comparisons(w, &mut pairs);
                 }
@@ -406,11 +429,23 @@ fn fill_param_types_from_ast(types: &mut [PgType], stmt: &sqlparser::ast::Statem
             }
         }
         S::Update(upd) => {
+            if let sqlparser::ast::TableFactor::Table { name, .. } = &upd.table.relation {
+                tables.push(leaf_table_name(name));
+            }
             if let Some(w) = upd.selection.as_ref() {
                 collect_placeholder_comparisons(w, &mut pairs);
             }
         }
         S::Delete(del) => {
+            use sqlparser::ast::FromTable;
+            let twjs = match &del.from {
+                FromTable::WithFromKeyword(t) | FromTable::WithoutKeyword(t) => t,
+            };
+            for twj in twjs {
+                if let sqlparser::ast::TableFactor::Table { name, .. } = &twj.relation {
+                    tables.push(leaf_table_name(name));
+                }
+            }
             if let Some(w) = del.selection.as_ref() {
                 collect_placeholder_comparisons(w, &mut pairs);
             }
@@ -419,15 +454,61 @@ fn fill_param_types_from_ast(types: &mut [PgType], stmt: &sqlparser::ast::Statem
     }
     for (idx, other) in pairs {
         if let Some(slot) = types.get_mut(idx) {
-            // 对端是字符串字面量 → TEXT；其余维持 INT8 缺省
+            if let Some(db) = db {
+                // ① 列类型真推断：对端是裸标识符 → 查表列类型
+                if let sqlparser::ast::Expr::Identifier(id) = &other {
+                    if let Some(t) = column_pg_type(db, &tables, &id.value) {
+                        *slot = t;
+                        continue;
+                    }
+                }
+            }
+            // ② 字面量启发：对端是字符串字面量 → TEXT
             if matches!(
                 other,
                 sqlparser::ast::Expr::Value(v) if matches!(v.value, sqlparser::ast::Value::SingleQuotedString(_))
             ) {
                 *slot = PgType::TEXT;
             }
+            // ③ 否则维持 INT8 缺省
         }
     }
+}
+
+/// ObjectName → 叶表名（去 schema 前缀，小写归一）。
+fn leaf_table_name(name: &sqlparser::ast::ObjectName) -> String {
+    name.0
+        .last()
+        .map(|p| match p {
+            sqlparser::ast::ObjectNamePart::Identifier(i) => i.value.to_ascii_lowercase(),
+            _ => String::new(),
+        })
+        .unwrap_or_default()
+}
+
+/// 在候选表里查列 → PG 类型（首个命中表优先）。
+fn column_pg_type(db: &PksDb, tables: &[String], col: &str) -> Option<PgType> {
+    let graph = db.entity_graph_handle();
+    let col_lower = col.to_ascii_lowercase();
+    for t in tables {
+        let Some(entity) = graph.get(t.as_str()) else { continue };
+        let f = entity
+            .fields
+            .iter()
+            .find(|f| f.name.to_ascii_lowercase() == col_lower)?;
+        return Some(match f.field_type {
+            FieldType::I64 => PgType::INT8,
+            FieldType::F64 => PgType::FLOAT8,
+            FieldType::Bool => PgType::BOOL,
+            FieldType::Bytes => PgType::BYTEA,
+            FieldType::Date => PgType::DATE,
+            FieldType::Time => PgType::TIME,
+            FieldType::Timestamp => PgType::TIMESTAMP,
+            // String/Json/Decimal/其余 → text（与 pg_catalog field_type_oid 同口径）
+            _ => PgType::TEXT,
+        });
+    }
+    None
 }
 
 /// 递归收集 `<col> OP $N` / `$N OP <col>` 比较对（OP ∈ =,!=,<,<=,>,>=）。
