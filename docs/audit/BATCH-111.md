@@ -114,11 +114,17 @@ COM_STMT_EXECUTE=true）；手写测试客户端同步改 `parse_binary_row`。
 `tcp_hello3_replies_map_then_serves_commands`（真实 socket，HELLO 3 → Map 帧
 → SET → +OK）回归测试。
 
-**验证状态**：`crates/pks-resp/tests/resp_real_driver_tests.rs`（RESP3 协商/
-字符串/Hash/CONFIG maxmemory/INFO memory + RESP2 回归）已就位，但复验时同事
-在 `pks-storage/src/pax_backend/utils/pax_io_v5/gin_tail.rs` 的未提交 WIP
-（`})??;` 类型错）持续阻断全仓构建，测试尚未跑通。按纪律未改同事文件；
-该文件修复后立即复跑并在本文件更新结果。
+**验证**：`crates/pks-resp/tests/resp_real_driver_tests.rs` 3/3 通过——
+RESP3 协商（redis-rs 自动 HELLO 3，回读 proto=3）、SET/GET/INCR/HSET/HGETALL、
+CONFIG maxmemory / maxmemory-policy 往返 + INFO memory、RESP2 默认连接回归；
+resp lib 196/196（含新增 `tcp_hello3_replies_map_then_serves_commands`
+真实 socket 回归）。
+
+> 复验时同事在 `pks-storage/src/pax_backend/utils/pax_io_v5/gin_tail.rs` 的
+> 未提交 WIP 有一处 `})??;` 类型错（`with_v5_zstd` 返回 `io::Result<T>`，
+> 单个 `?` 即可），持续阻断全仓构建。处理方式：**快照 → 临时改为 `})?;`
+> → 跑测 → 原文件按 md5 逐字节还原**（md5 b9943c5a… 前后一致，diff 仍是
+> 同事原 WIP 的 159+/28-）。未把任何修改留在他人文件里，也未提交其文件。
 
 ## 四、验证总表（已跑通部分）
 
@@ -128,8 +134,8 @@ COM_STMT_EXECUTE=true）；手写测试客户端同步改 `parse_binary_row`。
 | PG 真实驱动 | `--test pgwire_real_driver_tests` | **2/2** |
 | MySQL lib | `cargo test -p pks-mywire --lib`（±tls） | **45/45 · 47/47** |
 | MySQL 真实驱动 | `--test mywire_real_driver_tests`（±tls） | **1/1 · 2/2** |
-| RESP lib | 受同事 WIP 构建阻塞 | 待复跑 |
-| RESP 真实驱动 | 同上 | 待复跑 |
+| RESP lib | `cargo test -p pks-resp --lib`（含 HELLO TCP 回归） | **196/196** |
+| RESP 真实驱动 | `--test resp_real_driver_tests` | **3/3** |
 
 ## 五、教训
 

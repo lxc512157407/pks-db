@@ -195,6 +195,7 @@ async fn connection_loop(
         // 取出本批命令（read_commands 上限 256；QUIT 截断批尾——Redis 语义：
         // QUIT 之后的命令不再执行）
         cmds.clear();
+        replies.clear();
         let mut saw_quit = false;
         while let Some(c) = rbuf.take_command() {
             if c.name() == "quit" {
@@ -231,8 +232,10 @@ async fn connection_loop(
             }
         }
         // 攒批分发（连续 SET 批量化；单测路径 drain Mutex 内 receiver）
-        // + 订阅态补收分发期间新到的推送 + 一次写出
-        replies.clear();
+        // + 订阅态补收分发期间新到的推送 + 一次写出。
+        // BATCH-111：replies 的清空必须在本段之前（HELLO 拦截之前）完成——
+        // 早期实现把 clear() 放在这里，HELLO 应答 push 后立刻被清掉，
+        // 真实客户端（redis-rs）发 HELLO 3 永远等不到回复（挂死）。
         handler.dispatch_chunk(std::mem::take(&mut cmds), &mut replies);
         while let Ok(m) = pubsub_rx.try_recv() {
             replies.push(m);
@@ -330,6 +333,36 @@ mod tests {
         sock.write_all(b"PING\r\n").await.unwrap();
         let n = sock.read(&mut buf).await.unwrap();
         assert_eq!(&buf[..n], b"+PONG\r\n");
+    }
+
+    /// BATCH-111：TCP 上的 HELLO 3 必须真回 Map 帧（回归门）。
+    ///
+    /// 早期实现把 replies.clear() 放在 HELLO 拦截之后——应答被清掉、真实
+    /// 客户端（redis-rs）发 HELLO 3 后永久等待。本测试走真实 socket。
+    #[tokio::test]
+    async fn tcp_hello3_replies_map_then_serves_commands() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let engine = Arc::new(PksEngine::open_ephemeral().unwrap());
+        let handler = RespHandler::new(engine);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(RespServer::serve_listener(handler, listener));
+
+        let mut sock = tokio::net::TcpStream::connect(addr).await.unwrap();
+        sock.write_all(b"*2\r\n$5\r\nHELLO\r\n$1\r\n3\r\n")
+            .await
+            .unwrap();
+        let mut buf = [0u8; 512];
+        let n = sock.read(&mut buf).await.unwrap();
+        assert_eq!(buf[0], b'%', "HELLO 3 应回 RESP3 Map 帧，got {:?}", &buf[..n]);
+
+        // 协商后普通命令照常（SET/GET 用 RESP3 帧型）
+        sock.write_all(b"*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$1\r\nv\r\n")
+            .await
+            .unwrap();
+        let n = sock.read(&mut buf).await.unwrap();
+        assert_eq!(&buf[..n], b"+OK\r\n");
     }
 
     /// QUIT：回 +OK 后服务端关连接（read 返 0）

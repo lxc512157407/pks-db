@@ -22,3 +22,7 @@ workspace = true
 
 [dev-dependencies]
 tokio = { version = "1", features = ["net", "io-util", "rt", "rt-multi-thread", "macros", "time", "sync"] }
+# BATCH-111：真实驱动端到端（redis-rs 是 Redis 生态 Rust 侧的主流客户端）
+redis = { version = "0.27", features = ["tokio-comp"] }
+
+
