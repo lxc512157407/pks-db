@@ -3496,6 +3496,13 @@ fn jsonb_build_object_impl(args: &[datafusion::scalar::ScalarValue]) -> Result<d
             ScalarValue::Int64(Some(i)) => Some(i.to_string()),
             ScalarValue::Float64(Some(f)) => Some(format!("{f}")),
             ScalarValue::Boolean(b) => b.map(|b| b.to_string()),
+            // plan65 S10：NULL 值合法（同 json_build_object；无类型/带类型
+            // NULL 都渲染 JSON null）。
+            ScalarValue::Null
+            | ScalarValue::Int64(None)
+            | ScalarValue::Int32(None)
+            | ScalarValue::Float64(None)
+            | ScalarValue::Boolean(None) => None,
             other => {
                 return Err(udf_impl::exec_error(format!(
                     "jsonb_build_object value must be text/number/boolean (got {other:?})"
@@ -3594,6 +3601,13 @@ fn json_build_object_impl(args: &[datafusion::scalar::ScalarValue]) -> Result<da
             ScalarValue::Int64(Some(i)) => Some(i.to_string()),
             ScalarValue::Float64(Some(f)) => Some(format!("{f}")),
             ScalarValue::Boolean(b) => b.map(|b| b.to_string()),
+            // plan65 S10：NULL 值合法（PG `json_build_object('a', NULL)` →
+            // `{"a" : null}`）；此前落 other 报错。各类带类型 NULL 同口径。
+            ScalarValue::Null
+            | ScalarValue::Int64(None)
+            | ScalarValue::Int32(None)
+            | ScalarValue::Float64(None)
+            | ScalarValue::Boolean(None) => None,
             other => {
                 return Err(udf_impl::exec_error(format!(
                     "json_build_object value must be text/number/boolean (got {other:?})"

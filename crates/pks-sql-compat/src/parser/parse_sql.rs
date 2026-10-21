@@ -42,6 +42,9 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     // 改写为 `col = pks_jsonb_subscript_set(col, sub, v)`；下标**读**仍由
     // router/df_jsonop 的 AST 改写处理。
     let sql = super::rewrite_jsonb_subscript::rewrite_jsonb_subscript_assign(&sql);
+    // ④-e `json[b]_build_array/object(VARIADIC …)` 展开（plan65 S10）：
+    // sqlparser 不认 VARIADIC 前缀；按 PG 数组文本拍平/类型化后逐元素展开。
+    let sql = super::rewrite_variadic::rewrite_variadic(&sql);
     // ④ GENERATED ... AS IDENTITY (opts) 括号内选项顺序归一（BATCH-99）：
     // sqlparser 的 sequence 选项解析是单遍顺序匹配，`start with 7 increment
     // by 5` 因 START 在前报 "Expected: ), found: increment"——重排为解析器

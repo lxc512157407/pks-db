@@ -819,6 +819,46 @@ pks-datafusion --lib` 0 error；v19 json/jsonb 对拍如上。
 **验证**：`cargo check -p pks-datafusion --lib` 0 error；v19 json/jsonb
 对拍如上；`jsonb #-`/`||` 逐条按 expected 手算核对。
 
+### 2026-10-21 S10 `VARIADIC` 数组实参：字面量常量折叠 + DF 文本重渲染
+
+**问题链（两截，缺一不通）**：
+1. sqlparser 0.62 不认 `VARIADIC` 前缀——`json_build_array(VARIADIC '{}'::text[])`
+   parse 期报 `Expected: ), found: '{…}'`（json/jsonb 各 8 条 query）。
+2. **更深的一截**：DF 兜底路径消费的是**原始 SQL 文本**（route.rs:3722
+   `ctx.sql(&effective_sql)`，`effective_sql` 只过 UDF 内联），parse_sql 的
+   文本改写只影响 AST——单改文本层，DF 仍用含 VARIADIC 的原文解析必炸
+   （本轮实测：文本改写生效但 0 收益，`[variadic-probe]` 打印证明改写已跑）。
+
+**实施**：
+- 新增 `parser/rewrite_variadic.rs`（8 个单测，parse 前文本层）：
+  ①字面量数组 `'{{1,4},{2,5}}'::<类型>[]` → **常量折叠成 JSON 文本字面量**
+  （PG 数组按行主序拍平；text 类型元素 JSON 串化、数值类型裸输出；对象
+  按 json `"k" : v` / jsonb `"k": v` 两种渲染口径；空数组 → `[]`/`{}`）；
+  ②`ARRAY[...]`（已被前置改写为 `make_array(…)`）→ 拼接其元素实参；
+  ③`VARIADIC NULL::type[]` → 整个调用替换 `NULL`（PG 语义）。
+- `route.rs`：新增 `variadic_buf`——原文含 `VARIADIC` 且 AST 解析成功时，
+  用 `stmt.to_string()` 重渲染文本（与 PIVOT/df_compat 同款"AST 与文本
+  同源"纪律），补上第二截。
+- `jsonpath_functions.rs`：`json[b]_build_object` 的**值位**接受 NULL
+  （`{"a" : null}`；此前落 other 报错，json.slt:1599 / 1615 实锚）。
+
+**效果**（v19 语料，`slt-ledger-s9b` → `slt-ledger-s10d`）：
+
+| 文件 | 前 | 后 |
+|:--|--:|--:|
+| json.slt queries | 95 pass / 251（ee 64） | **108 / 251（ee 51）** |
+| jsonb.slt queries | 366 / 639（ee 67） | **379 / 639（ee 54）** |
+| json.slt statements | 155 / 14 | **157 / 12** |
+| jsonb.slt statements | 309 / 18 | **311 / 16** |
+| 合计 | 461 pass / 890 | **487 pass / 890（+26）** |
+
+`VARIADIC` 指纹清零（8 条 query + NULL 形态全过）；其余 `json_build_*`
+非 VARIADIC 面（嵌套对象/raw-json 空格差）仍挂在 mismatch 类，另批。
+
+**验证**：`rewrite_variadic` 单测 8/8（含端到端 `parse_sql` 4 形态）；
+`cargo check -p pks-datafusion --lib` 0 error；v19 json/jsonb 对拍如上。
+
+
 
 
 

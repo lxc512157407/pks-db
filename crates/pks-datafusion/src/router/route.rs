@@ -949,6 +949,23 @@ impl PksSqlRouter {
             None => (sql, stmt),
         };
 
+        // ===== VARIADIC 展开后的文本重渲染（plan65 S10）=====
+        // parse_sql 已把 `json[b]_build_array/object(VARIADIC '…'::type[])`
+        // 展开成逐元素实参的 AST；但 DF 兜底消费的是**原文本**（仍含
+        // VARIADIC，DF 解析必炸）。命中时改用 AST 重渲染文本（与 PIVOT /
+        // df_compat 同款"AST 与文本同源"纪律）。
+        let variadic_buf: Option<(String, sqlparser::ast::Statement)> = match stmt {
+            Some(s) if sql.to_ascii_uppercase().contains("VARIADIC") => Some((
+                super::df_compat::sanitize_rendered_sql(&s.to_string()),
+                s.clone(),
+            )),
+            _ => None,
+        };
+        let (sql, stmt): (&str, Option<&sqlparser::ast::Statement>) = match &variadic_buf {
+            Some((s, st)) => (s.as_str(), Some(st)),
+            None => (sql, stmt),
+        };
+
         // ===== DF 兼容形态改写（B 轨速赢，2026-10-04）=====
         // SQLite 宽松形态 → DF 可执行形态：①SELECT 输出列撞名（SQLite/MySQL/PG
         // 均允许，SLT 比值不比名）→ 撞名项加 `__pks_dupN` 后缀；②一元 `+` 全类型
