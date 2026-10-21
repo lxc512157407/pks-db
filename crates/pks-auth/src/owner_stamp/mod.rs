@@ -144,6 +144,9 @@ pub fn owner_field_def() -> FieldDef {
         default_expr: None,
         indexed: false,
         zone_map: true,
+        // json_gin：FieldDef 新增字段（同事 WIP 的附带破坏点，最小补齐解构建；
+        // 归属列非 JSON 列，恒 false）
+        json_gin: false,
         embed: false,
         max_length: None,
         auto_increment: false,
