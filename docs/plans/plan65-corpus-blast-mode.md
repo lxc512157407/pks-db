@@ -863,14 +863,16 @@ pks-datafusion --lib` 0 error；v19 json/jsonb 对拍如上。
 （15,042 stmt ok，1,972 pass / 26.0%）**+11 stmt ok / +93 query pass
 （+1.3pp）**，S9+S10 合计。
 
-**待入账（工作区已实现，因共享文件被他窗口 staged 暂缓提交）**：
-`to_json` 时间面三修——①纳秒历元误当微秒（2014 → 46374 年，真 bug）；
-②时间/日期输出未加 JSON 引号（`to_json(timestamp …)` 应为
-`"…T…"`）；③timestamptz 缺会话时区偏移（`+10:30` 后缀，固定偏移；
-命名时区历史 DST 未建模挂账）。实测 json.slt query 113/251（+5）、
-jsonb.slt 384/639（+5），合计 +10 pass；上表 s10-full 已含此效果。
-另：`date 'Infinity'` 按域端点哨兵（9999-12-31）识别为 `"infinity"`
-（真值 9999-12-31 不可分——挂账）。
+**S10b 已入账（c6ab125b7）**：`to_json` 时间面三修——①纳秒历元误当微秒
+（2014 → 46374 年，真 bug）；②时间/日期输出未加 JSON 引号
+（`to_json(timestamp …)` 应为 `"…T…"`）；③timestamptz 缺会话时区偏移
+（`+10:30` 后缀，固定偏移；命名时区历史 DST 未建模挂账）。实测
+json.slt query 113/251（+5）、jsonb.slt 384/639（+5），合计 +10 pass；
+上表 s10-full 已含此效果。另：`date 'Infinity'` 按域端点哨兵
+（9999-12-31）识别为 `"infinity"`（真值 9999-12-31 不可分——挂账）。
+（提交过程注记：该修复在共享文件 `jsonb_functions.rs`，其 staged 区被
+他窗口占用——用 detached worktree 生成独立提交后 update-ref 前移 master，
+主工作区索引随后归一，未触碰他窗口暂存内容。）
 
 
 
