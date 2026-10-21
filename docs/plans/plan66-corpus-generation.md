@@ -128,7 +128,7 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 | **S3** | C DSQP 矩阵：读己写/回滚/保存点/错误码/记忆/图 六组不变量 | ✅ 2026-10-21（`tests/dsqp_op_matrix.rs` 30 全绿；发现入 BATCH-112：BulkUpsert 数组漏写已修） |
 | **S4** | A2 变换推导 + A3 方言白名单 | ✅ 2026-10-21（pairs_v4 17 query 全绿；探测发现入 BATCH-114：MySQL LIMIT 逗号分页静默全表返回已修） |
 | **S5** | D 场景集（混合/时间旅行/钩子/国密/双方言/多形态） | ✅ 2026-10-21（证据见 §六：4 驱动测试 7/7 全绿 + 4 场景 SLT 入库 `corpus/pks-native/scenario/`；route.rs KNN + runner dual_dialect 修复；夜巡 @all 递归覆盖） |
-| **S6** | 文档收口：spec §4.4 更新生成器清单；plan65 §七 互引 | doc-link / repo-registry 绿 |
+| **S6** | 文档收口：spec §4.4 更新生成器清单；plan65 §七 互引 | ✅ 2026-10-22（spec §4.4 D 项落地 + §5 目录补 `scenario/`；plan65 §七 互引强化；doc-link 绿） |
 
 ## 五、风险与边界
 
@@ -295,7 +295,20 @@ A2 全量 SELECT 变换生成器化（当前手写对，机械化生成按 §四
 
 **验证**（2026-10-21，本机，`--features datafusion-integration,distributed,crypto-gm`）：4 驱动测试 **7/7 全绿**；4 场景 SLT 入库 `corpus/pks-native/scenario/`（夜巡 `pks_native @all` 经 `collect_tests` 递归覆盖子目录，护栏 `SLT_EXPECT_FILES` 未设故不误报）；`cargo check --lib` 绿。提交：`f6cf47f`（路径隔离 plumbing，10 文件，不夹带工作树其他改动）。
 
-**边界**：route.rs KNN 扩面（更多向量算子双入口一致性）待后续；S6 spec/plan65 文档互引收口单列。
+**边界**：route.rs KNN 扩面（更多向量算子双入口一致性）待后续。
+
+### S6 · 文档收口（2026-10-22 落地）
+
+闭环 plan66 全部切片的文档一致性——三处更新：
+
+1. **spec §4.4 生成器清单**：D 场景集项由规划态标记为 ✅ 落地，补 4 驱动测试 + 4 场景
+   语料路径与 oracle 纪律（无引擎自存期望）；
+2. **spec §5 目录组织**：`corpus/pks-native/` 补 `scenario/` 子目录（S5 手写场景语料，
+   与 `variant/` 生成器隔离）；
+3. **plan65 §七 互引**：强化"配套 plan66"段落，补"截至 2026-10-21 plan66 S1–S5 全落地"
+   对齐说明，与 plan65 S1–S4 外来语料爆破形成互补闭环。
+
+plan66 与 plan65 的双向互引现完整（plan66 顶部关系说明 + 本条；plan65 §七 互引段）。
 
 ### S1 期间发现：DSQP 自动 JOIN（图路径）无跨路径覆盖（S3 扩面项）
 

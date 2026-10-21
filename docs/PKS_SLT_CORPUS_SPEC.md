@@ -285,7 +285,12 @@ bug → 修 → 语料固化，SLT 层（黑盒、跨构建长期跑）与 Rust 
   的第二半仍待做。首跑发现入 `docs/audit/BATCH-112.md`（BulkUpsert 数组
   静默漏写已修）。
 - D **场景集**：向量混合 / AS OF / 钩子（RLS/脱敏/审计/CDC）/ 国密 / 双方言 /
-  多形态双入口对拍；手写骨架 + 参数域排列。
+  多形态双入口对拍；**已落地（2026-10-21，✅）** 手写骨架 + 参数域排列 +
+  双入口驱动测试对拍：`tests/scenario_*_tests.rs` 共 4 文件（crypto_gm 4 / hook_matrix
+  1 / multiform 1 / time_travel 1，**7/7 全绿**）+ 4 条手工场景语料入库
+  `corpus/pks-native/scenario/`（vector_hybrid / asof_time_travel / rls_policy_sql /
+  dual_dialect）；oracle 仍为手工推导 / 密码学标准向量 / 双通道差分，**无引擎自存期望**；
+  配套 route.rs KNN 双入口路由 + slt_corpus_runner dual_dialect 修复（见 plan66 §六）。
 - **oracle 纪律**：本节四要素（基线全绿才落盘、头部自标注、整值过滤）与
   plan66 三 oracle 规则（变形关系/双通道差分/变换推导）同时适用；**禁止**引擎
   输出自存期望。
@@ -303,6 +308,7 @@ corpus/
 │   ├── integration/       # 端到端场景（join_cte.slt：JOIN/子查询/CTE/UNION）
 │   ├── variant/           # 自动生成变体语料（§4.4 生成器产物，只进 sweep，不手改）
 │   ├── differential/      # 双通道差分语料（plan66 A1 生成产物：A=DSQP/B=DF 共享期望块 + 路由 pin，只进 sweep，不手改）
+│   ├── scenario/          # S5 场景集语料（手写骨架 + 参数域，driver 测试双入口对拍；与 variant/ 隔离，不进生成器）
 │   └── (vector/ 未建)     # ⚠️ SQL 层无 vector 语法（sql_compat 零支持），待引擎落地；
 │                          #    不建占位目录（空目录毒化 sweep 台账）
 ├── pg-regress-slt-norm/   # 外部转换语料（PG regress）
