@@ -753,6 +753,43 @@ v19 语料上该族已作为 query 校验面运行：下标相关失败指纹只
 **验证**：`cargo check -p pks-datafusion --lib` 0 error；v18 语料
 json/jsonb 对拍如上；v19 全量（`s7b-full`）下标族失败指纹 0。
 
+### 2026-10-21 S8b UPDATE 下标赋值：文本改写 + 路径版 UDF
+
+**问题**：sqlparser 的 `UPDATE … SET` 目标只接受标识符，`set col['k'] = v`
+在 parse 期就报 `Expected: =, found: [`（35 条，含链式 `col['a'][0]['b']`）。
+
+**实施**：
+- 新增 `parser/rewrite_jsonb_subscript.rs`（parse 前文本层，5 个单测）：
+  UPDATE 的 SET 列表按顶层逗号切分，目标 `col[s1][s2]…` 逐段展开为
+  `col = pks_jsonb_subscript_set_path(col, s1, s2, …, rhs)`；引号/括号/注释
+  感知，`WHERE` 里的下标读不碰（由 df_jsonop AST 改写负责），普通赋值/
+  多列 SET 零扰动。接在 `rewrite_lateral` 之后（`parse_sql.rs`）。
+- `jsonb_functions.rs`：`jsonb_subscript_set_path_impl`——末参为值、其余为
+  路径元素；递归 `set_at`：对象按文本 key / 整数按十进制 key；数组 0 基、
+  负下标从尾、正越界补 null、负越界报错；路径穿过标量报
+  `cannot replace existing key … scalar`；SQL NULL 源列按首元素类型种子
+  （文本→`{}`、整数→`[]`），JSON `null`/标量根同样报错；NULL 下标报错；
+  value 文本按 JSON 解析、SQL NULL → JSON null。`external.rs` 注册。
+
+**效果**（v19 语料，`s7b-full` → `slt-ledger-s8b2`）：
+
+| 文件 | 前 | 后 |
+|:--|--:|--:|
+| jsonb.slt statements | 279 ok / 49 err | **303 / 24（+24）** |
+| jsonb.slt queries | 310 pass / 639 | **311 / 639** |
+| json.slt | 149 / 20（不变） | 149 / 20 |
+
+UPDATE 下标族残余 **1 条**（jsonb.slt:4064 `set test_json[0]='1'`）：
+同一语句在 PG 语料里出现两次（首次成功 / 后次源列为 JSON `null` 报错），
+生成器的重复语句处置只对"有期望块"的出现登记，首次（无 psql 输出）未入
+dup 集，故末次 ERROR 覆盖成 `statement error`——属语料分类缺陷，引擎行为
+与 PG 首次出现一致。彻底修需改 dup 登记（无输出回显也记 success）并再全量
+重生成，挂账（影响面 1 条，暂不为它做 v20）。
+
+**验证**：`rewrite_jsonb_subscript` 单测 5/5；`cargo check -p
+pks-datafusion --lib` 0 error；v19 json/jsonb 对拍如上。
+
+
 
 
 

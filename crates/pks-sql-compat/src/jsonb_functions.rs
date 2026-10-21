@@ -1055,6 +1055,204 @@ pub fn jsonb_subscript_get_udf() -> ScalarUDF {
     ))
 }
 
+/// plan65 S8b：jsonb 下标赋值（含链式路径）的承载。parse 前文本改写产出
+/// `col = pks_jsonb_subscript_set_path(col, sub1, …, subN, value)`（末参恒为值）。
+///
+/// PG 语义（expected/jsonb.out 下标赋值段逐条对读）：
+/// - 文本下标：对象按 key；整数下标：对象按十进制 key，数组按 0 基下标；
+/// - 数组正越界 → 补 null 到该下标；负下标从尾，负越界 → 错误；
+/// - 源列 **SQL NULL** → 按首元素类型种子空容器；JSON `null` / 标量根 → 错误
+///   （`cannot replace existing key … scalar`）；路径穿过标量同样错误；
+/// - NULL 下标 → 错误；value 文本按 JSON 解析（`'1'`→1、`'"t"'`→"t"`）；
+///   SQL NULL → JSON null。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_subscript_set_path_impl(
+    args: &[ScalarValue],
+) -> Result<ScalarValue, DataFusionError> {
+    enum Sub {
+        Text(String),
+        Int(i64),
+    }
+    fn text_of(v: &ScalarValue) -> Option<&str> {
+        match v {
+            ScalarValue::Utf8(Some(s))
+            | ScalarValue::LargeUtf8(Some(s))
+            | ScalarValue::Utf8View(Some(s)) => Some(s),
+            _ => None,
+        }
+    }
+    fn parse_sub(v: &ScalarValue) -> Result<Sub, DataFusionError> {
+        match v {
+            ScalarValue::Utf8(Some(s))
+            | ScalarValue::LargeUtf8(Some(s))
+            | ScalarValue::Utf8View(Some(s)) => Ok(Sub::Text(s.clone())),
+            ScalarValue::Int64(Some(i)) => Ok(Sub::Int(*i)),
+            ScalarValue::Int32(Some(i)) => Ok(Sub::Int(*i as i64)),
+            ScalarValue::UInt32(Some(i)) => Ok(Sub::Int(*i as i64)),
+            ScalarValue::UInt64(Some(i)) => Ok(Sub::Int(*i as i64)),
+            ScalarValue::Null
+            | ScalarValue::Utf8(None)
+            | ScalarValue::LargeUtf8(None)
+            | ScalarValue::Utf8View(None)
+            | ScalarValue::Int64(None)
+            | ScalarValue::Int32(None)
+            | ScalarValue::UInt32(None)
+            | ScalarValue::UInt64(None) => Err(exec_error(
+                "jsonb subscript in assignment must not be null".to_string(),
+            )),
+            other => Err(exec_error(format!(
+                "jsonb subscript type {} is not supported",
+                other.data_type()
+            ))),
+        }
+    }
+    fn scalar_to_json(v: &ScalarValue) -> serde_json::Value {
+        match v {
+            ScalarValue::Utf8(Some(s))
+            | ScalarValue::LargeUtf8(Some(s))
+            | ScalarValue::Utf8View(Some(s)) => serde_json::from_str(s)
+                .unwrap_or_else(|_| serde_json::Value::String(s.clone())),
+            ScalarValue::Int64(Some(i)) => serde_json::Value::Number((*i).into()),
+            ScalarValue::Int32(Some(i)) => serde_json::Value::Number((*i as i64).into()),
+            ScalarValue::UInt64(Some(i)) => serde_json::Value::Number((*i).into()),
+            ScalarValue::UInt32(Some(i)) => serde_json::Value::Number((*i as i64).into()),
+            ScalarValue::Float64(Some(f)) => serde_json::Number::from_f64(*f)
+                .map(serde_json::Value::Number)
+                .unwrap_or(serde_json::Value::Null),
+            ScalarValue::Boolean(Some(b)) => serde_json::Value::Bool(*b),
+            _ => serde_json::Value::Null,
+        }
+    }
+    fn seed(sub: &Sub) -> serde_json::Value {
+        match sub {
+            Sub::Int(_) => serde_json::Value::Array(vec![]),
+            Sub::Text(_) => serde_json::Value::Object(Default::default()),
+        }
+    }
+    const SCALAR_ERR: &str = "cannot replace existing key: The path assumes key is a composite object, but it is a scalar value.";
+    fn set_array_at(
+        a: &mut Vec<serde_json::Value>,
+        i: i64,
+        rest: &[Sub],
+        val: serde_json::Value,
+    ) -> Result<(), DataFusionError> {
+        let len = a.len() as i64;
+        let idx = if i < 0 { len + i } else { i };
+        if idx < 0 {
+            return Err(exec_error(format!(
+                "path element at position 1 is out of range: {i}"
+            )));
+        }
+        if idx as usize >= a.len() {
+            a.resize(idx as usize + 1, serde_json::Value::Null);
+        }
+        if rest.is_empty() {
+            a[idx as usize] = val;
+            return Ok(());
+        }
+        let e = &mut a[idx as usize];
+        if e.is_null() {
+            *e = seed(&rest[0]);
+        }
+        if !(e.is_object() || e.is_array()) {
+            return Err(exec_error(SCALAR_ERR.to_string()));
+        }
+        set_at(e, rest, val)
+    }
+    fn set_at(
+        node: &mut serde_json::Value,
+        subs: &[Sub],
+        val: serde_json::Value,
+    ) -> Result<(), DataFusionError> {
+        let (first, rest) = subs.split_first().expect("path 非空");
+        match (node, first) {
+            (serde_json::Value::Object(m), Sub::Text(k)) => {
+                if rest.is_empty() {
+                    m.insert(k.clone(), val);
+                    return Ok(());
+                }
+                let e = m.entry(k.clone()).or_insert_with(|| seed(&rest[0]));
+                if e.is_null() {
+                    *e = seed(&rest[0]);
+                }
+                if !(e.is_object() || e.is_array()) {
+                    return Err(exec_error(SCALAR_ERR.to_string()));
+                }
+                set_at(e, rest, val)
+            }
+            (serde_json::Value::Object(m), Sub::Int(i)) => {
+                let k = i.to_string();
+                if rest.is_empty() {
+                    m.insert(k, val);
+                    return Ok(());
+                }
+                let e = m.entry(k).or_insert_with(|| seed(&rest[0]));
+                if e.is_null() {
+                    *e = seed(&rest[0]);
+                }
+                if !(e.is_object() || e.is_array()) {
+                    return Err(exec_error(SCALAR_ERR.to_string()));
+                }
+                set_at(e, rest, val)
+            }
+            (serde_json::Value::Array(a), Sub::Int(i)) => set_array_at(a, *i, rest, val),
+            (serde_json::Value::Array(a), Sub::Text(k)) => {
+                let i = k.trim().parse::<i64>().map_err(|_| {
+                    exec_error(format!(
+                        "jsonb subscript type text is not supported on array: {k}"
+                    ))
+                })?;
+                set_array_at(a, i, rest, val)
+            }
+            _ => Err(exec_error(SCALAR_ERR.to_string())),
+        }
+    }
+
+    if args.len() < 3 {
+        return Err(exec_error(
+            "pks_jsonb_subscript_set_path requires (source, sub…, value)".to_string(),
+        ));
+    }
+    let col = args.first().and_then(text_of);
+    let subs: Vec<Sub> = args[1..args.len() - 1]
+        .iter()
+        .map(parse_sub)
+        .collect::<Result<_, _>>()?;
+    let val = args
+        .last()
+        .map(scalar_to_json)
+        .unwrap_or(serde_json::Value::Null);
+    let sql_null = match col {
+        Some(s) => s.trim().is_empty(),
+        None => true,
+    };
+    let mut root = if sql_null {
+        seed(&subs[0])
+    } else {
+        let parsed: serde_json::Value = serde_json::from_str(col.expect("非 SQL NULL"))
+            .map_err(|e| exec_error(format!("invalid input syntax for type json: {e}")))?;
+        if parsed.is_null() {
+            // JSON null 是标量（与 SQL NULL 不同）：不可作为路径容器。
+            return Err(exec_error(SCALAR_ERR.to_string()));
+        }
+        parsed
+    };
+    set_at(&mut root, &subs, val)?;
+    Ok(ScalarValue::Utf8(Some(crate::jsonpath_functions::render_pg_jsonb(
+        &root,
+    ))))
+}
+
+/// `pks_jsonb_subscript_set_path` UDF 构造器（external.rs 注册）。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_subscript_set_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+        "pks_jsonb_subscript_set_path",
+        jsonb_subscript_set_path_impl,
+        Signature::variadic_any(Volatility::Immutable),
+    ))
+}
+
 #[cfg(feature = "datafusion-integration")]
 pub fn json_path_get_udf() -> ScalarUDF {
     ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(

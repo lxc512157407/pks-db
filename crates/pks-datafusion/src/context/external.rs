@@ -218,6 +218,10 @@ impl PksSessionContext {
         ctx.register_udf(
             crate::sql_compat::jsonb_functions::jsonb_subscript_get_udf(),
         );
+        // plan65 S8b：UPDATE 下标赋值（parse 前文本改写产出本 UDF 调用）。
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_subscript_set_udf(),
+        );
         ctx.register_udf(create_json_path_get_udf().expect("json_path_get_udf"));
         ctx.register_udf(create_json_path_get_text_udf().expect(
             "json_path_get_text_udf",

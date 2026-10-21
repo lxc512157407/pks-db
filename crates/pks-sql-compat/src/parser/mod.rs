@@ -8,6 +8,7 @@ use sqlparser::parser::Parser;
 
 pub mod rewrite_identity_options;
 pub mod rewrite_insert_overriding;
+pub mod rewrite_jsonb_subscript;
 pub mod rewrite_pg_fulltext;
 pub mod rewrite_lateral;
 pub mod dialect;
@@ -31,6 +32,7 @@ pub use parse_sql::*;
 pub use rewrite_copy::*;
 pub use rewrite_files::*;
 pub use rewrite_frame_exclude::*;
+pub use rewrite_jsonb_subscript::*;
 pub use rewrite_match_against::*;
 pub use rewrite_mode_within_group::*;
 pub use rewrite_numeric_special::*;

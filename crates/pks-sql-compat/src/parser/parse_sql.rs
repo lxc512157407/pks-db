@@ -37,6 +37,11 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     // ④-c LATERAL 兜底改写（批次 A，2026-10-21）：剥 LATERAL 关键字，复用 PKS 已有
     // 派生表连接 / FROM 列表 SRF 支持；相关列彻底解等 DF 上游（审计 §七）。
     let sql = super::rewrite_lateral::rewrite_lateral(&sql);
+    // ④-d UPDATE 的 jsonb 下标赋值（plan65 S8b）：sqlparser 的 SET 目标
+    // 不接受下标（`set col['k'] = v` 报 Expected: =, found: [）——文本层
+    // 改写为 `col = pks_jsonb_subscript_set(col, sub, v)`；下标**读**仍由
+    // router/df_jsonop 的 AST 改写处理。
+    let sql = super::rewrite_jsonb_subscript::rewrite_jsonb_subscript_assign(&sql);
     // ④ GENERATED ... AS IDENTITY (opts) 括号内选项顺序归一（BATCH-99）：
     // sqlparser 的 sequence 选项解析是单遍顺序匹配，`start with 7 increment
     // by 5` 因 START 在前报 "Expected: ), found: increment"——重排为解析器
