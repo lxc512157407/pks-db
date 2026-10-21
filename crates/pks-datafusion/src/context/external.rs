@@ -383,6 +383,9 @@ impl PksSessionContext {
         ctx.register_udf(create_jsonb_strip_nulls_udf().expect("jsonb_strip_nulls_udf"));
         ctx.register_udf(create_json_object_udf().expect("json_object_udf"));
         ctx.register_udf(create_jsonb_object_udf().expect("jsonb_object_udf"));
+        // plan65 S13：json[b]_object_agg 聚合（PG 语义 UDAF：插入序、NULL key
+        // 跳过、json/jsonb 两种输出格式；实现见 pg_json_agg.rs 文件头）。
+        crate::datafusion::pg_json_agg::register_pg_json_object_aggs(ctx);
         ctx.register_udf(create_jsonb_pretty_udf().expect("jsonb_pretty_udf"));
         // plan63 批 H：`jsonb_path_query_tz` 拆独立 UDF（原批 D with_aliases
         // 零包装收编）——时区语境真实分叉：time↔timetz 跨型比较仅 `_tz`

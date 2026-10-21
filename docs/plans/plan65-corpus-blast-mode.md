@@ -958,3 +958,62 @@ Arrow **Nanosecond cast 域上限是 2262-04-11**（`Overflow converting
 
 **验证**：`cargo check -p pks-common` / 测试目标全编译 0 error；v19
 json/jsonb 对拍 +8；时间域五文件回归对拍无退化。
+
+### 2026-10-21 S13：`json[b]_object_agg` 聚合补齐——UDAF 三语义（插入序/NULL key 跳过/两输出格式）
+
+**背景**：v19 json/jsonb 错误榜排除全文检索族（他窗口施工面，
+`ts_headline`/`json[b]_to_tsvector` 48 条）后的第一梯队：
+`Invalid function 'jsonb_object_agg'` 5 条 + `'json_object_agg'` 3 条 = 8 条
+query；另 1 条 `statement error`（`jsonb_object_agg(NULL, '{"a":1}')`）。
+全仓零实现，DF 55 无对应内置聚合。
+
+**实现**（`pks-datafusion/src/pg_json_agg.rs`，注册于 external.rs 的
+json 函数族注册段）：`AggregateUDFImpl` 双变体（`jsonb` 开关），
+Accumulator 按批收 (key_text, value_json) 对，state 双 `List<Utf8>`
+（keys/values）可 merge：
+- **key**：任意标量 cast 文本；key 为 NULL 的**行跳过**（`jsonb.slt:1214`
+  实锚：插 name=NULL 行后输出不变）；零有效对（空输入/全 NULL key）→ NULL；
+- **value**：NULL → `null`；数值/布尔 → JSON 字面量（非有限浮点带引号，
+  `to_json('NaN'::float8)` 口径）；文本**合法 JSON 透传**否则字符串字面量
+  （同 jsonb_build_object 的 S10 启发式，见诚实边界）；
+- **空参多态解析**：key 实参静态类型为 Null（裸 `NULL` 字面量）时
+  planning 期报 `could not determine polymorphic type because input has type
+  unknown`——对齐 PG 的 `jsonb.slt:1185` statement error（PG 在函数解析期
+  炸，DF 无多态 any，按类型等价判定）；
+- **DISTINCT**：DF 对 UDAF 不下推执行器级去重，累加器按 (key,value) 对
+  自行去重（`jsonb.slt:1219` 实锚）；
+- **输出格式两类型分叉**：jsonb → `{"k": v, …}` 紧凑花括号（value 若为
+  合法 JSON 再经 `render_pg_jsonb` 归一化）；json → `{ "k" : v, … }`
+  花括号内侧空格 + `" : "`（PG `json_object_agg_finalfn` 的
+  `appendStringInfoString("{ ")` 口径），value 原样透传。
+
+**效果**（v19 语料，`D:/pks-tmp-ledgers/s11c` → `target/slt-ledger-s13`）：
+
+| 文件 | query pass 前 | 后 |
+|:--|--:|--:|
+| json.slt | 117 / 251 | **120 / 251** |
+| jsonb.slt | 388 / 639 | **393 / 639** |
+| 合计 | 505 / 890（exec_err 97） | **513 / 890（exec_err 89）** |
+
+result_mismatch 288 前后不变；statements 468 ok / 28 err 不变（含
+`jsonb_object_agg(NULL, …)` 的 statement error 仍按期望报错，只是从
+`Invalid function` 换成 PG 同口径消息）。
+
+**回归**：时间域五文件（timestamp/timestamptz/horology/date/interval）与
+S12 基线 `D:/pks-tmp-ledgers/s11-regr` **逐项完全一致**（8/74/31/76/55）。
+
+**验证**：`pg_json_agg` 单测 7/7（基础/null key 跳过/全 NULL key → NULL/
+DISTINCT 去重/两格式/嵌套透传/state-merge 往返）；`cargo check -p
+pks-datafusion --lib --features sql-compat` 0 error。
+
+**诚实边界**：引擎层 json/jsonb 统一 Arrow Utf8，聚合内无法区分「json 列」
+与「text 列」——value 用「合法 JSON 透传，否则字符串」启发式（与
+jsonb_build_object 同款既定口径）：text 列恰好是合法 JSON 文本时会被当
+JSON 透传（PG `to_json(text)` 应加引号），语料无该形态。DISTINCT 去重键是
+渲染后的 (key,value) 文本对，与 PG 的值语义去重等价（无语料区分）。
+
+**测量口径注记**：本轮首次探测漏设 `SLT_BOOL_STYLE=tf`，布尔按默认
+`1/0` 渲染导致 127 条 `expected [t/f] got [1/0]` 假 mismatch（pass
+505→378 的假回归）；PG regress pinned 语料必须带 `SLT_BOOL_STYLE=tf`
+（该开关同时把 NULL 单元格渲染为空串，缺它会连带 `pg_input_error_info`
+空列形态翻车）。后续对拍一律显式带此变量。
