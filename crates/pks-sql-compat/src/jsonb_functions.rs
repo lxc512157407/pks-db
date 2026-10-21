@@ -964,6 +964,97 @@ pub fn json_get_text_udf() -> ScalarUDF {
     ))
 }
 
+/// plan65 S8：jsonb 下标读取 `x[sub]`（PG 语义，df_jsonop 改写目标）。
+///
+/// - 对象：文本下标按 key；整数下标按十进制 key（`{"0":1}` 可被 `[0]` 取到）。
+/// - 数组：整数下标 **0 基**、负下标从尾；文本下标可解析为整数时按整数取。
+/// - 对象/数组类型不符、越界、标量根 → NULL；NULL 下标 → NULL。
+/// - 非整数数值下标（`[1.0]`）→ 错误（PG `subscript type numeric is not
+///   supported`，语料 :4863 期望 error）。
+/// - 输出按 PG jsonb 渲染（字符串带引号：`"c"`）。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_subscript_get_impl(
+    args: &[ScalarValue],
+) -> Result<ScalarValue, DataFusionError> {
+    enum Sub {
+        Text(String),
+        Int(i64),
+    }
+    let base = match args.first() {
+        Some(ScalarValue::Utf8(Some(s)))
+        | Some(ScalarValue::LargeUtf8(Some(s)))
+        | Some(ScalarValue::Utf8View(Some(s))) => s.as_str(),
+        _ => return Ok(ScalarValue::Utf8(None)),
+    };
+    let sub = match args.get(1) {
+        Some(ScalarValue::Utf8(Some(s)))
+        | Some(ScalarValue::LargeUtf8(Some(s)))
+        | Some(ScalarValue::Utf8View(Some(s))) => Sub::Text(s.clone()),
+        Some(ScalarValue::Int64(Some(i))) => Sub::Int(*i),
+        Some(ScalarValue::Int32(Some(i))) => Sub::Int(*i as i64),
+        Some(ScalarValue::UInt32(Some(i))) => Sub::Int(*i as i64),
+        Some(ScalarValue::UInt64(Some(i))) => Sub::Int(*i as i64),
+        Some(ScalarValue::Null)
+        | Some(ScalarValue::Utf8(None))
+        | Some(ScalarValue::LargeUtf8(None))
+        | Some(ScalarValue::Utf8View(None))
+        | Some(ScalarValue::Int64(None))
+        | Some(ScalarValue::Int32(None))
+        | Some(ScalarValue::UInt32(None))
+        | Some(ScalarValue::UInt64(None))
+        | None => return Ok(ScalarValue::Utf8(None)),
+        Some(other) => {
+            return Err(exec_error(format!(
+                "jsonb subscript type {} is not supported",
+                other.data_type()
+            )))
+        }
+    };
+    let v: serde_json::Value = serde_json::from_str(base)
+        .map_err(|e| exec_error(format!("invalid input syntax for type json: {e}")))?;
+    let picked = match (&v, &sub) {
+        (serde_json::Value::Object(m), Sub::Text(k)) => m.get(k).cloned(),
+        (serde_json::Value::Object(m), Sub::Int(i)) => m.get(&i.to_string()).cloned(),
+        (serde_json::Value::Array(a), Sub::Int(i)) => subscript_array_get(a, *i),
+        (serde_json::Value::Array(a), Sub::Text(k)) => {
+            match k.trim().parse::<i64>() {
+                Ok(i) => subscript_array_get(a, i),
+                Err(_) => None,
+            }
+        }
+        _ => None,
+    };
+    Ok(match picked {
+        Some(j) => ScalarValue::Utf8(Some(crate::jsonpath_functions::render_pg_jsonb(&j))),
+        None => ScalarValue::Utf8(None),
+    })
+}
+
+/// jsonb 数组下标：0 基、负下标从尾、越界 None。
+#[cfg(feature = "datafusion-integration")]
+fn subscript_array_get(
+    a: &[serde_json::Value],
+    i: i64,
+) -> Option<serde_json::Value> {
+    let len = a.len() as i64;
+    let idx = if i < 0 { len + i } else { i };
+    if idx < 0 || idx >= len {
+        None
+    } else {
+        Some(a[idx as usize].clone())
+    }
+}
+
+/// `jsonb_subscript_get` UDF 构造器（external.rs 注册）。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_subscript_get_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+        "jsonb_subscript_get",
+        jsonb_subscript_get_impl,
+        Signature::variadic_any(Volatility::Immutable),
+    ))
+}
+
 #[cfg(feature = "datafusion-integration")]
 pub fn json_path_get_udf() -> ScalarUDF {
     ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(

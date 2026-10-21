@@ -712,6 +712,48 @@ jsonb statements +27），其余为映射修复。S8a 的独立对拍见下一�
 **验证**：同二进制 v18/v19 全量各 ~200s 对拍如上；`parse_expected` 直接
 单测（json/jsonb 键数与下标键抽查）。
 
+### 2026-10-21 S8a jsonb 下标读取：`x[sub]` 改写 + PG 语义 UDF
+
+**语义锚（PG expected/jsonb.out:4803-4970，逐条对读）**：
+- 对象 + 文本下标按 key；对象 + 整数下标按十进制 key（`{"0":…}`）；
+- 数组下标 **0 基**、负下标从尾（`[-2]` 取倒数第二）；文本下标可解析为整数
+  时按整数取（`['1']` → 第 2 个元素）；
+- 越界 / 类型不符 / 标量根 / NULL 下标 → SQL NULL（输出空）；JSON null 元素
+  渲染 `null`；
+- 非整数数值下标（`[1.0]`）→ ERROR（PG `subscript type numeric is not
+  supported`）；切片（`[1:2]`/`[:2]`/`[1:]`/`[:]`）→ ERROR（PG 不支持）。
+
+**为什么以前全红**：sqlparser 0.62 把下标建模为
+`Expr::CompoundFieldAccess { root, access_chain: [AccessExpr::Subscript(…)] }`
+（不是独立 Subscript 表达式）；`::jsonb` cast 被 JSON 家族剥除后，DF 把
+`Utf8[0]` 规划成 `array_element`（13 条），把 `Utf8['k']` 规划成结构体字段
+访问（`Cannot access field … type Utf8 is not Struct`，14 条）。
+
+**实施**：
+- `router/df_jsonop.rs`：`is_jsonish_expr`（cast json/jsonb/**Nested 透看**/
+  json 族函数结果）+ `is_text_key_index`；`rewrite_compound_field_access`
+  把链式下标逐级折成 `jsonb_subscript_get(root, sub)`——**文本键下标总是**
+  改写（PKS 无 map 类型，`x['k']` 只可能是 jsonb 语义），**整数下标仅当
+  根已是 JSON 值**（普通数组 `arr[1]` 保持 DF array_element）；切片/点访问
+  不归本改写。needs/rewrite 双侧触发（含 Nested 根，首版漏看导致整数下标
+  仍全红，二次修）。
+- `jsonb_functions.rs`：`jsonb_subscript_get_impl`（上述语义）+ 构造器；
+  `external.rs` 注册。
+
+**效果**（v18 语料，同代码开关前后）：jsonb.slt statements
+644→**671 ok**（+27，err 239→212）；json.slt 不变（282/109）。中间态留档
+`slt-ledger-s8a`（+17）/`s8a2`（+10，Nested 修复）。
+v19 语料上该族已作为 query 校验面运行：下标相关失败指纹只剩切片 4 条
+（PG 本就报错，生成器误分类挂账），`array_element`/`Cannot access field`
+在下标族清零。
+
+**残余**：UPDATE 写形态 `SET col['k'] = v` 35 条（sqlparser 的 SET 目标
+不接受下标，需文本级改写 → `jsonb_subscript_set`，S8b）。
+
+**验证**：`cargo check -p pks-datafusion --lib` 0 error；v18 语料
+json/jsonb 对拍如上；v19 全量（`s7b-full`）下标族失败指纹 0。
+
+
 
 
 

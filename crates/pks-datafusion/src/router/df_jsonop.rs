@@ -20,10 +20,10 @@
 //! （`parser/mod.rs:3805-3810`），故均可在 PKS 解析。
 
 use sqlparser::ast::{
-    BinaryOperator, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentList,
-    FunctionArguments, Ident, ObjectName, ObjectNamePart, SelectItem, SetExpr, Statement,
-    TableAlias, TableFactor, TableWithJoins, TypedString, Value, Visit, Visitor, VisitorMut,
-    WildcardAdditionalOptions,
+    AccessExpr, BinaryOperator, Expr, Function, FunctionArg, FunctionArgExpr,
+    FunctionArgumentList, FunctionArguments, Ident, ObjectName, ObjectNamePart, SelectItem,
+    SetExpr, Statement, Subscript, TableAlias, TableFactor, TableWithJoins, TypedString, Value,
+    Visit, Visitor, VisitorMut, WildcardAdditionalOptions,
 };
 use std::cell::Cell;
 use std::ops::ControlFlow;
@@ -141,6 +141,56 @@ fn is_record_family_fn(name: &ObjectName) -> bool {
                 .iter()
                 .any(|f| id.value.eq_ignore_ascii_case(f))
     )
+}
+
+/// jsonb 下标（plan65 S8）：`expr[sub]` 的表达式根是否已确定是 JSON 值
+/// （cast 到 json/jsonb，或 json 族函数结果）。列引用无类型信息——文本键
+/// 下标不依赖它（见 `rewrite_compound_field_access`），整数下标才需要。
+fn is_jsonish_expr(e: &Expr) -> bool {
+    match e {
+        Expr::Cast { .. } => json_family_cast(e),
+        // 括号包裹：`('…'::jsonb)[0]` 的 root 可能是 Nested(Cast)。
+        Expr::Nested(inner) => is_jsonish_expr(inner),
+        Expr::Function(f) => matches!(
+            f.name.0.as_slice(),
+            [ObjectNamePart::Identifier(id)] if id.value.to_ascii_lowercase().starts_with("json")
+        ),
+        _ => false,
+    }
+}
+
+/// 下标是否为字符串字面量（`col['key']`，jsonb 语义键；数组不该这么写）。
+fn is_text_key_index(index: &Expr) -> bool {
+    matches!(
+        index,
+        Expr::Value(v) if matches!(&v.value, Value::SingleQuotedString(_))
+    )
+}
+
+/// `root[sub]` / 链式 `root[sub1][sub2]` → 逐级 `jsonb_subscript_get(root, sub)`。
+///
+/// 触发条件（plan65 S8）：文本键下标**总是**改写（PKS 无 map 类型，`x['k']`
+/// 只可能是 jsonb 语义）；整数下标仅当当前根已是 JSON 值（cast/函数）——
+/// 普通数组 `arr[1]` 保持原样交给 DF array_element。切片/点访问不归本改写
+/// （jsonb 切片在 PG 里本就是错，点访问是结构体取字段）。
+fn rewrite_compound_field_access(replaced: &Expr) -> Option<Expr> {
+    let Expr::CompoundFieldAccess { root, access_chain } = replaced else {
+        return None;
+    };
+    if access_chain.is_empty() {
+        return None;
+    }
+    let mut cur = (**root).clone();
+    for acc in access_chain {
+        let AccessExpr::Subscript(Subscript::Index { index }) = acc else {
+            return None;
+        };
+        if !is_text_key_index(index) && !is_jsonish_expr(&cur) {
+            return None;
+        }
+        cur = json_call("jsonb_subscript_get", vec![cur, index.clone()]);
+    }
+    Some(cur)
 }
 
 /// record 族实参内的自定义类型 cast 递归剥除（`NULL::jpop` → `NULL`、
@@ -461,6 +511,20 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
                 self.0.set(true);
                 return ControlFlow::Break(());
             }
+            // plan65 S8：jsonb 下标 `('…'::jsonb)['k']` / `col['k']` 触发链路。
+            if let Expr::CompoundFieldAccess { root, access_chain } = expr {
+                let hit = access_chain.iter().any(|a| {
+                    matches!(
+                        a,
+                        AccessExpr::Subscript(Subscript::Index { index })
+                            if is_text_key_index(index) || is_jsonish_expr(root)
+                    )
+                });
+                if hit {
+                    self.0.set(true);
+                    return ControlFlow::Break(());
+                }
+            }
             if json_family_cast(expr) {
                 self.0.set(true);
                 return ControlFlow::Break(());
@@ -681,6 +745,13 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
             // 为 json_get，嵌套序正确）。`NOT MEMBER OF` 语料普查为 0。
             if let Expr::MemberOf(m) = replaced {
                 *expr = json_call("json_contains", vec![*m.array, *m.value]);
+                self.changed = true;
+                return ControlFlow::Continue(());
+            }
+            // plan65 S8：jsonb 下标读取（PG 语义：对象按文本键 / 数组 0 基、
+            // 负下标从尾、越界与类型不符均 NULL；`[1.0]` 仍由 UDF 报错）。
+            if let Some(new) = rewrite_compound_field_access(&replaced) {
+                *expr = new;
                 self.changed = true;
                 return ControlFlow::Continue(());
             }

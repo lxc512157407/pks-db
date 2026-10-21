@@ -214,6 +214,10 @@ impl PksSessionContext {
         // `->`/`->>`/`#>`/`#>>`/`@>`/`<@` 由 df_jsonop 改写为下列 UDF 调用。
         ctx.register_udf(create_json_get_udf().expect("json_get_udf"));
         ctx.register_udf(create_json_get_text_udf().expect("json_get_text_udf"));
+        // plan65 S8：jsonb 下标读取（df_jsonop 把 `x['k']`/`x[0]` 改写为本 UDF）。
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_subscript_get_udf(),
+        );
         ctx.register_udf(create_json_path_get_udf().expect("json_path_get_udf"));
         ctx.register_udf(create_json_path_get_text_udf().expect(
             "json_path_get_text_udf",
