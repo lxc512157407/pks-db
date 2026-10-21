@@ -409,10 +409,13 @@ fn strip_jsonpath_named_args(f: &mut Function) -> bool {
 /// - `jsonb_path_query(_tz)`（批 C）：PG set-returning，投影多行。
 /// - `jsonb_array_elements(_text)` / `json_array_elements(_text)`（批 I-③）：
 ///   裸值 SRF，SELECT 投影多行。
-/// - `json_each` / `jsonb_each` / `json_each_text` / `jsonb_each_text`：
-///   PG 这些**是** set-returning（返回 (key, value) 双列多行）；此前误判为标量
-///   复合单列（`json.slt:656`/`jsonb.slt:741,748` 裸调用落 1 行），此处归一到
-///   FROM 表函数（与已注册的 UDTF 同形态，jsonb 面验证可 PASS）。
+/// ⚠️ each 族（`json_each`/`jsonb_each`/`json_each_text`/`jsonb_each_text`）
+/// **不入**名单。PG 里它们是 set-returning，但裸 `SELECT jsonb_each(...)`
+/// 的期望是**单个复合列** `(f1,"[1, 2, 3]")`，而 `SELECT * FROM jsonb_each(...)`
+/// 才是双列——二者期望形态不同。曾尝试把裸调用归一为 `SELECT * FROM`（跑批
+/// 实测：3 条从 `Invalid function` 变 mismatch，**净通过数 0**），产出的是
+/// 形状错误的数据；按「诚实拒绝优于错误数据」纪律已回退。正解是注册返回
+/// 复合文本的标量 UDF（jsonb 面可行，json 面受源文本保真缺口阻塞）。
 fn is_srf_jsonpath_fn(name: &ObjectName) -> bool {
     matches!(
         name.0.as_slice(),
@@ -423,10 +426,6 @@ fn is_srf_jsonpath_fn(name: &ObjectName) -> bool {
                 || id.value.eq_ignore_ascii_case("jsonb_array_elements_text")
                 || id.value.eq_ignore_ascii_case("json_array_elements")
                 || id.value.eq_ignore_ascii_case("json_array_elements_text")
-                || id.value.eq_ignore_ascii_case("json_each")
-                || id.value.eq_ignore_ascii_case("jsonb_each")
-                || id.value.eq_ignore_ascii_case("json_each_text")
-                || id.value.eq_ignore_ascii_case("jsonb_each_text")
     )
 }
 
