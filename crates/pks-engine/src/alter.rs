@@ -620,9 +620,56 @@ impl super::PksDb {
                 )));
             }
         }
+        // 4.5 C-2 语法通道（2026-10-21）：`USING gin` = JSON 键 GIN 标记。
+        // PG `CREATE INDEX ... USING gin (jsonb_col)` 语义等价物：键列置
+        // FieldDef.json_gin = true（块构建/盘载时建 GinPosting 键倒排，
+        // `@>`/`?`/`?|`/`?&` 据键剪枝）。类型面：Json/Array 直接收；
+        // **String 也收**——SQL 面 JSON/JSONB 列设计上映射为 String（type_map
+        // "Json→Utf8"，存储统一按 JSON 文本存，GinPosting 的 Str 通道按文本
+        // 解析抽键，解析失败自键——剪枝仍是必要条件，方向安全）。表达式键
+        // 诚实拒绝（无法定位单列）。
+        if meta.using.as_deref() == Some("gin") {
+            let entity = self.entity_graph.get(table).unwrap();
+            for kp in &meta.keys {
+                let IndexKeyPart::Column(c) = kp else {
+                    return Err(PksError::ValidationError(format!(
+                        "USING gin requires plain columns (expression key not supported)"
+                    )));
+                };
+                let ft = entity
+                    .fields
+                    .iter()
+                    .find(|f| f.name == *c)
+                    .map(|f| &f.field_type);
+                match ft {
+                    Some(pks_common::entity::FieldType::Json)
+                    | Some(pks_common::entity::FieldType::Array { .. })
+                    | Some(pks_common::entity::FieldType::String) => {}
+                    Some(other) => {
+                        return Err(PksError::ValidationError(format!(
+                            "USING gin requires a json/array/text column, but column '{}' is {:?} (use btree/hash for numeric columns)",
+                            c, other
+                        )))
+                    }
+                    None => return Err(PksError::FieldNotFound(c.clone())),
+                }
+            }
+            drop(entity);
+        }
         // 5. 元数据写入：表级 entity_graph 插入索引定义
         {
             let mut entity = self.entity_graph.get_mut(table).unwrap();
+            // C-2 语法通道：gin 索引键列翻转 json_gin 标记（同一临界区 +
+            // 同一次 entity_graph 持久化，标记与索引登记原子生效）。
+            if meta.using.as_deref() == Some("gin") {
+                for kp in &meta.keys {
+                    if let IndexKeyPart::Column(c) = kp
+                        && let Some(f) = entity.fields.iter_mut().find(|f| f.name == *c)
+                    {
+                        f.json_gin = true;
+                    }
+                }
+            }
             entity.indexes.insert(meta.name.clone(), meta);
             drop(entity);
         }
@@ -706,7 +753,8 @@ impl super::PksDb {
         // 2. 摘除索引元数据
         {
             let mut entity = self.entity_graph.get_mut(&target_table).unwrap();
-            if entity.indexes.remove(name).is_none() {
+            let removed = entity.indexes.remove(name);
+            if removed.is_none() {
                 if if_exists {
                     drop(entity);
                     return Ok(());
@@ -716,6 +764,25 @@ impl super::PksDb {
                     "index '{}' does not exist on table '{}'",
                     name, target_table
                 )));
+            }
+            // C-2 语法通道对称面：被摘的是 gin 索引 → 回收键列 json_gin 标记
+            //（仅当无其它 gin 索引仍覆盖该列——PG 语义：索引删则标记失效）。
+            if let Some(meta) = removed
+                && meta.using.as_deref() == Some("gin")
+            {
+                for kp in &meta.keys {
+                    if let IndexKeyPart::Column(c) = kp {
+                        let still_covered = entity.indexes.values().any(|m| {
+                            m.using.as_deref() == Some("gin")
+                                && m.keys.iter().any(|k| matches!(k, IndexKeyPart::Column(kc) if kc == c))
+                        });
+                        if !still_covered
+                            && let Some(f) = entity.fields.iter_mut().find(|f| f.name == *c)
+                        {
+                            f.json_gin = false;
+                        }
+                    }
+                }
             }
             drop(entity);
         }

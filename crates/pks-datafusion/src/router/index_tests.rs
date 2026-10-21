@@ -340,11 +340,42 @@ async fn reject_unsupported_using_method() {
     let router = PksSqlRouter::new(Arc::clone(&db));
     setup_cat_table(&router, &db, "t_gi").await;
 
-    // 仅 btree / hash 合法；GIN/GiST 等拒绝。
-    let r = router
-        .execute("CREATE INDEX idx_gi ON t_gi(cat) USING gin")
+    // C-2 语法通道（2026-10-21）：USING gin 在 JSON 列上合法（见
+    // accept_using_gin_on_json_column）。SQL 面 JSON/JSONB 列设计上映射为
+    // String（type_map "Json→Utf8"），故 String 列也是合法 gin 目标（按 JSON
+    // 文本语义索引）。GiST/SP-GiST 路由面对齐仍挂账（C-1 注）。
+    let r2 = router
+        .execute("CREATE INDEX idx_gst ON t_gi(cat) USING gist")
         .await;
-    assert!(r.is_err(), "USING gin 应被拒绝（仅 btree/hash 支持）");
+    assert!(r2.is_err(), "USING gist 应被拒绝（路由面对齐挂账）");
+}
+
+/// C-2 语法通道：`CREATE INDEX ... USING gin (json_col)` 翻转 json_gin
+/// 标记（块构建/盘载建键 posting，`@>`/`?` 据键剪枝）+ 索引登记可见。
+#[tokio::test]
+async fn accept_using_gin_on_json_column() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    router
+        .execute("CREATE TABLE t_gj (id INTEGER, doc JSON)")
+        .await
+        .expect("create");
+
+    router
+        .execute("CREATE INDEX idx_gj ON t_gj USING gin (doc)")
+        .await
+        .expect("USING gin 于 JSON 列应被接受");
+    let entity = db.get_entity("t_gj").unwrap();
+    let idx = entity.indexes.get("idx_gj").cloned().unwrap();
+    assert_eq!(idx.using.as_deref(), Some("gin"));
+    let doc = entity.fields.iter().find(|f| f.name == "doc").unwrap();
+    assert!(doc.json_gin, "gin 索引键列应翻转 json_gin 标记");
+
+    // DROP INDEX 对称面：标记回收
+    router.execute("DROP INDEX idx_gj").await.expect("drop");
+    let entity = db.get_entity("t_gj").unwrap();
+    let doc = entity.fields.iter().find(|f| f.name == "doc").unwrap();
+    assert!(!doc.json_gin, "DROP 后 json_gin 应回收（无其它 gin 索引覆盖）");
 }
 
 #[tokio::test]

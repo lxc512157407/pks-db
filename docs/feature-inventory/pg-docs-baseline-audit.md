@@ -299,9 +299,16 @@ MySQL 26.10 GA。**PKS-DB 证据锚点**：源码符号/语料/`feature_matrix_p
     三重 v5 布局漂移：文件头 32→40B（seq）、块头 block_len 自描述、deleted 位图 ceil(n/8)、
     v5 帧头 enc_tag u8 前置——与本批次功能无关的既有测试债）。
   - **诚实边界**：① eagers 路径（非 lazy 表）未接 GIN 剪枝（chunk 已物化，FilterExec 兜底，
-    语义无损仅少优化）；② `json_gin` 是 DDL 标记（`FieldDef.json_gin`）但当前未接 CREATE
-    INDEX 语法通道（实体图直设）；③ delta 尾块（写缓冲热行）不参与 GIN（无 posting，
-    FilterExec 兜底）。
+    语义无损仅少优化）；② ~~json_gin 是 DDL 标记但未接 CREATE INDEX 语法通道~~（已接，见下）；
+    ③ delta 尾块（写缓冲热行）不参与 GIN（无 posting，FilterExec 兜底）。
+  - **CREATE INDEX 语法通道（已完成，2026-10-21）**：`CREATE INDEX ... USING gin (col)` 端到端
+    接通——router `handle_create_index` 放行 `IndexType::GIN`（sqlparser 0.62 专用变体）；
+    引擎 `create_index_inner` 校验键列类型（Json/Array/**String**——SQL 面 JSON/JSONB 列设计上
+    映射为 String 载 JSON 文本，GinPosting 的 Str 通道按文本抽键，方向安全）并在同一 schema_lock
+    临界区翻转 `FieldDef.json_gin`（与索引登记同一次 entity_graph 持久化，原子生效）；
+    `DROP INDEX` 对称回收标记（无其它 gin 索引覆盖同列才回收）。路由/存储两侧既有语义不变
+    （gin 仅是"块构建时预建 posting"的声明，探针探测对未标记列仍可按需建 posting）。
+    测试：`index_tests` 31/31（含 accept_using_gin_on_json_column 建/删往返锚）。
 
 ### D. PL/pgSQL 解释器（已完成，2026-10-21）
 - 现状（旧）：`procedural.rs` 自研执行器支持 SQL 体函数/过程/触发器/游标，但**无 plpgsql 解释器**

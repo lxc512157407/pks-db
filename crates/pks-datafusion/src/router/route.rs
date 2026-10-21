@@ -4337,19 +4337,25 @@ impl PksSqlRouter {
             None => None,
             Some(IndexType::BTree) => Some("btree".to_string()),
             Some(IndexType::Hash) => Some("hash".to_string()),
+            Some(IndexType::GIN) => Some("gin".to_string()), // C-2 语法通道（sqlparser 0.62 变体名 GIN）
             Some(IndexType::Custom(obj)) => {
                 let m = obj.value.to_lowercase();
                 if m == "btree" || m == "hash" {
                     Some(m)
+                } else if m == "gin" {
+                    // C-2 语法通道（2026-10-21）：USING gin → JSON 键 GIN。
+                    // 透传给引擎 create_index（校验列类型 Json/Array 并翻转
+                    // json_gin 标记）；gist/spgist/brin 路由面对齐仍挂账（C-1 注）。
+                    Some(m)
                 } else {
                     return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
-                        format!("unsupported index method USING {m} (only btree/hash supported)"),
+                        format!("unsupported index method USING {m} (only btree/hash/gin supported)"),
                     )));
                 }
             }
             Some(other) => {
                 return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
-                    format!("unsupported index method USING {other:?} (only btree/hash supported)"),
+                    format!("unsupported index method USING {other:?} (only btree/hash/gin supported)"),
                 )));
             }
         };
