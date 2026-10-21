@@ -125,7 +125,7 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 |:--|:--|:--|
 | **S1** | A1 双通道差分 MVP：`scripts/slt_dualpath_gen.py` + 4 族 300 对 | ✅ 2026-10-21（证据见 §六：600/600=100%、pin 300/300、lint 0/0；首跑发现入 BATCH-104） |
 | **S2** | B 规则扩面 R8-R10：向量/JSON/时间 变体对 pairs_v3 | ✅ 2026-10-21（证据见 §六：pairs_v3 25/25、全量 777/777、lint 0/0；探测发现入 BATCH-110） |
-| **S3** | C DSQP 矩阵：读己写/回滚/保存点/错误码/记忆/图 六组不变量 | `cargo test` 全绿；每操作至少一条不变量；失败即 bug |
+| **S3** | C DSQP 矩阵：读己写/回滚/保存点/错误码/记忆/图 六组不变量 | ✅ 2026-10-21（`tests/dsqp_op_matrix.rs` 30 全绿；发现入 BATCH-112：BulkUpsert 数组漏写已修） |
 | **S4** | A2 变换推导 + A3 方言白名单 | 变换规则表评审通过；双版本结果一致 |
 | **S5** | D 场景集（混合/时间旅行/钩子/国密/双方言/多形态） | 每场景 ≥1 条人核验锚点；SLT 入库 |
 | **S6** | 文档收口：spec §4.4 更新生成器清单；plan65 §七 互引 | doc-link / repo-registry 绿 |
@@ -226,6 +226,32 @@ MySQL 语料唯一非数组形态，行为未漂移）。
 **边界**：R11 窗口帧等价未入本轮（plan66 S2 定义为 R8-R10）；R8 用表达式
 面（`::vector` cast + 距离算子/函数），不涉向量列存储与 ANN 索引面（后者
 归 S3 向量操作矩阵）。
+
+### S3 · C DSQP 操作矩阵（2026-10-21 落地）
+
+**产物**：`tests/dsqp_op_matrix.rs`——26 条协议不变量（+4 builder 测试）覆盖
+30+ 操作：A 事务（读己写/回滚清空/提交可见/保存点层级/RELEASE/无事务
+fail-closed）、B 幂等（Upsert 同键重放、BulkInsert/BulkUpsert 数组、
+DedupCheck 判重指向、DedupFind 空索引）、C 记忆（Remember 校验/Recall 命中/
+Forget 按内容/缺载荷）、D 图（边往返/出入度方向/TopNodes/非法载荷）、
+E 搜索（空向量/空查询稳定、Hybrid 双缺 fail-closed）、F Saga/Pipeline
+（全成功/失败补偿/Pipeline 串行）、G 错误类别稳定（同输入两次同 variant）。
+
+**矩阵契约实证（新钉住）**：事务内**写与 Select 都必须携带 transaction_id**
+——写不带即自动提交（Rollback 无效）、Select 不带不合并工作集（读己写不可
+见）。此前无集成测试钉住该契约。
+
+**发现（BATCH-112，两条均修）**：① BulkUpsert 数组只处理首元素（data_map
+取 first）→ 第 2..N 元素静默漏写；入口逐元素递归修复，矩阵 b2 钉住。
+② `protocol_operation_tests` 手工 pin 变体数 75（实际 79）且手写清单缺
+PaxQuery/Savepoint/RollbackToSavepoint/ReleaseSavepoint——两断言长期红；
+改为 `all_operation_names().len() == ALL.len()` 互拍 + 清单补齐。
+
+**验证**（2026-10-21，本机）：矩阵 30/30；`bulk_operation_boundary_tests`
+8/8；`protocol_operation_tests` 78/78。
+
+**边界**：向量/文本/混合检索的包含/排序关系需向量列 fixture（S3b）；
+DSQP 矩阵暂为 `cargo test` 面，未转 SLT 摘要进夜巡（plan §二 C 的第二半）。
 
 ### S1 期间发现：DSQP 自动 JOIN（图路径）无跨路径覆盖（S3 扩面项）
 

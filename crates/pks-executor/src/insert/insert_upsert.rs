@@ -24,6 +24,33 @@ impl DsqpExecutor {
 
     /// 执行 Upsert 操作（主键点查短路优化）
     pub fn execute_upsert(&self, req: &DsqpRequest) -> PksResult<DsqpResponse> {
+        // BATCH-112（plan66 S3 矩阵实证）：BulkUpsert 数组载荷逐元素 upsert。
+        // 此前 data_map() 对数组只取**首元素**——W8 声明"批量 upsert 与 Insert
+        // 批同语义"，实际第 2..N 个元素被静默丢弃（无错误、无响应行，🔴 静默
+        // 漏写）。逐元素递归复用单行路径（各元素独立取键/取锁/判分支）。
+        if let Value::Array(items) = &req.data
+            && !items.is_empty()
+        {
+            let mut merged: Vec<HashMap<String, Value>> = Vec::new();
+            for item in items {
+                let mut sub = req.clone();
+                sub.data = item.clone();
+                let resp = self.execute_upsert(&sub)?;
+                merged.extend(resp.data);
+            }
+            let total = merged.len() as u64;
+            return Ok(DsqpResponse {
+                status: "success".into(),
+                data: merged,
+                total: Some(total),
+                operation: "upsert".into(),
+                table: req.table.clone(),
+                error: None,
+                error_code: None,
+                ..Default::default()
+            });
+        }
+
         // PK TOCTOU 修复：upsert 的 update 分支（read-existing → write）与 insert 分支
         // 都需表写锁保护。在入口取锁，覆盖两分支；insert 分支调 execute_insert_locked
         // 复用已持锁（不能调 execute_insert——自动提交下重入 acquire_write_lock 会自死锁）。

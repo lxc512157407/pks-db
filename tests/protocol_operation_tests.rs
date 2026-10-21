@@ -1,7 +1,7 @@
 /// 覆盖率驱动测试：src/protocol/operation.rs
 ///
-/// 覆盖 DsqpOperation 的 66 个变体的 Display + all_operation_names + serde 序列化/反序列化：
-/// - all_operation_names 数量 == 变体数量
+/// 覆盖 DsqpOperation 变体的 Display + all_operation_names + serde 序列化/反序列化：
+/// - all_operation_names 数量 == 变体数量（与宏生成的 `ALL` 对拍，零手工计数）
 /// - 每个变体 Display 输出 == all_operation_names 对应条目
 /// - serde rename 特殊处理（VectorSearch/TextSearch/HybridSearch/DiskAnnSearch 无下划线）
 /// - serde alias 向后兼容（旧 snake_case 形式可反序列化）
@@ -12,11 +12,18 @@ use pks_db::protocol::DsqpOperation;
 // all_operation_names 数量一致性
 // =========================================================================
 
+/// BATCH-112：此测试曾手工 pin 75，宏已增至 79（PaxQuery/Savepoint/
+/// RollbackToSavepoint/ReleaseSavepoint 增补未同步），下方 `all_variants_list()`
+/// 手写清单同样缺这四项——两条断言长期红。改为与宏生成的 `ALL` 对拍
+/// （数量唯一事实来源），新增变体零维护。
 #[test]
 fn all_operation_names_count_matches_variants() {
     let names = DsqpOperation::all_operation_names();
-    // 枚举 75 个变体（66 + spatial/kg/upsert 等后续 round 增补）
-    assert_eq!(names.len(), 75, "all_operation_names 应返回 75 个名称");
+    assert_eq!(
+        names.len(),
+        DsqpOperation::ALL.len(),
+        "all_operation_names 长度应与 ALL 变体数一致"
+    );
 }
 
 #[test]
@@ -406,6 +413,9 @@ fn all_variants_list() -> Vec<DsqpOperation> {
         Begin,
         Commit,
         Rollback,
+        Savepoint,
+        RollbackToSavepoint,
+        ReleaseSavepoint,
         DedupCheck,
         DedupFind,
         GraphAddEdge,
@@ -427,6 +437,7 @@ fn all_variants_list() -> Vec<DsqpOperation> {
         ColumnarInsert,
         ColumnarScan,
         ColumnarAggregate,
+        PaxQuery,
         ColumnarFilter,
         AutoEmbedConfig,
         AutoEmbedStatus,
@@ -482,7 +493,7 @@ proptest! {
     /// 且还原后再序列化的结果与原始名称一致。
     #[test]
     fn prop_all_operation_names_serde_roundtrip(
-        idx in 0usize..75,
+        idx in 0usize..79,
     ) {
         let names = DsqpOperation::all_operation_names();
         prop_assume!(idx < names.len());
@@ -502,7 +513,7 @@ proptest! {
     /// 不变量：Display 输出与 serde 序列化结果恒一致（对所有变体）。
     #[test]
     fn prop_display_equals_serde(
-        idx in 0usize..75,
+        idx in 0usize..79,
     ) {
         let all = all_variants_list();
         prop_assume!(idx < all.len());
