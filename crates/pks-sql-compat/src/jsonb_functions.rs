@@ -1357,6 +1357,41 @@ pub fn json_typeof_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionE
     Ok(ScalarValue::Utf8(Some(name.to_string())))
 }
 
+/// JSON 字符串文本（带引号转义）——`to_json` 的字符串/时间面 PG 输出形态
+/// （`to_json(timestamp …)` = `"2014-05-28T12:22:35.614298"`）。
+#[cfg(feature = "datafusion-integration")]
+fn json_quote_text(s: &str) -> String {
+    serde_json::to_string(s).unwrap_or_else(|_| format!("\"{s}\""))
+}
+
+/// epoch 秒 + 微秒 → ISO（`T` 分隔）；`with_offset` 时按会话时区折算并追加
+/// `±HH:MM`（固定偏移；命名时区的历史 DST 未建模——挂账，S1 同款边界）。
+#[cfg(feature = "datafusion-integration")]
+fn format_ts_json(secs: i64, micros: i64, with_offset: bool) -> String {
+    let off = if with_offset {
+        pks_common::entity::extended_types::session_timezone().offset_now() as i64
+    } else {
+        0
+    };
+    let local = secs + off;
+    let days = local.div_euclid(86_400);
+    let tod = local.rem_euclid(86_400);
+    let (y, mo, d) = crate::jsonpath_functions::civil_from_days_public(days as i128);
+    let (h, mi, s) = (tod / 3600, (tod % 3600) / 60, tod % 60);
+    let base = if micros == 0 {
+        format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}")
+    } else {
+        format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{micros:06}")
+    };
+    if with_offset {
+        let sign = if off >= 0 { '+' } else { '-' };
+        let a = off.abs();
+        format!("{base}{sign}{:02}:{:02}", a / 3600, (a % 3600) / 60)
+    } else {
+        base
+    }
+}
+
 /// `to_json`/`to_jsonb` 标量面：JSON 文本原样透传；非 JSON 字面量化。
 #[cfg(feature = "datafusion-integration")]
 pub fn to_json_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
@@ -1377,34 +1412,44 @@ pub fn to_json_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError
         // （DF Timestamp 无穷是 i64::MIN/MAX 哨兵，按 PG 语义输出
         // `"infinity"`/`"-infinity"`——ScalarValue 该层无穷即字符串
         // "infinity" 承载或哨兵值双形态都归一）。
-        ScalarValue::TimestampMicrosecond(Some(us), _)
-        | ScalarValue::TimestampNanosecond(Some(us), _) => {
-            if *us == i64::MIN || *us == i64::MAX {
-                if *us == i64::MAX { "infinity".into() } else { "-infinity".into() }
+        ScalarValue::TimestampMicrosecond(Some(us), tz) => {
+            if *us == i64::MIN {
+                json_quote_text("-infinity")
+            } else if *us == i64::MAX {
+                json_quote_text("infinity")
             } else {
                 let secs = us.div_euclid(1_000_000);
                 let micros = us.rem_euclid(1_000_000);
-                let days = secs.div_euclid(86_400);
-                let tod = secs.rem_euclid(86_400);
-                let (y, mo, d) = crate::jsonpath_functions::civil_from_days_public(days as i128);
-                let (h, mi, s) = (
-                    tod / 3600,
-                    (tod % 3600) / 60,
-                    tod % 60,
-                );
-                if micros == 0 {
-                    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}")
-                } else {
-                    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}:{s:02}.{micros:06}")
-                }
+                json_quote_text(&format_ts_json(secs, micros, tz.is_some()))
+            }
+        }
+        // plan65 S10b：纳秒历元**不是**微秒——共用除 1e6 把 2014 年算成
+        // 46374 年（`to_json(timestamp '2014-05-28 …')` 实测 46374-10-15）。
+        // 秒/纳秒分开取商余，小数取微秒（纳秒/1000）前 6 位。
+        ScalarValue::TimestampNanosecond(Some(ns), tz) => {
+            if *ns == i64::MIN {
+                json_quote_text("-infinity")
+            } else if *ns == i64::MAX {
+                json_quote_text("infinity")
+            } else {
+                let secs = ns.div_euclid(1_000_000_000);
+                let micros = ns.rem_euclid(1_000_000_000) / 1_000;
+                json_quote_text(&format_ts_json(secs, micros, tz.is_some()))
             }
         }
         ScalarValue::Date32(Some(days)) => {
-            if *days == i32::MIN || *days == i32::MAX {
-                if *days == i32::MAX { "infinity".into() } else { "-infinity".into() }
+            if *days == i32::MIN {
+                json_quote_text("-infinity")
+            } else if *days == i32::MAX || *days == 2_932_896 {
+                // plan65 S10b：`date 'Infinity'` 在 parse 前被改写成域端点哨兵
+                // `9999-12-31`（YEAR-PROBE：DF 拒 5 位年份）——to_json 按 PG
+                // 输出 `"infinity"`。真值 9999-12-31 与此哨兵不可分（挂账）。
+                json_quote_text("infinity")
+            } else if *days == -719_162 {
+                json_quote_text("-infinity")
             } else {
                 let (y, mo, d) = crate::jsonpath_functions::civil_from_days_public(*days as i128);
-                format!("{y:04}-{mo:02}-{d:02}")
+                json_quote_text(&format!("{y:04}-{mo:02}-{d:02}"))
             }
         }
         _ => "null".to_string(),
