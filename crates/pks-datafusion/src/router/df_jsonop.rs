@@ -22,7 +22,7 @@
 use sqlparser::ast::{
     BinaryOperator, Expr, Function, FunctionArg, FunctionArgExpr, FunctionArgumentList,
     FunctionArguments, Ident, ObjectName, ObjectNamePart, SelectItem, SetExpr, Statement,
-    TableFactor, TableWithJoins, TypedString, Value, Visit, Visitor, VisitorMut,
+    TableAlias, TableFactor, TableWithJoins, TypedString, Value, Visit, Visitor, VisitorMut,
     WildcardAdditionalOptions,
 };
 use std::cell::Cell;
@@ -192,16 +192,75 @@ fn strip_custom_casts_in_args(f: &mut Function) -> bool {
 /// FROM 表函数形态同款剥除：`SELECT * FROM json_populate_record(NULL::jpop, …)`
 /// 的自定义类型 cast 在 TableFactor 的实参里，表达式 visitor 的
 /// `Expr::Function` 分支覆盖不到（sqlparser 按 TableFactor::Table{args} 建模）。
-fn strip_custom_casts_in_table_factor(tf: &mut TableFactor) -> bool {
+///
+/// plan65 S6a：同时注入**列名提示**（`__pks_cols:a,b,c` 字面量实参）——
+/// UDTF 据此建多列 schema，`SELECT ia FROM json_populate_record(NULL::jsrec, …)`
+/// 的字段选择才可达。列名来源：①`AS x(a int, b text)` 别名列清单；
+/// ②首参 cast 的复合类型名 → 进程级字段表镜像（domains.rs）。
+fn rewrite_record_table_factor(tf: &mut TableFactor) -> bool {
     match tf {
-        TableFactor::Table { name, args: Some(targs), .. } if is_record_family_fn(name) => {
-            strip_arg_list(&mut targs.args)
+        TableFactor::Table { name, alias, args: Some(targs), .. }
+            if is_record_family_fn(name) =>
+        {
+            record_factor_impl(alias, &mut targs.args)
         }
-        TableFactor::Function { name, args, .. } if is_record_family_fn(name) => {
-            strip_arg_list(args)
+        TableFactor::Function { name, args, alias, .. } if is_record_family_fn(name) => {
+            record_factor_impl(alias, args)
         }
         _ => false,
     }
+}
+
+fn record_factor_impl(alias: &Option<TableAlias>, args: &mut Vec<FunctionArg>) -> bool {
+    let type_name = first_custom_cast_type(args);
+    let mut changed = strip_arg_list(args);
+    let mut cols: Option<Vec<String>> = None;
+    if let Some(a) = alias {
+        if !a.columns.is_empty() {
+            cols = Some(a.columns.iter().map(|c| c.name.value.clone()).collect());
+        }
+    }
+    if cols.is_none() {
+        if let Some(t) = type_name {
+            cols = super::domains::mirrored_composite_fields(&t)
+                .map(|attrs| attrs.into_iter().map(|(n, _)| n).collect());
+        }
+    }
+    if let Some(cols) = cols {
+        if !cols.is_empty() {
+            args.insert(
+                0,
+                FunctionArg::Unnamed(FunctionArgExpr::Expr(cols_hint_literal(&cols))),
+            );
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// plan65 S6a：schema 提示字面量前缀（UDTF `split` 识别，不出现在 PG 语法面）。
+const COLS_HINT_PREFIX: &str = "__pks_cols:";
+
+fn cols_hint_literal(cols: &[String]) -> Expr {
+    Expr::Value(
+        Value::SingleQuotedString(format!("{COLS_HINT_PREFIX}{}", cols.join(","))).into(),
+    )
+}
+
+/// 剥 cast 前读首参的自定义类型名（`NULL::jsrec` / `row(...)::jpop`）。
+fn first_custom_cast_type(args: &[FunctionArg]) -> Option<String> {
+    for a in args {
+        if let FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) = a {
+            if let Expr::Cast {
+                data_type: sqlparser::ast::DataType::Custom(name, _),
+                ..
+            } = e
+            {
+                return Some(name.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// 调用是否含命名参数（`silent => true` / `vars => '...'`）。
@@ -607,7 +666,7 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
             &mut self,
             tf: &mut TableFactor,
         ) -> ControlFlow<()> {
-            if strip_custom_casts_in_table_factor(tf) {
+            if rewrite_record_table_factor(tf) {
                 self.changed = true;
             }
             ControlFlow::Continue(())

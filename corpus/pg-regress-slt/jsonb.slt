@@ -952,7 +952,14 @@ statement ok
 SELECT * FROM jsonb_array_elements_text('[1,true,[1,[2,3]],null,{"f1":1,"f2":[7,8,9]},false,"stringy"]') q;
 
 statement ok
-i	int,
+CREATE TYPE jbpop AS (a text, b int, c timestamp);
+
+statement ok
+create type jb_unordered_pair as (x int, y int);
+
+statement ok
+CREATE TYPE jsbrec AS (
+	i	int,
 	ia	_int4,
 	ia1	int[],
 	ia2	int[][],
@@ -972,7 +979,8 @@ i	int,
 );
 
 statement ok
-i	jsb_int_not_null
+CREATE TYPE jsbrec_i_not_null AS (
+	i	jsb_int_not_null
 );
 
 statement ok

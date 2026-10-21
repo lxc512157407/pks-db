@@ -62,6 +62,14 @@ SKIP_LINE = re.compile(
     re.IGNORECASE,
 )
 
+# 复合类型定义例外（plan65 S6）：`CREATE TYPE n AS (field type, ...)` 保留为
+# 语句——record 族函数（json_populate_record 等）的字段表来源，CREATE TYPE
+# 定义丢弃后 `SELECT ia FROM json_populate_record(NULL::jsrec, …)` 无从建列。
+# 其余 CREATE TYPE（RANGE / base / shell）仍整段跳过。
+COMPOSITE_TYPE_START = re.compile(
+    r"^CREATE\s+TYPE\s+\S+\s+AS\s*\(", re.IGNORECASE
+)
+
 # 文件级跳过（BATCH-43）：CREATE FUNCTION 残体文件——psql 源里函数体经
 # dollar-quote/semicolon 破碎后，转换产物含 RETURNS/AS 悬空 token 的
 # ParserError 源头（73+56 条）。语料值=函数测试，DF 无函数对象，整文件弃。
@@ -69,14 +77,23 @@ _SKIP_FUNC_FILES = {
     "create_function_3.sql",  # pg_compat 侧无函数面
 }
 
-ROWCOUNT_RE = re.compile(r"^\(\d+ rows?\)$")
-# 结果行合法性：| 分列的值或纯文本值；排掉表头分隔线/续行缩进等
+ROWCOUNT_RE = re.compile(r"^\(\d+ rows?\)$")# 结果行合法性：| 分列的值或纯文本值；排掉表头分隔线/续行缩进等
 RESULT_LINE_RE = re.compile(r"^\S.*$")
 
 
 def norm(s: str) -> str:
     """规范化语句文本（空白折叠）用于 expected 内查找。"""
     return re.sub(r"\s+", " ", s).strip().rstrip(";")
+
+
+def _ends_semicolon(s: str) -> bool:
+    """去尾部行注释后判语句是否以分号结束。
+
+    `CREATE TYPE shell;   -- fail, type already present` 这类行若按原始文本
+    判定（endswith 为 False）会误入"多行跳过"分支，把后续语句一起吞掉。
+    语料 DDL 行不存在字符串字面量内含 `--` 的形态，行注释剥离是安全的。
+    """
+    return re.sub(r"--.*$", "", s).rstrip().endswith(";")
 
 
 def parse_expected(out_path: Path) -> dict[str, tuple[bool, list[str] | None]]:
@@ -287,12 +304,30 @@ def convert_file(sql_path: Path, expected_map: dict[str, tuple[bool, list[str] |
             out.append("")
             stmts += 1
 
+    in_skipped_stmt = False
     for line in lines:
         stripped = line.strip()
         if not stripped or stripped.startswith("--"):
             continue
-        if SKIP_LINE.match(stripped):
+        if in_skipped_stmt:
+            # 跳过语句的后续行（多行 CREATE TYPE 等的字段体）——不追加缓冲，
+            # 否则孤体片段会以独立语句进入 SLT（ParserError 源头，S5 实证：
+            # `i int, ia int[],` 之类残留）。
             skipped += 1
+            if _ends_semicolon(stripped):
+                in_skipped_stmt = False
+            continue
+        if SKIP_LINE.match(stripped):
+            if COMPOSITE_TYPE_START.match(stripped):
+                # 复合类型定义保留（record 函数字段表来源）——多行体走正常
+                # 收集，分号所在行 flush。
+                buf.append(line)
+                if _ends_semicolon(stripped):
+                    flush()
+                continue
+            skipped += 1
+            if not _ends_semicolon(stripped):
+                in_skipped_stmt = True
             continue
         buf.append(line)
         if stripped.endswith(";"):

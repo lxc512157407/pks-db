@@ -556,3 +556,61 @@ REGCLASS 2，非本族）；`table function 'json_to_record(set)' not found`
 **验证**：`cargo check -p pks-datafusion --lib` 0 error；两文件 SLT 三阶段
 对拍如上；record 族 `Invalid function`/`Unsupported SQL type` 指纹全清。
 
+### 2026-10-21 S6a 复合类型字段表：`CREATE TYPE AS (...)` 落账 + record 函数多列 schema
+
+**实施（复用既有轮子，非另起炉灶）**：
+- `router/domains.rs`：`TypeDef` 增 `Composite { attributes: Vec<(String, DataType)> }`；
+  `type_def_from_representation` 由「显式拒绝」改为收下定义（仍**不做列解糖**，
+  `CREATE TABLE t (c jpop)` 继续在引擎类型映射处诚实拒绝——无行存储语义）。
+  新增进程级 `COMPOSITE_MIRROR`（类型名 → 有序字段表），机制与
+  `enum_functions::ENUM_MIRROR` 同款（UDF/UDTF 注册期拿不到 `PksDb` 槽）。
+- `router/route.rs`：CREATE TYPE 落账后同步镜像；DROP TYPE 两条出口清理。
+- `router/df_jsonop.rs`：`rewrite_record_table_factor` 在剥 cast 的同时注入
+  **列名提示**字面量 `__pks_cols:a,b,c`（非用户语法）。列名优先级：
+  ①`AS x(a int, b text)` 别名列清单（to_record 显式列定义）；
+  ②首参 cast 的复合类型名 → 镜像字段表（populate_record 族）；
+  无提示则维持 S5 行为（顶层键竖排单列）。
+- `jsonb_functions.rs`：`split_with_cols` 识别提示；record 族 UDTF 有提示时
+  按列建多列 Utf8 MemTable（对象一行 / recordset 每元素一行，缺键 → NULL）。
+- `scripts/pg_regress_to_slt.py`：两处生成器缺陷同修——
+  ①`SKIP_LINE` 只丢首行导致多行语句字段体残留成孤体（S5 记录的
+  ParserError 源头）→ 改为**整段吞到分号**（`_ends_semicolon` 先剥行注释，
+  防 `CREATE TYPE shell;  -- fail` 误入多行分支把后续语句一起吞掉）；
+  ②复合类型定义保留为语句（`COMPOSITE_TYPE_START`），其余 CREATE TYPE
+  形态照旧跳过。json.slt/jsonb.slt 重生成对拍：仅 3 + 2 个 hunk，全为
+  `CREATE TYPE` 定义补回 + 孤体片段删除（无其他漂移）。
+
+**效果**（同语料对拍，`slt-ledger-s5e` → `slt-ledger-s6a`）：
+
+| 文件 | S6a 前 | S6a 后 | 增 |
+|:--|--:|--:|--:|
+| json.slt | 148 ok / 178 err（326 条） | **239 / 90（329 条）** | +91（+3 条 CREATE TYPE） |
+| jsonb.slt | 530 / 284（814 条） | **619 / 197（816 条）** | +89（+2 条 CREATE TYPE） |
+| 合计 | 678 / 462（1,140） | **858 / 287（1,145）** | **+180** |
+
+累计（对 S5 前基线 597 ok）：**597 → 858（+261，语料内 +22.9%）**。
+`Schema error: No field named <复合字段>` 162 → **18**（剩 x/q/r/n 为他族
+row_to_json 子查询别名，与本批无关）——复合字段选择面清零。
+回归对照：rangefuncs.slt（唯一他文件 record 族使用处，2 条 explain 包裹）
+新旧二进制 ok/err 完全一致（63/201）。
+
+**残余（S6b 立项依据）**：
+- 列类型未携带（一律 Utf8）→ `array_element does not support type Utf8` 13
+  （`ia[1]` 类下标）与 `Cannot coerce arithmetic expression Utf8 - Int64`
+  9+7+3（字段参与算术）——需把字段 DataType 编入提示并按类型建列。
+- 标量形态仍返回 JSON 文本（非 Struct）→ `SELECT (json_populate_record(…)).*`
+  14 条 `Cannot access field … type Utf8 is not Struct`——需标量 UDF 按字段表
+  返回 Struct。
+- 其余零散：UPDATE SET 下标 34 / 全文检索 42+14（他窗口）/ json_object 变参
+  14 / `-> NULL` 8 / Infinity 时间戳 8 / jsonb_object_agg 6 / pg_column_size 5 /
+  SET LOCAL TIME ZONE 4 / jsonb_set 命名参数 4。
+
+**协作/挂账**：本轮只重生成 json.slt/jsonb.slt（其余文件保持旧产物）；
+未来全量重生成会把其他文件的复合 CREATE TYPE 也纳入执行面，而 `DROP TYPE`
+仍被生成器跳过——create_type.sql 等「建-删-重建」序列可能出现
+`type already exists` 翻转，重生成前需同步放开 DROP TYPE 或让重复建幂等。
+
+**验证**：`cargo check -p pks-datafusion --lib` 0 error；两文件 SLT 对拍
+（1145 条 statements）；rangefuncs 回归无差；重生成 diff 逐 hunk 审计。
+
+

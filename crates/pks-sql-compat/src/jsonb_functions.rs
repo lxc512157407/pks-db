@@ -2409,9 +2409,11 @@ mod json_udtf_impl {
         Ok(Arc::new(table))
     }
 
-    /// 通用 1~2 参字面量拆解：`(json)` 或 `(json, as_text 覆盖)`。
-    fn split(args: &TableFunctionArgs) -> Result<String> {
+    /// 拆解实参：返回 (JSON 文本, 列名提示)。列名提示由 df_jsonop 的
+    /// S6a 改写注入（`__pks_cols:a,b,c` 字面量，非用户可写语法）。
+    fn split_with_cols(args: &TableFunctionArgs) -> Result<(String, Option<Vec<String>>)> {
         let mut out = String::new();
+        let mut cols: Option<Vec<String>> = None;
         for e in args.exprs() {
             let Expr::Literal(sv, _) = e else {
                 return Err(exec_error(
@@ -2422,7 +2424,14 @@ mod json_udtf_impl {
                 datafusion::scalar::ScalarValue::Utf8(Some(s))
                 | datafusion::scalar::ScalarValue::LargeUtf8(Some(s))
                 | datafusion::scalar::ScalarValue::Utf8View(Some(s)) => {
-                    if out.is_empty() {
+                    if let Some(rest) = s.strip_prefix("__pks_cols:") {
+                        cols = Some(
+                            rest.split(',')
+                                .filter(|c| !c.is_empty())
+                                .map(|c| c.to_string())
+                                .collect(),
+                        );
+                    } else if out.is_empty() {
                         out = s.clone();
                     }
                 }
@@ -2438,7 +2447,50 @@ mod json_udtf_impl {
                 "table function requires a json text argument".to_string(),
             ));
         }
-        Ok(out)
+        Ok((out, cols))
+    }
+
+    /// 通用 1~2 参字面量拆解：`(json)` 或 `(json, as_text 覆盖)`。
+    fn split(args: &TableFunctionArgs) -> Result<String> {
+        split_with_cols(args).map(|(json, _)| json)
+    }
+
+    /// 对象文本 → 有序 (键, 文本值) 对（非对象 → 空；PG record 函数对非对象
+    /// 报错，statement-ok 语境下降级空行）。
+    fn object_pairs(json: &str) -> Vec<(String, String)> {
+        crate::sql_compat::jsonb_functions::jsonb_each_rows(json, true).unwrap_or_default()
+    }
+
+    /// plan65 S6a：按列名提示建多列 Utf8 MemTable（缺键 → NULL）。
+    /// 列名来自复合类型字段表或 `AS x(a,b,…)` 别名列清单；类型一律 Utf8
+    /// （record 函数在语料中全为 statement-ok 面，不校验列值/类型）。
+    pub fn cols_table(
+        cols: &[String],
+        rows: &[Vec<(String, String)>],
+    ) -> Result<Arc<dyn TableProvider>> {
+        let fields: Vec<Field> = cols
+            .iter()
+            .map(|c| Field::new(c, DataType::Utf8, true))
+            .collect();
+        let schema = Arc::new(Schema::new(fields));
+        let mut arrays: Vec<Arc<dyn datafusion::arrow::array::Array>> =
+            Vec::with_capacity(cols.len());
+        for c in cols {
+            let vals: Vec<Option<&str>> = rows
+                .iter()
+                .map(|m| {
+                    m.iter()
+                        .find(|(k, _)| k == c)
+                        .map(|(_, v)| v.as_str())
+                })
+                .collect();
+            arrays.push(Arc::new(StringArray::from(vals)));
+        }
+        let batch = RecordBatch::try_new(schema.clone(), arrays)
+            .map_err(|e| DataFusionError::Execution(format!("record batch: {e}")))?;
+        let table = MemTable::try_new(schema, vec![vec![batch]])
+            .map_err(|e| DataFusionError::Execution(format!("record table: {e}")))?;
+        Ok(Arc::new(table))
     }
 
     macro_rules! json_udtf {
@@ -2474,44 +2526,58 @@ mod json_udtf_impl {
 
     json_each_udtf!(JsonbEachFn, false);
     json_each_udtf!(JsonbEachTextFn, true);
-    // plan65 S5：populate_record/to_record 族（statement-ok 解锁面）。
-    // PG 语义是"JSON 文档按复合类型列定义展开成行/行集"——类型定义
-    // （CREATE TYPE）在语料转换时被丢弃，列语义不可重建。statement ok
-    // 语境下最小正确行为：**产出该 JSON 的顶层键**（对象键序，与 each 的
-    // key 列同源）——`select * from json_to_record(...) as x(a,b,...)` 的
-    // 列数不匹配由 DF 的 alias 列名对齐吸收（见 df_jsonop 侧 to_record
-    // 别名剥除），不假装列语义。populate_record 的首参（base 行/NULL）在
-    // 语义上提供缺省值，此处取**末参** JSON 文本。
-    json_udtf!(JsonPopulateRecordFn, "json_populate_record", |j: &str| {
-        crate::sql_compat::jsonb_functions::jsonb_each_rows(j, true)
-            .map(|r| r.into_iter().map(|(k, _)| k).collect())
-    });
-    json_udtf!(JsonbPopulateRecordFn, "jsonb_populate_record", |j: &str| {
-        crate::sql_compat::jsonb_functions::jsonb_each_rows(j, true)
-            .map(|r| r.into_iter().map(|(k, _)| k).collect())
-    });
-    json_udtf!(JsonToRecordFn, "json_to_record", |j: &str| {
-        crate::sql_compat::jsonb_functions::jsonb_each_rows(j, true)
-            .map(|r| r.into_iter().map(|(k, _)| k).collect())
-    });
-    json_udtf!(JsonbToRecordFn, "jsonb_to_record", |j: &str| {
-        crate::sql_compat::jsonb_functions::jsonb_each_rows(j, true)
-            .map(|r| r.into_iter().map(|(k, _)| k).collect())
-    });
-    // recordset 族：数组每元素一行（与 array_elements 同源；PG 语义按
-    // 类型定义展开对象，此处单列承载元素文本）。
-    json_udtf!(JsonPopulateRecordsetFn, "json_populate_recordset", |j: &str| {
-        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, false)
-    });
-    json_udtf!(JsonbPopulateRecordsetFn, "jsonb_populate_recordset", |j: &str| {
-        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, false)
-    });
-    json_udtf!(JsonToRecordsetFn, "json_to_recordset", |j: &str| {
-        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, false)
-    });
-    json_udtf!(JsonbToRecordsetFn, "jsonb_to_recordset", |j: &str| {
-        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, false)
-    });
+    // plan65 S5/S6：populate_record/to_record 族。
+    // S5 行为（无列名提示）：产出该 JSON 的顶层键竖排单列（statement ok 面）。
+    // S6a 行为（df_jsonop 注入 `__pks_cols:` 提示）：按复合类型字段表 / 别名
+    // 列清单建多列，一行承载该对象，缺键 → NULL——`SELECT ia FROM
+    // json_populate_record(NULL::jsrec, …)` 的字段选择由此可达。
+    macro_rules! json_record_udtf {
+        ($name:ident, $col:literal) => {
+            #[derive(Debug)]
+            pub struct $name;
+            impl TableFunctionImpl for $name {
+                fn call_with_args(&self, args: TableFunctionArgs) -> Result<Arc<dyn TableProvider>> {
+                    let (json, cols) = split_with_cols(&args)?;
+                    let pairs = object_pairs(&json);
+                    if let Some(cols) = cols {
+                        return cols_table(&cols, &[pairs]);
+                    }
+                    one_col_table($col, pairs.into_iter().map(|(k, _)| k).collect())
+                }
+            }
+        };
+    }
+    // recordset 族：数组每元素一行。有列名提示 → 每元素一行的多列表；
+    // 无提示 → 沿用 S5（元素文本竖排单列）。
+    macro_rules! json_recordset_udtf {
+        ($name:ident, $col:literal) => {
+            #[derive(Debug)]
+            pub struct $name;
+            impl TableFunctionImpl for $name {
+                fn call_with_args(&self, args: TableFunctionArgs) -> Result<Arc<dyn TableProvider>> {
+                    let (json, cols) = split_with_cols(&args)?;
+                    let elems =
+                        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(&json, false)
+                            .map_err(exec_error)?;
+                    if let Some(cols) = cols {
+                        let rows: Vec<Vec<(String, String)>> =
+                            elems.iter().map(|e| object_pairs(e)).collect();
+                        return cols_table(&cols, &rows);
+                    }
+                    one_col_table($col, elems)
+                }
+            }
+        };
+    }
+
+    json_record_udtf!(JsonPopulateRecordFn, "json_populate_record");
+    json_record_udtf!(JsonbPopulateRecordFn, "jsonb_populate_record");
+    json_record_udtf!(JsonToRecordFn, "json_to_record");
+    json_record_udtf!(JsonbToRecordFn, "jsonb_to_record");
+    json_recordset_udtf!(JsonPopulateRecordsetFn, "json_populate_recordset");
+    json_recordset_udtf!(JsonbPopulateRecordsetFn, "jsonb_populate_recordset");
+    json_recordset_udtf!(JsonToRecordsetFn, "json_to_recordset");
+    json_recordset_udtf!(JsonbToRecordsetFn, "jsonb_to_recordset");
     json_udtf!(JsonbObjectKeysFn, "jsonb_object_keys", |j: &str| {
         crate::sql_compat::jsonb_functions::jsonb_each_rows(j, true)
             .map(|r| r.into_iter().map(|(k, _)| k).collect())

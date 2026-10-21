@@ -26,6 +26,7 @@
 use sqlparser::ast::{DataType, Expr, Ident, ObjectName, TableConstraint};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::LazyLock;
 use std::sync::RwLock;
 
 /// 域定义：`CREATE DOMAIN name AS <base> [DEFAULT e] [<constraints>]`
@@ -48,6 +49,11 @@ pub enum TypeDef {
     Alias { base: DataType },
     /// `CREATE TYPE n AS ENUM (...)`：枚举（解糖为 String + 值域 CHECK）。
     Enum { labels: Vec<String> },
+    /// `CREATE TYPE n AS (f1 t1, ...)`：复合类型（plan65 S6）。
+    /// 引擎无行类型存储语义——本定义**不做列解糖**，只作为 record 族表函数
+    /// （json_populate_record 等）的字段表来源：`SELECT ia FROM
+    /// json_populate_record(NULL::jsrec, ...)` 需要知道 jsrec 有哪些字段。
+    Composite { attributes: Vec<(String, DataType)> },
 }
 
 /// DOMAIN / TYPE 注册表（实例级）。
@@ -268,10 +274,17 @@ pub(crate) fn type_def_from_representation(
         Some(sqlparser::ast::UserDefinedTypeRepresentation::Enum { labels }) => Ok(TypeDef::Enum {
             labels: labels.iter().map(|i| i.value.clone()).collect(),
         }),
-        Some(sqlparser::ast::UserDefinedTypeRepresentation::Composite { .. }) => Err(
-            "CREATE TYPE ... AS (composite) is not supported (no composite/row type semantics)"
-                .into(),
-        ),
+        // plan65 S6：复合类型（record 族表函数字段表来源）。此前诚实拒绝
+        // （无行类型语义），现收下定义但**不解糖到列类型**——`CREATE TABLE`
+        // 用复合列仍会在引擎类型映射处诚实报错（无存储语义）。
+        Some(sqlparser::ast::UserDefinedTypeRepresentation::Composite { attributes }) => {
+            Ok(TypeDef::Composite {
+                attributes: attributes
+                    .iter()
+                    .map(|a| (a.name.value.clone(), a.data_type.clone()))
+                    .collect(),
+            })
+        }
         Some(sqlparser::ast::UserDefinedTypeRepresentation::Range { .. }) => Err(
             "CREATE TYPE ... AS RANGE is not supported (no range type semantics)".into(),
         ),
@@ -281,6 +294,35 @@ pub(crate) fn type_def_from_representation(
             "CREATE TYPE with this representation is not supported ({other:?})"
         )),
     }
+}
+
+/// 进程级复合类型字段表镜像（plan65 S6）。
+///
+/// 动机与 `enum_functions::ENUM_MIRROR` 同款：record 族 UDTF 的**改写层**
+/// （`router/df_jsonop.rs`，纯函数、拿不到 `PksDb` 槽）需要按类型名查字段表，
+/// 才能把 `SELECT ia FROM json_populate_record(NULL::jsrec, …)` 的 `ia`
+/// 变成输出列。`CREATE TYPE ... AS (...)` 落账时由 route.rs 同步一份，
+/// `DROP TYPE` 清理。单进程单库语境与槽等价；多 `PksDb` 实例同名复合类型
+/// 会串名——与 ENUM_MIRROR 同一挂账（注册期改造 per-session ctx 另立项）。
+static COMPOSITE_MIRROR: LazyLock<RwLock<HashMap<String, Vec<(String, DataType)>>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+/// `CREATE TYPE ... AS (...)` 落账后同步字段表镜像。
+pub fn mirror_composite_type(name: &str, attributes: &[(String, DataType)]) {
+    let mut m = COMPOSITE_MIRROR.write().unwrap_or_else(|e| e.into_inner());
+    m.insert(name.to_lowercase(), attributes.to_vec());
+}
+
+/// `DROP TYPE` 时清理镜像。
+pub fn unmirror_composite_type(name: &str) {
+    let mut m = COMPOSITE_MIRROR.write().unwrap_or_else(|e| e.into_inner());
+    m.remove(&name.to_lowercase());
+}
+
+/// 按类型名查字段表（有序：定义序 = PG 输出列序）。
+pub fn mirrored_composite_fields(name: &str) -> Option<Vec<(String, DataType)>> {
+    let m = COMPOSITE_MIRROR.read().unwrap_or_else(|e| e.into_inner());
+    m.get(&name.to_lowercase()).cloned()
 }
 
 /// 建表期类型解糖结果。
@@ -333,6 +375,14 @@ pub fn resolve_column_type(db: &crate::engine::PksDb, dt: &DataType, column: &st
         Some(TypeDef::Enum { labels }) => ResolvedColumnType {
             base: DataType::String(None),
             checks: vec![enum_check_expr(column, &labels)],
+            not_null: false,
+            default: None,
+        },
+        // 复合类型无行存储语义：原样透传，引擎类型映射处诚实拒绝
+        // （`CREATE TABLE t (c jpop)` 仍失败；record 函数消费面不受影响）。
+        Some(TypeDef::Composite { .. }) => ResolvedColumnType {
+            base: dt.clone(),
+            checks: vec![],
             not_null: false,
             default: None,
         },

@@ -3228,6 +3228,7 @@ impl PksSqlRouter {
                 if !reg.drop_type(&name) {
                     if *if_exists {
                         crate::sql_compat::math_functions::unmirror_enum_labels(&name);
+                        super::domains::unmirror_composite_type(&name);
                         return Ok(RouteResult::DataFusion(vec![]));
                     }
                     return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
@@ -3235,6 +3236,7 @@ impl PksSqlRouter {
                     )));
                 }
                 crate::sql_compat::math_functions::unmirror_enum_labels(&name);
+                super::domains::unmirror_composite_type(&name);
                 return Ok(RouteResult::DataFusion(vec![]));
             }
 
