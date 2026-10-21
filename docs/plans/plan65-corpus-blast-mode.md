@@ -923,3 +923,38 @@ timestamp.slt 8/41——无回退；新增 mismatch 指纹 0（错误榜全为�
 **诚实边界**：左操作数无 cast 且非裸字符串的形态（列引用）按 naive 分派
 （PG 同判——timestamptz 列在语料中恒带 `::timestamptz`）；裸文本带偏移
 后缀的罕见形态由 `iso_ts_to_micros` 折算 UTC 直用（不二次位移）。
+
+### 2026-10-21 S12：timestamp ±infinity 哨兵归一——json/jsonb `to_json(… 'Infinity')` 收口
+
+**问题链（三截，逐截实测）**：`to_json(timestamp 'Infinity')` 在
+① parse 前 `rewrite_temporal_special` 对 timestamp 语境的 infinity
+**不受理**（只有 date 语境有 9999-12-31 哨兵）→ Arrow 直接拒
+`Error parsing timestamp from 'Infinity'`；② 给 timestamp 加 9999 哨兵后
+Arrow **Nanosecond cast 域上限是 2262-04-11**（`Overflow converting
+9999-12-31 …`）；③ 取域端点 2262-04-11T23:59:59 本体仍 Overflow
+（端点即 i64::MAX ns，字符串解析路径进位后越界）。
+
+**最终实现（6408255b5 + 5c4965e01 携带的 jsonb_functions 部分）**：
+- `value.rs`：timestamp/timestamptz 语境 ±infinity → 哨兵 ISO
+  `2262-04-11 23:47:15` / `1677-09-21 00:12:45`（**域内侧**端点，
+  timestamptz 带 `+00`）；
+- `jsonb_functions.rs`：`TS_SENTINEL_INF_SECS = 9_223_372_000` 阈值——
+  to_json 对超阈秒数还原 `"infinity"`/`"-infinity"` 文本（µs/ns 双精度
+  分支同阈）。
+
+**效果**（v19 语料）：
+- json.slt query 113→**117**、jsonb.slt 384→**388**（+8，即 8 条
+  `to_json[b](timestamp[tz] '±Infinity')` 全清）；
+- 时间域五文件回归无退化（timestamp/horology/date/interval 持平；
+  timestamptz +21 里主要增量是同窗口 BATCH-115 AT TIME ZONE 批，
+  本批贡献其 Infinity 交集）；
+- 残余 2 条是 `row_to_json(q)` 的 `No field named q`（子查询别名折叠
+  面，非 Infinity 族，挂账）。
+
+**诚实边界（挂账）**：普通查询（非 to_json）直显哨兵日期
+`2262-04-11 …`而非 PG 的 `infinity` 文本——读侧渲染回文本需要值槽层
+哨兵识别，与 date 'Infinity' 同款已知边界；语料内该面只经 to_json 出现，
+不影响现有期望。
+
+**验证**：`cargo check -p pks-common` / 测试目标全编译 0 error；v19
+json/jsonb 对拍 +8；时间域五文件回归对拍无退化。
