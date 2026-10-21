@@ -264,6 +264,13 @@ impl ExtendedValue {
         if t.eq_ignore_ascii_case("epoch") {
             return Some("1970-01-01 00:00:00".to_string());
         }
+        // plan65 S11：±infinity 同 timestamp（哨兵 ISO 文本，见
+        // resolve_pg_timestamp_literal_at 注——Nanosecond 域内侧端点）。
+        match t.to_ascii_lowercase().as_str() {
+            "infinity" | "+infinity" => return Some("2262-04-11 23:47:15+00".to_string()),
+            "-infinity" => return Some("1677-09-21 00:12:45+00".to_string()),
+            _ => {}
+        }
         // ② 显式时区/偏移 + 普通时间文本（仅显式时区才可在此返回 UTC——
         // 朴素文本 normalize 也会返回 Some，必须走 ③ 的会话时区解释）
         if Self::timestamp_has_explicit_zone(t)
@@ -415,6 +422,14 @@ impl ExtendedValue {
         let t = s.trim();
         match t.to_ascii_lowercase().as_str() {
             "epoch" => Some("1970-01-01 00:00:00".to_string()),
+            // plan65 S11：timestamp ±infinity → 可排序哨兵 ISO 文本（与 date
+            // 批同款策略；Arrow cast 拒 'Infinity' 原文）。哨兵取 Arrow
+            // Nanosecond cast 域**内侧**端点（1677-09-21 ~ 2262-04-11；
+            // 域端点本体仍 Overflow，实测 2262-04-11 23:59:59 被 Arrow 拒）。
+            // 读侧渲染回 "infinity" 由 to_json 的 TS_SENTINEL_INF_SECS 承接；
+            // 普通查询直显哨兵日期——挂账（date 'Infinity' 同款诚实边界）。
+            "infinity" | "+infinity" => Some("2262-04-11 23:47:15".to_string()),
+            "-infinity" => Some("1677-09-21 00:12:45".to_string()),
             "today" | "yesterday" | "tomorrow" => {
                 let base = anchor.date_naive();
                 let d = match t.to_ascii_lowercase().as_str() {
