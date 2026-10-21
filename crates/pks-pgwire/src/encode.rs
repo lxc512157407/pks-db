@@ -1,17 +1,21 @@
 //! Arrow `RecordBatch` → PG wire 行编码。
 //!
-//! v1 全部走**文本格式**（`FieldFormat::Text`）——psql/psycopg/JDBC 对文本格式的
-//! 兼容性最好（二进制格式各驱动实现参差），且无需处理端序。类型映射只影响
-//! RowDescription 里的 OID（驱动据此决定客户端侧解析方式），数据本身统一
-//! UTF-8 文本。
+//! 默认**文本格式**（`FieldFormat::Text`）——psql/psycopg/JDBC 对文本格式的
+//! 兼容性最好。类型映射只影响 RowDescription 里的 OID（驱动据此决定客户端侧
+//! 解析方式）。
 //!
-//! 空值 → PG NULL，非空值 → 文本。
+//! BATCH-111：**二进制格式按请求支持**——真实驱动（tokio-postgres/libpq 默认
+//! 配置、pgjdbc）在扩展协议 Bind 里请求二进制结果（result format code 1），
+//! 服务端必须按请求的格式编码 DataRow，否则驱动按大端二进制解析 UTF-8 文本
+//! 必然失败（手写裸协议测试客户端从不请求二进制，此前测不出）。
+//!
+//! 空值 → PG NULL；非空值 → 文本或类型化二进制。
 
 use std::sync::Arc;
 
 use datafusion::arrow;
 use datafusion::arrow::array::*;
-use datafusion::arrow::datatypes::{DataType, SchemaRef};
+use datafusion::arrow::datatypes::{DataType, SchemaRef, TimeUnit};
 use datafusion::arrow::record_batch::RecordBatch;
 use pgwire::api::results::{DataRowEncoder, FieldFormat, FieldInfo};
 use pgwire::error::PgWireResult;
@@ -43,8 +47,19 @@ pub(crate) fn arrow_type_to_pg(dt: &DataType) -> PgType {
     }
 }
 
-/// Arrow schema → PG RowDescription 字段列表。
+/// Arrow schema → PG RowDescription 字段列表（文本格式）。
 pub(crate) fn schema_to_field_infos(schema: &SchemaRef) -> Arc<Vec<FieldInfo>> {
+    field_infos_with_format(schema, FieldFormat::Text)
+}
+
+/// Arrow schema → PG RowDescription 字段列表（指定格式）。
+/// BATCH-111：扩展协议 Bind 请求二进制结果时用 `FieldFormat::Binary`——
+/// RowDescription 的 format 位与 DataRow 的实际编码必须一致，否则驱动按
+/// 错误格式解码。
+pub(crate) fn field_infos_with_format(
+    schema: &SchemaRef,
+    format: FieldFormat,
+) -> Arc<Vec<FieldInfo>> {
     Arc::new(
         schema
             .fields()
@@ -56,7 +71,7 @@ pub(crate) fn schema_to_field_infos(schema: &SchemaRef) -> Arc<Vec<FieldInfo>> {
                     None,
                     None,
                     arrow_type_to_pg(f.data_type()),
-                    FieldFormat::Text,
+                    format,
                 )
             })
             .collect(),
@@ -125,29 +140,333 @@ pub(crate) fn value_to_text(array: &dyn Array, dt: &DataType, row: usize) -> Str
     .unwrap_or_default()
 }
 
-/// 单条 Arrow 行 → `DataRow`（文本编码，NULL → PG NULL）。
-fn encode_row(batch: &RecordBatch, row_idx: usize, encoder: &mut DataRowEncoder) -> PgWireResult<()> {
+/// 该 Arrow 类型是否有二进制编码面（BATCH-111：整行格式判定用）。
+/// 容器/Interval/Duration 无面——整行降级文本（诚实边界）。
+pub(crate) fn value_to_binary_has_face(dt: &DataType) -> bool {
+    matches!(
+        dt,
+        DataType::Boolean
+            | DataType::Int8
+            | DataType::Int16
+            | DataType::Int32
+            | DataType::Int64
+            | DataType::UInt8
+            | DataType::UInt16
+            | DataType::UInt32
+            | DataType::UInt64
+            | DataType::Float16
+            | DataType::Float32
+            | DataType::Float64
+            | DataType::Utf8
+            | DataType::LargeUtf8
+            | DataType::Binary
+            | DataType::LargeBinary
+            | DataType::Date32
+            | DataType::Date64
+            | DataType::Time32(_)
+            | DataType::Time64(_)
+            | DataType::Timestamp(_, _)
+            | DataType::Decimal128(_, _)
+    )
+}
+
+/// 单个非空 Arrow 值 → PG 二进制编码（BATCH-111）。
+///
+/// 覆盖服务端宣告的标量 OID 族（bool/int/float/text/bytea/date/time/
+/// timestamp/numeric）——真实驱动（tokio-postgres/libpq 二进制模式）按
+/// 宣告 OID 做大端二进制解码，文本字节流必然失败。
+///
+/// 二进制布局：
+/// - bool 1B；int 大端补码；float IEEE754 大端位模式；
+/// - text 原始 UTF-8 字节；bytea 原始字节；
+/// - date = i32 天（PG 纪元 2000-01-01，arrow 纪元 1970-01-01 差 10957 天）；
+/// - time = i64 微秒（当日零点起）；timestamp = i64 微秒
+///   （2000-01-01 起，arrow 纪元差 946_684_800_000_000 µs）；
+/// - numeric = PG Numeric 二进制（ndigits/weight/sign/dscale/base-10000 digits）。
+///
+/// 无二进制面的容器类型（List/Struct/Map/Duration/Interval）回 `None`，
+/// 调用方整行降级文本（诚实边界）。
+pub(crate) fn value_to_binary(
+    array: &dyn Array,
+    dt: &DataType,
+    row: usize,
+) -> Option<Vec<u8>> {
+    use arrow::datatypes::{
+        Float32Type, Float64Type, Int16Type, Int32Type, Int64Type, Int8Type, Time32MillisecondType,
+        Time32SecondType, Time64MicrosecondType, Time64NanosecondType, TimestampMicrosecondType,
+        TimestampMillisecondType, TimestampNanosecondType, TimestampSecondType, UInt16Type,
+        UInt32Type, UInt64Type, UInt8Type,
+    };
+    macro_rules! prim {
+        ($ty:ty) => {
+            array
+                .as_any()
+                .downcast_ref::<PrimitiveArray<$ty>>()
+                .map(|a| a.value(row).to_be_bytes().to_vec())
+        };
+    }
+    /// PG 纪元（2000-01-01）与 Unix 纪元（1970-01-01）之差。
+    const PG_EPOCH_DAYS: i32 = 10_957;
+    const PG_EPOCH_MICROS: i64 = 946_684_800_000_000;
+    match dt {
+        DataType::Boolean => array
+            .as_any()
+            .downcast_ref::<BooleanArray>()
+            .map(|a| vec![if a.value(row) { 1 } else { 0 }]),
+        DataType::Int8 => prim!(Int8Type),
+        DataType::Int16 => prim!(Int16Type),
+        DataType::Int32 => prim!(Int32Type),
+        DataType::Int64 => prim!(Int64Type),
+        DataType::UInt8 => prim!(UInt8Type),
+        DataType::UInt16 => prim!(UInt16Type),
+        DataType::UInt32 => prim!(UInt32Type),
+        DataType::UInt64 => {
+            // 宣告 NUMERIC（arrow_type_to_pg）——按 numeric 二进制编码
+            array
+                .as_any()
+                .downcast_ref::<UInt64Array>()
+                .map(|a| numeric_binary(i128::from(a.value(row)), 0))
+        }
+        DataType::Float16 => array
+            .as_any()
+            .downcast_ref::<Float16Array>()
+            .map(|a| f32::from(a.value(row)).to_bits().to_be_bytes().to_vec()),
+        DataType::Float32 => array
+            .as_any()
+            .downcast_ref::<Float32Array>()
+            .map(|a| a.value(row).to_bits().to_be_bytes().to_vec()),
+        DataType::Float64 => array
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .map(|a| a.value(row).to_bits().to_be_bytes().to_vec()),
+        DataType::Utf8 => array
+            .as_any()
+            .downcast_ref::<StringArray>()
+            .map(|a| a.value(row).as_bytes().to_vec()),
+        DataType::LargeUtf8 => array
+            .as_any()
+            .downcast_ref::<LargeStringArray>()
+            .map(|a| a.value(row).as_bytes().to_vec()),
+        DataType::Binary => array
+            .as_any()
+            .downcast_ref::<BinaryArray>()
+            .map(|a| a.value(row).to_vec()),
+        DataType::LargeBinary => array
+            .as_any()
+            .downcast_ref::<LargeBinaryArray>()
+            .map(|a| a.value(row).to_vec()),
+        DataType::Date32 => array
+            .as_any()
+            .downcast_ref::<Date32Array>()
+            .map(|a| (a.value(row) - PG_EPOCH_DAYS).to_be_bytes().to_vec()),
+        DataType::Date64 => array
+            .as_any()
+            .downcast_ref::<Date64Array>()
+            .map(|a| {
+                // Date64 = 毫秒时间戳（UTC）→ 天
+                let days = (a.value(row) / 86_400_000) as i32 - PG_EPOCH_DAYS;
+                days.to_be_bytes().to_vec()
+            }),
+        DataType::Time32(TimeUnit::Second) => array
+            .as_any()
+            .downcast_ref::<PrimitiveArray<Time32SecondType>>()
+            .map(|a| (i64::from(a.value(row)) * 1_000_000).to_be_bytes().to_vec()),
+        DataType::Time32(TimeUnit::Millisecond) => array
+            .as_any()
+            .downcast_ref::<PrimitiveArray<Time32MillisecondType>>()
+            .map(|a| (i64::from(a.value(row)) * 1000).to_be_bytes().to_vec()),
+        DataType::Time64(TimeUnit::Microsecond) => array
+            .as_any()
+            .downcast_ref::<PrimitiveArray<Time64MicrosecondType>>()
+            .map(|a| a.value(row).to_be_bytes().to_vec()),
+        DataType::Time64(TimeUnit::Nanosecond) => array
+            .as_any()
+            .downcast_ref::<PrimitiveArray<Time64NanosecondType>>()
+            .map(|a| (a.value(row) / 1000).to_be_bytes().to_vec()),
+        DataType::Timestamp(TimeUnit::Second, _) => array
+            .as_any()
+            .downcast_ref::<PrimitiveArray<TimestampSecondType>>()
+            .map(|a| {
+                (a.value(row) * 1_000_000 - PG_EPOCH_MICROS)
+                    .to_be_bytes()
+                    .to_vec()
+            }),
+        DataType::Timestamp(TimeUnit::Millisecond, _) => array
+            .as_any()
+            .downcast_ref::<PrimitiveArray<TimestampMillisecondType>>()
+            .map(|a| {
+                (a.value(row) * 1000 - PG_EPOCH_MICROS)
+                    .to_be_bytes()
+                    .to_vec()
+            }),
+        DataType::Timestamp(TimeUnit::Microsecond, _) => array
+            .as_any()
+            .downcast_ref::<PrimitiveArray<TimestampMicrosecondType>>()
+            .map(|a| (a.value(row) - PG_EPOCH_MICROS).to_be_bytes().to_vec()),
+        DataType::Timestamp(TimeUnit::Nanosecond, _) => array
+            .as_any()
+            .downcast_ref::<PrimitiveArray<TimestampNanosecondType>>()
+            .map(|a| (a.value(row) / 1000 - PG_EPOCH_MICROS).to_be_bytes().to_vec()),
+        DataType::Decimal128(_, scale) => array
+            .as_any()
+            .downcast_ref::<Decimal128Array>()
+            .map(|a| numeric_binary(a.value(row), (*scale).max(0) as u32)),
+        _ => None,
+    }
+}
+
+/// PG `numeric` 二进制编码（base-10000 数字组）。
+///
+/// 布局：int16 ndigits + int16 weight + uint16 sign（0 正 / 0x4000 负）
+/// + int16 dscale + ndigits × int16 数字组。`v` 为按 `scale` 缩放后的整数
+/// （真实值 = v / 10^scale）。
+fn numeric_binary(v: i128, scale: u32) -> Vec<u8> {
+    let neg = v < 0;
+    let mut u = v.unsigned_abs();
+    let mut digits_u32: Vec<u128> = Vec::new();
+
+    // 小数部分：每 4 位一个 base-10000 组，按值的高位到低位
+    let frac_groups = scale.div_ceil(4) as usize;
+    let mut frac: Vec<u128> = vec![0; frac_groups];
+    if frac_groups > 0 {
+        // 进位基数 = 10^scale；小数部分按 4 位一组右对齐（不足补零）
+        let divisor = 10u128.pow(scale);
+        let frac_part = u % divisor;
+        u /= divisor;
+        let pad = 4 * frac_groups as u32 - scale;
+        let frac_padded = frac_part * 10u128.pow(pad);
+        for i in 0..frac_groups {
+            let shift = 4 * (frac_groups - 1 - i) as u32;
+            frac[i] = (frac_padded / 10u128.pow(shift)) % 10_000;
+        }
+    }
+    // 整数部分：低到高取 base-10000 组，再反转
+    let mut int_groups: Vec<u128> = Vec::new();
+    while u > 0 {
+        int_groups.push(u % 10_000);
+        u /= 10_000;
+    }
+    int_groups.reverse();
+    digits_u32.extend(int_groups.iter().copied());
+    digits_u32.extend(frac.iter().copied());
+
+    // weight = 首个整数组的幂次（无整数部分 = -1）
+    let mut weight: i32 = if int_groups.is_empty() {
+        -1
+    } else {
+        int_groups.len() as i32 - 1
+    };
+    // 去前导零组（weight 同步下降）
+    while let Some(&d) = digits_u32.first() {
+        if d == 0 {
+            digits_u32.remove(0);
+            weight -= 1;
+        } else {
+            break;
+        }
+    }
+    // 去尾零组（dscale 保留显示 scale）
+    while let Some(&d) = digits_u32.last() {
+        if d == 0 {
+            digits_u32.pop();
+        } else {
+            break;
+        }
+    }
+    if digits_u32.is_empty() {
+        weight = 0;
+    }
+
+    let mut out = Vec::with_capacity(8 + digits_u32.len() * 2);
+    out.extend_from_slice(&(digits_u32.len() as i16).to_be_bytes());
+    out.extend_from_slice(&(weight as i16).to_be_bytes());
+    out.extend_from_slice(&(if neg { 0x4000u16 } else { 0u16 }).to_be_bytes());
+    out.extend_from_slice(&(scale as i16).to_be_bytes());
+    for d in digits_u32 {
+        out.extend_from_slice(&(d as i16).to_be_bytes());
+    }
+    out
+}
+
+/// 单条 Arrow 行 → `DataRow`（按 `fields` 的 per-field format 编码：
+/// 文本列走 `value_to_text`；二进制列走 `value_to_binary`。NULL → PG NULL）。
+/// BATCH-111：格式与类型从 fields 显式传递——pgwire 的 DataRowEncoder.schema
+/// 私有不可查，而 `encode_field` 的 String 分派不看类型；用
+/// `encode_field_with_type_and_format` 传列格式，保证 RowDescription 宣告位
+/// 与实际字节一致。
+fn encode_row(
+    batch: &RecordBatch,
+    row_idx: usize,
+    fields: &[FieldInfo],
+    encoder: &mut DataRowEncoder,
+) -> PgWireResult<()> {
     let schema = batch.schema();
     for (col, field) in schema.fields().iter().enumerate() {
         let column = batch.column(col);
+        let fi = &fields[col];
+        let pg_type = fi.datatype().clone();
+        let format = fi.format();
+        let opts = fi.format_options();
         if column.is_null(row_idx) {
-            encoder.encode_field(&Option::<String>::None)?;
+            // NULL 与格式无关（-1 长度）
+            encoder.encode_field_with_type_and_format(
+                &Option::<String>::None,
+                &pg_type,
+                FieldFormat::Text,
+                opts,
+            )?;
             continue;
         }
-        let text = value_to_text(column, field.data_type(), row_idx);
-        encoder.encode_field(&Some(text))?;
+        match format {
+            FieldFormat::Binary => {
+                if let Some(bin) = value_to_binary(column, field.data_type(), row_idx) {
+                    encoder.encode_field_with_type_and_format(
+                        &bin,
+                        &pg_type,
+                        FieldFormat::Binary,
+                        opts,
+                    )?;
+                } else {
+                    // 该类型无二进制面：整列保持文本（RowDescription 也同步
+                    // 宣告文本——见 plan_and_execute_fmt 的列级判定）。
+                    let text = value_to_text(column, field.data_type(), row_idx);
+                    encoder.encode_field_with_type_and_format(
+                        &text,
+                        &pg_type,
+                        FieldFormat::Text,
+                        opts,
+                    )?;
+                }
+            }
+            FieldFormat::Text => {
+                let text = value_to_text(column, field.data_type(), row_idx);
+                encoder.encode_field_with_type_and_format(&text, &pg_type, FieldFormat::Text, opts)?;
+            }
+        }
     }
     Ok(())
 }
 
 /// 一批 `RecordBatch` → `Vec<DataRow>`（全量物化；v1 无流式游标，结果集上限
 /// 由 [`crate::pgwire::serve::PgWireConfig::max_rows`] 在调用方截断）。
+/// 文本格式（简单查询 / 未请求二进制的扩展查询）。
 pub(crate) fn record_batches_to_data_rows(
     batches: &[RecordBatch],
     schema: &SchemaRef,
     max_rows: usize,
 ) -> PgWireResult<Vec<pgwire::messages::data::DataRow>> {
-    let fields = schema_to_field_infos(schema);
+    record_batches_to_data_rows_fmt(batches, schema, max_rows, FieldFormat::Text)
+}
+
+/// `record_batches_to_data_rows` 的格式参数化版（BATCH-111：扩展协议 Bind
+/// 请求二进制结果时走 Binary——驱动按大端二进制解析，文本字节流必然失败）。
+pub(crate) fn record_batches_to_data_rows_fmt(
+    batches: &[RecordBatch],
+    schema: &SchemaRef,
+    max_rows: usize,
+    format: FieldFormat,
+) -> PgWireResult<Vec<pgwire::messages::data::DataRow>> {
+    let fields = field_infos_with_format(schema, format);
     let mut rows = Vec::new();
     for batch in batches {
         for row_idx in 0..batch.num_rows() {
@@ -155,7 +474,7 @@ pub(crate) fn record_batches_to_data_rows(
                 return Ok(rows);
             }
             let mut encoder = DataRowEncoder::new(Arc::clone(&fields));
-            encode_row(batch, row_idx, &mut encoder)?;
+            encode_row(batch, row_idx, &fields, &mut encoder)?;
             rows.push(encoder.take_row());
         }
     }
@@ -328,5 +647,94 @@ mod encode_type_mapping_tests {
         assert_eq!(infos.len(), 2);
         assert_eq!(infos[0].name(), "id");
         assert_eq!(infos[1].name(), "name");
+    }
+}
+
+// ===== BATCH-111：PG 二进制编码单测 =====
+#[cfg(test)]
+mod binary_encode_tests {
+    use super::*;
+    use arrow::array::*;
+    use arrow::datatypes::Schema;
+
+    fn batch_with(col: ArrayRef, dt: DataType) -> (RecordBatch, Arc<Vec<FieldInfo>>) {
+        let field = arrow::datatypes::Field::new("c", dt, true);
+        let schema = Arc::new(Schema::new(vec![field.clone()]));
+        let b = RecordBatch::try_new(schema.clone(), vec![col]).unwrap();
+        let infos = field_infos_with_format(&schema, FieldFormat::Binary);
+        (b, infos)
+    }
+
+    /// numeric 二进制布局：123.45 → ndigits=2, weight=0, sign=0, dscale=2,
+    /// digits [123, 4500]（base-10000）。
+    #[test]
+    fn numeric_binary_layout_positive() {
+        let v = numeric_binary(12345, 2);
+        assert_eq!(&v[0..2], &2i16.to_be_bytes(), "ndigits");
+        assert_eq!(&v[2..4], &0i16.to_be_bytes(), "weight");
+        assert_eq!(&v[4..6], &0u16.to_be_bytes(), "sign");
+        assert_eq!(&v[6..8], &2i16.to_be_bytes(), "dscale");
+        assert_eq!(&v[8..10], &123i16.to_be_bytes(), "digit0");
+        assert_eq!(&v[10..12], &4500i16.to_be_bytes(), "digit1");
+    }
+
+    #[test]
+    fn numeric_binary_negative_and_zero() {
+        let v = numeric_binary(-1, 0);
+        assert_eq!(&v[4..6], &0x4000u16.to_be_bytes(), "negative sign");
+        assert_eq!(&v[0..2], &1i16.to_be_bytes(), "ndigits=1");
+        assert_eq!(&v[8..10], &1i16.to_be_bytes(), "digit 1");
+        let z = numeric_binary(0, 3);
+        assert_eq!(&z[0..2], &0i16.to_be_bytes(), "zero ndigits");
+        assert_eq!(&z[6..8], &3i16.to_be_bytes(), "zero keeps dscale");
+    }
+
+    /// INT8 二进制 = 8 字节大端；Text = 原始 UTF-8；Date32 换算 PG 纪元。
+    #[test]
+    fn scalar_binary_faces() {
+        let arr: ArrayRef = Arc::new(Int64Array::from(vec![2i64]));
+        let (b, _) = batch_with(arr, DataType::Int64);
+        assert_eq!(
+            value_to_binary(b.column(0), &DataType::Int64, 0),
+            Some(2i64.to_be_bytes().to_vec())
+        );
+        let arr: ArrayRef = Arc::new(StringArray::from(vec!["bob"]));
+        let (b, _) = batch_with(arr, DataType::Utf8);
+        assert_eq!(
+            value_to_binary(b.column(0), &DataType::Utf8, 0),
+            Some(b"bob".to_vec())
+        );
+        // 1970-01-01 = 0（arrow 纪元）→ PG 纪元 -10957 天
+        let arr: ArrayRef = Arc::new(Date32Array::from(vec![0]));
+        let (b, _) = batch_with(arr, DataType::Date32);
+        assert_eq!(
+            value_to_binary(b.column(0), &DataType::Date32, 0),
+            Some((-10957i32).to_be_bytes().to_vec())
+        );
+    }
+
+    /// 整行二进制编码：两列（INT8 + TEXT）逐值可解析。
+    #[test]
+    fn encode_row_binary_end_to_end() {
+        let id: ArrayRef = Arc::new(Int64Array::from(vec![2i64]));
+        let name: ArrayRef = Arc::new(StringArray::from(vec!["bob"]));
+        let schema = Arc::new(Schema::new(vec![
+            arrow::datatypes::Field::new("id", DataType::Int64, true),
+            arrow::datatypes::Field::new("name", DataType::Utf8, true),
+        ]));
+        let batch = RecordBatch::try_new(schema.clone(), vec![id, name]).unwrap();
+        let rows = record_batches_to_data_rows_fmt(
+            std::slice::from_ref(&batch),
+            &schema,
+            10,
+            FieldFormat::Binary,
+        )
+        .unwrap();
+        // DataRow::data = [int32 len 8][2i64 BE][int32 len 3]["bob"]
+        let bytes = &rows[0].data;
+        assert_eq!(&bytes[0..4], &8i32.to_be_bytes());
+        assert_eq!(&bytes[4..12], &2i64.to_be_bytes());
+        assert_eq!(&bytes[12..16], &3i32.to_be_bytes());
+        assert_eq!(&bytes[16..19], b"bob");
     }
 }

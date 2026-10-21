@@ -265,40 +265,48 @@ async fn handle_conn_inner(
     let salt = gen_salt();
     let thread_id = THREAD_SEQ.fetch_add(1, Ordering::Relaxed);
 
-    // ── 初始握手 v10（seq=0）
+    // ── 初始握手 v10（seq=0）。能力位按 TLS 配置动态宣告 CLIENT_SSL
+    //    （BATCH-111：真实客户端升级前查服务端能力位，不宣告即拒绝 TLS）。
+    let tls_enabled = tls_acceptor.is_some();
     let mut out = BytesMut::new();
-    encode_packet(0, &build_initial_handshake(thread_id, &salt), &mut out);
+    encode_packet(0, &build_initial_handshake(thread_id, &salt, tls_enabled), &mut out);
     sock.write_all(&out).await?;
 
     // ── 读 HandshakeResponse（真实客户端：发完即等 OK——一期脚手架在此
-    //    discard_rest 死锁，本期完整解析）
-    let mut rbuf = BytesMut::with_capacity(256);
-    let Some((_, payload)) = read_packet(&mut sock, &mut rbuf).await? else {
+    //    discard_rest 死锁，本期完整解析）。
+    //    BATCH-111：用**精确读**（header+payload read_exact，不做预读缓冲）——
+    //    TLS 升级路径里 SSLRequest 与客户端 ClientHello 常同段到达，预读若把
+    //    ClientHello 吞进 rbuf，acceptor 从 socket 只看到半条记录 → DecodeError。
+    let Some((_, payload)) = read_packet_exact(&mut sock).await? else {
         return Ok(());
     };
     let seq: u8 = 1;
 
-    // SSLRequest：32 字节能力前缀 + CLIENT_SSL。BATCH-107 追加 TLS：
-    // 配置了 acceptor → 回单字节裸 ack（未加密的 'S'，MySQL 协议约定，
-    // 无包头）后立即 TLS 握手，握手完成前不再读任何 MySQL 包，客户端在
-    // 加密通道内重发完整 HandshakeResponse；未配置 → 保持 v1 语义
-    // （ERR 1043，部署层终结提示）。
+    // SSLRequest：32 字节能力前缀 + CLIENT_SSL。BATCH-107 追加 TLS；
+    // BATCH-111 按真实驱动（mysql_async）纠正协议细节：
+    // - 服务端**不回应答字节**（早期实现回裸 'S' 是 PG 语义误植，客户端
+    //   TLS 栈会把 'S' 当 ServerHello 首字节 → InvalidContentType）；
+    // - SSLRequest 与客户端 ClientHello 常同段到达，边界必须用精确读
+    //   （read_packet_exact），预读缓冲会吞掉 ClientHello。
+    // 握手完成后客户端在加密通道内重发完整 HandshakeResponse；未配置 →
+    // 保持 v1 语义（ERR 1043，部署层终结提示）。
     if payload.len() == 32 {
         let caps = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
         if caps & CLIENT_SSL != 0 {
             #[cfg(feature = "tls")]
             if let Some(acceptor) = &tls_acceptor {
-                // MySQL 协议：SSLRequest 的应答是单字节裸 'S'（无包头、无
-                // payload），客户端收到后立即开始 TLS 握手；握手完成后在
-                // 加密通道内重发完整 HandshakeResponse（seq=2）。
-                sock.write_all(b"S").await?;
-                sock.flush().await?;
+                // MySQL 协议：SSLRequest **没有应答字节**——客户端发完 32 字节
+                // 假 HandshakeResponse 后直接开始 TLS 握手（BATCH-111 实测
+                // mysql_async：先写 SSLRequest 再 make_secure，不读 ack）。
+                // 早期实现回裸 'S'（PG SSLRequest 语义误植）会被客户端 TLS
+                // 栈当成 ServerHello 首字节 → InvalidContentType。
                 let mut tls_sock = acceptor
                     .accept(sock)
                     .await
                     .map_err(|e| std::io::Error::other(format!("TLS handshake failed: {e}")))?;
-                let mut rbuf = BytesMut::with_capacity(256);
-                let Some((hseq, payload)) = read_packet(&mut tls_sock, &mut rbuf).await? else {
+                // 加密通道内重发的 HandshakeResponse 同样用精确读（边界处
+                // 丢弃预读缓冲会把流水线客户端的后续命令吞掉）。
+                let Some((hseq, payload)) = read_packet_exact(&mut tls_sock).await? else {
                     return Ok(());
                 };
                 return handle_auth_and_loop(
@@ -433,6 +441,7 @@ async fn handle_auth_and_loop<S: MyWireStream>(
                     cmd_seq,
                     &sql,
                     client_deprecate_eof,
+                    false,
                 )
                 .await?
                 {
@@ -502,6 +511,7 @@ async fn handle_auth_and_loop<S: MyWireStream>(
                     cmd_seq,
                     &interpolated,
                     client_deprecate_eof,
+                    true,
                 )
                 .await?
                 {
@@ -616,6 +626,7 @@ async fn handle_query<S: MyWireStream>(
     cmd_seq: u8,
     sql: &str,
     client_deprecate_eof: bool,
+    binary_rows: bool,
 ) -> std::io::Result<bool> {
     let stmts = split_statements(sql);
     let mut pb = PacketBuf::new(cmd_seq);
@@ -629,7 +640,14 @@ async fn handle_query<S: MyWireStream>(
         let status = status_flags(exec) | if more { SERVER_MORE_RESULTS_EXISTS } else { 0 };
         match exec_execute(exec, stmt, max_rows).await {
             Ok(ExecOutcome::ResultSet { columns, rows }) => {
-                encode_resultset(&mut pb, &columns, &rows, status, client_deprecate_eof);
+                encode_resultset(
+                    &mut pb,
+                    &columns,
+                    &rows,
+                    status,
+                    client_deprecate_eof,
+                    binary_rows,
+                );
             }
             Ok(ExecOutcome::Ok { affected, insert_id, .. }) => {
                 pb.push(&ok_packet(affected, insert_id, status));
@@ -738,6 +756,7 @@ fn encode_resultset(
     rows: &[Vec<Option<String>>],
     status: u16,
     deprecate_eof: bool,
+    binary_rows: bool,
 ) {
     let mut cnt = Vec::new();
     put_lenenc_int(columns.len() as u64, &mut cnt);
@@ -747,7 +766,11 @@ fn encode_resultset(
     }
     pb.push(&resultset_terminator(deprecate_eof, status));
     for r in rows {
-        pb.push(&resultset_row(r));
+        if binary_rows {
+            pb.push(&crate::protocol::binary_resultset_row(r));
+        } else {
+            pb.push(&resultset_row(r));
+        }
     }
     pb.push(&resultset_terminator(deprecate_eof, status));
 }
@@ -814,17 +837,19 @@ async fn write_one<S: MyWireStream>(sock: &mut S, seq: u8, payload: &[u8]) -> st
 
 /// 极简初始握手（Protocol::10），mysql_native_password。字段最小可解析集；
 /// 完整能力协商/字符集细节二期补全（能力位已按真实客户端需要宣告）。
-fn build_initial_handshake(thread_id: u64, salt: &[u8; 20]) -> Vec<u8> {
+/// `tls_enabled`：叠加宣告 CLIENT_SSL（真实客户端升级前检查此位）。
+fn build_initial_handshake(thread_id: u64, salt: &[u8; 20], tls_enabled: bool) -> Vec<u8> {
+    let caps = crate::protocol::server_capabilities(tls_enabled);
     let mut p = Vec::with_capacity(72);
     p.push(0x0a); // Protocol::10
     p.extend_from_slice(b"8.0.36-PKS\0");
     p.extend_from_slice(&(thread_id as u32).to_le_bytes());
     p.extend_from_slice(&salt[0..8]); // auth-plugin-data-part-1
     p.push(0x00); // filler
-    p.extend_from_slice(&(SERVER_CAPABILITIES as u16).to_le_bytes()); // 能力低位
+    p.extend_from_slice(&(caps as u16).to_le_bytes()); // 能力低位
     p.push(45); // charset utf8mb4_general_ci
     p.extend_from_slice(&SERVER_STATUS_AUTOCOMMIT.to_le_bytes());
-    p.extend_from_slice(&((SERVER_CAPABILITIES >> 16) as u16).to_le_bytes()); // 能力高位
+    p.extend_from_slice(&((caps >> 16) as u16).to_le_bytes()); // 能力高位
     p.push(21); // auth-plugin-data 长度（20 盐 + NUL）
     p.extend_from_slice(&[0x00; 10]); // reserved
     p.extend_from_slice(&salt[8..20]); // auth-plugin-data-part-2
@@ -832,4 +857,40 @@ fn build_initial_handshake(thread_id: u64, salt: &[u8; 20]) -> Vec<u8> {
     p.extend_from_slice(AUTH_PLUGIN_NAME.as_bytes());
     p.push(0x00);
     p
+}
+
+/// 精确读一个完整报文（边界场景用：握手首包/TLS 升级后的重发包）。
+///
+/// 与 `read_packet` 的区别：**不预读**——header 与 payload 各自 `read_exact`，
+/// 调用方缓冲永远为空。TLS 升级紧随 SSLRequest 之后（真实客户端不等应答就发
+/// ClientHello），预读会把 ClientHello 吞进用户态缓冲，`acceptor.accept` 从
+/// socket 只看到半条 TLS 记录（BATCH-111 实测：DecodeError）。
+async fn read_packet_exact<S: MyWireStream>(
+    sock: &mut S,
+) -> std::io::Result<Option<(u8, Vec<u8>)>> {
+    let mut hdr = [0u8; 4];
+    match sock.read_exact(&mut hdr).await {
+        Ok(_) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let seq = hdr[3];
+    let len = (hdr[0] as usize) | ((hdr[1] as usize) << 8) | ((hdr[2] as usize) << 16);
+    let mut payload = vec![0u8; len];
+    if len > 0 {
+        sock.read_exact(&mut payload).await?;
+    }
+    // 0xFFFFFF continuation（>16MB 报文；握手面实际不可达，保持协议完整）
+    let mut full = len == MAX_PAYLOAD;
+    while full {
+        sock.read_exact(&mut hdr).await?;
+        let part_len = (hdr[0] as usize) | ((hdr[1] as usize) << 8) | ((hdr[2] as usize) << 16);
+        let mut part = vec![0u8; part_len];
+        if part_len > 0 {
+            sock.read_exact(&mut part).await?;
+        }
+        payload.extend_from_slice(&part);
+        full = part_len == MAX_PAYLOAD;
+    }
+    Ok(Some((seq, payload)))
 }

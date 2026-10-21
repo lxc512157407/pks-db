@@ -38,8 +38,11 @@ pub const CLIENT_DEPRECATE_EOF: u32 = 1 << 24;
 /// 服务端宣告的能力面：PROTOCOL_41 + SECURE_CONNECTION + PLUGIN_AUTH +
 /// CONNECT_WITH_DB + LONG_PASSWORD/FOUND_ROWS/LONG_FLAG + TRANSACTIONS +
 /// MULTI_STATEMENTS/MULTI_RESULTS。不宣告：COMPRESS（未实现压缩帧）、
-/// SSL（TLS 由部署层终结，v1 明文）、LOCAL_FILES、DEPRECATE_EOF
-///（结果集统一 EOF 终结——老协议形态所有客户端兼容）。
+/// LOCAL_FILES、DEPRECATE_EOF（结果集统一 EOF 终结——老协议形态所有客户端
+/// 兼容）。**SSL 按配置动态宣告**（`server_capabilities(tls)`）：配置了 TLS
+/// 材料 → 加 CLIENT_SSL——真实客户端（mysql CLI --ssl-mode=REQUIRED /
+/// mysql_async ssl_opts）升级前会检查服务端能力位，不宣告即拒绝 TLS
+///（BATCH-111：手写测试客户端不查能力位，此前测不出这个缺口）。
 pub const SERVER_CAPABILITIES: u32 = CLIENT_LONG_PASSWORD
     | CLIENT_FOUND_ROWS
     | CLIENT_LONG_FLAG
@@ -50,6 +53,15 @@ pub const SERVER_CAPABILITIES: u32 = CLIENT_LONG_PASSWORD
     | CLIENT_MULTI_STATEMENTS
     | CLIENT_MULTI_RESULTS
     | CLIENT_PLUGIN_AUTH;
+
+/// 实际宣告能力（TLS 配置时叠加 CLIENT_SSL）。
+pub fn server_capabilities(tls_enabled: bool) -> u32 {
+    if tls_enabled {
+        SERVER_CAPABILITIES | CLIENT_SSL
+    } else {
+        SERVER_CAPABILITIES
+    }
+}
 
 /// 服务端状态位（OK/EOF 包尾部）。
 pub const SERVER_STATUS_IN_TRANS: u16 = 0x0001;
@@ -676,6 +688,36 @@ pub fn resultset_row(cells: &[Option<String>]) -> Vec<u8> {
         match cell {
             Some(v) => put_lenenc_str(v.as_bytes(), &mut p),
             None => p.push(0xfb),
+        }
+    }
+    p
+}
+
+/// COM_STMT_EXECUTE 的**二进制结果行**（BATCH-111）。
+///
+/// 布局（MySQL 官方 Binary Protocol Resultset Row）：
+/// `0x00` 头 + NULL 位图（长度 `(ncols + 7 + 2) / 8`，第 i 列对应位 i+2）
+/// + 非 NULL 列的按类型编码值。本服务端列定义统一 `MYSQL_TYPE_VAR_STRING`，
+/// 故值编码 = lenenc 字符串。
+///
+/// 真实驱动（mysql_async/Connector 系）按二进制协议解析 EXECUTE 结果；
+/// 此前误用文本行（`resultset_row`）——手写测试客户端按文本解析测不出来，
+/// 真实驱动直接 "buf doesn't have enough data"。
+pub fn binary_resultset_row(cells: &[Option<String>]) -> Vec<u8> {
+    let mut p = Vec::with_capacity(32);
+    p.push(0x00); // binary row header
+    let bitmap_len = (cells.len() + 7 + 2) / 8;
+    let mut bitmap = vec![0u8; bitmap_len];
+    for (i, cell) in cells.iter().enumerate() {
+        if cell.is_none() {
+            let bit = i + 2;
+            bitmap[bit / 8] |= 1 << (bit % 8);
+        }
+    }
+    p.extend_from_slice(&bitmap);
+    for cell in cells {
+        if let Some(v) = cell {
+            put_lenenc_str(v.as_bytes(), &mut p);
         }
     }
     p

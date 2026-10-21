@@ -130,12 +130,19 @@ by this endpoint (terminate TLS at deployment layer)」——MySQL 客户端
 
 **修法**（与 pgwire/tls 同栈同 provider）：
 
+> ⚠️ **BATCH-111 协议纠偏**：本节的"SSLRequest → 裸 `'S'` 应答"是**错的**
+> （PG SSLRequest 语义误植；MySQL 的 SSLRequest 没有任何应答字节）。真实
+> 驱动 mysql_async 发完 32 字节直接开始 TLS，读到的 `'S'` 被当成 ServerHello
+> 首字节报 InvalidContentType。BATCH-111 已删除应答字节并改为精确读边界；
+> 下方描述保留作纠偏记录（代码以 BATCH-111 为准）。
+
 - `MyWireConfig.tls: Option<MyWireTlsMaterial>`（cert/key PEM 路径）；serve
   启动时装配一次 `TlsAcceptor`，所有连接 clone 共享（PEM 不按连接重解析）。
   配置了但 feature 关 → 启动期 `io::Error` fail-fast（不静默明文）。
-- SSLRequest（32B 能力前缀含 CLIENT_SSL）→ **单字节裸 `'S'`**（MySQL 协议
-  约定，无包头）→ `acceptor.accept(sock)` TLS 握手 → 加密通道内读客户端
-  重发的 HandshakeResponse（seq=2）→ 进认证 + 命令循环。
+- SSLRequest（32B 能力前缀含 CLIENT_SSL）→ **无应答字节**（BATCH-111 纠正）
+  → `acceptor.accept(sock)` TLS 握手 → 加密通道内读客户端重发的
+  HandshakeResponse（seq=2）→ 进认证 + 命令循环。服务端能力位按配置动态
+  宣告 `CLIENT_SSL`（BATCH-111：真实客户端升级前检查，不宣告即拒绝）。
 - **IO 泛型化**：`MyWireStream`（AsyncRead+AsyncWrite+Unpin 空 trait）+
    blanket impl；`read_packet`/`write_one`/`handle_query`/`handle_stmt_prepare`
   与新增 `handle_auth_and_loop<S>` 全部泛型化——明文 `TcpStream` 与
@@ -149,8 +156,8 @@ by this endpoint (terminate TLS at deployment layer)」——MySQL 客户端
 
 - `ssl_request_upgrades_to_tls_then_auth_and_query`：内联自签 ECDSA P-256
   证书（CN/SAN localhost，100 年）+ 客户端 NoVerify 校验器（仍执行 TLS
-  1.2/1.3 签名验证）——SSLRequest → 裸 'S' → 握手 → HandshakeResponse(seq=2)
-  → 认证 OK → `SELECT 1` 行值 = `1`。
+  1.2/1.3 签名验证）——SSLRequest → 握手（无应答字节，BATCH-111 纠正）→
+  HandshakeResponse(seq=2) → 认证 OK → `SELECT 1` 行值 = `1`。
 - `invalid_tls_material_fails_fast`：证书路径不存在 → serve_listener 返回
   Err（不回落明文）。
 - `ssl_request_without_tls_is_rejected`（两种 feature 组合都跑）：未配置

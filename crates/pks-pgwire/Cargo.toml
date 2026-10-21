@@ -58,3 +58,7 @@ workspace = true
 [dev-dependencies]
 # plan41 §11.18 第二轮：encode 层属性测试（类型映射/文本编码不变式）
 proptest = "1"
+# BATCH-111：真实驱动端到端（tokio-postgres 是 libpq/psql 生态的 Rust 面，
+# wire 兼容的最终裁判）。Cargo.lock 已有（datafusion-table-providers 传入），
+# 零新增下载。
+tokio-postgres = "0.7"

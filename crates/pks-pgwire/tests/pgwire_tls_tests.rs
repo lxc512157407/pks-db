@@ -1,5 +1,5 @@
 #![cfg(feature = "tls")]
-//! BATCH-110：PG wire TLS 端到端（SSLRequest → 'S' → rustls 握手 → 认证 → 查询）。
+//! BATCH-107 §八：PG wire TLS 端到端（SSLRequest → 'S' → rustls 握手 → 认证 → 查询）。
 //!
 //! BATCH-107 只做了 TLS 的编译面与配置装配，未做端到端验证；本测试补上：
 //! - PostgreSQL SSLRequest（8 字节，code=80877103）→ 服务端单字节 'S'；

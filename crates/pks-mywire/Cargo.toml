@@ -39,3 +39,8 @@ default = []
 # 报错（fail-fast），明文路径行为不变。
 tls = ["dep:tokio-rustls", "dep:rustls", "dep:rustls-pemfile", "dep:rustls-pki-types"]
 
+
+[dev-dependencies]
+# BATCH-111：真实驱动端到端（mysql_async 是 MySQL Connector 生态的 Rust 面）。
+# Cargo.lock 已有（datafusion-table-providers-mysql 传入），零新增下载。
+mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "default-rustls-ring"] }

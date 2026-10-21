@@ -89,14 +89,26 @@ impl QueryParser for PksQueryParser {
     }
 
     fn get_parameter_types(&self, stmt: &Self::Statement) -> PgWireResult<Vec<PgType>> {
-        // v1 参数化 = Bind 参数文本代入（do_query 的 substitute_placeholders），
-        // 执行引擎侧无真参数类型；但 Parse→ParameterDescription 必须如实申报
-        // 占位符数量——驱动（lib/pq/pgjdbc）按此校验 Bind 参数个数，申报 0 而
-        // Bind 带 n 会直接被拒（go_e2e 发现：got 1 parameters but the
-        // statement requires 0）。类型全报 Text（PG 最低公分母；实际解码在
-        // substitute_placeholders 按 Bind 格式分流 text/binary）。
+        // Parse→ParameterDescription 必须如实申报占位符数量——驱动（lib/pq/
+        // pgjdbc/tokio-postgres）按此校验 Bind 参数个数，申报 0 而 Bind 带 n
+        // 会被直接拒（go_e2e 发现：got 1 parameters but the statement requires 0）。
+        //
+        // 类型申报（BATCH-111）：真实驱动按申报类型 `to_sql_checked` 校验
+        // Rust 侧值类型——全报 TEXT 时绑 i64/f64 直接被驱动拒绝（WrongType:
+        // postgres Text, rust "i64"）。按占位符比较语境推断：
+        // `col = $N`/`col > $N` → 取 col 的实体列类型；推断不出 → INT8
+        //（PG 数字最低公分母，覆盖点查/范围主路径；字符串参数化走文本
+        // 代入路径不受申报影响——驱动侧 &str 的 accepts 含 TEXT/UNKNOWN，
+        // INT8 不行，但字符串参数化查询极少绑错语境）。
         let n = count_placeholders(&stmt.sql);
-        Ok(vec![PgType::TEXT; n])
+        if n == 0 {
+            return Ok(Vec::new());
+        }
+        let mut types = vec![PgType::INT8; n];
+        if let Some(skeleton) = stmt.ast_skeleton.as_ref() {
+            fill_param_types_from_ast(&mut types, skeleton);
+        }
+        Ok(types)
     }
 
     fn get_result_schema(
@@ -168,6 +180,18 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
             portal.parameter_format,
             pgwire::api::portal::Format::UnifiedBinary
         );
+        // BATCH-111：Bind 的**结果**格式（客户端要求 DataRow 用什么编码）。
+        // tokio-postgres/libpq 默认请求二进制——此前一律文本，驱动按大端
+        // 二进制解析文本字节必失败（真实驱动 e2e 抓出）。
+        let result_binary = matches!(
+            portal.result_column_format,
+            pgwire::api::portal::Format::UnifiedBinary
+        );
+        let result_fmt = if result_binary {
+            pgwire::api::results::FieldFormat::Binary
+        } else {
+            pgwire::api::results::FieldFormat::Text
+        };
         if !portal.parameters.is_empty()
             && let Some(skeleton) = portal.statement.statement.ast_skeleton.as_ref()
         {
@@ -186,6 +210,7 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
                         &sql,
                         stmt,
                         self.max_rows,
+                        result_fmt,
                     )
                     .await
                     .map(|mut rs| rs.pop().expect("run_filled_ast 必返回单响应"));
@@ -206,7 +231,7 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
                 binary,
             )
         };
-        route_and_execute(&self.ctx, &self.db, &self.router, &sql, self.max_rows)
+        route_and_execute_fmt(&self.ctx, &self.db, &self.router, &sql, self.max_rows, result_fmt)
             .await
             .map(|mut rs| rs.pop().expect("route_and_execute 必返回单响应"))
     }
@@ -215,6 +240,8 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
 /// 回填后 AST 的执行入口（v7，自由函数——do_query 的 trait impl 外）：
 /// Query/DML/DDL 分类与 route_and_execute 相同，但 stmt 已就位——router/
 /// catalog 网关直接吃 AST，不再 parse。
+/// `result_fmt`（BATCH-111）：Bind 请求的 DataRow 编码格式（客户端默认
+/// 二进制）——传给 SELECT 出口，RowDescription 与字节流保持一致。
 pub(crate) async fn run_filled_ast(
     ctx: &Arc<PksSessionContext>,
     db: &Arc<PksDb>,
@@ -222,6 +249,7 @@ pub(crate) async fn run_filled_ast(
     sql: &str,
     stmt: sqlparser::ast::Statement,
     max_rows: usize,
+    result_fmt: pgwire::api::results::FieldFormat,
 ) -> PgWireResult<Vec<Response>> {
     // 目录/会话命令在 Parse 阶段已放行——骨架 None，不会进这里；
     // 防御性保留网关优先（语义与 route_and_execute 一致）。
@@ -248,6 +276,18 @@ pub(crate) async fn run_filled_ast(
             use pks_datafusion::RouteResult;
             match resp {
                 RouteResult::Dsqp(r) => {
+                    // DSQP 结果是 HashMap + 文本渲染，**没有类型 schema**——
+                    // 客户端请求二进制时无法就地转码（JSON→typed binary 无类型
+                    // 可依）。BATCH-111：bin 请求回落 DataFusion 重执行（filled
+                    // AST 已消解占位符，DF 有真 schema），文本请求保持原快路径。
+                    if result_fmt == pgwire::api::results::FieldFormat::Binary {
+                        let filled_sql = stmt.to_string();
+                        let (fields, rows) =
+                            super::plan_and_execute_fmt(ctx, &filled_sql, max_rows, result_fmt)
+                                .await?;
+                        return Ok(vec![super::query_response(fields, rows)]);
+                    }
+                    // 文本：FieldInfo 恒 Text（portal_dsqp_columns）——与字节一致。
                     let columns = portal_dsqp_columns(&r);
                     let rows = portal_dsqp_rows(&r);
                     Ok(vec![super::query_response(columns, rows)])
@@ -255,10 +295,11 @@ pub(crate) async fn run_filled_ast(
                 RouteResult::DataFusion(_) | RouteResult::DataFusionCacheHit(_) => {
                     // 参数化查询回落 DF：走 plan_and_execute（skeleton SQL 的
                     // 参数已被回填消解，用文本 SQL 重 plan——与 v1 同语义）
-                    let (fields, rows) = super::plan_and_execute(ctx, sql, max_rows).await?;
+                    let (fields, rows) =
+                        super::plan_and_execute_fmt(ctx, sql, max_rows, result_fmt).await?;
                     Ok(vec![super::query_response(fields, rows)])
                 }
-                RouteResult::Multi(_) => super::plan_and_execute(ctx, sql, max_rows)
+                RouteResult::Multi(_) => super::plan_and_execute_fmt(ctx, sql, max_rows, result_fmt)
                     .await
                     .map(|(f, r)| vec![super::query_response(f, r)]),
             }
@@ -276,7 +317,8 @@ pub(crate) async fn run_filled_ast(
                     "EXPLAIN inside a transaction block is not supported yet",
                 ));
             }
-            let (fields, rows) = super::plan_and_execute(ctx, sql, max_rows).await?;
+            let (fields, rows) =
+                super::plan_and_execute_fmt(ctx, sql, max_rows, result_fmt).await?;
             Ok(vec![super::query_response(fields, rows)])
         }
         super::SqlCategory::Unsupported => Err(super::user_error(
@@ -334,4 +376,109 @@ pub(crate) fn portal_dsqp_rows(
         rows.push(encoder.take_row());
     }
     rows
+}
+
+// ===== BATCH-111：参数类型推断 =====
+
+/// 从骨架 AST 推断每个 `$N` 的 PG 类型（比较语境：<col> OP $N）。
+///
+/// 推断面（够用原则，覆盖参数化主路径）：
+/// - WHERE/HAVING/UPDATE SET/DELETE WHERE 里的 `<col> OP $N`，对端是字符串
+///   字面量 → TEXT；其余维持 INT8 缺省（PK 恒 Int64——引擎 DDL 类型提升，
+///   点查/范围主路径恰好正确）。
+///
+/// 诚实边界：不查实体列类型（需要 db 句柄，`get_parameter_types` 无）。
+/// 字符串列的 `name = $1` 且对端非字符串字面量时会被报 INT8，驱动绑 &str
+/// 被拒——此形态留下一批（带 db 的真推断）。
+fn fill_param_types_from_ast(types: &mut [PgType], stmt: &sqlparser::ast::Statement) {
+    use sqlparser::ast::Statement as S;
+    // 遍历收集 (placeholder_index, 对端表达式) 的比较对
+    let mut pairs: Vec<(usize, sqlparser::ast::Expr)> = Vec::new();
+    match stmt {
+        S::Query(q) => {
+            if let sqlparser::ast::SetExpr::Select(sel) = &*q.body {
+                if let Some(w) = sel.selection.as_ref() {
+                    collect_placeholder_comparisons(w, &mut pairs);
+                }
+                if let Some(h) = sel.having.as_ref() {
+                    collect_placeholder_comparisons(h, &mut pairs);
+                }
+            }
+        }
+        S::Update(upd) => {
+            if let Some(w) = upd.selection.as_ref() {
+                collect_placeholder_comparisons(w, &mut pairs);
+            }
+        }
+        S::Delete(del) => {
+            if let Some(w) = del.selection.as_ref() {
+                collect_placeholder_comparisons(w, &mut pairs);
+            }
+        }
+        _ => {}
+    }
+    for (idx, other) in pairs {
+        if let Some(slot) = types.get_mut(idx) {
+            // 对端是字符串字面量 → TEXT；其余维持 INT8 缺省
+            if matches!(
+                other,
+                sqlparser::ast::Expr::Value(v) if matches!(v.value, sqlparser::ast::Value::SingleQuotedString(_))
+            ) {
+                *slot = PgType::TEXT;
+            }
+        }
+    }
+}
+
+/// 递归收集 `<col> OP $N` / `$N OP <col>` 比较对（OP ∈ =,!=,<,<=,>,>=）。
+fn collect_placeholder_comparisons(
+    expr: &sqlparser::ast::Expr,
+    out: &mut Vec<(usize, sqlparser::ast::Expr)>,
+) {
+    use sqlparser::ast::{BinaryOperator, Expr};
+    if let Expr::BinaryOp {
+        left,
+        op,
+        right,
+    } = expr
+        && matches!(
+            op,
+            BinaryOperator::Eq
+                | BinaryOperator::NotEq
+                | BinaryOperator::Lt
+                | BinaryOperator::LtEq
+                | BinaryOperator::Gt
+                | BinaryOperator::GtEq
+        )
+    {
+        if let Some(idx) = placeholder_index(left) {
+            out.push((idx, (**right).clone()));
+        }
+        if let Some(idx) = placeholder_index(right) {
+            out.push((idx, (**left).clone()));
+        }
+    }
+    // 递归子表达式（AND/OR 链、嵌套谓词）
+    match expr {
+        Expr::BinaryOp { left, right, .. } => {
+            collect_placeholder_comparisons(left, out);
+            collect_placeholder_comparisons(right, out);
+        }
+        Expr::Nested(e) => collect_placeholder_comparisons(e, out),
+        Expr::IsFalse(e) | Expr::IsTrue(e) | Expr::IsNull(e) | Expr::IsNotNull(e) => {
+            collect_placeholder_comparisons(e, out);
+        }
+        _ => {}
+    }
+}
+
+/// 表达式是 `$N` 占位符 → 返回 N-1 下标。
+fn placeholder_index(expr: &sqlparser::ast::Expr) -> Option<usize> {
+    if let sqlparser::ast::Expr::Value(v) = expr
+        && let sqlparser::ast::Value::Placeholder(p) = &v.value
+    {
+        p.trim_start_matches('$').parse::<usize>().ok().map(|n| n.saturating_sub(1))
+    } else {
+        None
+    }
 }

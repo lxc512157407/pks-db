@@ -106,6 +106,7 @@ mod tests {
             api_key: Some(Arc::from("explicit_key")),
             max_rows: 100,
             max_connections: None,
+            ..Default::default()
         };
 
         let key = cfg.effective_api_key();
@@ -120,6 +121,7 @@ mod tests {
             api_key: None,
             max_rows: 100,
             max_connections: None,
+            ..Default::default()
         };
 
         // 注意：此测试依赖环境变量，运行时会读取实际环境
@@ -135,6 +137,7 @@ mod tests {
             api_key: Some(Arc::from("clone_test")),
             max_rows: 5000,
             max_connections: None,
+            ..Default::default()
         };
 
         let cloned = cfg.clone();

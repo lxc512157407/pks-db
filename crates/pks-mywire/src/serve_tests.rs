@@ -216,6 +216,30 @@ fn parse_row(pkt: &[u8], n_cols: usize) -> Vec<Option<String>> {
     cells
 }
 
+/// 二进制行包（COM_STMT_EXECUTE 应答，BATCH-111）：0x00 头 + NULL 位图 +
+/// 非 NULL 列的 lenenc 串（本服务端列类型统一 VAR_STRING）。
+fn parse_binary_row(pkt: &[u8], n_cols: usize) -> Vec<Option<String>> {
+    assert_eq!(pkt[0], 0x00, "binary row header");
+    let bitmap_len = (n_cols + 7 + 2) / 8;
+    let bitmap = &pkt[1..1 + bitmap_len];
+    let mut pos = 1 + bitmap_len;
+    let mut cells = Vec::with_capacity(n_cols);
+    for i in 0..n_cols {
+        let bit = i + 2;
+        let is_null = bitmap[bit / 8] & (1 << (bit % 8)) != 0;
+        if is_null {
+            cells.push(None);
+        } else {
+            let n = read_lenenc(pkt, &mut pos).unwrap() as usize;
+            cells.push(Some(
+                String::from_utf8_lossy(&pkt[pos..pos + n]).into_owned(),
+            ));
+            pos += n;
+        }
+    }
+    cells
+}
+
 // ── 测试环境 ───────────────────────────────────────────────────────────────
 
 async fn start_server() -> (String, tokio::task::JoinHandle<()>) {
@@ -474,7 +498,8 @@ impl RawClient {
                     if pkt[0] == 0xfe && pkt.len() < 9 {
                         break;
                     }
-                    rows.push(parse_row(&pkt, n_cols));
+                    // COM_STMT_EXECUTE 应答 = 二进制行（BATCH-111）
+                    rows.push(parse_binary_row(&pkt, n_cols));
                 }
                 QueryResult::Rows { columns, rows }
             }
@@ -688,8 +713,8 @@ yyIkKVSWEX8GgjnAwSacUnLXkx6wwoNjjLlZFAtpUgMl50WYPxGZSimJ
         tokio_rustls::TlsConnector::from(Arc::new(cfg))
     }
 
-    /// SSLRequest(32B, CLIENT_SSL) → 裸 'S' → TLS 握手 → 加密通道内重发
-    /// HandshakeResponse(seq=2) → 认证 OK → COM_QUERY 正常执行。
+    /// SSLRequest(32B, CLIENT_SSL) → TLS 握手（无应答字节）→ 加密通道内重发
+    /// HandshakeResponse → 认证 → COM_QUERY。
     #[tokio::test]
     async fn ssl_request_upgrades_to_tls_then_auth_and_query() {
         let (addr, _handle) = start_tls_server().await;
@@ -707,10 +732,9 @@ yyIkKVSWEX8GgjnAwSacUnLXkx6wwoNjjLlZFAtpUgMl50WYPxGZSimJ
         assert_eq!(ssl_req.len(), 32);
         write_packet(&mut sock, 1, &ssl_req).await.expect("ssl request");
 
-        // 服务端回单字节裸 'S'（无包头）
-        let mut ack = [0u8; 1];
-        sock.read_exact(&mut ack).await.expect("ssl ack");
-        assert_eq!(&ack, b"S", "SSLRequest 应得到裸 'S' 应答");
+        // MySQL 协议：SSLRequest 无应答字节——直接开始 TLS 握手（BATCH-111
+        // 实测纠正：早期实现回裸 'S' 是 PG 语义误植，真实客户端会把 'S'
+        // 当成 ServerHello 首字节报 InvalidContentType）。
 
         let mut tls = tls_connector()
             .connect(

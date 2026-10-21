@@ -216,13 +216,34 @@ pub(crate) async fn route_and_execute(
     sql: &str,
     max_rows: usize,
 ) -> PgWireResult<Vec<Response>> {
+    route_and_execute_fmt(ctx, db, router, sql, max_rows, pgwire::api::results::FieldFormat::Text)
+        .await
+}
+
+/// `route_and_execute` 的格式参数化版（BATCH-111）：扩展协议 Bind 请求二进制
+/// 结果时 SELECT 出口按 Binary 编码。目录网关/SHOW 快照不受影响（恒文本——
+/// 它们自带 FieldInfo）。
+pub(crate) async fn route_and_execute_fmt(
+    ctx: &PksSessionContext,
+    db: &Arc<PksDb>,
+    router: &Arc<PksSqlRouter>,
+    sql: &str,
+    max_rows: usize,
+    result_fmt: pgwire::api::results::FieldFormat,
+) -> PgWireResult<Vec<Response>> {
     if let Some(resp) = try_catalog_gateway(ctx, db, router, sql, max_rows).await {
         return resp;
     }
     match classify_sql(sql)? {
         SqlCategory::Query => {
             // F8 双路快路径：简单 SELECT 先走 router（DSQP 直译/DF 缓存直出），
-            // 复杂查询回落 plan_and_execute 的 DF 原路（见 core_exec.rs）
+            // 复杂查询回落 plan_and_execute 的 DF 原路（见 core_exec.rs）。
+            // BATCH-111：请求二进制时跳过 DSQP/缓存文本直出，统一走
+            // plan_and_execute_fmt（按请求格式编码）——快路径产物是文本行。
+            if result_fmt == pgwire::api::results::FieldFormat::Binary {
+                let (fields, rows) = plan_and_execute_fmt(ctx, sql, max_rows, result_fmt).await?;
+                return Ok(vec![query_response(fields, rows)]);
+            }
             let (fields, rows) = plan_and_execute_routed(ctx, router, sql, max_rows).await?;
             Ok(vec![query_response(fields, rows)])
         }

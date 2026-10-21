@@ -341,11 +341,24 @@ async fn execute_write_inner(
 // 查询执行（simple + extended 共用）
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// SELECT 查询走 DataFusion
+/// SELECT 查询走 DataFusion（文本格式——简单查询 / 未请求二进制的扩展查询）
 pub(crate) async fn plan_and_execute(
     ctx: &PksSessionContext,
     sql: &str,
     max_rows: usize,
+) -> PgWireResult<(Arc<Vec<FieldInfo>>, Vec<pgwire::messages::data::DataRow>)> {
+    plan_and_execute_fmt(ctx, sql, max_rows, pgwire::api::results::FieldFormat::Text).await
+}
+
+/// `plan_and_execute` 的格式参数化版（BATCH-111）：扩展协议 Bind 请求二进制
+/// 结果（tokio-postgres/libpq/pgjdbc 默认）时按 Binary 编码——服务端此前一律
+/// 文本，驱动按大端二进制解析文本字节必失败。无二进制面的列（时间/容器等）
+/// 整列降级文本，RowDescription 同步宣告。
+pub(crate) async fn plan_and_execute_fmt(
+    ctx: &PksSessionContext,
+    sql: &str,
+    max_rows: usize,
+    format: pgwire::api::results::FieldFormat,
 ) -> PgWireResult<(Arc<Vec<FieldInfo>>, Vec<pgwire::messages::data::DataRow>)> {
     let df = principal_context::scope_with_auth(
         Some(Principal::super_admin("pgwire")),
@@ -362,8 +375,27 @@ pub(crate) async fn plan_and_execute(
         .await
         .map_err(|e| user_error(SQLSTATE_INTERNAL, format!("execution failed: {e}")))?;
 
-    let fields = schema_to_field_infos(&schema);
-    let rows = record_batches_to_data_rows(&batches, &schema, max_rows)?;
+    // 二进制面：无编码支持的列整列降级文本（format 位与字节一致）
+    let effective = if format == pgwire::api::results::FieldFormat::Binary {
+        let all_binary = schema
+            .fields()
+            .iter()
+            .all(|f| crate::pgwire::encode::value_to_binary_has_face(f.data_type()));
+        if all_binary {
+            format
+        } else {
+            pgwire::api::results::FieldFormat::Text
+        }
+    } else {
+        format
+    };
+    let fields = crate::pgwire::encode::field_infos_with_format(&schema, effective);
+    let rows = crate::pgwire::encode::record_batches_to_data_rows_fmt(
+        &batches,
+        &schema,
+        max_rows,
+        effective,
+    )?;
     Ok((fields, rows))
 }
 
