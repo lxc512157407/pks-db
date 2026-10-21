@@ -20,7 +20,7 @@
 | MySQL suite sys_vars | 739 文件 | **79.2%**（2,293/2,894） | 10-17 19:44 | `slt-ledger-suite-sysvars-v4` |
 | TiDB mtr（含 subdir） | 406 文件 | 73.7% / 75.0%（stmt） | 10-08/10-09 | `-v1`（此后无全量重跑） |
 | pgvector | 14 文件 | **99.4%**（359/361 query；stmt 473/473） | 10-09 00:18 | `slt-ledger-pgvector-v12` |
-| pg-regress | 210 文件 | **新语料 v19 基线（2026-10-21，含 S8 下标读写）：query 1,972/7,572 = 26.0%**；statements 15,042/25,550 = 58.9% | 10-21 14:40 | `slt-ledger-s8-full`（v19 首测 `slt-ledger-s7b-full`） |
+| pg-regress | 210 文件 | **新语料 v19 基线（2026-10-21，含 S9/S10）：query 2,065/7,572 = 27.3%**；statements 15,053/25,550 = 58.9% | 10-21 16:40 | `slt-ledger-s10-full`（S8 收口 `slt-ledger-s8-full` 26.0%） |
 
 **口径警示（三条）**：
 1. 表内数字全部是「最新已记录」而非「当前代码实测」——最晚的也停在 10-17，此后代码落过
@@ -857,6 +857,21 @@ pks-datafusion --lib` 0 error；v19 json/jsonb 对拍如上。
 
 **验证**：`rewrite_variadic` 单测 8/8（含端到端 `parse_sql` 4 形态）；
 `cargo check -p pks-datafusion --lib` 0 error；v19 json/jsonb 对拍如上。
+
+**S10 全量收口**（`slt-ledger-s10-full`，210 文件）：statements 15,053/25,550
+（58.9%），query **2,065/7,572 = 27.3%**（mm 1,234 / ee 4,272）——较 S8 收口
+（15,042 stmt ok，1,972 pass / 26.0%）**+11 stmt ok / +93 query pass
+（+1.3pp）**，S9+S10 合计。
+
+**待入账（工作区已实现，因共享文件被他窗口 staged 暂缓提交）**：
+`to_json` 时间面三修——①纳秒历元误当微秒（2014 → 46374 年，真 bug）；
+②时间/日期输出未加 JSON 引号（`to_json(timestamp …)` 应为
+`"…T…"`）；③timestamptz 缺会话时区偏移（`+10:30` 后缀，固定偏移；
+命名时区历史 DST 未建模挂账）。实测 json.slt query 113/251（+5）、
+jsonb.slt 384/639（+5），合计 +10 pass；上表 s10-full 已含此效果。
+另：`date 'Infinity'` 按域端点哨兵（9999-12-31）识别为 `"infinity"`
+（真值 9999-12-31 不可分——挂账）。
+
 
 
 
