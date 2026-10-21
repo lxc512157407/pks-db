@@ -2571,6 +2571,16 @@ impl PksSqlRouter {
                     entity.table_name = table_name.clone();
                     entity.fields = fields;
                     self.db.create_table(entity)?;
+                    // G-15（CTAS 面补齐）：`CREATE TEMP TABLE t AS SELECT …` 此前
+                    // 只建物理表 `pg_temp_<sid>_t`、**从不登记逻辑名别名**——
+                    // 列定义式建表在 :3127 登记，CTAS 这条岔路漏了 → 后续
+                    // `FROM t` 解析不到 `pg_temp_<sid>_t`，报
+                    // `table 'datafusion.public.t' not found`（pg-regress
+                    // json.slt:288 / jsonb.slt:292 `rows` 族 7 条级联）。
+                    // 与列定义式同口径：建表成功后才登记（失败不登记）。
+                    if let Some(l) = &temp_logical {
+                        self.register_temp_table(l, &table_name);
+                    }
 
                     // 数据灌入：请求侧 Arrow 载荷直灌（2026-09-15 协议二进制化，
                     // 替代 arrow-json NDJSON 中转）——RecordBatch 直接编 Arrow IPC

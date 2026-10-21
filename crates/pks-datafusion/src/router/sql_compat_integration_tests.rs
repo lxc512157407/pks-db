@@ -2233,6 +2233,45 @@ async fn g15_temp_abbrev_equals_temporary_and_does_not_occupy_logical_name() {
     assert!(db.table_exists("t"), "持久表照常建成");
 }
 
+/// G-15（CTAS 面）：`CREATE TEMP TABLE t AS SELECT …` 必须同列定义式一样登记
+/// 会话别名——此前 CTAS 岔路只建物理表 `pg_temp_<sid>_t` 却不登记逻辑名，
+/// 后续 `FROM t` 解析不到 → `table 'datafusion.public.t' not found`
+///（pg-regress json.slt:288 / jsonb.slt:292 `rows` 族 7 条级联实锚）。
+#[tokio::test]
+async fn g15_ctas_temp_table_registers_logical_alias() {
+    let (db, router) = new_router().await;
+
+    exec(
+        &router,
+        "CREATE TEMP TABLE r AS SELECT x AS x, 'txt' AS y FROM generate_series(1,3) AS x",
+    )
+    .await
+    .expect("CREATE TEMP TABLE ... AS SELECT must succeed");
+
+    let physical = router.temp_physical_name("r");
+    assert!(
+        db.table_exists(&physical),
+        "CTAS 临时表必须落在会话私有物理名 {physical} 上"
+    );
+    assert!(
+        !db.table_exists("r"),
+        "CTAS 临时表不得占用逻辑名（否则是伪装成临时表的持久表）"
+    );
+
+    // 真正的回归点：后续按逻辑名查询必须命中（此前报 not found）。
+    let out = query_rows_as(
+        &router,
+        "SELECT count(*) FROM r",
+        Principal::super_admin("sql-compat"),
+    )
+    .await
+    .expect("SELECT from CTAS temp table by logical name must resolve");
+    assert!(
+        out.iter().any(|v| v.to_string().contains('3')),
+        "CTAS 临时表应有 3 行，实际输出: {out:?}"
+    );
+}
+
 // ===== G-13 DEFERRABLE 约束 characteristics 语义收编 =====
 
 /// G-13：IMMEDIATE 类 characteristics 全接受——`DEFERRABLE` 裸形态标准默认
