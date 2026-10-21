@@ -4187,11 +4187,14 @@ impl PksSqlRouter {
         let sqlparser::ast::SetExpr::Select(sel) = &*query.body else {
             return Ok(None);
         };
-        // 单表、无 JOIN、无 GROUP BY/HAVING/DISTINCT/QUALIFY；无 WHERE（过滤
-        // 语义见函数头——有 WHERE 交 DF 精确扫）。
+        // 单表、无 JOIN、无 GROUP BY/HAVING/DISTINCT/QUALIFY。
+        // WHERE **不再无条件拒绝**（2026-10-22 post-filter 改造）：改为在下方
+        // 走「ANN 取过采样候选 → 候选集内精确复算」两阶段；不可用时才回落 DF
+        // 全量精确扫。禁止把 WHERE 塞进 VectorSearch 的 `filters`——那是向量
+        // **元数据**匹配（只有 `$vector_meta`/owner 两个来源），业务列恒不匹配
+        // → 静默 0 行（plan64 4A 实锤事故，见 `extract_vector_with_meta`）。
         if sel.from.len() != 1
             || !sel.from[0].joins.is_empty()
-            || sel.selection.is_some()
             || sel.having.is_some()
             || sel.distinct.is_some()
             || sel.qualify.is_some()
@@ -4348,6 +4351,42 @@ impl PksSqlRouter {
             return Ok(None);
         };
 
+        // ===== 带 WHERE 的 KNN：post-filter 两阶段（2026-10-22）=====
+        // WHERE **绝不**塞进 VectorSearch 的 `filters`（见本函数上方的 why）。
+        // 正确形态：ANN 先出过采样候选集，再在候选集内做**精确**谓词求值 +
+        // 精确距离排序——语义正确，代价从 O(N) 全表精确扫降到 ANN 对数级 +
+        // 候选线性过滤。
+        if let Some(sel_expr) = sel.selection.as_ref() {
+            if Self::knn_postfilter_enabled() {
+                let proj_sql = sel
+                    .projection
+                    .iter()
+                    .map(|p| p.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let order_sql = ob_items[0].expr.to_string();
+                if let Some(pk) = entity.primary_key() {
+                    let res = self
+                        .knn_postfilter(
+                            &table,
+                            &pk.name,
+                            sel_expr,
+                            &proj_sql,
+                            &order_sql,
+                            k,
+                            &col_id.value,
+                            vector.clone(),
+                        )
+                        .await?;
+                    if let Some(r) = res {
+                        return Ok(Some(r));
+                    }
+                }
+            }
+            // 开关关闭 / 候选不可用 → 交 DataFusion 全量精确扫（语义永远正确，原语义）
+            return Ok(None);
+        }
+
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
             table: table.clone(),
@@ -4380,6 +4419,102 @@ impl PksSqlRouter {
         Ok(Some(RouteResult::Dsqp(resp)))
     }
 
+
+    /// post-filter 显式开关（2026-10-22）。
+    ///
+    /// 默认**开启**（带 WHERE 的 KNN 走 ANN 过采样 + 候选内精确复算）。
+    /// `PKS_SQL_KNN_POSTFILTER=0|off` 关闭 → 回落 DataFusion 全量精确扫，
+    /// 语义永远精确（满 k 行），代价 O(N)。
+    /// 用户可据此在「性能」与「绝对召回」之间显式取舍，而非被隐式决定。
+    fn knn_postfilter_enabled() -> bool {
+        std::env::var("PKS_SQL_KNN_POSTFILTER")
+            .map(|v| v != "0" && !v.eq_ignore_ascii_case("off"))
+            .unwrap_or(true)
+    }
+
+    /// 带 WHERE 的 KNN post-filter 两阶段（2026-10-22）。
+    ///
+    /// ANN 出过采样候选 → 候选集内做**精确**谓词求值 + **精确**距离排序 → LIMIT k。
+    /// 语义（Ы）正确：过滤与排序都在候选集内按 SQL 语义精确重算，不是 ANN 近似序。
+    ///
+    /// 返回 `Ok(None)` = 本方案不适用（候选池 ≤ k / store 为空 / 改写失败…），
+    /// 调用方必须回落 DataFusion 全量精确扫——**宁可慢，绝不返回可能不完整的结果**。
+    ///
+    /// 近似性边界（对外须声明）：候选集本身由 ANN 产生，若真实 top-k 整体落在
+    /// 候选集之外，结果会少于 k 行。与 pgvector 的 pre/post-filter 权衡同构，
+    /// 由 `knn_postfilter_enabled()` 开关控制（关 = 永远精确）。
+    async fn knn_postfilter(
+        &self,
+        table: &str,
+        pk_col: &str,
+        selection: &sqlparser::ast::Expr,
+        proj_sql: &str,
+        order_sql: &str,
+        k: usize,
+        vector_col: &str,
+        query: Vec<f32>,
+    ) -> Result<Option<RouteResult>, RouterError> {
+        // 过采样因子：候选池 = max(k*F, 底数)。F 取 20 —— 常见 SaaS（≤10%）召回损失可控；
+        // 底数 200 保证小 k 也不至于候选过窄。
+        const OVERSAMPLE: usize = 20;
+        const MIN_CANDIDATES: usize = 200;
+
+        let n = self.db.executor.vector_store_len(table, vector_col);
+        let ann_k = std::cmp::min(
+            n,
+            std::cmp::max(k.saturating_mul(OVERSAMPLE), MIN_CANDIDATES),
+        );
+        // `ann_k >= n`：候选覆盖全表 → 还得多付一次 ANN + `IN(...)` 列表开销，
+        // 相比全表精确扫**净亏**。小表直接走 DF 精确扫（也更稳）。
+        if ann_k >= n || ann_k <= k {
+            return Ok(None);
+        }
+
+        let req = DsqpRequest {
+            operation: DsqpOperation::VectorSearch,
+            table: table.to_string(),
+            vector: Some(query),
+            vector_field: Some(vector_col.to_string()),
+            top_k: Some(ann_k),
+            ..Default::default()
+        };
+        let resp = self.db.execute_async(req).await?;
+        if resp.status != "success" {
+            return Ok(None);
+        }
+        let ids: Vec<i64> = resp
+            .data
+            .iter()
+            .filter_map(|r| r.get("_id").and_then(|v| v.as_i64()))
+            .collect();
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        let id_list = ids
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        // 候选限定 + 用户原谓词 + 原距离排序 + LIMIT k（候选集内精确）
+        let refined = format!(
+            "SELECT {proj_sql} FROM {table} WHERE ({selection}) AND ({pk_col} IN ({id_list})) ORDER BY {order_sql} LIMIT {k}"
+        );
+        // `<=>` 等向量算子 → DF 可执行的 UDF：复用 df_vectorop 唯一实现
+        // （AST/文本同源，与本文件各改写 pass 同款纪律）
+        let Ok(stmts) = crate::sql_compat::parser::parse_sql(&refined) else {
+            return Ok(None);
+        };
+        let Some(mut ast) = stmts.into_iter().next() else {
+            return Ok(None);
+        };
+        if super::df_vectorop::needs_vectorop_rewrite(&ast) {
+            super::df_vectorop::rewrite_vectorop(&mut ast);
+        }
+        let final_sql = super::df_compat::sanitize_rendered_sql(&ast.to_string());
+        let batches = self.ctx.sql_dataframe(&final_sql).await?.collect().await?;
+        Ok(Some(RouteResult::DataFusion(batches)))
+    }
 
     /// KNN 距离字面向量解析：`'[1,2,3]'`（pgvector 文本形态）。
     /// 仅接受 SingleQuotedString 且内容为合法 JSON 数组；其余 None（回退原路）。

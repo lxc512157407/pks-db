@@ -221,3 +221,277 @@ async fn s4b_vector_index_rejects_misuse() {
     .await;
     assert!(r.is_err(), "表达式向量索引键必须拒绝");
 }
+
+/// 探针③：带 WHERE 的 SQL KNN 现状实证（2026-10-22）。
+///
+/// 背景：`route_knn_stmt` 因「SQL 行元数据只有 `$vector_meta`/owner，
+/// `WHERE cat=1` 转 filters 恒不匹配 → 静默 0 行」而显式拒 WHERE，
+/// 交 DataFusion 精确扫。本探针实测该回落路径：**能否跑通 + 结果是否语义正确**。
+///
+/// 数据：v_i = normalize([1, i*0.01, 0…0])，查询 q=[1,0,…]。i 越大余弦距离越大，
+/// 故全表近邻序 = 0<1<…<9（严格可辨，非等距退化）。cat = i%2。
+/// 断言带 WHERE cat=1 时真近邻序 = 1<3<5<7<9。
+#[tokio::test]
+async fn probe_knn_with_where_current_state() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    let r = exec(
+        &router,
+        "CREATE TABLE t_knnw (id INT PRIMARY KEY, cat INT, embedding VECTOR(10))",
+    )
+    .await;
+    assert!(r.is_ok(), "CREATE TABLE 失败: {r:?}");
+
+    // v_i = [1, i*0.01, 0…0]（未归一也可：余弦只看夹角）
+    for i in 0..10i64 {
+        let bleed = (i as f64 * 0.01).to_string();
+        let mut v: Vec<String> = vec!["0".to_string(); 10];
+        v[0] = "1".to_string();
+        v[1] = bleed;
+        exec(
+            &router,
+            &format!(
+                "INSERT INTO t_knnw (id, cat, embedding) VALUES ({i}, {}, '[{}]')",
+                i % 2,
+                v.join(", ")
+            ),
+        )
+        .await
+        .expect("insert");
+    }
+
+    // A. 无 WHERE（已知桥接可用）— 建立基线
+    let base = principal_context::scope_with_auth(
+        Some(Principal::super_admin("knn-probe")),
+        None,
+        router.execute_rows("SELECT id FROM t_knnw ORDER BY embedding <=> '[1,0,0,0,0,0,0,0,0,0]' LIMIT 3"),
+    )
+    .await;
+    let base_ids: Vec<i64> = match &base {
+        Ok(rows) => rows.iter().map(|r| r.get("id").and_then(|v| v.as_i64()).unwrap_or(-1)).collect(),
+        Err(e) => { eprintln!("PROBE-KNN-WHERE baseline ERROR: {e:?}"); vec![] }
+    };
+    eprintln!("PROBE-KNN-WHERE baseline(no WHERE) top3 = {base_ids:?}");
+
+    // B. 带 WHERE cat=1：期望真近邻 1,3,5
+    let out = principal_context::scope_with_auth(
+        Some(Principal::super_admin("knn-probe")),
+        None,
+        router.execute_rows("SELECT id FROM t_knnw WHERE cat = 1 ORDER BY embedding <=> '[1,0,0,0,0,0,0,0,0,0]' LIMIT 3"),
+    )
+    .await;
+    match &out {
+        Ok(rows) => {
+            let ids: Vec<i64> = rows
+                .iter()
+                .map(|r| r.get("id").and_then(|v| v.as_i64()).unwrap_or(-1))
+                .collect();
+            eprintln!("PROBE-KNN-WHERE with WHERE rows={} ids={ids:?}", rows.len());
+        }
+        Err(e) => eprintln!("PROBE-KNN-WHERE with WHERE ERROR: {e:?}"),
+    }
+
+    // ==== 实证断言（2026-10-22 实锚，锁定现状语义，防后续改动静默退化）====
+    // 基线：无 WHERE 命中 plan66 S5 桥接，走 DSQP ANN，真近邻序严格递增。
+    assert_eq!(
+        base_ids,
+        vec![0, 1, 2],
+        "无 WHERE 的 SQL KNN 必须走 DSQP ANN 桥接并返回严格近邻序；\
+         退化 = 桥接断（落入精确扫或度量错）：{base_ids:?}"
+    );
+    // 带 WHERE：`route_knn_stmt` 显式拒 WHERE → 交 DataFusion 精确扫。
+    // **功能跑通且语义精确**（历史 plan64 4A 把它转 metadata filters 会静默 0 行）。
+    // cat=1 的真近邻序 = 1<3<5（i 越大 v_i 偏离查询越大）。
+    let ids: Vec<i64> = out
+        .as_ref()
+        .expect("带 WHERE 的 SQL KNN 必须可执行（DF 精确扫兜底），报错 = 通路断")
+        .iter()
+        .map(|r| r.get("id").and_then(|v| v.as_i64()).unwrap_or(-1))
+        .collect();
+    assert_eq!(
+        ids,
+        vec![1, 3, 5],
+        "带 WHERE 的 SQL KNN 必须过滤正确且保持距离升序；\
+         退化 = 过滤被误转成 vector metadata filters（静默 0 行/错误集）：{ids:?}"
+    );
+}
+
+/// post-filter 专项（2026-10-22）：300 行（> 候选底数 200），强制走
+/// 「ANN 过采样 + 候选集内精确复算」而非退回全表精确扫。
+///
+/// 数据集故意 > MIN_CANDIDATES(200)：行数小于候选池时 `knn_postfilter` 判定
+/// `ann_k >= n`（覆盖全表却还得多付一次 ANN + IN 列表）而主动放弃——那走的仍是
+/// 全表精确扫（由 `probe_knn_with_where_current_state` 覆盖）。本例才会真正命中新路径。
+#[tokio::test]
+async fn probe_knn_with_where_postfilter() {
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    exec(
+        &router,
+        "CREATE TABLE t_pf (id INT PRIMARY KEY, cat INT, embedding VECTOR(10))",
+    )
+    .await
+    .expect("create");
+    // v_i = [1, i*0.001, 0…0]：查询 q=e0，i 越大偏离越大 → 距离严格递增
+    for i in 0..300i64 {
+        let bleed = (i as f64 * 0.001).to_string();
+        let mut v: Vec<String> = vec!["0".to_string(); 10];
+        v[0] = "1".to_string();
+        v[1] = bleed;
+        exec(
+            &router,
+            &format!(
+                "INSERT INTO t_pf (id, cat, embedding) VALUES ({i}, {}, '[{}]')",
+                i % 2,
+                v.join(", ")
+            ),
+        )
+        .await
+        .expect("insert");
+    }
+    let out = principal_context::scope_with_auth(
+        Some(Principal::super_admin("knn-probe")),
+        None,
+        router.execute_rows(
+            "SELECT id FROM t_pf WHERE cat = 1 ORDER BY embedding <=> '[1,0,0,0,0,0,0,0,0,0]' LIMIT 5",
+        ),
+    )
+    .await;
+    let ids: Vec<i64> = out
+        .as_ref()
+        .expect("post-filter 路径必须可执行，报错 = 两阶段接线断")
+        .iter()
+        .map(|r| r.get("id").and_then(|v| v.as_i64()).unwrap_or(-1))
+        .collect();
+    eprintln!(
+        "PROBE-KNN-POSTFILTER n=300 rows={} ids={ids:?}",
+        out.as_ref().map(|r| r.len()).unwrap_or(0)
+    );
+    // cat=1 的真近邻 = 奇数 i 中最小的 5 个（距离严格递增）
+    assert_eq!(
+        ids,
+        vec![1, 3, 5, 7, 9],
+        "post-filter 必须返回候选集内的**精确**真近邻且保持距离升序；\
+         退化 = 过滤误转 vector metadata filters（静默 0 行）或近似序未重算：{ids:?}"
+    );
+}
+
+/// post-filter 收益基准（2026-10-22，`#[ignore]` 手动跑）。
+///
+/// 对比同一条「带 WHERE 的 KNN」在两种策略下的延迟：
+/// - `post-filter ON`（默认）：ANN 过采样取候选 → 候选内精确复算
+/// - `post-filter OFF`（`PKS_SQL_KNN_POSTFILTER=0`）：DataFusion 全表精确扫
+///
+/// 数据集用 **DSQP 批量 Insert** 建（比逐条 SQL INSERT 快一个量级），
+/// 行数须 > 200（候选底数）才真正命中 post-filter 路径。
+#[tokio::test]
+#[ignore]
+async fn bench_knn_postfilter_gain() {
+    const N: usize = 20_000;
+    const DIM: usize = 64;
+    const NQ: usize = 300;
+
+    let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+    let router = PksSqlRouter::new(Arc::clone(&db));
+    exec(
+        &router,
+        &format!("CREATE TABLE t_bench (id INT PRIMARY KEY, cat INT, embedding VECTOR({DIM}))"),
+    )
+    .await
+    .expect("create");
+
+    // 稳定 LCG（不依赖 rand，保证可复现）
+    let mut seed: u64 = 0x2545_F491_4F6C_DD1D;
+    let mut next = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut rows: Vec<std::collections::HashMap<String, serde_json::Value>> = Vec::with_capacity(N);
+    for i in 0..N {
+        let v: Vec<f64> = (0..DIM)
+            .map(|_| (next() % 1000) as f64 / 1000.0 - 0.5)
+            .collect();
+        let mut row = std::collections::HashMap::new();
+        row.insert("id".into(), serde_json::json!(i as i64));
+        row.insert("cat".into(), serde_json::json!((i % 10) as i64));
+        row.insert("embedding".into(), serde_json::json!(v));
+        rows.push(row);
+    }
+    // 分批插入，避免单批过大
+    for chunk in rows.chunks(2000) {
+        let req = DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "t_bench".into(),
+            data: serde_json::json!(chunk),
+            ..Default::default()
+        };
+        principal_context::scope_with_auth(
+            Some(Principal::super_admin("knn-bench")),
+            None,
+            db.execute_async(req),
+        )
+        .await
+        .expect("bulk insert");
+    }
+    let n = db.executor.vector_store_len("t_bench", "embedding");
+    assert!(n > 200, "候选池须 > 200 才命中 post-filter，实际 store 行数={n}");
+
+    let q: Vec<f64> = (0..DIM)
+        .map(|_| (next() % 1000) as f64 / 1000.0 - 0.5)
+        .collect();
+    let q_lit = format!("'[{}]'", q.iter().map(|x| format!("{x:.4}")).collect::<Vec<_>>().join(", "));
+
+    async fn timed(router: &PksSqlRouter, sql: &str) -> (u128, usize) {
+        let t = std::time::Instant::now();
+        let out = principal_context::scope_with_auth(
+            Some(Principal::super_admin("knn-bench")),
+            None,
+            router.execute_rows(sql),
+        )
+        .await
+        .expect("query");
+        (t.elapsed().as_micros(), out.len())
+    }
+
+    let sel = format!("SELECT id FROM t_bench WHERE cat = 3 ORDER BY embedding <=> {q_lit} LIMIT 10");
+    let plain = format!("SELECT id FROM t_bench ORDER BY embedding <=> {q_lit} LIMIT 10");
+
+    // 预热
+    let _ = timed(&router, &sel).await;
+    let _ = timed(&router, &plain).await;
+
+    let mut pf: Vec<u128> = Vec::new();
+    for _ in 0..NQ {
+        pf.push(timed(&router, &sel).await.0);
+    }
+    // 关闭开关 → 全表精确扫
+    unsafe { std::env::set_var("PKS_SQL_KNN_POSTFILTER", "0") };
+    let _ = timed(&router, &sel).await;
+    let mut off: Vec<u128> = Vec::new();
+    for _ in 0..NQ {
+        off.push(timed(&router, &sel).await.0);
+    }
+    let mut ann: Vec<u128> = Vec::new();
+    for _ in 0..NQ {
+        ann.push(timed(&router, &plain).await.0);
+    }
+    unsafe { std::env::remove_var("PKS_SQL_KNN_POSTFILTER") };
+
+    let stat = |v: &mut Vec<u128>, tag: &str| {
+        v.sort_unstable();
+        let avg = v.iter().sum::<u128>() as f64 / v.len() as f64;
+        eprintln!(
+            "[BENCH-KNN] {tag:22} avg={:>9.1}µs p50={:>9}µs p95={:>9}µs n={}",
+            avg,
+            v[v.len() / 2],
+            v[v.len() * 95 / 100],
+            v.len()
+        );
+    };
+    eprintln!("[BENCH-KNN] N={N} DIM={DIM} store_rows={n} queries={NQ}");
+    stat(&mut ann, "A 纯ANN(无WHERE)");
+    stat(&mut off, "B WHERE+postfilter OFF");
+    stat(&mut pf, "B' WHERE+postfilter ON");
+}
