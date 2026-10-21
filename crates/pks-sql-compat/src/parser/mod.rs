@@ -8,6 +8,8 @@ use sqlparser::parser::Parser;
 
 pub mod rewrite_identity_options;
 pub mod rewrite_insert_overriding;
+pub mod rewrite_pg_fulltext;
+pub mod rewrite_lateral;
 pub mod dialect;
 pub mod extract_table;
 pub mod interval_unit_clause;
@@ -36,6 +38,8 @@ pub use rewrite_temporal_special::*;
 pub use rewrite_mysql::*;
 pub use rewrite_partition::*;
 pub use rewrite_pgvector_ops::*;
+pub use rewrite_pg_fulltext::*;
+pub use rewrite_lateral::*;
 
 use rewrite_files::named_option_pair;
 

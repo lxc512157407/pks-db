@@ -31,6 +31,12 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     let sql = super::rewrite_files::rewrite_bare_table(&sql);
     let sql = super::rewrite_pgvector_ops::rewrite_array_constructor(&sql);
     let sql = super::rewrite_pgvector_ops::rewrite_unnest_agg(&sql);
+    // ④-b PG 全文检索 SQL 表面 → BM25 内核兼容层（批次 B，2026-10-21）：
+    // to_tsvector/to_tsquery/@@/ts_rank 等翻译到 match_against UDF（BM25 倒排内核）。
+    let sql = super::rewrite_pg_fulltext::rewrite_pg_fulltext(&sql);
+    // ④-c LATERAL 兜底改写（批次 A，2026-10-21）：剥 LATERAL 关键字，复用 PKS 已有
+    // 派生表连接 / FROM 列表 SRF 支持；相关列彻底解等 DF 上游（审计 §七）。
+    let sql = super::rewrite_lateral::rewrite_lateral(&sql);
     // ④ GENERATED ... AS IDENTITY (opts) 括号内选项顺序归一（BATCH-99）：
     // sqlparser 的 sequence 选项解析是单遍顺序匹配，`start with 7 increment
     // by 5` 因 START 在前报 "Expected: ), found: increment"——重排为解析器

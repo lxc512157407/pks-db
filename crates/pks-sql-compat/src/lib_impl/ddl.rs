@@ -48,7 +48,7 @@ use crate::engine::PksDb;
 use crate::engine::alter::AlterOp;
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "sql-compat")]
-use sqlparser::ast::{Expr, ObjectName, Statement};
+use sqlparser::ast::{Expr, IndexOption, IndexType, ObjectName, Statement};
 use super::plugin::SqlCompatPlugin;
 use crate::SqlResponse;
 use crate::extract_object_name;
@@ -73,7 +73,8 @@ impl SqlCompatPlugin {
         match statement {
             // CREATE INDEX - 接通内核 PksDb::create_index（与 pks-datafusion router 路径同源实现）。
             // 单列/多列/表达式键/UNIQUE 均支持；INCLUDE、部分索引谓词原样透传元数据。
-            // USING/WITH 等存储参数内核透明忽略，本层不拒绝（与 router 路径一致）。
+            // 索引方法（USING <am>）由批次 C 处理：映射到 PKS 现有索引后端，
+            // 不再静默丢弃（原 `using: None` 属审计 §四.6 所指"静默忽略"质量风险）。
             Statement::CreateIndex(ci) => {
                 let execution_time = start.elapsed().as_micros() as u64;
                 let name = match &ci.name {
@@ -112,6 +113,38 @@ impl SqlCompatPlugin {
                 }
                 let include: Vec<String> = ci.include.iter().map(|i| i.value.clone()).collect();
                 let predicate = ci.predicate.as_ref().map(|e| e.to_string());
+                // 批次 C：提取 PG 索引方法（USING <am>），映射到 PKS 现有索引后端，
+                // 不再静默丢弃（与 router 路径一致：不支持的方法诚实拒绝，不降级）。
+                let am = ci
+                    .using
+                    .as_ref()
+                    .or_else(|| {
+                        ci.index_options
+                            .iter()
+                            .find_map(|o| match o {
+                                IndexOption::Using(t) => Some(t),
+                                _ => None,
+                            })
+                    })
+                    .map(|it| match it {
+                        IndexType::Custom(obj) => obj.value.clone(),
+                        other => format!("{other:?}"),
+                    });
+                let using = match am.as_deref() {
+                    None | Some("") => None,
+                    Some(m) => match map_pg_index_method(m) {
+                        Ok(v) => v,
+                        Err(e) => {
+                            return SqlResponse {
+                                success: false,
+                                rows: vec![],
+                                message: Some(e),
+                                execution_time_us: Some(execution_time),
+                                batch: None,
+                            };
+                        }
+                    },
+                };
                 let meta = IndexMeta {
                     name: name.clone(),
                     table: table.clone(),
@@ -119,7 +152,7 @@ impl SqlCompatPlugin {
                     unique: ci.unique,
                     include,
                     predicate,
-                    using: None,
+                    using,
                     with_options: std::collections::HashMap::new(),
                     concurrently: ci.concurrently,
                 };
@@ -1593,4 +1626,62 @@ fn resolve_modify_column(
         }
     }
     Ok((field_type, nullable, default, default_expr, auto_increment))
+}
+
+/// 批次 C：将 PG 索引访问方法名映射到 PKS 现有索引后端的 `using` 值。
+///
+/// 设计判据（审计 §七「生态型缺口评估」）：**不做 PG AM 接口**，而是把现有能力
+/// 接入更多查询形态——GIN → **透传 "gin"**（C-2 统一，2026-10-21：引擎
+/// `create_index` 按 using=gin 校验 JSON/文本列并翻转 `json_gin` 标记，
+/// DSQP 与 router 两通道同语义，不再映射 fulltext）；GiST/SP-GiST 类 → 内置
+/// 倒排/BM25（"fulltext"，GIN 类等价物）；BRIN 类 → ZoneMap（PAX 块裁剪，
+/// 存储层自动生效，无需显式方法，故返回 `None` 让内核自动选型）；btree/hash
+/// 原样透传。其余（ivfflat 等向量方法或未知）诚实拒绝，避免静默降级
+/// （审计 §四.6 质量纪律）。hnsw 前置拦截在 router 侧，不经过本映射。
+pub fn map_pg_index_method(am: &str) -> Result<Option<String>, String> {
+    match am.to_ascii_lowercase().as_str() {
+        "btree" | "hash" | "gin" => Ok(Some(am.to_ascii_lowercase())),
+        "gist" | "spgist" => Ok(Some("fulltext".into())),
+        "brin" => Ok(None),
+        other => Err(format!(
+            "unsupported index method USING {other}: PKS does not expose the PostgreSQL \
+             index-access-method interface; GIN maps to the JSON-key GIN inverted index \
+             (json_gin flag, engine-managed), GiST/SP-GiST map to the built-in inverted/BM25 \
+             index (fulltext), BRIN maps to the auto-maintained ZoneMap, and vector indexes are \
+             maintained automatically on write — drop USING or rely on the equivalent PKS capability"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod c_index_am_tests {
+    use super::map_pg_index_method as m;
+
+    #[test]
+    fn btree_and_hash_passthrough() {
+        assert_eq!(m("btree"), Ok(Some("btree".into())));
+        assert_eq!(m("HASH"), Ok(Some("hash".into())));
+    }
+
+    #[test]
+    fn gin_class_maps_to_fulltext() {
+        // C-2 统一（2026-10-21）：gin 透传（引擎按 using=gin 翻转 json_gin，
+        // DSQP/router 两通道同语义）；GiST/SP-GiST → fulltext（倒排/BM25 等价物）。
+        assert_eq!(m("gin"), Ok(Some("gin".into())));
+        assert_eq!(m("GiST"), Ok(Some("fulltext".into())));
+        assert_eq!(m("spgist"), Ok(Some("fulltext".into())));
+    }
+
+    #[test]
+    fn brin_maps_to_auto_zonemap() {
+        // BRIN 类 → ZoneMap（PAX 块裁剪自动生效），返回 None 让内核自动选型。
+        assert_eq!(m("brin"), Ok(None));
+    }
+
+    #[test]
+    fn unknown_method_rejected() {
+        // 未知/向量方法：诚实拒绝，不静默降级。
+        assert!(m("hnsw").is_err());
+        assert!(m("bogus").is_err());
+    }
 }

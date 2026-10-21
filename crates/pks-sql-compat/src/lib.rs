@@ -41,6 +41,10 @@ pub mod sql_compat {
     /// （四 SQL 消费面共用单点，防口径漂移）。
     #[cfg(feature = "sql-compat")]
     pub use crate::lib_impl::update_semantics;
+    /// C-2（2026-10-21）：PG 索引访问方法 → PKS using 值的单一映射实现
+    /// （DSQP native 与 DataFusion router 两通道共用，防口径漂移）。
+    #[cfg(feature = "sql-compat")]
+    pub use crate::lib_impl::ddl;
     #[cfg(feature = "datafusion-integration")]
     pub use crate::array_enum_uuid_functions;
     #[cfg(feature = "datafusion-integration")]
@@ -128,6 +132,10 @@ pub use lib_impl::plugin::*;
 /// `pub mod sql_compat` 命名空间对它们不可见（2026-10-10 E0433 实锤）。
 #[cfg(feature = "sql-compat")]
 pub use lib_impl::update_semantics;
+/// C-2（2026-10-21）：PG 索引访问方法 → PKS using 值的单一映射实现（跨 crate
+/// 消费面：pks-datafusion router 复用——crate root 层 re-export，同上 E0433 教训）。
+#[cfg(feature = "sql-compat")]
+pub use lib_impl::ddl;
 #[cfg(all(test, feature = "sql-compat"))]
 pub(crate) use lib_impl::ddl::{extract_column_name, extract_column_name_from_order_by};
 
