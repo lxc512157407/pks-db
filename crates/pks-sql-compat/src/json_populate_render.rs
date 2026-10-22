@@ -97,7 +97,13 @@ pub fn render_typed(v: &Value, pg_type: &str) -> Option<String> {
             Value::Bool(b) => Some(if *b { "t" } else { "f" }.to_string()),
             _ => None,
         },
-        // text/bpchar/varchar/timestamp 及未知类型：标量文本化（容器按
+        // timestamp 列：ISO/紧凑文本 → PG asctime（`Mon Dec 31 15:30:56 2012`，
+        // json.slt:1022 基行族实锚；会话时区渲染挂账——基行族全 naive 无时区）。
+        "timestamp" | "timestamptz" => match v {
+            Value::String(s) => Some(render_pg_timestamp(s)),
+            _ => None,
+        },
+        // text/bpchar/varchar 及未知类型：标量文本化（容器按
         // jsonb 渲染兜底——PG 对 text 列接 JSON 对象也是文本承载）。
         _ => match v {
             Value::String(s) => Some(s.clone()),
@@ -106,6 +112,15 @@ pub fn render_typed(v: &Value, pg_type: &str) -> Option<String> {
             other => Some(crate::jsonpath_functions::render_pg_jsonb(other)),
         },
     }
+}
+
+/// timestamp 列值渲染：ISO/紧凑文本 → 微秒 → PG asctime；解析失败保原文
+/// （诚实降级——语料外形态不造数据）。
+fn render_pg_timestamp(s: &str) -> String {
+    use pks_common::entity::extended_types::{ExtendedValue, format_timestamp_asctime};
+    ExtendedValue::iso_ts_to_micros(s)
+        .and_then(format_timestamp_asctime)
+        .unwrap_or_else(|| s.to_string())
 }
 
 /// PG 数组文本（`{1,2,NULL}` / `{{1},{2}}`）→ 元素序列（字符串元素剥引号，
@@ -207,6 +222,15 @@ fn json_to_pg_array(items: &[Value]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timestamp_column_asctime() {
+        // json.slt:1022 基行族实锚：ISO → PG asctime
+        assert_eq!(
+            render_typed(&Value::String("2012-12-31 15:30:56".into()), "timestamp").unwrap(),
+            "Mon Dec 31 15:30:56 2012"
+        );
+    }
 
     #[test]
     fn int_array_with_coercion_and_null() {

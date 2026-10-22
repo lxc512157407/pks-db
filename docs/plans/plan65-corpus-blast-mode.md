@@ -1148,3 +1148,49 @@ json 保原文/jsonb 归一/文本剥引号/cols2 往返/PG 数组文本再解�
 本批 2 处 hunk（mirror 落账/清理）生成独立 blob 入索引；pks-vector 与
 feature-matrix 等从暂存区撤出，其 WIP 原样保留。②jsonb_jsonpath.slt 的
 水位变化（258→261）归属其 S15 批，本批对拍以其提交后基线（s15probe）为准。
+
+### 2026-10-22 S18：populate_record 基行缺省 + jsonb 顶层大数字面量展开
+
+**段号注记**：S17 已被同事窗口占用（d52b54e2a，长尾清偿 541→675，09:24），
+本批顺延 S18；对拍基线取其提交后水位。
+
+**查重（动手前交叉验证，对称原理）**：
+- 基行缺省族：五处穷尽（提交史 `-S "base row"`/WIP/计划文档/专项测试/近
+  commit）零命中——计划文档仅有 S5 的「Struct 被参数校验拒收」挂账，无实现；
+- json_each 标量形态：同事 b0488f6f3 已试 SRF 归一（净通过 0）并 revert，
+  df_jsonop:541 注释载明正解——**避让**；
+- 大数字面量：`arbitrary_precision` 全仓零使用（feature 统一化波及 30+
+  crate），仓内 Dec（i128+scale≤38）装不下 10^100——需专用路径。
+
+**实现**（两件，均在既有管道挂载）：
+1. **基行缺省**（jsonb_functions `split_with_cols2`/`json_record_udtf`）：
+   根因是批 K 把全字面量 `row('x',3,…)` 常量折叠成 JSON **数组文本**到 UDTF
+   首参，被当 JSON 文档吃掉（非对象 → 空行）。判定 `looks_like_base_row_text`
+   （`[` 开头——record 族 JSON 文档恒为对象）→ 转 defaults 数组；
+   `json_record_udtf` 按 specs 列序合并：JSON 缺键时用基行值（PG
+   populate_record 语义；`'{}'` 全缺省 json.slt:1050 实锚）。
+   `ScalarValue::Struct` 形态（非常量折叠路径）同接。
+2. **顶层大数展开**（`expand_numeric_literal`）：纯数字字面量
+   `[+-]?digits[.digits][eE±d]` 十进制字符串移位（无 i128/f64 容量限制），
+   `1e100` → 101 位全展开 / `1.3e100` → `13`+99 零 / 尾零剥离
+   （`0.10`→`0.1`）；jsonb_normalize_impl 前置（jsonb.slt:58/:63 实锚）。
+3. **timestamp 列渲染**（json_populate_render）：ISO → 微秒（
+   `ExtendedValue::iso_ts_to_micros`）→ PG asctime（`format_timestamp_asctime`
+   既有函数复用）——`2012-12-31 15:30:56` → `Mon Dec 31 15:30:56 2012`
+   （json.slt:1022 实锚）。
+
+**效果**（v19 语料，同事 S17 提交后台账 → `target/slt-ledger-s18`）：
+query pass 675（同事自报）→ **679**（本窗口实测基线 672 + 本批 +7 净增；
+两窗口 runner 环境/数据差所致基线微差已在对拍归因注记）。mismatch 132→125；
+`row('x',3` 基行族残余归零（8→0 got-空行形态），剩 3 条为
+`jpop[]`/复合元组渲染（`(abc,3,…)` 形态，另批）与 [[100,200,false]] 数组
+缺省渲染（jsonb 空格口径分叉，另批）。
+
+**回归**：时间域五文件与 S12 基线逐项一致。单测 +4（大数展开 3 +
+timestamp asctime 1），json_populate_render 11/11 全绿。
+
+**诚实边界**：`expand_numeric_literal` 只接顶层纯数字字面量——对象/数组
+**内部**的 `1e100` 仍走 serde f64（jsonb.slt:204 `{"a":1e1000000}` 是
+pg_input_error_info 错误面不受影响；内部大数展开需
+arbitrary_precision，挂账）；基行缺省按 specs 列序对齐——别名 `AS x(a,b,c)`
+列序与 row(…) 字面量序不一致的罕见形态不覆盖（语料无此形态）。

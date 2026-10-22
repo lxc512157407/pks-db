@@ -124,7 +124,9 @@ fn json_scalar_to_text(v: &serde_json::Value) -> Option<String> {
 #[cfg(feature = "datafusion-integration")]
 pub fn json_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
-        return Err(exec_error("json_get requires exactly 2 arguments".to_string()));
+        return Err(exec_error(
+            "json_get requires exactly 2 arguments".to_string(),
+        ));
     }
     let ScalarValue::Utf8(json) = &args[0] else {
         return Err(exec_error(
@@ -174,9 +176,9 @@ pub fn json_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErro
             }
         }
         // plan65 S9：NULL 下标 → SQL NULL（PG `x -> null::text` / `-> null::int`）。
-        ScalarValue::Null
-        | ScalarValue::Utf8(None)
-        | ScalarValue::Int64(None) => Ok(ScalarValue::Utf8(None)),
+        ScalarValue::Null | ScalarValue::Utf8(None) | ScalarValue::Int64(None) => {
+            Ok(ScalarValue::Utf8(None))
+        }
         _ => Err(exec_error(
             "json_get second argument must be Utf8 key or Int64 index".to_string(),
         )),
@@ -230,13 +232,11 @@ pub fn json_get_text_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusio
             }
         }
         // plan65 S9：NULL 下标 → SQL NULL（同 json_get）。
-        ScalarValue::Null
-        | ScalarValue::Utf8(None)
-        | ScalarValue::Int64(None) => None,
+        ScalarValue::Null | ScalarValue::Utf8(None) | ScalarValue::Int64(None) => None,
         _ => {
             return Err(exec_error(
                 "json_get_text second argument must be Utf8 key or Int64 index".to_string(),
-            ))
+            ));
         }
     };
     match sub {
@@ -418,17 +418,15 @@ fn json_deep_contains(container: &serde_json::Value, contained: &serde_json::Val
         (serde_json::Value::Array(c), serde_json::Value::Array(d)) => d
             .iter()
             .all(|e| c.iter().any(|ce| json_deep_contains(ce, e))),
-        (serde_json::Value::Array(c), scalar) => {
-            c.iter().any(|ce| json_deep_contains(ce, scalar))
-        }
+        (serde_json::Value::Array(c), scalar) => c.iter().any(|ce| json_deep_contains(ce, scalar)),
         // 批 J：数值相等性走数值域（PG jsonb 数值统一 numeric——25 == 25.0，
         // `@> '{"age":25}'` 命中存 25.0 的行，:3358/:3363 锚；serde Number
         // 整数/浮点表示不相等，as_f64 归一再比；非数值回退原判等）
-        (serde_json::Value::Number(a), serde_json::Value::Number(b)) => {
-            a.as_f64().zip(b.as_f64())
-                .map(|(x, y)| x == y)
-                .unwrap_or(false)
-        }
+        (serde_json::Value::Number(a), serde_json::Value::Number(b)) => a
+            .as_f64()
+            .zip(b.as_f64())
+            .map(|(x, y)| x == y)
+            .unwrap_or(false),
         (scalar_c, scalar_d) => scalar_c == scalar_d,
     }
 }
@@ -514,9 +512,7 @@ mod tests {
         assert!(json_get_impl(&[utf8("{}"), utf8("k"), utf8("x")]).is_err());
         assert!(json_get_impl(&[ScalarValue::Int64(Some(1)), utf8("k")]).is_err());
         // 第二参类型错（Utf8 / Utf8 之外）——Int64 合法，传 Bool 错误
-        assert!(
-            json_get_impl(&[utf8("{}"), ScalarValue::Boolean(Some(true))]).is_err()
-        );
+        assert!(json_get_impl(&[utf8("{}"), ScalarValue::Boolean(Some(true))]).is_err());
     }
 
     // ── json_get_text（`->>`）──
@@ -605,11 +601,8 @@ mod tests {
         );
         // 递归
         assert_eq!(
-            json_contains_impl(&[
-                utf8(r#"{"a":{"x":1,"y":2}}"#),
-                utf8(r#"{"a":{"x":1}}"#)
-            ])
-            .unwrap(),
+            json_contains_impl(&[utf8(r#"{"a":{"x":1,"y":2}}"#), utf8(r#"{"a":{"x":1}}"#)])
+                .unwrap(),
             ScalarValue::Boolean(Some(true))
         );
     }
@@ -685,7 +678,7 @@ pub fn jsonb_set_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErr
             _ => {
                 return Err(exec_error(format!(
                     "jsonb_set_lax: invalid null_value_treatment '{s}'"
-                )))
+                )));
             }
         },
         // 显式 SQL NULL 第 5 参 → 默认 raise_exception（PG：
@@ -694,12 +687,14 @@ pub fn jsonb_set_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErr
         _ => {
             return Err(exec_error(
                 "jsonb_set_lax: null_value_treatment must be text".to_string(),
-            ))
+            ));
         }
     };
     let create_missing = match args.get(3) {
         Some(ScalarValue::Boolean(Some(b))) => *b,
-        Some(ScalarValue::Utf8(Some(s))) => !matches!(s.to_ascii_lowercase().as_str(), "false" | "f" | "0"),
+        Some(ScalarValue::Utf8(Some(s))) => {
+            !matches!(s.to_ascii_lowercase().as_str(), "false" | "f" | "0")
+        }
         _ => true,
     };
     let Ok(mut root) = serde_json::from_str::<serde_json::Value>(target) else {
@@ -716,16 +711,14 @@ pub fn jsonb_set_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErr
         match nvt {
             // 严格 jsonb_set（无第 5 参）：保持旧语义——NULL 新值 → 结果 NULL。
             None => return Ok(ScalarValue::Utf8(None)),
-            Some("raise_exception") => {
-                return Err(exec_error(
-                    "jsonb_set_lax: cannot set value to NULL (null_value_treatment=raise_exception)"
-                        .to_string(),
-                ))
-            }
+            Some("raise_exception") => return Err(exec_error(
+                "jsonb_set_lax: cannot set value to NULL (null_value_treatment=raise_exception)"
+                    .to_string(),
+            )),
             Some("return_target") => {
                 return Ok(ScalarValue::Utf8(Some(
                     crate::jsonpath_functions::render_pg_jsonb(&root),
-                )))
+                )));
             }
             Some("delete_key") => {
                 delete_path(&mut root, &segs);
@@ -745,7 +738,9 @@ pub fn jsonb_set_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErr
         Ok(()) => Ok(ScalarValue::Utf8(Some(
             crate::jsonpath_functions::render_pg_jsonb(&root),
         ))),
-        Err(_) => Ok(ScalarValue::Utf8(Some(render_value_pg(&serde_json::from_str::<serde_json::Value>(target).unwrap_or(serde_json::Value::Null))))), // 路径不可达且不建 → 原样返回（PG 口径）
+        Err(_) => Ok(ScalarValue::Utf8(Some(render_value_pg(
+            &serde_json::from_str::<serde_json::Value>(target).unwrap_or(serde_json::Value::Null),
+        )))), // 路径不可达且不建 → 原样返回（PG 口径）
     }
 }
 
@@ -784,7 +779,9 @@ fn delete_path(root: &mut serde_json::Value, segs: &[PathSeg]) {
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_insert_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 3 && args.len() != 4 {
-        return Err(exec_error("jsonb_insert requires 3 or 4 arguments".to_string()));
+        return Err(exec_error(
+            "jsonb_insert requires 3 or 4 arguments".to_string(),
+        ));
     }
     let ScalarValue::Utf8(Some(target)) = &args[0] else {
         return Ok(ScalarValue::Utf8(None));
@@ -815,13 +812,17 @@ pub fn jsonb_insert_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusion
                 crate::jsonpath_functions::render_pg_jsonb(&root),
             )));
         }
-        return Ok(ScalarValue::Utf8(Some(render_value_pg(&serde_json::from_str::<serde_json::Value>(target).unwrap_or(serde_json::Value::Null)))));
+        return Ok(ScalarValue::Utf8(Some(render_value_pg(
+            &serde_json::from_str::<serde_json::Value>(target).unwrap_or(serde_json::Value::Null),
+        ))));
     }
     match set_path(&mut root, &segs, new_val, true) {
         Ok(()) => Ok(ScalarValue::Utf8(Some(
             crate::jsonpath_functions::render_pg_jsonb(&root),
         ))),
-        Err(_) => Ok(ScalarValue::Utf8(Some(render_value_pg(&serde_json::from_str::<serde_json::Value>(target).unwrap_or(serde_json::Value::Null))))),
+        Err(_) => Ok(ScalarValue::Utf8(Some(render_value_pg(
+            &serde_json::from_str::<serde_json::Value>(target).unwrap_or(serde_json::Value::Null),
+        )))),
     }
 }
 
@@ -855,7 +856,14 @@ fn insert_at_array(
         return false;
     }
     // after=true 在该元素后插；false 在其前插（:5015/:5025 双锚）
-    arr.insert(if after { idx as usize + 1 } else { idx as usize }, val);
+    arr.insert(
+        if after {
+            idx as usize + 1
+        } else {
+            idx as usize
+        },
+        val,
+    );
     true
 }
 
@@ -1007,16 +1015,12 @@ mod udf_impl {
             // 族三件），其余返回 Utf8。批 D 踩坑实录：新 Boolean UDF 漏登名单被
             // 推成 Utf8 → DF result_data_type 断言炸、pass 倒退。
             match self.name {
-                "json_contains"
-                | "jsonb_contains"
-                | "jsonb_contained"
-                | "jsonb_exists"
-                | "jsonb_exists_any"
-                | "jsonb_exists_all" => Ok(DataType::Boolean),
+                "json_contains" | "jsonb_contains" | "jsonb_contained" | "jsonb_exists"
+                | "jsonb_exists_any" | "jsonb_exists_all" => Ok(DataType::Boolean),
                 // plan65 S9：数值返回族（漏登即 DF result_data_type 断言炸）。
-                "json_array_length"
-                | "jsonb_array_length"
-                | "pg_column_size" => Ok(DataType::Int64),
+                "json_array_length" | "jsonb_array_length" | "pg_column_size" => {
+                    Ok(DataType::Int64)
+                }
                 _ => Ok(DataType::Utf8),
             }
         }
@@ -1069,9 +1073,7 @@ pub fn json_get_text_udf() -> ScalarUDF {
 ///   supported`，语料 :4863 期望 error）。
 /// - 输出按 PG jsonb 渲染（字符串带引号：`"c"`）。
 #[cfg(feature = "datafusion-integration")]
-pub fn jsonb_subscript_get_impl(
-    args: &[ScalarValue],
-) -> Result<ScalarValue, DataFusionError> {
+pub fn jsonb_subscript_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     enum Sub {
         Text(String),
         Int(i64),
@@ -1103,7 +1105,7 @@ pub fn jsonb_subscript_get_impl(
             return Err(exec_error(format!(
                 "jsonb subscript type {} is not supported",
                 other.data_type()
-            )))
+            )));
         }
     };
     let v: serde_json::Value = serde_json::from_str(base)
@@ -1112,12 +1114,10 @@ pub fn jsonb_subscript_get_impl(
         (serde_json::Value::Object(m), Sub::Text(k)) => m.get(k).cloned(),
         (serde_json::Value::Object(m), Sub::Int(i)) => m.get(&i.to_string()).cloned(),
         (serde_json::Value::Array(a), Sub::Int(i)) => subscript_array_get(a, *i),
-        (serde_json::Value::Array(a), Sub::Text(k)) => {
-            match k.trim().parse::<i64>() {
-                Ok(i) => subscript_array_get(a, i),
-                Err(_) => None,
-            }
-        }
+        (serde_json::Value::Array(a), Sub::Text(k)) => match k.trim().parse::<i64>() {
+            Ok(i) => subscript_array_get(a, i),
+            Err(_) => None,
+        },
         _ => None,
     };
     Ok(match picked {
@@ -1128,10 +1128,7 @@ pub fn jsonb_subscript_get_impl(
 
 /// jsonb 数组下标：0 基、负下标从尾、越界 None。
 #[cfg(feature = "datafusion-integration")]
-fn subscript_array_get(
-    a: &[serde_json::Value],
-    i: i64,
-) -> Option<serde_json::Value> {
+fn subscript_array_get(a: &[serde_json::Value], i: i64) -> Option<serde_json::Value> {
     let len = a.len() as i64;
     let idx = if i < 0 { len + i } else { i };
     if idx < 0 || idx >= len {
@@ -1162,9 +1159,7 @@ pub fn jsonb_subscript_get_udf() -> ScalarUDF {
 /// - NULL 下标 → 错误；value 文本按 JSON 解析（`'1'`→1、`'"t"'`→"t"`）；
 ///   SQL NULL → JSON null。
 #[cfg(feature = "datafusion-integration")]
-pub fn jsonb_subscript_set_path_impl(
-    args: &[ScalarValue],
-) -> Result<ScalarValue, DataFusionError> {
+pub fn jsonb_subscript_set_path_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     enum Sub {
         Text(String),
         Int(i64),
@@ -1206,8 +1201,9 @@ pub fn jsonb_subscript_set_path_impl(
         match v {
             ScalarValue::Utf8(Some(s))
             | ScalarValue::LargeUtf8(Some(s))
-            | ScalarValue::Utf8View(Some(s)) => serde_json::from_str(s)
-                .unwrap_or_else(|_| serde_json::Value::String(s.clone())),
+            | ScalarValue::Utf8View(Some(s)) => {
+                serde_json::from_str(s).unwrap_or_else(|_| serde_json::Value::String(s.clone()))
+            }
             ScalarValue::Int64(Some(i)) => serde_json::Value::Number((*i).into()),
             ScalarValue::Int32(Some(i)) => serde_json::Value::Number((*i as i64).into()),
             ScalarValue::UInt64(Some(i)) => serde_json::Value::Number((*i).into()),
@@ -1334,9 +1330,9 @@ pub fn jsonb_subscript_set_path_impl(
         parsed
     };
     set_at(&mut root, &subs, val)?;
-    Ok(ScalarValue::Utf8(Some(crate::jsonpath_functions::render_pg_jsonb(
-        &root,
-    ))))
+    Ok(ScalarValue::Utf8(Some(
+        crate::jsonpath_functions::render_pg_jsonb(&root),
+    )))
 }
 
 /// `pks_jsonb_subscript_set_path` UDF 构造器（external.rs 注册）。
@@ -1423,7 +1419,9 @@ pub fn jsonb_insert_udf() -> ScalarUDF {
 #[cfg(feature = "datafusion-integration")]
 pub fn json_typeof_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 1 {
-        return Err(exec_error("jsonb_typeof requires exactly 1 argument".to_string()));
+        return Err(exec_error(
+            "jsonb_typeof requires exactly 1 argument".to_string(),
+        ));
     }
     let ScalarValue::Utf8(Some(json)) = &args[0] else {
         return Ok(ScalarValue::Utf8(None));
@@ -1486,7 +1484,9 @@ fn format_ts_json(secs: i64, micros: i64, with_offset: bool) -> String {
 #[cfg(feature = "datafusion-integration")]
 pub fn to_json_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     let Some(v) = args.first() else {
-        return Err(exec_error("to_json requires exactly 1 argument".to_string()));
+        return Err(exec_error(
+            "to_json requires exactly 1 argument".to_string(),
+        ));
     };
     let text = match v {
         ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => {
@@ -1526,7 +1526,8 @@ pub fn to_json_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError
                 let micros = ns.rem_euclid(1_000_000_000) / 1_000;
                 json_quote_text(&format_ts_json(secs, micros, tz.is_some()))
             }
-        }        ScalarValue::Date32(Some(days)) => {
+        }
+        ScalarValue::Date32(Some(days)) => {
             if *days == i32::MIN {
                 json_quote_text("-infinity")
             } else if *days == i32::MAX || *days == 2_932_896 {
@@ -1551,7 +1552,9 @@ pub fn to_json_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError
 #[cfg(feature = "datafusion-integration")]
 pub fn strip_nulls_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 1 {
-        return Err(exec_error("strip_nulls requires exactly 1 argument".to_string()));
+        return Err(exec_error(
+            "strip_nulls requires exactly 1 argument".to_string(),
+        ));
     }
     let ScalarValue::Utf8(Some(json)) = &args[0] else {
         return Ok(ScalarValue::Utf8(None));
@@ -1559,7 +1562,9 @@ pub fn strip_nulls_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionE
     let v: serde_json::Value = serde_json::from_str(json)
         .map_err(|e| exec_error(format!("invalid input syntax for type json: {e}")))?;
     let out = strip_nulls_value(&v);
-    Ok(ScalarValue::Utf8(Some(serde_json::to_string(&out).unwrap_or_default())))
+    Ok(ScalarValue::Utf8(Some(
+        serde_json::to_string(&out).unwrap_or_default(),
+    )))
 }
 
 #[cfg(feature = "datafusion-integration")]
@@ -1571,9 +1576,9 @@ fn strip_nulls_value(v: &serde_json::Value) -> serde_json::Value {
                 .map(|(k, x)| (k.clone(), strip_nulls_value(x)))
                 .collect(),
         ),
-        serde_json::Value::Array(items) => serde_json::Value::Array(
-            items.iter().map(strip_nulls_value).collect(),
-        ),
+        serde_json::Value::Array(items) => {
+            serde_json::Value::Array(items.iter().map(strip_nulls_value).collect())
+        }
         other => other.clone(),
     }
 }
@@ -1654,7 +1659,9 @@ fn parse_pg_text_array_rows(s: &str, depth: usize) -> Result<Vec<Vec<String>>, S
         }
         for r in &rows {
             if r.len() != 2 {
-                return Err("malformed array literal: each inner array must have 2 elements".to_string());
+                return Err(
+                    "malformed array literal: each inner array must have 2 elements".to_string(),
+                );
             }
         }
         return Ok(rows);
@@ -1738,7 +1745,7 @@ fn build_json_object_entries(
                     _ => {
                         return Err(exec_error(
                             "json_object: array must have even number of elements".to_string(),
-                        ))
+                        ));
                     }
                 }
             }
@@ -1806,7 +1813,9 @@ fn render_pg_json_object(entries: &[(String, serde_json::Value)], colon: &str) -
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_pretty_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 1 {
-        return Err(exec_error("jsonb_pretty requires exactly 1 argument".to_string()));
+        return Err(exec_error(
+            "jsonb_pretty requires exactly 1 argument".to_string(),
+        ));
     }
     let ScalarValue::Utf8(Some(json)) = &args[0] else {
         return Ok(ScalarValue::Utf8(None));
@@ -1947,7 +1956,7 @@ pub fn jsonb_exists_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusion
         _ => {
             return Err(exec_error(
                 "jsonb_exists second argument must be a single text key".to_string(),
-            ))
+            ));
         }
     };
     match args_target(args)? {
@@ -2005,12 +2014,10 @@ fn args_target(args: &[ScalarValue]) -> Result<Option<serde_json::Value>, DataFu
     Ok(match &args[0] {
         ScalarValue::Utf8(Some(s))
         | ScalarValue::LargeUtf8(Some(s))
-        | ScalarValue::Utf8View(Some(s)) => {
-            match serde_json::from_str::<serde_json::Value>(s) {
-                Ok(v) => Some(v),
-                Err(_) => None,
-            }
-        }
+        | ScalarValue::Utf8View(Some(s)) => match serde_json::from_str::<serde_json::Value>(s) {
+            Ok(v) => Some(v),
+            Err(_) => None,
+        },
         ScalarValue::Utf8(None)
         | ScalarValue::LargeUtf8(None)
         | ScalarValue::Utf8View(None)
@@ -2018,7 +2025,7 @@ fn args_target(args: &[ScalarValue]) -> Result<Option<serde_json::Value>, DataFu
         other => {
             return Err(exec_error(format!(
                 "jsonb_exists family first argument must be text (got {other:?})"
-            )))
+            )));
         }
     })
 }
@@ -2032,15 +2039,19 @@ fn list_array_strings(arr: &datafusion::arrow::array::ListArray) -> Vec<String> 
     // debug `List([c, a])` 实锤）须按 values() 平面取——按行取 value(0) 只
     // 会拿到内层数组再错取首元素（`['c','a']` → 'c' 的根因）。
     if arr.len() == 1 {
-        if let Some(inner) = arr.value(0).as_any().downcast_ref::<
-            datafusion::arrow::array::GenericListArray<i32>,
-        >() {
+        if let Some(inner) = arr
+            .value(0)
+            .as_any()
+            .downcast_ref::<datafusion::arrow::array::GenericListArray<i32>>()
+        {
             return generic_list_strings(inner);
         }
         // 单行且元素非 List（如直接 List([c,a]) 的 value(0) 是 StringArray）
-        if let Some(strings) = arr.value(0).as_any().downcast_ref::<
-            datafusion::arrow::array::StringArray,
-        >() {
+        if let Some(strings) = arr
+            .value(0)
+            .as_any()
+            .downcast_ref::<datafusion::arrow::array::StringArray>()
+        {
             return (0..strings.len())
                 .filter_map(|i| strings.is_valid(i).then(|| strings.value(i).to_string()))
                 .collect();
@@ -2061,11 +2072,13 @@ fn list_array_strings(arr: &datafusion::arrow::array::ListArray) -> Vec<String> 
 
 /// GenericListArray<i32> 平面字符串提取（values 段全部元素）。
 #[cfg(feature = "datafusion-integration")]
-fn generic_list_strings(
-    arr: &datafusion::arrow::array::GenericListArray<i32>,
-) -> Vec<String> {
+fn generic_list_strings(arr: &datafusion::arrow::array::GenericListArray<i32>) -> Vec<String> {
     use datafusion::arrow::array::Array as _;
-    match arr.values().as_any().downcast_ref::<datafusion::arrow::array::StringArray>() {
+    match arr
+        .values()
+        .as_any()
+        .downcast_ref::<datafusion::arrow::array::StringArray>()
+    {
         Some(strings) => (0..strings.len())
             .filter_map(|i| strings.is_valid(i).then(|| strings.value(i).to_string()))
             .collect(),
@@ -2104,7 +2117,7 @@ fn args_key_list(args: &[ScalarValue]) -> Result<Option<Vec<String>>, DataFusion
         other => {
             return Err(exec_error(format!(
                 "jsonb_exists second argument must be text or text list (got {other:?})"
-            )))
+            )));
         }
     };
     // 文本形态判别，两类列表 + 单键（口径须与剪枝侧
@@ -2268,7 +2281,9 @@ pub fn jsonb_concat_udf() -> ScalarUDF {
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_delete_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
-        return Err(exec_error("jsonb_delete requires exactly 2 arguments".to_string()));
+        return Err(exec_error(
+            "jsonb_delete requires exactly 2 arguments".to_string(),
+        ));
     }
     let ScalarValue::Utf8(Some(json)) = &args[0] else {
         return Ok(ScalarValue::Utf8(None));
@@ -2397,7 +2412,9 @@ pub fn jsonb_extract_path_text_impl(args: &[ScalarValue]) -> Result<ScalarValue,
 #[cfg(feature = "datafusion-integration")]
 fn extract_path_impl(args: &[ScalarValue], as_text: bool) -> Result<ScalarValue, DataFusionError> {
     if args.is_empty() {
-        return Err(exec_error("extract_path requires at least 1 argument".to_string()));
+        return Err(exec_error(
+            "extract_path requires at least 1 argument".to_string(),
+        ));
     }
     let ScalarValue::Utf8(Some(json)) = &args[0] else {
         return Ok(ScalarValue::Utf8(None));
@@ -2630,9 +2647,72 @@ pub fn jsonb_normalize_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFus
     let ScalarValue::Utf8(Some(json)) = &args[0] else {
         return Ok(ScalarValue::Utf8(None));
     };
+    // plan65 S17：顶层标量字面量（`'1e100'::jsonb` / `'1.3e100'::jsonb`）——
+    // serde_json 把指数形态解析成 f64（`1e+100`，源精度丢），PG numeric 是
+    // 全展开十进制（jsonb.slt:58/:63 实锚）。先按「纯数字字面量」直解展开
+    // （十进制字符串移位，无 i128/f64 容量限制）；非纯数字（对象/数组/带
+    // 语法错误的文本）才落 serde 解析。
+    if let Some(out) = expand_numeric_literal(json) {
+        return Ok(ScalarValue::Utf8(Some(out)));
+    }
     let v: serde_json::Value = serde_json::from_str(json)
         .map_err(|e| exec_error(format!("invalid input syntax for type json: {e}")))?;
     Ok(ScalarValue::Utf8(Some(render_value_pg(&v))))
+}
+
+/// plan65 S17：纯数字字面量 → PG numeric 全展开文本。
+/// `[+-]?digits[.digits][eE[±]digits]`——mantissa 十进制字符串 + 指数移位
+/// （`1e100` → 101 位展开；`1.3e100` → `13` 后补 99 零）。解析失败返回
+/// None（交 serde 主路径）。PG numeric 对 `1e100` 渲染无小数点、无指数。
+pub(crate) fn expand_numeric_literal(text: &str) -> Option<String> {
+    let t = text.trim();
+    let (neg, body) = match t.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, t.strip_prefix('+').unwrap_or(t)),
+    };
+    if body.is_empty() || !body.as_bytes()[0].is_ascii_digit() {
+        return None;
+    }
+    let (mant_part, exp) = match body.split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i64>().ok()?),
+        None => (body, 0),
+    };
+    let (int_part, frac_part) = match mant_part.split_once('.') {
+        Some((i, f)) => (i, f),
+        None => (mant_part, ""),
+    };
+    if int_part.is_empty() && frac_part.is_empty() {
+        return None;
+    }
+    if !int_part.bytes().all(|b| b.is_ascii_digit())
+        || !frac_part.bytes().all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    // 有效数字串 = int+frac 去前导零（全零 → "0"）。
+    let digits_all = format!("{int_part}{frac_part}");
+    let digits = digits_all.trim_start_matches('0');
+    let digits = if digits.is_empty() { "0" } else { digits };
+    if digits == "0" {
+        return Some("0".to_string());
+    }
+    // 小数点初始位置 = int_part.len() - 前导零数；指数右移 exp 位。
+    let lead_zeros = digits_all.len() - digits.len();
+    let point = int_part.len() as i64 - lead_zeros as i64 + exp;
+    let mut out = if point <= 0 {
+        format!("0.{}{}", "0".repeat((-point) as usize), digits)
+    } else if point as usize >= digits.len() {
+        format!("{}{}", digits, "0".repeat(point as usize - digits.len()))
+    } else {
+        let p = point as usize;
+        format!("{}.{}", &digits[..p], &digits[p..])
+    };
+    // 尾零剥离（PG numeric 按值渲染：`0.10` → `0.1`；纯整数不含点不动）。
+    if let Some(dot) = out.find('.') {
+        let trimmed = out.trim_end_matches('0');
+        out = trimmed.strip_suffix('.').unwrap_or(trimmed).to_string();
+    }
+    Some(if neg { format!("-{out}") } else { out })
 }
 
 /// `jsonb_normalize` UDF（df_jsonop cast 剥除时字面量包装）。
@@ -2737,8 +2817,7 @@ pub fn array_to_json_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusio
     let v: serde_json::Value = if let Ok(v) = serde_json::from_str(arr_text) {
         v
     } else if arr_text.starts_with('{') && arr_text.ends_with('}') {
-        pg_array_to_json(arr_text)
-            .unwrap_or(serde_json::Value::String(arr_text.clone()))
+        pg_array_to_json(arr_text).unwrap_or(serde_json::Value::String(arr_text.clone()))
     } else {
         serde_json::Value::String(arr_text.clone())
     };
@@ -2815,16 +2894,13 @@ pub fn row_to_json_udf() -> ScalarUDF {
 /// 「列名清单 + 逐列引用」（`q` 在 DF 里无复合行绑定，`No field named q`）。
 /// 输出 json 紧凑口径 + 列序（`json.slt:386` `{"float8field":"NaN"}` 实锚）。
 #[cfg(feature = "datafusion-integration")]
-pub fn pks_row_to_json_named_impl(
-    args: &[ScalarValue],
-) -> Result<ScalarValue, DataFusionError> {
+pub fn pks_row_to_json_named_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     let Some(ScalarValue::Utf8(Some(names_text))) = args.first() else {
         return Err(exec_error(
             "pks_row_to_json_named requires names payload".to_string(),
         ));
     };
-    let names = crate::json_value_render::decode_names(names_text)
-        .map_err(exec_error)?;
+    let names = crate::json_value_render::decode_names(names_text).map_err(exec_error)?;
     if names.len() != args.len() - 1 {
         return Err(exec_error(format!(
             "pks_row_to_json_named arity mismatch: {} names vs {} values",
@@ -2890,12 +2966,7 @@ mod plan62_jsonb_set_tests {
             "缺失键创建"
         );
         assert_eq!(
-            out(jsonb_set_impl(&[
-                utf8(r#"{"a":{"x":1}}"#),
-                utf8("{a,x}"),
-                utf8("9")
-            ])
-            .unwrap()),
+            out(jsonb_set_impl(&[utf8(r#"{"a":{"x":1}}"#), utf8("{a,x}"), utf8("9")]).unwrap()),
             Some(r#"{"a": {"x": 9}}"#.to_string()),
             "嵌套路径替换"
         );
@@ -2979,8 +3050,11 @@ mod batch_h_row_wise_tests {
             r#"{"b":2}"#,
         ])));
         let lit = ColumnarValue::Scalar(ScalarValue::Utf8(Some(r#"{"wait":"CC"}"#.into())));
-        let out = row_wise_invoke(json_contains_impl, &args_of(vec![col, lit], DataType::Boolean))
-            .unwrap();
+        let out = row_wise_invoke(
+            json_contains_impl,
+            &args_of(vec![col, lit], DataType::Boolean),
+        )
+        .unwrap();
         match out {
             ColumnarValue::Array(a) => {
                 let b = a.as_any().downcast_ref::<BooleanArray>().unwrap();
@@ -3014,8 +3088,11 @@ mod batch_h_row_wise_tests {
     fn empty_batch_empty_array() {
         let col = ColumnarValue::Array(Arc::new(StringArray::from(Vec::<&str>::new())));
         let lit = ColumnarValue::Scalar(ScalarValue::Utf8(Some(r#"{}"#.into())));
-        let out = row_wise_invoke(json_contains_impl, &args_of(vec![col, lit], DataType::Boolean))
-            .unwrap();
+        let out = row_wise_invoke(
+            json_contains_impl,
+            &args_of(vec![col, lit], DataType::Boolean),
+        )
+        .unwrap();
         match out {
             ColumnarValue::Array(a) => assert_eq!(a.len(), 0),
             other => panic!("expected empty array, got {other:?}"),
@@ -3124,10 +3201,7 @@ mod batch_hp_tests {
     #[test]
     fn gplus_family_anchored() {
         // typeof 六名（:966-:1036）
-        assert_eq!(
-            json_typeof_impl(&[s(r#"{"a":1}"#)]).unwrap(),
-            s("object")
-        );
+        assert_eq!(json_typeof_impl(&[s(r#"{"a":1}"#)]).unwrap(), s("object"));
         assert_eq!(json_typeof_impl(&[s("[1,2]")]).unwrap(), s("array"));
         assert_eq!(json_typeof_impl(&[s("null")]).unwrap(), s("null"));
         assert_eq!(json_typeof_impl(&[s("1.5")]).unwrap(), s("number"));
@@ -3136,7 +3210,10 @@ mod batch_hp_tests {
         // to_json：JSON 文本透传 / 普通字符串加引号
         assert_eq!(to_json_impl(&[s(r#"{"a":1}"#)]).unwrap(), s(r#"{"a":1}"#));
         assert_eq!(to_json_impl(&[s("abc")]).unwrap(), s(r#""abc""#));
-        assert_eq!(to_json_impl(&[ScalarValue::Int64(Some(42))]).unwrap(), s("42"));
+        assert_eq!(
+            to_json_impl(&[ScalarValue::Int64(Some(42))]).unwrap(),
+            s("42")
+        );
         // strip_nulls：对象 null 删、数组 null 保留（:3397 锚）
         assert_eq!(
             strip_nulls_impl(&[s(r#"{"a":null,"b":1,"c":[1,null]}"#)]).unwrap(),
@@ -3286,10 +3363,7 @@ mod json_udtf_impl {
     use std::sync::Arc;
 
     /// 每结果一行单 Utf8 列 MemTable（列名 = 函数名，与 PG 输出列一致）。
-    pub fn one_col_table(
-        col: &str,
-        rows: Vec<String>,
-    ) -> Result<Arc<dyn TableProvider>> {
+    pub fn one_col_table(col: &str, rows: Vec<String>) -> Result<Arc<dyn TableProvider>> {
         let schema = Arc::new(Schema::new(vec![Field::new(col, DataType::Utf8, true)]));
         let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(StringArray::from(rows))])
             .map_err(|e| DataFusionError::Execution(format!("{col} batch: {e}")))?;
@@ -3324,18 +3398,26 @@ mod json_udtf_impl {
     /// 拆解实参：返回 (JSON 文本, 列名提示)。列名提示由 df_jsonop 的
     /// S6a 改写注入（`__pks_cols:a,b,c` 字面量，非用户可写语法）。
     fn split_with_cols(args: &TableFunctionArgs) -> Result<(String, Option<Vec<String>>)> {
-        let (json, cols, _typed) = split_with_cols2(args)?;
+        let (json, cols, _typed, _defaults) = split_with_cols2(args)?;
         Ok((json, cols))
     }
 
     /// plan65 S16：同 [`split_with_cols`]，另回带类型列描述
     /// （`__pks_cols2:` 提示；旧 `__pks_cols:` 时 typed=None）。
+    /// plan65 S17：另回基行缺省（`row(…)::jpop` 剥 cast 后常量折叠为
+    /// Struct——PG 语义 base 行供 JSON 缺键时的缺省值）。
     fn split_with_cols2(
         args: &TableFunctionArgs,
-    ) -> Result<(String, Option<Vec<String>>, Option<Vec<ColSpec>>)> {
+    ) -> Result<(
+        String,
+        Option<Vec<String>>,
+        Option<Vec<ColSpec>>,
+        Option<Vec<serde_json::Value>>,
+    )> {
         let mut out = String::new();
         let mut cols: Option<Vec<String>> = None;
         let mut typed: Option<Vec<ColSpec>> = None;
+        let mut defaults: Option<Vec<serde_json::Value>> = None;
         for e in args.exprs() {
             let Expr::Literal(sv, _) = e else {
                 return Err(exec_error(
@@ -3347,8 +3429,8 @@ mod json_udtf_impl {
                 | datafusion::scalar::ScalarValue::LargeUtf8(Some(s))
                 | datafusion::scalar::ScalarValue::Utf8View(Some(s)) => {
                     if let Some(rest) = s.strip_prefix("__pks_cols2:") {
-                        let specs = crate::json_populate_render::decode_cols2(rest)
-                            .map_err(exec_error)?;
+                        let specs =
+                            crate::json_populate_render::decode_cols2(rest).map_err(exec_error)?;
                         cols = Some(specs.iter().map(|c| c.name.clone()).collect());
                         typed = Some(specs);
                     } else if let Some(rest) = s.strip_prefix("__pks_cols:") {
@@ -3358,11 +3440,41 @@ mod json_udtf_impl {
                                 .map(|c| c.to_string())
                                 .collect(),
                         );
+                    } else if looks_like_base_row_text(s) {
+                        // plan65 S17：基行折成的 JSON 数组文本（`row('x',3,…)`
+                        // 全字面量常量折叠，批 K 口径）——PG 语义 base 行供
+                        // 缺省；真正的 JSON 文档取**后续**实参。
+                        defaults = serde_json::from_str::<serde_json::Value>(s).ok().and_then(
+                            |v| match v {
+                                serde_json::Value::Array(items) => Some(items),
+                                _ => None,
+                            },
+                        );
                     } else if out.is_empty() {
                         out = s.clone();
                     }
                 }
                 datafusion::scalar::ScalarValue::Null => {}
+                // plan65 S17：`row(…)::jpop` 剥 cast 后常量折叠为 Struct——
+                // 基行缺省（字段序 = 提示列序；JSON 覆盖同键）。
+                datafusion::scalar::ScalarValue::Struct(arr) => {
+                    use datafusion::arrow::array::Array as _;
+                    let n = arr.num_columns();
+                    let mut vals = Vec::with_capacity(n);
+                    for i in 0..n {
+                        let sv = if arr.len() > 0 {
+                            datafusion::scalar::ScalarValue::try_from_array(
+                                arr.column(i).as_ref(),
+                                0,
+                            )
+                            .unwrap_or(datafusion::scalar::ScalarValue::Null)
+                        } else {
+                            datafusion::scalar::ScalarValue::Null
+                        };
+                        vals.push(struct_scalar_to_json(&sv));
+                    }
+                    defaults = Some(vals);
+                }
                 // plan65 S5b：record 族首参是**基底行**（`NULL::jpop` 剥 cast
                 // 后为 Null；`row(...)::jpop` 剥后常量折叠为 Struct），不是
                 // JSON 文本——跳过，JSON 由文本实参承载（取首个 Utf8）。
@@ -3374,7 +3486,43 @@ mod json_udtf_impl {
                 "table function requires a json text argument".to_string(),
             ));
         }
-        Ok((out, cols, typed))
+        Ok((out, cols, typed, defaults))
+    }
+
+    /// plan65 S17：基行文本判定——`row(…)` 常量折叠产物是 JSON **数组**
+    /// 文本（`["x",3,"2012-12-31 15:30:56"]`），而 record 族的 JSON 文档
+    /// 恒为对象（PG populate/to_record 只收对象）。以此区分二者。
+    fn looks_like_base_row_text(s: &str) -> bool {
+        s.trim_start().starts_with('[')
+    }
+
+    /// plan65 S17：基行字段标量 → JSON 值（缺省承载）。Utf8 按 JSON 试解
+    /// （`row('x',3,…)` 的 text 字段 'x' 非合法 JSON → 字符串字面量）；
+    /// 数值/布尔直转；时间戳/日期等文本化承载。
+    fn struct_scalar_to_json(sv: &datafusion::scalar::ScalarValue) -> serde_json::Value {
+        use datafusion::scalar::ScalarValue;
+        match sv {
+            ScalarValue::Utf8(Some(s))
+            | ScalarValue::LargeUtf8(Some(s))
+            | ScalarValue::Utf8View(Some(s)) => {
+                // timestamp 等非 JSON 文本原样为字符串；合法 JSON 透传
+                //（jsonb 列缺省 '{"k":1}' 应为对象）。
+                serde_json::from_str(s).unwrap_or(serde_json::Value::String(s.clone()))
+            }
+            ScalarValue::Int64(Some(v)) => (*v).into(),
+            ScalarValue::Int32(Some(v)) => (*v as i64).into(),
+            ScalarValue::Int16(Some(v)) => (*v as i64).into(),
+            ScalarValue::UInt32(Some(v)) => (*v as i64).into(),
+            ScalarValue::UInt64(Some(v)) => (*v).into(),
+            ScalarValue::Float64(Some(v)) => serde_json::Number::from_f64(*v)
+                .map(serde_json::Value::Number)
+                .unwrap_or(serde_json::Value::Null),
+            ScalarValue::Float32(Some(v)) => serde_json::Number::from_f64(*v as f64)
+                .map(serde_json::Value::Number)
+                .unwrap_or(serde_json::Value::Null),
+            ScalarValue::Boolean(Some(b)) => serde_json::Value::Bool(*b),
+            _ => serde_json::Value::Null,
+        }
     }
 
     /// 通用 1~2 参字面量拆解：`(json)` 或 `(json, as_text 覆盖)`。
@@ -3405,11 +3553,7 @@ mod json_udtf_impl {
         for c in cols {
             let vals: Vec<Option<&str>> = rows
                 .iter()
-                .map(|m| {
-                    m.iter()
-                        .find(|(k, _)| k == c)
-                        .map(|(_, v)| v.as_str())
-                })
+                .map(|m| m.iter().find(|(k, _)| k == c).map(|(_, v)| v.as_str()))
                 .collect();
             arrays.push(Arc::new(StringArray::from(vals)));
         }
@@ -3466,7 +3610,10 @@ mod json_udtf_impl {
             #[derive(Debug)]
             pub struct $name;
             impl TableFunctionImpl for $name {
-                fn call_with_args(&self, args: TableFunctionArgs) -> Result<Arc<dyn TableProvider>> {
+                fn call_with_args(
+                    &self,
+                    args: TableFunctionArgs,
+                ) -> Result<Arc<dyn TableProvider>> {
                     let json = split(&args)?;
                     let rows = ($rows)(&json).map_err(exec_error)?;
                     one_col_table($col, rows)
@@ -3482,7 +3629,10 @@ mod json_udtf_impl {
             #[derive(Debug)]
             pub struct $name;
             impl TableFunctionImpl for $name {
-                fn call_with_args(&self, args: TableFunctionArgs) -> Result<Arc<dyn TableProvider>> {
+                fn call_with_args(
+                    &self,
+                    args: TableFunctionArgs,
+                ) -> Result<Arc<dyn TableProvider>> {
                     let json = split(&args)?;
                     let rows = crate::sql_compat::jsonb_functions::jsonb_each_rows(&json, $as_text)
                         .map_err(exec_error)?;
@@ -3506,10 +3656,26 @@ mod json_udtf_impl {
             #[derive(Debug)]
             pub struct $name;
             impl TableFunctionImpl for $name {
-                fn call_with_args(&self, args: TableFunctionArgs) -> Result<Arc<dyn TableProvider>> {
-                    let (json, cols, typed) = split_with_cols2(&args)?;
+                fn call_with_args(
+                    &self,
+                    args: TableFunctionArgs,
+                ) -> Result<Arc<dyn TableProvider>> {
+                    let (json, cols, typed, defaults) = split_with_cols2(&args)?;
                     if let Some(specs) = typed {
-                        let vrows = vec![object_value_pairs(&json)];
+                        // plan65 S17：基行缺省合并——JSON 缺键时用 base 行值
+                        // （PG populate_record 语义；json.slt:1050 `'{}'` 基行
+                        // 全缺省实锚）。defaults 按 specs 列序对齐。
+                        let mut vrows = vec![object_value_pairs(&json)];
+                        if let Some(defs) = &defaults {
+                            let row = &mut vrows[0];
+                            for (i, spec) in specs.iter().enumerate() {
+                                if !row.iter().any(|(k, _)| k == &spec.name)
+                                    && let Some(d) = defs.get(i)
+                                {
+                                    row.push((spec.name.clone(), d.clone()));
+                                }
+                            }
+                        }
                         return typed_cols_table(&specs, &vrows);
                     }
                     let pairs = object_pairs(&json);
@@ -3528,8 +3694,11 @@ mod json_udtf_impl {
             #[derive(Debug)]
             pub struct $name;
             impl TableFunctionImpl for $name {
-                fn call_with_args(&self, args: TableFunctionArgs) -> Result<Arc<dyn TableProvider>> {
-                    let (json, cols, typed) = split_with_cols2(&args)?;
+                fn call_with_args(
+                    &self,
+                    args: TableFunctionArgs,
+                ) -> Result<Arc<dyn TableProvider>> {
+                    let (json, cols, typed, _defaults) = split_with_cols2(&args)?;
                     let elems =
                         crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(&json, false)
                             .map_err(exec_error)?;
@@ -3564,9 +3733,11 @@ mod json_udtf_impl {
     json_udtf!(JsonbArrayElementsFn, "jsonb_array_elements", |j: &str| {
         crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, false)
     });
-    json_udtf!(JsonbArrayElementsTextFn, "jsonb_array_elements_text", |j: &str| {
-        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, true)
-    });
+    json_udtf!(
+        JsonbArrayElementsTextFn,
+        "jsonb_array_elements_text",
+        |j: &str| { crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, true) }
+    );
 
     /// 构造器集合（external.rs 一站式取用）。
     pub fn udtfs() -> Vec<(&'static str, Arc<dyn TableFunctionImpl>)> {
@@ -3579,15 +3750,24 @@ mod json_udtf_impl {
             ("json_object_keys", Arc::new(JsonbObjectKeysFn)),
             ("jsonb_array_elements", Arc::new(JsonbArrayElementsFn)),
             ("json_array_elements", Arc::new(JsonbArrayElementsFn)),
-            ("jsonb_array_elements_text", Arc::new(JsonbArrayElementsTextFn)),
-            ("json_array_elements_text", Arc::new(JsonbArrayElementsTextFn)),
+            (
+                "jsonb_array_elements_text",
+                Arc::new(JsonbArrayElementsTextFn),
+            ),
+            (
+                "json_array_elements_text",
+                Arc::new(JsonbArrayElementsTextFn),
+            ),
             // plan65 S5：populate/to_record 族（json/jsonb 双名）
             ("json_populate_record", Arc::new(JsonPopulateRecordFn)),
             ("jsonb_populate_record", Arc::new(JsonbPopulateRecordFn)),
             ("json_to_record", Arc::new(JsonToRecordFn)),
             ("jsonb_to_record", Arc::new(JsonbToRecordFn)),
             ("json_populate_recordset", Arc::new(JsonPopulateRecordsetFn)),
-            ("jsonb_populate_recordset", Arc::new(JsonbPopulateRecordsetFn)),
+            (
+                "jsonb_populate_recordset",
+                Arc::new(JsonbPopulateRecordsetFn),
+            ),
             ("json_to_recordset", Arc::new(JsonToRecordsetFn)),
             ("jsonb_to_recordset", Arc::new(JsonbToRecordsetFn)),
         ]
@@ -3597,7 +3777,10 @@ mod json_udtf_impl {
 /// 批 I-③ UDTF 注册入口（external.rs 调用；each/object_keys FROM 形态 +
 /// array_elements 族双形态）。
 #[cfg(feature = "datafusion-integration")]
-pub fn json_each_family_udtfs() -> Vec<(&'static str, std::sync::Arc<dyn datafusion::catalog::TableFunctionImpl>)> {
+pub fn json_each_family_udtfs() -> Vec<(
+    &'static str,
+    std::sync::Arc<dyn datafusion::catalog::TableFunctionImpl>,
+)> {
     json_udtf_impl::udtfs()
 }
 
@@ -3701,7 +3884,10 @@ mod batch_j_tests {
             out(jsonb_normalize_impl(&[s(r#"{ "a":  "dollar \u0024 character" }"#)]).unwrap()),
             Some(r#"{"a": "dollar $ character"}"#.to_string())
         );
-        assert!(jsonb_normalize_impl(&[s("{bad")]).is_err(), "非法 JSON 诚实报错");
+        assert!(
+            jsonb_normalize_impl(&[s("{bad")]).is_err(),
+            "非法 JSON 诚实报错"
+        );
         assert_eq!(
             jsonb_normalize_impl(&[ScalarValue::Utf8(None)]).unwrap(),
             ScalarValue::Utf8(None)
@@ -3712,20 +3898,12 @@ mod batch_j_tests {
     #[test]
     fn set_deep_path_anchored() {
         assert_eq!(
-            out(jsonb_set_impl(&[
-                s(r#"{"a":1, "b":[1,2]}"#),
-                s("{b,-1}"),
-                s("[1,2,3]")
-            ]).unwrap()),
+            out(jsonb_set_impl(&[s(r#"{"a":1, "b":[1,2]}"#), s("{b,-1}"), s("[1,2,3]")]).unwrap()),
             Some(r#"{"a": 1, "b": [1, [1, 2, 3]]}"#.to_string()),
             "负下标替换尾元素"
         );
         assert_eq!(
-            out(jsonb_set_impl(&[
-                s(r#"{"d":{"1":[2,3]}}"#),
-                s("{d,1,0}"),
-                s("9")
-            ]).unwrap()),
+            out(jsonb_set_impl(&[s(r#"{"d":{"1":[2,3]}}"#), s("{d,1,0}"), s("9")]).unwrap()),
             Some(r#"{"d": {"1": [2, 3]}}"#.to_string()),
             "深下标越界 → 原样（不产 Null 垃圾）"
         );
@@ -3740,16 +3918,16 @@ mod batch_j_tests {
                 s("{a, 1}"),
                 s(r#""new_value""#),
                 ScalarValue::Boolean(Some(true))
-            ]).unwrap()),
+            ])
+            .unwrap()),
             Some(r#"{"a": [0, 1, "new_value", 2]}"#.to_string()),
             "insert_after=true 在下标 1 后插"
         );
         assert_eq!(
-            out(jsonb_insert_impl(&[
-                s(r#"{"a": [0,1,2]}"#),
-                s("{a, 1}"),
-                s(r#""new_value""#)
-            ]).unwrap()),
+            out(
+                jsonb_insert_impl(&[s(r#"{"a": [0,1,2]}"#), s("{a, 1}"), s(r#""new_value""#)])
+                    .unwrap()
+            ),
             Some(r#"{"a": [0, "new_value", 1, 2]}"#.to_string()),
             "默认在指定位前插"
         );
@@ -3763,5 +3941,44 @@ mod batch_j_tests {
             ScalarValue::Boolean(Some(true)),
             "25 == 25.0 数值域"
         );
+    }
+}
+
+#[cfg(all(test, feature = "datafusion-integration"))]
+mod s17_tests {
+    use super::*;
+
+    #[test]
+    fn numeric_literal_expands_exponent() {
+        // jsonb.slt:58 实锚：1e100 → 101 位全展开
+        assert_eq!(
+            expand_numeric_literal("1e100").unwrap(),
+            format!("1{}", "0".repeat(100))
+        );
+        // jsonb.slt:63：1.3e100 → 13 后补 99 零
+        assert_eq!(
+            expand_numeric_literal("1.3e100").unwrap(),
+            format!("13{}", "0".repeat(99))
+        );
+    }
+
+    #[test]
+    fn numeric_literal_negative_and_plain() {
+        assert_eq!(expand_numeric_literal("-2.5e3").unwrap(), "-2500");
+        assert_eq!(expand_numeric_literal("0.1").unwrap(), "0.1");
+        assert_eq!(expand_numeric_literal("0.10").unwrap(), "0.1");
+        assert_eq!(expand_numeric_literal("42").unwrap(), "42");
+        assert_eq!(expand_numeric_literal("1e-3").unwrap(), "0.001");
+        // 非纯数字 → None（交 serde 主路径）
+        assert!(expand_numeric_literal("{\"a\":1}").is_none());
+        assert!(expand_numeric_literal("[1]").is_none());
+        assert!(expand_numeric_literal("1f").is_none());
+    }
+
+    #[test]
+    fn numeric_literal_zero_forms() {
+        assert_eq!(expand_numeric_literal("0").unwrap(), "0");
+        assert_eq!(expand_numeric_literal("0e100").unwrap(), "0");
+        assert_eq!(expand_numeric_literal("0.000").unwrap(), "0");
     }
 }
