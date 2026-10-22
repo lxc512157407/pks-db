@@ -3671,8 +3671,12 @@ mod batch_hp_tests {
 // 登记不追（PG SRF 复合值单元格表达力缺口，同 jsonb_pretty `+` 续行挂账族）。
 
 /// each 族行产出：key + value（each_text 的 value 走 `->>` 文本口径）。
+/// plan65 S24a：`raw` = json 型源文档（PG byte-span 语义，值列出**原文切片**
+/// `[1,2,3]`——json.slt:656/663 实锚）；None = jsonb 型（归一渲染
+/// `[1, 2, 3]`，jsonb.slt:740 实锚）。each_text 的文本口径不受 raw 影响
+/// （字符串标量去引号，两型同）。
 #[cfg(feature = "datafusion-integration")]
-pub fn jsonb_each_rows(json: &str, as_text: bool) -> Result<Vec<(String, String)>, String> {
+pub fn jsonb_each_rows(json: &str, as_text: bool, raw: Option<&str>) -> Result<Vec<(String, String)>, String> {
     let v: serde_json::Value = serde_json::from_str(json)
         .map_err(|e| format!("invalid input syntax for type json: {e}"))?;
     let serde_json::Value::Object(m) = v else {
@@ -3684,7 +3688,15 @@ pub fn jsonb_each_rows(json: &str, as_text: bool) -> Result<Vec<(String, String)
             let val = if as_text {
                 json_scalar_to_text(&x).unwrap_or_default()
             } else {
-                crate::jsonpath_functions::render_pg_jsonb(&x)
+                match raw {
+                    Some(src) => crate::jsonb_functions::raw_path_span(
+                        src,
+                        std::slice::from_ref(&PathSeg::Key(k.clone())),
+                    )
+                    .map(str::to_string)
+                    .unwrap_or_else(|| crate::jsonpath_functions::render_pg_jsonb(&x)),
+                    None => crate::jsonpath_functions::render_pg_jsonb(&x),
+                }
             };
             (k, val)
         })
@@ -3693,19 +3705,25 @@ pub fn jsonb_each_rows(json: &str, as_text: bool) -> Result<Vec<(String, String)
 
 /// 批 I-③ 标量形态 each：PG 复合值文本行（`(f1,"[1, 2, 3]")`——key 逗号 +
 /// value 按 CSV 引号转义：含 `"`/`,`/换行 时整体加引号且 `"`→`""`，
-/// jsonb.slt:1785/:1792 实锚）。
+/// jsonb.slt:1785/:1792 实锚）。plan65 S24a：`raw` = json 型源文档（值列原文
+/// 口径 `[1,2,3]`，json.slt:656 实锚）；None = jsonb 归一。
 #[cfg(feature = "datafusion-integration")]
-pub fn jsonb_each_scalar_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+pub fn jsonb_each_scalar_impl_raw(args: &[ScalarValue], raw: bool) -> Result<ScalarValue, DataFusionError> {
     let ScalarValue::Utf8(Some(json)) = &args[0] else {
         return Ok(ScalarValue::Utf8(None));
     };
-    let rows = jsonb_each_rows(json, false).map_err(exec_error)?;
+    let rows = jsonb_each_rows(json, false, raw.then_some(json.as_str())).map_err(exec_error)?;
     let text = rows
         .iter()
         .map(|(k, v)| format!("({},{})", csv_quote(k), csv_quote(v)))
         .collect::<Vec<_>>()
         .join("\n");
     Ok(ScalarValue::Utf8(Some(text)))
+}
+
+#[cfg(feature = "datafusion-integration")]
+fn jsonb_each_scalar_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    jsonb_each_scalar_impl_raw(args, false)
 }
 
 /// PG 复合值字段的 CSV 引号口径：含 `,`/`"`/换行/空 → 整体引号 + `"`→`""`；
@@ -4047,10 +4065,43 @@ mod json_udtf_impl {
         split_with_cols(args).map(|(json, _)| json)
     }
 
+    /// plan65 S24a：each 族实参拆解——JSON 文本 + rowout 提示
+    /// （`__pks_rowout:1`，df_jsonop 投影改写注入；提示不进 texts）。
+    fn split_each(args: &TableFunctionArgs) -> Result<(String, bool)> {
+        let mut rowout = false;
+        let mut texts: Vec<String> = Vec::new();
+        for e in args.exprs() {
+            let Expr::Literal(sv, _) = e else {
+                return Err(exec_error(
+                    "table function arguments must be constants".to_string(),
+                ));
+            };
+            match sv {
+                datafusion::scalar::ScalarValue::Utf8(Some(s))
+                | datafusion::scalar::ScalarValue::LargeUtf8(Some(s))
+                | datafusion::scalar::ScalarValue::Utf8View(Some(s)) => {
+                    if s.strip_prefix("__pks_rowout:").is_some() {
+                        rowout = true;
+                    } else {
+                        texts.push(s.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        let json = texts.last().cloned().unwrap_or_default();
+        if json.is_empty() {
+            return Err(exec_error(
+                "table function requires a json text argument".to_string(),
+            ));
+        }
+        Ok((json, rowout))
+    }
+
     /// 对象文本 → 有序 (键, 文本值) 对（非对象 → 空；PG record 函数对非对象
     /// 报错，statement-ok 语境下降级空行）。
     fn object_pairs(json: &str) -> Vec<(String, String)> {
-        crate::sql_compat::jsonb_functions::jsonb_each_rows(json, true).unwrap_or_default()
+        crate::sql_compat::jsonb_functions::jsonb_each_rows(json, true, None).unwrap_or_default()
     }
 
     /// plan65 S6a：按列名提示建多列 Utf8 MemTable（缺键 → NULL）。
@@ -4161,8 +4212,12 @@ mod json_udtf_impl {
 
     /// each/each_text：双列（key, value）表——`SELECT * FROM jsonb_each(...)`
     /// 期望 `f1 | [1, 2, 3]` 两列（jsonb.slt:1800 实锚）。
+    /// plan65 S24a：`$raw` = json 型原文口径（值列吃源跨度 `[1,2,3]`，
+    /// json.slt:663 实锚；jsonb 型归一 `[1, 2, 3]`）。`__pks_rowout:1` 提示
+    /// （df_jsonop 投影改写注入）→ 单列复合文本 `(k,v)`（CSV 引号，
+    /// json.slt:656 / jsonb.slt:740 实锚）。
     macro_rules! json_each_udtf {
-        ($name:ident, $as_text:expr) => {
+        ($name:ident, $as_text:expr, $raw:expr) => {
             #[derive(Debug)]
             pub struct $name;
             impl TableFunctionImpl for $name {
@@ -4170,17 +4225,31 @@ mod json_udtf_impl {
                     &self,
                     args: TableFunctionArgs,
                 ) -> Result<Arc<dyn TableProvider>> {
-                    let json = split(&args)?;
-                    let rows = crate::sql_compat::jsonb_functions::jsonb_each_rows(&json, $as_text)
-                        .map_err(exec_error)?;
+                    let (json, rowout) = split_each(&args)?;
+                    let rows = crate::sql_compat::jsonb_functions::jsonb_each_rows(
+                        &json,
+                        $as_text,
+                        $raw.then_some(json.as_str()),
+                    )
+                    .map_err(exec_error)?;
+                    if rowout {
+                        let texts: Vec<String> = rows
+                            .iter()
+                            .map(|(k, v)| format!("({},{})", csv_quote(k), csv_quote(v)))
+                            .collect();
+                        return one_col_table("row_output", texts);
+                    }
                     two_col_table(rows)
                 }
             }
         };
     }
 
-    json_each_udtf!(JsonbEachFn, false);
-    json_each_udtf!(JsonbEachTextFn, true);
+    json_each_udtf!(JsonbEachFn, false, false);
+    json_each_udtf!(JsonbEachTextFn, true, false);
+    // plan65 S24a：json 型变体（原文跨度口径）。
+    json_each_udtf!(JsonEachFn, false, true);
+    json_each_udtf!(JsonEachTextFn, true, true);
     // plan65 S5/S6：populate_record/to_record 族。
     // S5 行为（无列名提示）：产出该 JSON 的顶层键竖排单列（statement ok 面）。
     // S6a 行为（df_jsonop 注入 `__pks_cols:` 提示）：按复合类型字段表 / 别名
@@ -4346,7 +4415,7 @@ mod json_udtf_impl {
     json_recordset_udtf!(JsonToRecordsetFn, "json_to_recordset", true);
     json_recordset_udtf!(JsonbToRecordsetFn, "jsonb_to_recordset", false);
     json_udtf!(JsonbObjectKeysFn, "jsonb_object_keys", |j: &str| {
-        crate::sql_compat::jsonb_functions::jsonb_each_rows(j, true)
+        crate::sql_compat::jsonb_functions::jsonb_each_rows(j, true, None)
             .map(|r| r.into_iter().map(|(k, _)| k).collect())
     });
     json_udtf!(JsonbArrayElementsFn, "jsonb_array_elements", |j: &str| {
@@ -4373,9 +4442,9 @@ mod json_udtf_impl {
     pub fn udtfs() -> Vec<(&'static str, Arc<dyn TableFunctionImpl>)> {
         vec![
             ("jsonb_each", Arc::new(JsonbEachFn)),
-            ("json_each", Arc::new(JsonbEachFn)),
+            ("json_each", Arc::new(JsonEachFn)),
             ("jsonb_each_text", Arc::new(JsonbEachTextFn)),
-            ("json_each_text", Arc::new(JsonbEachTextFn)),
+            ("json_each_text", Arc::new(JsonEachTextFn)),
             ("jsonb_object_keys", Arc::new(JsonbObjectKeysFn)),
             ("json_object_keys", Arc::new(JsonbObjectKeysFn)),
             ("jsonb_array_elements", Arc::new(JsonbArrayElementsFn)),
@@ -4548,14 +4617,20 @@ mod plan65_s20_raw_span_tests {
     }
 }
 
-/// `jsonb_each` 标量 UDF（SELECT 投影复合文本承载）。
+/// `jsonb_each` 标量 UDF（SELECT 投影复合文本承载）。plan65 S24a：`raw`
+/// 决定 json 型（值列原文口径，json.slt:656 实锚）与 jsonb 型（归一）。
 #[cfg(feature = "datafusion-integration")]
-pub fn jsonb_each_scalar_udf() -> ScalarUDF {
+pub fn jsonb_each_scalar_udf_raw(name: &'static str, raw: bool) -> ScalarUDF {
     ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
-        "jsonb_each",
-        jsonb_each_scalar_impl,
+        name,
+        move |args: &[ScalarValue]| jsonb_each_scalar_impl_raw(args, raw),
         Signature::uniform(1, vec![DataType::Utf8], Volatility::Immutable),
     ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_each_scalar_udf() -> ScalarUDF {
+    jsonb_each_scalar_udf_raw("jsonb_each", false)
 }
 
 /// record 族**投影形态**（`SELECT json_populate_record(base, json)`）的标量
