@@ -1855,3 +1855,16 @@ per-file：json.slt 208/251（mismatch 18 / exec_err 25）、jsonb.slt 580/639�
 **验证**：impl 直测 + 空 List 键集用例（`exists_all_empty_key_set_is_true`）；corpus **796 → 797/890（89.55%）**，fixed 1 / new 0。`pks-sql-compat --lib` 139 过 / 2 败（S23 set_path 存量断言，归属 S23 窗口）；df_jsonop 31/31。
 
 **S25 残余**：B3 剩 3 条（`count(distinct j)` 894↔895 差 1 为**语料 .data 行数差**已登记；`j >`/`j =` 2 条 = jsonb 比较序语义，独立小批）+ C 桶 11 条（列型镜像，归属同事）+ each 避让面 5 条（`json_each` 无别名 statement-ok 面，PG SRF 复合单元格表达力缺口挂账不追）。
+
+## 2026-10-23 04:2x S25 二件：jsonb 结构化比较六族（+5，零回退，跨 90% 线）
+
+**根因**（探针 `probe_jsonb_order_count` 纯 Rust 模拟对拍）：PG jsonb 比较是**结构化序**（类型秩 null<number<string<object<array<boolean；对象比键集长度→排序键名逐对→全同逐值；数组逐元素短者小；字符串 UTF8 字节序），DF 里 jsonb 列归一文本承载走字节序——两套序对容器完全不同。`j > '{"p":1}'` 期望 884 行，探针结构化序 **884 精确一致**（`=` 期望 1 亦精确）；文本序 243（引擎 634 系含物理序成分的另一形态，均远偏）。
+
+**实现**：
+1. `cmp_jsonb`（jsonb_functions.rs，探针件转生产）+ `jsonb_cmp_impl`（op 整数码分派，`JsonFn` fn 指针无闭包——S24a 同款教训）+ 六 UDF（jsonb_gt/ge/lt/le/eq/ne，`Signature::uniform(2, Utf8)`）。
+2. df_jsonop 比较臂六族：改写判定 `json_cmp_rewrite` 窄化——①任一侧 jsonish（既有判据）；②一侧裸列 + 另一侧 JSON 形裸字面量（PG unknown 按 jsonb 推断；**全语料普查无 text 列与 JSON 形字面量比较的第二形态**，误伤面为零）。needs 门同步。
+3. `JsonUdf::return_type` Boolean 名单补六名（该名单前科注释自警"漏登即断言炸"，本批首拍即踩：L499 `::jsonb = ::jsonb` exec_error 实锚，复拍前修正）。
+
+**验证**：corpus 797 → **802/890（90.11%）**，fixed 5 / new 0（含同事 04:10 叠的 `#>'{4,5}'` 对象数字段键化、`- text[]` 删键 3 条——B1/B2 面生效并撞批）。`pks-sql-compat --lib` 140 过 / 2 败（S23 set_path 存量，归属 S23 窗口）；df_jsonop 32/32（+1 比较改写单测含误伤反例）。
+
+**水位**：S21 末 735 → S25 末 **802/890（90.11%）**。B3 桶仅剩 `count(distinct j)` 894↔895（语料 .data 行数差已登记，非语义）；C 桶 11 条列型镜像归属同事窗口。

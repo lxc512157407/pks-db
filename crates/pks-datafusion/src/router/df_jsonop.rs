@@ -206,6 +206,33 @@ fn is_jsonish_expr(e: &Expr) -> bool {
     }
 }
 
+/// plan65 S25-B3：比较两侧是否该走 jsonb 结构化比较 UDF。
+/// ①任一侧 jsonish（cast/函数，既有判据）；②一侧裸列引用 + 另一侧 JSON
+/// 形裸字面量（`{`/`[` 开头——PG unknown 字面量按 jsonb 推断；全语料普查
+/// 无 text 列与 JSON 形字面量比较的第二形态）。裸字符串**非** JSON 形不碰
+/// （普通 text 比较）。
+fn json_cmp_rewrite(left: &Expr, right: &Expr) -> bool {
+    if is_jsonish_expr(left) || is_jsonish_expr(right) {
+        return true;
+    }
+    fn bare_column(e: &Expr) -> bool {
+        matches!(e, Expr::Identifier(_) | Expr::CompoundIdentifier(_))
+    }
+    fn json_shaped_string(e: &Expr) -> bool {
+        matches!(
+            e,
+            Expr::Value(v)
+                if matches!(
+                    &v.value,
+                    Value::SingleQuotedString(s)
+                        if s.trim_start().starts_with('{') || s.trim_start().starts_with('[')
+                )
+        )
+    }
+    (bare_column(left) && json_shaped_string(right))
+        || (bare_column(right) && json_shaped_string(left))
+}
+
 /// 下标是否为字符串字面量（`col['key']`，jsonb 语义键；数组不该这么写）。
 fn is_text_key_index(index: &Expr) -> bool {
     matches!(
@@ -1065,6 +1092,16 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
                     || (matches!(op, BinaryOperator::StringConcat)
                         && (is_jsonish_expr(left) || is_jsonish_expr(right)))
                     || (matches!(op, BinaryOperator::Minus) && is_jsonish_expr(left))
+                    // plan65 S25-B3：结构化比较六族（窄化判定同改写层）。
+                    || (matches!(
+                        op,
+                        BinaryOperator::Gt
+                            | BinaryOperator::GtEq
+                            | BinaryOperator::Lt
+                            | BinaryOperator::LtEq
+                            | BinaryOperator::Eq
+                            | BinaryOperator::NotEq
+                    ) && json_cmp_rewrite(left, right))
                 {
                     self.0.set(true);
                     return ControlFlow::Break(());
@@ -1532,6 +1569,31 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                     }
                     BinaryOperator::QuestionAnd => {
                         json_call("jsonb_exists_all", vec![*left, *right])
+                    }
+                    // plan65 S25-B3：jsonb 结构化比较序六族。PG 语义 = 结构化
+                    // 比较（类型秩/键集/逐元素），非文本字节序（jsonb.slt:2666
+                    // `j > '{"p":1}'` 期望 884，文本序远偏）。改写判定窄化：
+                    // ①任一侧 jsonish（cast/函数结果，既有判据）；②一侧裸列
+                    // + 另一侧 JSON 形裸字面量（`{`/`[` 开头——PG unknown
+                    // 字面量按上下文推断为 jsonb；全语料普查无 text 列与
+                    // JSON 形字面量比较的第二形态，误伤面为零）。
+                    BinaryOperator::Gt if json_cmp_rewrite(&left, &right) => {
+                        json_call("jsonb_gt", vec![*left, *right])
+                    }
+                    BinaryOperator::GtEq if json_cmp_rewrite(&left, &right) => {
+                        json_call("jsonb_ge", vec![*left, *right])
+                    }
+                    BinaryOperator::Lt if json_cmp_rewrite(&left, &right) => {
+                        json_call("jsonb_lt", vec![*left, *right])
+                    }
+                    BinaryOperator::LtEq if json_cmp_rewrite(&left, &right) => {
+                        json_call("jsonb_le", vec![*left, *right])
+                    }
+                    BinaryOperator::Eq if json_cmp_rewrite(&left, &right) => {
+                        json_call("jsonb_eq", vec![*left, *right])
+                    }
+                    BinaryOperator::NotEq if json_cmp_rewrite(&left, &right) => {
+                        json_call("jsonb_ne", vec![*left, *right])
                     }
                     other => {
                         // 非 JSON 操作符：原样放回，不改动。
@@ -2185,6 +2247,32 @@ mod batch_k_tests {
         assert!(
             !out2.contains("__pks_rowout") || !changed,
             "含列引用实参不应改写，got: {out2}"
+        );
+    }
+
+    /// plan65 S25-B3：jsonb 结构化比较六族改写——裸列 + JSON 形裸字面量
+    /// 触发（jsonb.slt:2666 形态）；非 JSON 形字面量不误伤。
+    #[test]
+    fn jsonb_comparison_rewrites_to_cmp_udf() {
+        let mut stmts = crate::sql_compat::parser::parse_sql(
+            "SELECT count(*) FROM testjsonb WHERE j > '{\"p\":1}'",
+        )
+        .expect("parse");
+        assert!(needs_jsonop_rewrite(&stmts[0]), "比较族应触发 needs 门");
+        assert!(rewrite_jsonop(&mut stmts[0]), "应改写");
+        let out = stmts[0].to_string();
+        assert!(
+            out.contains("jsonb_gt"),
+            "应改写为 jsonb_gt，got: {out}"
+        );
+        // 普通文本比较（非 JSON 形字面量）不误伤。
+        let mut keep = crate::sql_compat::parser::parse_sql(
+            "SELECT count(*) FROM t WHERE name > 'abc'",
+        )
+        .expect("parse");
+        assert!(
+            !needs_jsonop_rewrite(&keep[0]),
+            "普通文本比较不应触发 needs 门"
         );
     }
 

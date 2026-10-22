@@ -14,6 +14,8 @@
 //! | `<@`  | `json_contains`（交换操作数） | `a <@ b` ≡ `b @> a` |
 
 #[cfg(feature = "datafusion-integration")]
+use datafusion::arrow::array::Array;
+#[cfg(feature = "datafusion-integration")]
 use datafusion::arrow::datatypes::DataType;
 #[cfg(feature = "datafusion-integration")]
 use datafusion::common::DataFusionError;
@@ -286,14 +288,25 @@ fn navigate<'a>(mut cur: &'a serde_json::Value, segs: &[PathSeg]) -> Option<&'a 
                 }
             }
             PathSeg::Index(i) => {
-                // 批 L：负下标从尾数（`{c,-1}` → 尾元素，:4354/:4359 锚；
-                // `->` 与 extract_path 同口径统一）
-                let len = cur.as_array().map(|a| a.len()).unwrap_or(0) as i64;
-                let idx = if *i < 0 { len + *i } else { *i };
-                if idx < 0 {
-                    return None;
+                // plan65 S25：对象节点遇数字段 → 按字符串键取（PG 口径；
+                // `#>'{4,5}'` 锚 jsonb.slt:3176——`[0,1,2,[3,4],{"5":"five"}]`
+                // 在对象 `{"5":"five"}` 上把段 5 当键 "5" 取 "five"）。
+                if let Some(obj) = cur.as_object() {
+                    if let Some(v) = obj.get(&i.to_string()) {
+                        v
+                    } else {
+                        return None;
+                    }
+                } else {
+                    // 批 L：负下标从尾数（`{c,-1}` → 尾元素，:4354/:4359 锚；
+                    // `->` 与 extract_path 同口径统一）
+                    let len = cur.as_array().map(|a| a.len()).unwrap_or(0) as i64;
+                    let idx = if *i < 0 { len + *i } else { *i };
+                    if idx < 0 {
+                        return None;
+                    }
+                    cur.get(idx as usize)?
                 }
-                cur.get(idx as usize)?
             }
         };
     }
@@ -1264,7 +1277,11 @@ mod udf_impl {
             // 推成 Utf8 → DF result_data_type 断言炸、pass 倒退。
             match self.name {
                 "json_contains" | "jsonb_contains" | "jsonb_contained" | "jsonb_exists"
-                | "jsonb_exists_any" | "jsonb_exists_all" => Ok(DataType::Boolean),
+                | "jsonb_exists_any" | "jsonb_exists_all"
+                // plan65 S25-B3：结构化比较六族（漏登即 DF result_data_type
+                // 断言炸——jsonb.slt L499 `::jsonb = ::jsonb` 实锚）。
+                | "jsonb_gt" | "jsonb_ge" | "jsonb_lt" | "jsonb_le" | "jsonb_eq"
+                | "jsonb_ne" => Ok(DataType::Boolean),
                 // plan65 S9：数值返回族（漏登即 DF result_data_type 断言炸）。
                 "json_array_length" | "jsonb_array_length" | "pg_column_size" => {
                     Ok(DataType::Int64)
@@ -2453,6 +2470,151 @@ fn args_key_list(args: &[ScalarValue]) -> Result<Option<Vec<String>>, DataFusion
     }
 }
 
+// ═══ plan65 S25-B3：jsonb 结构化比较序（PG 12 jsonb_cmp 口径）═══
+//
+// PG jsonb 比较不是文本字节序：类型秩 null<number<string<object<array<boolean，
+// 同型再入——对象比键集（长度→排序键名逐对→全同逐值）、数组逐元素（短者小）、
+// 字符串 UTF8 字节序。DF 里 jsonb 列是归一文本承载走字节序，两套序对
+// 容器完全不同（jsonb.slt:2666 `j > '{"p":1}'` 期望 884 行，文本序远偏——
+// 探针 `probe_jsonb_order_count` 结构化序 884 精确对拍）。比较族 UDF 六件套
+// 承载改写产物；`jsonb_eq` 同时服务 `=`（jsonb.slt:2671 期望 1）。
+
+/// jsonb 结构化比较（PG 12 jsonb_cmp 语义）。字符串/键名 = UTF8 字节序；
+/// 数值按 f64（语料无 numeric 精度锚，挂账）。
+pub fn cmp_jsonb(a: &serde_json::Value, b: &serde_json::Value) -> std::cmp::Ordering {
+    use serde_json::Value as J;
+    fn rank(v: &J) -> u8 {
+        match v {
+            J::Null => 0,
+            J::Number(_) => 1,
+            J::String(_) => 2,
+            J::Object(_) => 3,
+            J::Array(_) => 4,
+            J::Bool(_) => 5,
+        }
+    }
+    let o = rank(a).cmp(&rank(b));
+    if o != std::cmp::Ordering::Equal {
+        return o;
+    }
+    match (a, b) {
+        (J::Bool(x), J::Bool(y)) => x.cmp(y),
+        (J::Number(x), J::Number(y)) => x
+            .as_f64()
+            .partial_cmp(&y.as_f64())
+            .unwrap_or(std::cmp::Ordering::Equal),
+        (J::String(x), J::String(y)) => x.as_bytes().cmp(y.as_bytes()),
+        (J::Array(x), J::Array(y)) => {
+            for (xa, ya) in x.iter().zip(y.iter()) {
+                let o = cmp_jsonb(xa, ya);
+                if o != std::cmp::Ordering::Equal {
+                    return o;
+                }
+            }
+            x.len().cmp(&y.len())
+        }
+        (J::Object(x), J::Object(y)) => {
+            if x.len() != y.len() {
+                return x.len().cmp(&y.len());
+            }
+            let mut kx: Vec<&String> = x.keys().collect();
+            let mut ky: Vec<&String> = y.keys().collect();
+            kx.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+            ky.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+            for (ka, kb) in kx.iter().zip(ky.iter()) {
+                let o = ka.as_bytes().cmp(kb.as_bytes());
+                if o != std::cmp::Ordering::Equal {
+                    return o;
+                }
+            }
+            for ka in kx {
+                let o = cmp_jsonb(&x[ka.as_str()], &y[ka.as_str()]);
+                if o != std::cmp::Ordering::Equal {
+                    return o;
+                }
+            }
+            std::cmp::Ordering::Equal
+        }
+        _ => std::cmp::Ordering::Equal,
+    }
+}
+
+/// 比较族 impl 骨架：两侧文本解析 JSON 后结构化比较，按序出布尔。
+/// 任一侧 NULL → NULL（SQL 三值）；非法 JSON → 诚实报错（PG invalid input）。
+/// `JsonFn` 是 fn 指针不吃闭包（S24a 同款教训）——op 以整数码分派，六 fn 各传各的。
+#[cfg(feature = "datafusion-integration")]
+fn jsonb_cmp_impl(args: &[ScalarValue], code: u8) -> Result<ScalarValue, DataFusionError> {
+    let mut vals: Vec<Option<serde_json::Value>> = Vec::with_capacity(2);
+    for a in args.iter().take(2) {
+        match a {
+            ScalarValue::Utf8(Some(s))
+            | ScalarValue::LargeUtf8(Some(s))
+            | ScalarValue::Utf8View(Some(s)) => vals.push(Some(
+                serde_json::from_str(s)
+                    .map_err(|e| exec_error(format!("invalid input syntax for type json: {e}")))?,
+            )),
+            _ => vals.push(None),
+        }
+    }
+    if vals.iter().any(|v| v.is_none()) {
+        return Ok(ScalarValue::Boolean(None));
+    }
+    let (x, y) = (vals[0].clone().unwrap(), vals[1].clone().unwrap());
+    // code: 0=gt 1=ge 2=lt 3=le 4=eq 5=ne（对应六注册名，纯分派无行为耦合）。
+    use std::cmp::Ordering::*;
+    let o = cmp_jsonb(&x, &y);
+    let hit = match code {
+        0 => o == Greater,
+        1 => o != Less,
+        2 => o == Less,
+        3 => o != Greater,
+        4 => o == Equal,
+        _ => o != Equal,
+    };
+    Ok(ScalarValue::Boolean(Some(hit)))
+}
+
+/// 六比较 fn（JsonFn 指针目标）。
+#[cfg(feature = "datafusion-integration")]
+fn jsonb_gt_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> { jsonb_cmp_impl(args, 0) }
+#[cfg(feature = "datafusion-integration")]
+fn jsonb_ge_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> { jsonb_cmp_impl(args, 1) }
+#[cfg(feature = "datafusion-integration")]
+fn jsonb_lt_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> { jsonb_cmp_impl(args, 2) }
+#[cfg(feature = "datafusion-integration")]
+fn jsonb_le_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> { jsonb_cmp_impl(args, 3) }
+#[cfg(feature = "datafusion-integration")]
+fn jsonb_eq_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> { jsonb_cmp_impl(args, 4) }
+#[cfg(feature = "datafusion-integration")]
+fn jsonb_ne_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> { jsonb_cmp_impl(args, 5) }
+
+/// jsonb 比较族六 UDF（`j > '…'` 等经 df_jsonop 改写到达；裸函数名同步注册）。
+#[cfg(feature = "datafusion-integration")]
+macro_rules! jsonb_cmp_udf {
+    ($fn_name:ident, $impl_name:ident, $udf_name:literal) => {
+        pub fn $fn_name() -> ScalarUDF {
+            ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+                $udf_name,
+                $impl_name,
+                Signature::uniform(2, vec![DataType::Utf8, DataType::Utf8], Volatility::Immutable),
+            ))
+        }
+    };
+}
+
+#[cfg(feature = "datafusion-integration")]
+jsonb_cmp_udf!(jsonb_gt_udf, jsonb_gt_impl, "jsonb_gt");
+#[cfg(feature = "datafusion-integration")]
+jsonb_cmp_udf!(jsonb_ge_udf, jsonb_ge_impl, "jsonb_ge");
+#[cfg(feature = "datafusion-integration")]
+jsonb_cmp_udf!(jsonb_lt_udf, jsonb_lt_impl, "jsonb_lt");
+#[cfg(feature = "datafusion-integration")]
+jsonb_cmp_udf!(jsonb_le_udf, jsonb_le_impl, "jsonb_le");
+#[cfg(feature = "datafusion-integration")]
+jsonb_cmp_udf!(jsonb_eq_udf, jsonb_eq_impl, "jsonb_eq");
+#[cfg(feature = "datafusion-integration")]
+jsonb_cmp_udf!(jsonb_ne_udf, jsonb_ne_impl, "jsonb_ne");
+
 /// `jsonb_exists` UDF（`?` 操作符改写目标 + 函数面同名收编）。
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_exists_udf() -> ScalarUDF {
@@ -2497,6 +2659,30 @@ pub fn jsonb_contained_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFus
     }
     // 交换后复用 @> 判定
     json_contains_impl(&[args[1].clone(), args[0].clone()])
+}
+
+/// plan65 S25：text[] 键集归一——DF 把 `'{b}'::text[]` 承载为「元素为单字段
+/// Struct」的 List，`list_array_strings` 把每个 Struct 文本化成 `"{b}"` 形态
+/// （与 `args_key_list` 同款；空 `{}` 元素文本化 `"{}"`）。剥去外层 `{}` 还原成
+/// 键名（`{c,b}` → `["c","b"]`；`{}` → 空集 no-op）。
+#[cfg(feature = "datafusion-integration")]
+fn normalize_text_array_keys(keys: Vec<String>) -> Vec<String> {
+    let mut out = Vec::with_capacity(keys.len());
+    for k in keys {
+        let s = k.trim();
+        if s.starts_with('{') && s.ends_with('}') {
+            let inner = &s[1..s.len() - 1];
+            if inner.trim().is_empty() {
+                continue; // 空键集 → no-op
+            }
+            for part in inner.split(',') {
+                out.push(part.trim().trim_matches('"').to_string());
+            }
+        } else {
+            out.push(s.trim_matches('"').to_string());
+        }
+    }
+    out
 }
 
 /// `jsonb_delete(j, key)`：删对象键（jsonb.slt:4660-:4680 锚：键缺失原样、
@@ -2580,6 +2766,35 @@ pub fn jsonb_delete_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusion
     let mut v: serde_json::Value = serde_json::from_str(json)
         .map_err(|e| exec_error(format!("invalid input syntax for type json: {e}")))?;
     match (&mut v, &args[1]) {
+        // plan65 S25：`j - '{b,c}'::text[]` 批量删键（jsonb.slt:3544/3549 锚）。
+        // `'{}'::text[]` 经 DF cast 可能产 `List([{}])` 单空 Struct 元素，与
+        // args_key_list 同口径剥成空集 → 原样（PG 空数组删键 no-op）。
+        (serde_json::Value::Object(m), ScalarValue::List(arr)) => {
+            if let Some(list) = arr
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::ListArray>()
+            {
+                // `j - '{b,c}'::text[]` 批量删键（jsonb.slt:3544/3549 锚）。DF 把
+                // text[] 承载为「元素为单字段 Struct」的 List，`list_array_strings`
+                // 文本化成 `"{b}"` 形态，归一后还原键名（空 `{}` → no-op）。
+                let keys = normalize_text_array_keys(list_array_strings(list));
+                for k in &keys {
+                    m.remove(k);
+                }
+            }
+        }
+        // 防御：text[] 被 DF 规划层折叠成 Utf8 文本数组字面量（`{b,c}`）时同样按
+        // 多键删；单键形态 `'b'` 不进此分支（下方无 guard 的 Utf8 臂承接）。
+        (serde_json::Value::Object(m), ScalarValue::Utf8(Some(k)))
+            if k.starts_with('{') && k.ends_with('}') =>
+        {
+            let inner = &k[1..k.len() - 1];
+            if !inner.trim().is_empty() {
+                for key in inner.split(',').map(|s| s.trim().trim_matches('"').to_string()) {
+                    m.remove(&key);
+                }
+            }
+        }
         (serde_json::Value::Object(m), ScalarValue::Utf8(Some(k))) => {
             m.remove(k);
         }
@@ -3440,6 +3655,82 @@ fn exists_all_empty_key_set_is_true() {
     ])
     .unwrap();
     assert_eq!(out3, ScalarValue::Boolean(Some(true)), "空 List 键集全称永真");
+}
+
+/// plan65 S25：`jsonb_delete` 批量删键（`j - '{b}'::text[]`，jsonb.slt:3544/3549 锚）。
+#[test]
+fn jsonb_delete_text_array_removes_keys() {
+    // 单键批量删：`{"a":1,"b":2,"c":3} - '{b}'` → `{"a": 1, "c": 3}`
+    let keys_list: datafusion::arrow::array::GenericListArray<i32> = {
+        let mut b = datafusion::arrow::array::ListBuilder::new(
+            datafusion::arrow::array::StringBuilder::new(),
+        );
+        b.values().append_value("b");
+        b.append(true);
+        b.finish()
+    };
+    let out = jsonb_delete_impl(&[
+        ScalarValue::Utf8(Some(r#"{"a":1,"b":2,"c":3}"#.to_string())),
+        ScalarValue::List(std::sync::Arc::new(keys_list)),
+    ])
+    .unwrap();
+    assert_eq!(
+        out,
+        ScalarValue::Utf8(Some(r#"{"a": 1, "c": 3}"#.to_string())),
+        "单键批量删"
+    );
+
+    // 多键批量删：`{"a":1,"b":2,"c":3} - '{c,b}'` → `{"a": 1}`
+    let keys_list2: datafusion::arrow::array::GenericListArray<i32> = {
+        let mut b = datafusion::arrow::array::ListBuilder::new(
+            datafusion::arrow::array::StringBuilder::new(),
+        );
+        b.values().append_value("c");
+        b.values().append_value("b");
+        b.append(true);
+        b.finish()
+    };
+    let out2 = jsonb_delete_impl(&[
+        ScalarValue::Utf8(Some(r#"{"a":1,"b":2,"c":3}"#.to_string())),
+        ScalarValue::List(std::sync::Arc::new(keys_list2)),
+    ])
+    .unwrap();
+    assert_eq!(
+        out2,
+        ScalarValue::Utf8(Some(r#"{"a": 1}"#.to_string())),
+        "多键批量删"
+    );
+
+    // 防御分支：DF 把 text[] 折叠成 Utf8 文本数组字面量 `{b,c}` 时同样按多键删。
+    let out3 = jsonb_delete_impl(&[
+        ScalarValue::Utf8(Some(r#"{"a":1,"b":2,"c":3}"#.to_string())),
+        ScalarValue::Utf8(Some("{b,c}".to_string())),
+    ])
+    .unwrap();
+    assert_eq!(
+        out3,
+        ScalarValue::Utf8(Some(r#"{"a": 1}"#.to_string())),
+        "Utf8 文本数组字面量多键删"
+    );
+
+    // 空键集（`'{}'::text[]` 承载形态）no-op，原样返回。
+    let empty_list: datafusion::arrow::array::GenericListArray<i32> =
+        datafusion::arrow::array::ListArray::from(
+            datafusion::arrow::array::GenericListBuilder::new(
+                datafusion::arrow::array::builder::StringBuilder::new(),
+            )
+            .finish(),
+        );
+    let out4 = jsonb_delete_impl(&[
+        ScalarValue::Utf8(Some(r#"{"a":1,"b":2}"#.to_string())),
+        ScalarValue::List(std::sync::Arc::new(empty_list)),
+    ])
+    .unwrap();
+    assert_eq!(
+        out4,
+        ScalarValue::Utf8(Some(r#"{"a": 1, "b": 2}"#.to_string())),
+        "空键集删键 no-op"
+    );
 }
 
 /// plan63 批 H：row_wise_invoke 逐行桥锚测试——列参数（整列 Array）此前

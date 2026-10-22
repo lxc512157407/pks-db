@@ -250,6 +250,14 @@ impl PksSessionContext {
         ctx.register_udf(
             crate::sql_compat::jsonb_functions::jsonb_exists_all_udf(),
         );
+        // plan65 S25-B3：jsonb 结构化比较六族（`j > '…'` 等经 df_jsonop
+        // 改写到达；裸函数名同步在册——jsonb.slt:2666/:2671 指纹面）。
+        ctx.register_udf(crate::sql_compat::jsonb_functions::jsonb_gt_udf());
+        ctx.register_udf(crate::sql_compat::jsonb_functions::jsonb_ge_udf());
+        ctx.register_udf(crate::sql_compat::jsonb_functions::jsonb_lt_udf());
+        ctx.register_udf(crate::sql_compat::jsonb_functions::jsonb_le_udf());
+        ctx.register_udf(crate::sql_compat::jsonb_functions::jsonb_eq_udf());
+        ctx.register_udf(crate::sql_compat::jsonb_functions::jsonb_ne_udf());
         // plan63 批 I：jsonb 长尾标量件——contains 函数面（<@ 交换操作数）/
         // extract_path 族（json 同名 with_aliases）/delete 族/array_length/
         // build_array（零参合法，variadic_any 承载——D 批 build_object 零参
