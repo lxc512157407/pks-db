@@ -1725,15 +1725,47 @@ S19/S20 登记的空行截断伪影，后者是 `.data` 数据资产行数差）
 2. 跑 `json/jsonb` corpus（`SLT_BOOL_STYLE=tf` + 项目跑批 runbook）量 S22 增益——预期收 record 族投影 38 条（标量 14 + 声明列 20 + 域基型 4 中域型 4 需 corpus 侧 `CREATE DOMAIN` 数据资产，不属引擎）；
 3. 用 plumbing 私有 index 提交 S22（仅上述 json 文件 + `df_jsonop.rs`，零夹带序列 WIP）；E0004 臂随同事 `DropTable` 变体一并落。
 
+> **状态更新（本节自此为历史记录）**：上述「阻断」已解除、「下一步」三步已全部完成——转绿、corpus 验证（**771/890 = 86.6%**）、hunk 隔离提交均见下节《2026-10-23 00:40 S22 收尾》；本节「预期 record 族投影 38 条」与实际增益（**+36**，2 条 LATERAL 挂账）的差异亦在该节逐项对账。
+
 ### 2026-10-23 00:40 S22 收尾（三步全部完成，交叉窗口协作定案）
 
 上节「下一步」三步由**另一窗口接力完成**（两窗口在同一检出接力施工 S22，归属以本节收口为准）：
 
 1. **转绿 ✅**：E0004 已由同事窗口补齐 match 臂（`pks-common` FilterOp 五变体 + 臂配平，00:26 前）；`cargo check --features sql-full` 全树 **0 error**（00:35 实测）。
-2. **corpus 验证 ✅**：两轮台账在案——`target/s22b`（23:54，域语料落地后）**763/890 = 85.73%**（mm 68，b 相对 s22a 753 净 +10，52 条"REG"经 SQL 内容对齐证实全是 +8 statement 的行号位移伪影、零真回归）；`target/s22c`（00:38，含 `rewrite_domain_not_null` 的 NOT NULL 折叠）**771/890 = 86.63%**（mm 64，exec 55，stmt ok 491，b→c 净 +4 = `js_int_not_null` 域收口，零新增坏行，守恒 771+64+55=890 ✓）。record/domain 族残余仅 2 条 = `row(i,50)` 列引用基行（护栏有意不改写，LATERAL 挂账）；ordered_pair exec_err 清零（`null::ordered_pair` 无基行的 `record type cannot be resolved` = PG `null::record` 同语义诚实报错）。
+2. **corpus 验证 ✅**（条目级对拍；台账只记失败项，diff 方向 = 旧轮失败条目在新轮消失）：
+   - `target/s22a`（23:51）与 `target/s22b`（23:54）**条目级全同**（154 条失败同行同 kind，复跑确认）：763/890 = 85.73%，mm 68，exec 59，stmt ok 487 / err 26。s22a 实锚三类失败形态：域建句 `ParserError("Expected: end of statement, found: NOT")`（NOT NULL 折叠未生效）、`null::j_ordered_pair` 报 `record type cannot be resolved`（cast 顺序 bug——表达式 visitor 先剥掉首参 `::j_ordered_pair` 类型名，域链三级解析无从编 cols2）、`row(1,2)::j_ordered_pair` 裸传基行出 `(1,2)`（域字段表没注入，文档值不落位）。
+   - `target/s22c` **首轮（00:35）被 OOM 守卫斩断，不可引用**：语句执行后可用内存 <6GB（`STMT_OOM_GUARD_MB=6144`；sweep 前刚跑完 6m50s cargo build 的环境性内存压力，非代码回归）在 jsonb.slt:4231 熔断，仅 852 query / 470 stmt 入账——pass_rate 反而显示 **88.62% 虚高**（总数下降 = 文件被中断，不是能力变化；该轮 30 条 tsvector 失败是"没跑"不是"修复"）。00:42 空闲复跑（s22c 目录第二份台账）与 `target/s22d`（00:42）双双完整且同数：**771/890 = 86.63%**，mm 64，exec 55，stmt ok 491 / err 22，守恒 771+64+55=890 ✓。
+   - **s22b → s22d = 12 修复 / 0 新增**（零回退验收线）：① 域 NOT NULL 折叠生效 4 条 stmt_error——json 988/1528、jsonb 1573/2201 的 `CREATE/DROP DOMAIN js[b]_int_not_null`；② cast 顺序修复 8 条 query——json 1381/1487、jsonb 1966/2066 的 `null::j[b]_ordered_pair` 由 exec_err 转真出 `(0,1)`；json 1386/1492、jsonb 1971/2071 的 `row(1,2)::j[b]_ordered_pair` 由裸传 `(1,2)` 转正确 `(0,2)`（域→复合字段表链注入 cols2，文档值按字段名落位）。
+   - 域 CHECK 写路径实证：`json_populate_record(row(1,2)::j_ordered_pair, '{"x": 1, "y": 0}')` 触犯建域时 `CHECK ((value).x <= (value).y)` 被拒（json.slt 的 `statement error` 期望块，两轮均绿）；无类型名 `null::record` 形态维持 PG 同语义诚实报错（非本轮修复项）。
+   - record 族残余挂账仅 2 条：json.slt:1459 / jsonb.slt:2038——`json[b]_populate_recordset(row(i,50), '[{"f1":"42"},{"f2":"43"}') FROM (VALUES (1),(2)) v(i)`，基行带外层列引用 `i`（`expr_has_column_ref` 护栏）且原查询带 FROM（行数语义护栏）双重不改写，SRF 未按外行展开，预期 4 行得 2 行；LATERAL 形态挂账，不属本轮范围。
 3. **提交 ✅**：plumbing 私有 index（`git update-index --cacheinfo` 构造 S22-only 中间版 parse_sql.rs/mod.rs——工作树混着序列批 ④-g 两行，用 HEAD 版 + 仅 ④-h 五行合成 index 态；临时 GIT_INDEX_FILE 剔除同事已暂存的 replication 两文件）→ commit-tree，恰好 10 文件零夹带：json lane 源码 5 + 语料 2 + 转换器 1 + 域 NOT NULL 折叠 1 + 探针 1。
 
 **域语料资产补齐（本批随附，非"不属引擎"）**：S21 排产注记「域型 4 条需 corpus 侧 CREATE DOMAIN 数据资产」已落地——转换器 DOMAIN 白名单（`scripts/pg_regress_to_slt.py`，仅 json.sql/jsonb.sql 放行 CREATE/DROP DOMAIN，全域放开会让 alter_table 等文件的 schema 限定域变假红）+ 语料重转（json/jsonb 各 +8 statement：4 建 4 删，其余 208 文件零变化）+ `rewrite_domain_not_null`（sqlparser 0.62 域约束只收 CHECK，depth-0 `NOT NULL` → `CHECK (VALUE IS NOT NULL)` 语义严格等价）。
 
 **验证面**：`pks-sql-compat --lib` 138/138 绿（S21 末 136 → +2：row_tuple_text 投影出口单测 + 域 NOT NULL）；`pks-datafusion --features sql-compat --lib` df_jsonop 组 30/30 绿（含 record 投影改写 3 护栏单测 + 多维数组编型单测）；探针 `tests/probe_rowout_base.rs`（rowout 链四形状观测，非常驻回归）。**水位推进：S21 末 735 → S22 末 771/890（82.6% → 86.6%，+36）。**
+
+## 2026-10-23 json/jsonb 残余逐桶分类（S22 后，排产 S23/S24/S25 依据）
+
+`target/slt-ledger-json-s22/slt-ledger-1792689000`（01:10 复跑，与 s22d 同数，稳定）：query 890 / pass 771 / mismatch 64 / exec_err 55 / stmt err 22。失败项 **119 条 query + 22 条 stmt**，按根因分桶（计数含 query+stmt，约数）：
+
+| 桶 | 根因 | 失效形态（语料锚） | 归属 | 量 |
+|---|---|---|---|---|
+| **FTS** | 全文检索 on json（`ts_headline`/`json_to_tsvector`/`jsonb_to_tsvector`/`to_tsvector(json)`）未实现 | jsonb.slt 1916-2050 整段、json.slt 1916-2026 | 架构级（FTS 族，诚实推迟） | **~52** |
+| **B1** | jsonb 写入/变换侧：`jsonb_set`（嵌套路径建值/负下标/越界追加）、`jsonb - text[]` 删键、`jsonb_strip_nulls`（空格+NULL 渲染）、`jsonb_pretty`（多行文本表示）、`jsonb #> '{4,5}'` 路径取 | jsonb.slt 3176/3229-3291/3544-3738 | **纯 `jsonb_functions.rs`（我的）** | **~19** |
+| **B2** | SRF/聚合族：`json_each`/`jsonb_each` 无别名展开、`json_array_elements_text`、`jsonb_populate_recordset`、`json_agg`/`jsonb_agg`、`json_object_keys`/`jsonb_object_keys`、`json_each_text`；`(x).key` 点访问、`?\|`/`?&` 解析 | jsonb.slt 656-2038/2583-2586、json.slt 371-672/1459/1525 | SRF/聚合注册=我的文件；**点访问/`?` 需 router/parser（同事在途区）** | **~28** |
+| **B3** | jsonb 比较/去重语义：`count(distinct j)` 894↔895、`j > '{p:1}'` 884↔634、`j = 特定` 1↔0、`jsonb_exists_all('{}')` t↔f | jsonb.slt 934/2616-2671 | 语义层（我的文件） | **~6** |
+| **C** | 值渲染空白/null 大小写差一：`->`/`->>`/`@>` 嵌套输出空格、`json_each_text` null 渲染 | json.slt 463-502/663-680、jsonb.slt 2991-3023 | 渲染层（我的文件） | **~13** |
+| **D** | 架构/类型/系统表/语料：`pg_stats` 缺表、`REGCLASS` 类型、`json` 负向解析用例（期望 ERROR 未触发）、`array()`/`repeat()` 未注册 | jsonb.slt 27/185/217/1092、json.slt 205/297/1603 | 架构级/语料缺口 | **~8** |
+
+**排产结论（零冲突优先）**：
+- **S23（本窗口立即做，纯我的 `jsonb_functions.rs`）** = B1（~19）：jsonb 写入侧归一，全不碰 router/parser，与同事序列批零交集。
+- **S24（拆分）** = B2 中 SRF/聚合注册与展开（纯我的文件，~16）走 S24a；`(x).key` 点访问 + `?\|/?&` 解析（需 router/parser，同事在途）→ 等其序列批落库后 S24b。
+- **S25** = B3（语义，~6）+ C（渲染，~13）= ~19，纯我的文件，低风险。
+- **FTS(~52)+D(~8)=~60**：架构级/语料缺口，诚实推迟，不属 json 清偿本轮优先级。
+
+> S23 预期增益：**771 → ~790/890（~88.6%）**，零回退验收线 = 仅 B1 形态消失、其余桶同行同数。
+
+## 2026-10-23 S23（排产，待实施）
+
+见上「B1 桶」定义：jsonb 写入/变换侧 19 条，落点 `crates/pks-sql-compat/src/jsonb_functions.rs`（现有 `jsonb_set_impl`/`strip_nulls_impl`/`jsonb_pretty_impl`/`jsonb_delete_path_impl`/`json_path_get*` 已存在，本轮为**值级修复**非新注册）。`jsonb_functions.rs` 末次改动 23:48（我），同事未触碰 → 零冲突。实施与 corpus 验收同 S22 纪律（增益须 corpus 实证，不靠假设）；提交用 plumbing 私有 index，零夹带同事序列 WIP。
 
