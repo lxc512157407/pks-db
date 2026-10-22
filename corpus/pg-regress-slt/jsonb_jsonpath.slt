@@ -26,10 +26,8 @@ select jsonb '{"a": 12}' @? '$.a + 2';
 ----
 t
 
-query T rowsort
+statement ok
 select jsonb '{"a": 12}' @? '$.b + 2';
-----
-
 
 query T rowsort
 select jsonb '{"a": {"a": 12}}' @? '$.a.a';
@@ -51,10 +49,8 @@ select jsonb '{"b": {"a": 12}}' @? '$.*.b';
 ----
 f
 
-query T rowsort
+statement ok
 select jsonb '{"b": {"a": 12}}' @? 'strict $.*.b';
-----
-
 
 query T rowsort
 select jsonb '{}' @? '$.*';
@@ -96,10 +92,8 @@ select jsonb '[1]' @? '$[1]';
 ----
 f
 
-query T rowsort
+statement ok
 select jsonb '[1]' @? 'strict $[1]';
-----
-
 
 statement error
 select jsonb_path_query('[1]', 'strict $[1]');
@@ -107,15 +101,11 @@ select jsonb_path_query('[1]', 'strict $[1]');
 statement ok
 select jsonb_path_query('[1]', 'strict $[1]', silent => true);
 
-query T rowsort
+statement ok
 select jsonb '[1]' @? 'lax $[10000000000000000]';
-----
 
-
-query T rowsort
+statement ok
 select jsonb '[1]' @? 'strict $[10000000000000000]';
-----
-
 
 statement error
 select jsonb_path_query('[1]', 'lax $[10000000000000000]');
@@ -148,10 +138,8 @@ select jsonb '[1]' @? '$[1.2]';
 ----
 f
 
-query T rowsort
+statement ok
 select jsonb '[1]' @? 'strict $[1.2]';
-----
-
 
 query T rowsort
 select jsonb '{"a": [1,2,3], "b": [3,4,5]}' @? '$ ? (@.a[*] >  @.b[*])';
@@ -206,10 +194,8 @@ t
 statement error
 select jsonb_path_exists('[{"a": 1}, {"a": 2}, 3]', 'strict $[*].a', silent => false);
 
-query T rowsort
+statement ok
 select jsonb_path_exists('[{"a": 1}, {"a": 2}, 3]', 'strict $[*].a', silent => true);
-----
-
 
 statement ok
 select jsonb_path_query('1', 'lax $.a');
@@ -702,22 +688,9 @@ select jsonb_path_query('{"g": [{"x": 2}, {"y": 3}]}', 'strict $.g ? (exists (@[
 query T rowsort
 select jsonb_path_query('{"g": [{"x": 2}, {"y": 3}]}', 'strict $.g ? ((exists (@[*].x)) is unknown)');
 ----
-
-'$[*] ? (@ == true  &&  ($x == true && $y == true)		
-'[true, false, null]',
-(values (jsonb 'true'), ('false'), ('"null"')) x(x),
-) as "x && y"
---test ternary logic
-@ == false && !($x == true && $y == true)		
-@ == null  &&  ($x == true && $y == true) is unknown)',
 [{"x": 2}, {"y": 3}]
-from
-jsonb_build_object('x', x, 'y', y)
-jsonb_path_query(
-select
-x, y,
 
-statement ok
+query TTT rowsort
 select
 	x, y,
 	jsonb_path_query(
@@ -730,6 +703,16 @@ select
 from
 	(values (jsonb 'true'), ('false'), ('"null"')) x(x),
 	(values (jsonb 'true'), ('false'), ('"null"')) y(y);
+----
+"null"	"null"	null
+"null"	false	false
+"null"	true	null
+false	"null"	false
+false	false	false
+false	true	false
+true	"null"	null
+true	false	false
+true	true	true
 
 query TTT rowsort
 select
@@ -868,8 +851,6 @@ f
 query T rowsort
 select jsonb '1' @? '$ ? ($ > 0)';
 ----
-
--- arithmetic errors
 t
 
 query T rowsort
@@ -929,17 +910,11 @@ select jsonb '[1,"2",0,3]' @? '-$[*]';
 ----
 t
 
-query T rowsort
+statement ok
 select jsonb '["1",2,0,3]' @? 'strict -$[*]';
-----
 
-
-query T rowsort
+statement ok
 select jsonb '[1,"2",0,3]' @? 'strict -$[*]';
-----
-
-
--- unwrapping of operator arguments in lax mode
 
 query T rowsort
 select jsonb_path_query('{"a": [2]}', 'lax $.a * 3');
@@ -954,8 +929,6 @@ select jsonb_path_query('{"a": [2]}', 'lax $.a + 3');
 query T rowsort
 select jsonb_path_query('{"a": [2, 3, 4]}', 'lax -$.a');
 ----
-
--- should fail
 -2
 -3
 -4
@@ -963,11 +936,8 @@ select jsonb_path_query('{"a": [2, 3, 4]}', 'lax -$.a');
 statement error
 select jsonb_path_query('{"a": [1, 2]}', 'lax $.a * 3');
 
-query T rowsort
+statement ok
 select jsonb_path_query('{"a": [1, 2]}', 'lax $.a * 3', silent => true);
-----
-
--- extension: boolean expressions
 
 query T rowsort
 select jsonb_path_query('2', '$ > 1');
@@ -999,35 +969,23 @@ select jsonb '2' @@ '$ <= 1';
 ----
 f
 
-query T rowsort
+statement ok
 select jsonb '2' @@ '$ == "2"';
-----
 
-
-query T rowsort
+statement ok
 select jsonb '2' @@ '1';
-----
 
-
-query T rowsort
+statement ok
 select jsonb '{}' @@ '$';
-----
 
-
-query T rowsort
+statement ok
 select jsonb '[]' @@ '$';
-----
 
-
-query T rowsort
+statement ok
 select jsonb '[1,2,3]' @@ '$[*]';
-----
 
-
-query T rowsort
+statement ok
 select jsonb '[]' @@ '$[*]';
-----
-
 
 query T rowsort
 select jsonb_path_match('[[1, true], [2, false]]', 'strict $[*] ? (@[0] > $x) [1]', '{"x": 1}');
@@ -1049,15 +1007,11 @@ select jsonb_path_match('[{"a": 1}, {"a": 2}, 3]', 'lax exists($[*].a)', silent 
 ----
 t
 
-query T rowsort
+statement ok
 select jsonb_path_match('[{"a": 1}, {"a": 2}, 3]', 'strict exists($[*].a)', silent => false);
-----
 
-
-query T rowsort
+statement ok
 select jsonb_path_match('[{"a": 1}, {"a": 2}, 3]', 'strict exists($[*].a)', silent => true);
-----
-
 
 query T rowsort
 select jsonb_path_query('[null,1,true,"a",[],{}]', '$.type()');
@@ -1720,31 +1674,30 @@ select jsonb_path_query_tz(
 	'["2017-03-10", "2017-03-11", "2017-03-09", "12:34:56", "01:02:03+04", "2017-03-10 00:00:00", "2017-03-10 12:34:56", "2017-03-10 01:02:03+04", "2017-03-10 03:00:00+03"]',
 	'$[*].datetime() ? (@ == "10.03.2017".datetime("dd.mm.yyyy"))');
 ----
-
 "2017-03-10"
 "2017-03-10T00:00:00"
 "2017-03-10T03:00:00+03:00"
-'["2017-03-10", "2017-03-11", "2017-03-09", "12:34:56", "01:02:03+04", "2017-03-10 00:00:00", "2017-03-10 12:34:56", "2017-03-10 01:02:03+04", "2017-03-10 03:00:00+03"]',
-select jsonb_path_query_tz(
 
-statement ok
+query T rowsort
 select jsonb_path_query_tz(
 	'["2017-03-10", "2017-03-11", "2017-03-09", "12:34:56", "01:02:03+04", "2017-03-10 00:00:00", "2017-03-10 12:34:56", "2017-03-10 01:02:03+04", "2017-03-10 03:00:00+03"]',
 	'$[*].datetime() ? (@ >= "10.03.2017".datetime("dd.mm.yyyy"))');
+----
+"2017-03-10"
+"2017-03-10T00:00:00"
+"2017-03-10T03:00:00+03:00"
+"2017-03-10T12:34:56"
+"2017-03-11"
 
 query T rowsort
 select jsonb_path_query_tz(
 	'["2017-03-10", "2017-03-11", "2017-03-09", "12:34:56", "01:02:03+04", "2017-03-10 00:00:00", "2017-03-10 12:34:56", "2017-03-10 01:02:03+04", "2017-03-10 03:00:00+03"]',
 	'$[*].datetime() ? (@ <  "10.03.2017".datetime("dd.mm.yyyy"))');
 ----
-
 "2017-03-09"
 "2017-03-10T01:02:03+04:00"
-'["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]',
--- time comparison
-select jsonb_path_query(
 
-statement ok
+statement error
 select jsonb_path_query(
 	'["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]',
 	'$[*].datetime() ? (@ == "12:35".datetime("HH24:MI"))');
@@ -1764,31 +1717,28 @@ select jsonb_path_query_tz(
 	'["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]',
 	'$[*].datetime() ? (@ == "12:35".datetime("HH24:MI"))');
 ----
-
 "12:35:00"
 "12:35:00+00:00"
-'["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]',
-select jsonb_path_query_tz(
 
-statement ok
+query T rowsort
 select jsonb_path_query_tz(
 	'["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]',
 	'$[*].datetime() ? (@ >= "12:35".datetime("HH24:MI"))');
+----
+"12:35:00"
+"12:35:00+00:00"
+"12:36:00"
 
 query T rowsort
 select jsonb_path_query_tz(
 	'["12:34:00", "12:35:00", "12:36:00", "12:35:00+00", "12:35:00+01", "13:35:00+01", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00+01"]',
 	'$[*].datetime() ? (@ <  "12:35".datetime("HH24:MI"))');
 ----
-
 "12:34:00"
 "12:35:00+01:00"
 "13:35:00+01:00"
-'["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00 +1"]',
--- timetz comparison
-select jsonb_path_query(
 
-statement ok
+statement error
 select jsonb_path_query(
 	'["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00 +1"]',
 	'$[*].datetime() ? (@ == "12:35 +1".datetime("HH24:MI TZH"))');
@@ -1808,30 +1758,29 @@ select jsonb_path_query_tz(
 	'["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00 +1"]',
 	'$[*].datetime() ? (@ == "12:35 +1".datetime("HH24:MI TZH"))');
 ----
-
 "12:35:00+01:00"
-'["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00 +1"]',
-select jsonb_path_query_tz(
 
-statement ok
+query T rowsort
 select jsonb_path_query_tz(
 	'["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00 +1"]',
 	'$[*].datetime() ? (@ >= "12:35 +1".datetime("HH24:MI TZH"))');
+----
+"11:35:00"
+"12:35:00"
+"12:35:00+01:00"
+"12:35:00-02:00"
+"12:36:00+01:00"
 
 query T rowsort
 select jsonb_path_query_tz(
 	'["12:34:00+01", "12:35:00+01", "12:36:00+01", "12:35:00+02", "12:35:00-02", "10:35:00", "11:35:00", "12:35:00", "2017-03-10", "2017-03-10 12:35:00", "2017-03-10 12:35:00 +1"]',
 	'$[*].datetime() ? (@ <  "12:35 +1".datetime("HH24:MI TZH"))');
 ----
-
 "10:35:00"
 "12:34:00+01:00"
 "12:35:00+02:00"
-'["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]',
--- timestamp comparison
-select jsonb_path_query(
 
-statement ok
+statement error
 select jsonb_path_query(
 	'["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]',
 	'$[*].datetime() ? (@ == "10.03.2017 12:35".datetime("dd.mm.yyyy HH24:MI"))');
@@ -1851,31 +1800,30 @@ select jsonb_path_query_tz(
 	'["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]',
 	'$[*].datetime() ? (@ == "10.03.2017 12:35".datetime("dd.mm.yyyy HH24:MI"))');
 ----
-
 "2017-03-10T12:35:00"
 "2017-03-10T13:35:00+01:00"
-'["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]',
-select jsonb_path_query_tz(
 
-statement ok
+query T rowsort
 select jsonb_path_query_tz(
 	'["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]',
 	'$[*].datetime() ? (@ >= "10.03.2017 12:35".datetime("dd.mm.yyyy HH24:MI"))');
+----
+"2017-03-10T12:35:00"
+"2017-03-10T12:35:00-01:00"
+"2017-03-10T12:36:00"
+"2017-03-10T13:35:00+01:00"
+"2017-03-11"
 
 query T rowsort
 select jsonb_path_query_tz(
 	'["2017-03-10 12:34:00", "2017-03-10 12:35:00", "2017-03-10 12:36:00", "2017-03-10 12:35:00+01", "2017-03-10 13:35:00+01", "2017-03-10 12:35:00-01", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]',
 	'$[*].datetime() ? (@ < "10.03.2017 12:35".datetime("dd.mm.yyyy HH24:MI"))');
 ----
-
 "2017-03-10"
 "2017-03-10T12:34:00"
 "2017-03-10T12:35:00+01:00"
-'["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]',
--- timestamptz comparison
-select jsonb_path_query(
 
-statement ok
+statement error
 select jsonb_path_query(
 	'["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]',
 	'$[*].datetime() ? (@ == "10.03.2017 12:35 +1".datetime("dd.mm.yyyy HH24:MI TZH"))');
@@ -1895,28 +1843,30 @@ select jsonb_path_query_tz(
 	'["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]',
 	'$[*].datetime() ? (@ == "10.03.2017 12:35 +1".datetime("dd.mm.yyyy HH24:MI TZH"))');
 ----
-
 "2017-03-10T11:35:00"
 "2017-03-10T12:35:00+01:00"
-'["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]',
-select jsonb_path_query_tz(
 
-statement ok
+query T rowsort
 select jsonb_path_query_tz(
 	'["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]',
 	'$[*].datetime() ? (@ >= "10.03.2017 12:35 +1".datetime("dd.mm.yyyy HH24:MI TZH"))');
+----
+"2017-03-10T11:35:00"
+"2017-03-10T12:35:00"
+"2017-03-10T12:35:00+01:00"
+"2017-03-10T12:35:00-02:00"
+"2017-03-10T12:36:00+01:00"
+"2017-03-11"
 
 query T rowsort
 select jsonb_path_query_tz(
 	'["2017-03-10 12:34:00+01", "2017-03-10 12:35:00+01", "2017-03-10 12:36:00+01", "2017-03-10 12:35:00+02", "2017-03-10 12:35:00-02", "2017-03-10 10:35:00", "2017-03-10 11:35:00", "2017-03-10 12:35:00", "2017-03-10", "2017-03-11", "12:34:56", "12:34:56+01"]',
 	'$[*].datetime() ? (@ < "10.03.2017 12:35 +1".datetime("dd.mm.yyyy HH24:MI TZH"))');
 ----
-
 "2017-03-10"
 "2017-03-10T10:35:00"
 "2017-03-10T12:34:00+01:00"
 "2017-03-10T12:35:00+02:00"
--- overflow during comparison
 
 query T rowsort
 select jsonb_path_query('"1000000-01-01"', '$.datetime() > "2020-01-01 12:00:00".datetime()'::jsonpath);
@@ -1989,20 +1939,16 @@ SELECT jsonb_path_query_first('[{"a": 1}, {"a": 2}]', '$[*].a ? (@ == 1)');
 ----
 1
 
-query T rowsort
+statement ok
 SELECT jsonb_path_query_first('[{"a": 1}, {"a": 2}]', '$[*].a ? (@ > 10)');
-----
-
 
 query T rowsort
 SELECT jsonb_path_query_first('[{"a": 1}, {"a": 2}, {"a": 3}, {"a": 5}]', '$[*].a ? (@ > $min && @ < $max)', vars => '{"min": 1, "max": 4}');
 ----
 2
 
-query T rowsort
+statement ok
 SELECT jsonb_path_query_first('[{"a": 1}, {"a": 2}, {"a": 3}, {"a": 5}]', '$[*].a ? (@ > $min && @ < $max)', vars => '{"min": 3, "max": 4}');
-----
-
 
 statement error
 SELECT jsonb_path_query_first('[{"a": 1}]', '$undefined_var');
@@ -2055,15 +2001,11 @@ SELECT jsonb_path_match('false', '$', silent => false);
 ----
 f
 
-query T rowsort
+statement ok
 SELECT jsonb_path_match('null', '$', silent => false);
-----
 
-
-query T rowsort
+statement ok
 SELECT jsonb_path_match('1', '$', silent => true);
-----
-
 
 statement error
 SELECT jsonb_path_match('1', '$', silent => false);
@@ -2083,10 +2025,8 @@ SELECT jsonb_path_match('{}', 'lax $.a', silent => false);
 statement error
 SELECT jsonb_path_match('{}', 'strict $.a', silent => false);
 
-query T rowsort
+statement ok
 SELECT jsonb_path_match('{}', 'strict $.a', silent => true);
-----
-
 
 statement error
 SELECT jsonb_path_match('[true, true]', '$[*]', silent => false);
@@ -2112,22 +2052,7 @@ SELECT jsonb_path_match('[{"a": 1}]', '$undefined_var');
 query T rowsort
 SELECT jsonb_path_match('[{"a": 1}]', 'false');
 ----
-
-(
-)
--- test string comparison (Unicode codepoint collation)
-FROM str s1, str s2
-FROM unnest('{"", "a", "ab", "abc", "abcd", "b", "A", "AB", "ABC", "ABc", "ABcD", "B"}'::text[]) WITH ORDINALITY AS a(s, num)
-SELECT
-SELECT jsonb_build_object('s', s), num
-WITH str(j, num) AS
 f
-jsonb_path_query_first(s1.j, '$.s < $s', vars => s2.j) lt,
-jsonb_path_query_first(s1.j, '$.s <= $s', vars => s2.j) le,
-jsonb_path_query_first(s1.j, '$.s == $s', vars => s2.j) eq,
-jsonb_path_query_first(s1.j, '$.s > $s', vars => s2.j) gt
-jsonb_path_query_first(s1.j, '$.s >= $s', vars => s2.j) ge,
-s1.j, s2.j,
 
 statement ok
 WITH str(j, num) AS

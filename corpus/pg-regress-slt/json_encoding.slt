@@ -1,15 +1,17 @@
 # Converted from PostgreSQL regress: json_encoding.sql
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
-statement ok
+query T rowsort
 SELECT getdatabaseencoding() NOT IN ('UTF8', 'SQL_ASCII')
        AS skip_test \gset
 \if :skip_test
 \quit
 \endif
 SELECT getdatabaseencoding();           -- just to label the results files
+----
+UTF8
 
-statement ok
+statement error
 SELECT '"\u"'::json;			-- ERROR, incomplete escape
 
 statement error
@@ -21,22 +23,19 @@ SELECT '"\u000g"'::json;		-- ERROR, g is not a hex digit
 query T rowsort
 SELECT '"\u0000"'::json;		-- OK, legal escape
 ----
-
-
 "\u0000"
+
+query T rowsort
+SELECT '"\uaBcD"'::json;		-- OK, uppercase and lower case both OK
+----
 "\uaBcD"
--- handling of unicode surrogate pairs
-----------
-SELECT '"\uaBcD"'::json;		-- OK, uppercase and lower case both OK
-json
 
-statement ok
-SELECT '"\uaBcD"'::json;		-- OK, uppercase and lower case both OK
-
-statement ok
+query T rowsort
 select json '{ "a":  "\ud83d\ude04\ud83d\udc36" }' -> 'a' as correct_in_utf8;
+----
+"\ud83d\ude04\ud83d\udc36"
 
-statement ok
+statement error
 select json '{ "a":  "\ud83d\ud83d" }' -> 'a'; -- 2 high surrogates in a row
 
 statement error
@@ -91,10 +90,12 @@ dollar \u0024 character
 statement error
 select json '{ "a":  "null \u0000 escape" }' ->> 'a' as fails;
 
-statement ok
+query T rowsort
 select json '{ "a":  "null \\u0000 escape" }' ->> 'a' as not_an_escape;
+----
+null \u0000 escape
 
-statement ok
+statement error
 SELECT '"\u"'::jsonb;			-- ERROR, incomplete escape
 
 statement error
@@ -103,23 +104,25 @@ SELECT '"\u00"'::jsonb;			-- ERROR, incomplete escape
 statement error
 SELECT '"\u000g"'::jsonb;		-- ERROR, g is not a hex digit
 
-statement ok
+query T rowsort
 SELECT '"\u0045"'::jsonb;		-- OK, legal escape
+----
+"E"
 
-statement ok
+statement error
 SELECT '"\u0000"'::jsonb;		-- ERROR, we don't support U+0000
 
 query T rowsort
 SELECT octet_length('"\uaBcD"'::jsonb::text); -- OK, uppercase and lower case both OK
 ----
-
--- handling of unicode surrogate pairs
 5
 
-statement ok
+query T rowsort
 SELECT octet_length((jsonb '{ "a":  "\ud83d\ude04\ud83d\udc36" }' -> 'a')::text) AS correct_in_utf8;
+----
+10
 
-statement ok
+statement error
 SELECT jsonb '{ "a":  "\ud83d\ud83d" }' -> 'a'; -- 2 high surrogates in a row
 
 statement error
@@ -175,8 +178,6 @@ SELECT jsonb '{ "a":  "null \u0000 escape" }' ->> 'a' as fails;
 query T rowsort
 SELECT jsonb '{ "a":  "null \\u0000 escape" }' ->> 'a' as not_an_escape;
 ----
-
--- soft error for input-time failure
 null \u0000 escape
 
 query TTTT rowsort

@@ -152,15 +152,12 @@ select '"\x50\u0067\u{53}\u{051}\u{00004C}"'::jsonpath;
 query T rowsort
 select '$.foo\x50\u0067\u{53}\u{051}\u{00004C}\t\"bar'::jsonpath;
 ----
-
-"z"
 $."fooPgSQL\t\"bar"
-----------
-jsonpath
-select '"\z"'::jsonpath;  -- unrecognized escape is just the literal char
 
-statement ok
+query T rowsort
 select '"\z"'::jsonpath;  -- unrecognized escape is just the literal char
+----
+"z"
 
 query T rowsort
 select '$.g ? ($.a == 1)'::jsonpath;
@@ -696,9 +693,7 @@ $?(@."a" < -101)
 query T rowsort
 select '$ ? (@.a < +10.1e+1)'::jsonpath;
 ----
-
 $?(@."a" < 101)
--- numeric literals
 
 query T rowsort
 select '0'::jsonpath;
@@ -862,9 +857,7 @@ select '(1.).e3'::jsonpath;
 query T rowsort
 select '1?(2>3)'::jsonpath;
 ----
-
 (1)?(2 > 3)
--- nondecimal
 
 query T rowsort
 select '0b100101'::jsonpath;
@@ -879,8 +872,6 @@ select '0o273'::jsonpath;
 query T rowsort
 select '0x42F'::jsonpath;
 ----
-
--- error cases
 1071
 
 statement error
@@ -953,8 +944,6 @@ select '.000_005'::jsonpath;
 query T rowsort
 select '1_000.5e0_1'::jsonpath;
 ----
-
--- error cases
 10005
 
 statement error
