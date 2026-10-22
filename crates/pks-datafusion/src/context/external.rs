@@ -341,10 +341,32 @@ impl PksSessionContext {
             ctx.register_udtf(name, udtf);
         }
         // each 标量形态（`(key,"value")` 复合文本承载，:1785/:1792 锚）。
+        // plan65 S24a：json/jsonb 双名各绑自身口径（json 型值列原文跨度
+        // `[1,2,3]`，json.slt:656 实锚；jsonb 归一 `[1, 2, 3]`）+ each_text
+        // 双名注册（此前 json_each_text 投影面 Invalid function，
+        // json.slt:672/jsonb.slt:774 实锚）。each_text 文本口径两型同，
+        // 交叉别名仅补名册（名字在册、实现一致）。
         {
-            let aliased = crate::sql_compat::jsonb_functions::jsonb_each_scalar_udf()
-                .with_aliases(["json_each"]);
-            ctx.register_udf(aliased);
+            ctx.register_udf(
+                crate::sql_compat::jsonb_functions::jsonb_each_scalar_udf_raw(
+                    "jsonb_each", false,
+                ),
+            );
+            ctx.register_udf(
+                crate::sql_compat::jsonb_functions::jsonb_each_scalar_udf_raw(
+                    "jsonb_each_text", false,
+                ),
+            );
+            ctx.register_udf(
+                crate::sql_compat::jsonb_functions::jsonb_each_scalar_udf_raw(
+                    "json_each", true,
+                ),
+            );
+            ctx.register_udf(
+                crate::sql_compat::jsonb_functions::jsonb_each_scalar_udf_raw(
+                    "json_each_text", true,
+                ),
+            );
         }
         // plan62 F-01：jsonb_set/jsonb_insert（jsonb_set 20 / jsonb_insert 21 指纹面）
         ctx.register_udf(create_jsonb_set_udf().expect("jsonb_set_udf"));

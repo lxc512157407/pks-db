@@ -859,6 +859,75 @@ fn rewrite_record_projection(stmt: &mut Statement) -> bool {
     true
 }
 
+/// plan65 S24a：each 族**投影形态**改写。裸 `SELECT json_each(doc)` PG 出
+/// 单复合列 `(f1,"[1,2,3]")` 多行；直接归一 `SELECT * FROM` 出双列是形状
+/// 错误（批 I-③ 实测净通过 0，见 `is_srf_jsonpath_fn` 警示注）。正解 =
+/// FROM 形态 + `__pks_rowout:1` 提示（UDTF 出单列复合文本，
+/// json.slt:656 / jsonb.slt:740 实锚；json 面源文本保真由 S20 raw_path_span
+/// 解——批 I-③ 时的阻塞已不存在）。json/jsonb 四名全收。
+fn rewrite_each_projection(stmt: &mut Statement) -> bool {
+    let Statement::Query(q) = stmt else {
+        return false;
+    };
+    let SetExpr::Select(sel) = q.body.as_mut() else {
+        return false;
+    };
+    let target = match sel.projection.as_slice() {
+        [SelectItem::UnnamedExpr(Expr::Function(f))] => Some(f.clone()),
+        [SelectItem::ExprWithAlias {
+            expr: Expr::Function(f),
+            ..
+        }] => Some(f.clone()),
+        _ => None,
+    };
+    let Some(f) = target else {
+        return false;
+    };
+    let Some(ObjectNamePart::Identifier(id)) = f.name.0.first() else {
+        return false;
+    };
+    if !matches!(
+        id.value.to_ascii_lowercase().as_str(),
+        "json_each" | "jsonb_each" | "json_each_text" | "jsonb_each_text"
+    ) {
+        return false;
+    }
+    let FunctionArguments::List(list) = &f.args else {
+        return false;
+    };
+    // 单参（文档）且非常量实参不改写（同 record 护栏）。
+    if list.args.len() != 1
+        || matches!(
+            &list.args[0],
+            FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) if expr_has_column_ref(e)
+        )
+    {
+        return false;
+    }
+    let fname = f.name.clone();
+    let mut args_mut = list.args.clone();
+    args_mut.insert(
+        0,
+        FunctionArg::Unnamed(FunctionArgExpr::Expr(Expr::Value(
+            Value::SingleQuotedString("__pks_rowout:1".into()).into(),
+        ))),
+    );
+    sel.projection = vec![SelectItem::UnnamedExpr(Expr::Identifier(Ident::new(
+        "row_output",
+    )))];
+    sel.from = vec![TableWithJoins {
+        relation: TableFactor::Function {
+            lateral: false,
+            name: fname,
+            args: args_mut,
+            with_ordinality: false,
+            alias: None,
+        },
+        joins: vec![],
+    }];
+    true
+}
+
 /// 表达式含列引用/子查询/通配（非常量）判定——record 族投影改写的护栏
 /// （表函数实参必须常量，含外层列的基行 `row(i,50)` 不改写）。
 fn expr_has_column_ref(e: &Expr) -> bool {
@@ -1055,6 +1124,20 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
             // 剥除链路（needs 不命中则 rewrite_jsonop 不被调用）。
             if let Expr::Function(f) = expr {
                 if is_record_family_fn(&f.name) {
+                    self.0.set(true);
+                    return ControlFlow::Break(());
+                }
+            }
+            // plan65 S24a：each 族投影形态（rowout 单列复合文本改写）。
+            if let Expr::Function(f) = expr {
+                if matches!(
+                    f.name.0.as_slice(),
+                    [ObjectNamePart::Identifier(id)]
+                        if matches!(
+                            id.value.to_ascii_lowercase().as_str(),
+                            "json_each" | "jsonb_each" | "json_each_text" | "jsonb_each_text"
+                        )
+                ) {
                     self.0.set(true);
                     return ControlFlow::Break(());
                 }
@@ -1700,12 +1783,15 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
     // 折成文本基行（UDTF 兼容，与 FROM 形态同链）；record 分支对新
     // FROM 不重复注入提示（cast 已在改写内剥净、alias 为 None）。
     let rec_proj = rewrite_record_projection(stmt);
+    // plan65 S24a：each 族投影形态 → FROM 表函数单列复合文本（rowout 模式）。
+    // 与 record 改写形态互斥（函数名册不相交），单参护栏同款。
+    let each_proj = rewrite_each_projection(stmt);
     // VisitorMut 入口方法是 `VisitMut::visit`（区别于 Visitor 的 `visit`，见 df_compat.rs）。
     let _ = sqlparser::ast::VisitMut::visit(stmt, &mut v);
     // plan63 批 C：SELECT 投影单表达式 jsonb_path_query → FROM 表函数（SRF 多行展开）。
     // 置于表达式 visitor 之后——命名参数剥壳（silent => / vars =>）先行。
     let srf = rewrite_jsonpath_srf(stmt);
-    v.changed || srf || rec_proj
+    v.changed || srf || rec_proj || each_proj
 }
 
 #[cfg(test)]
@@ -2068,6 +2154,37 @@ mod batch_k_tests {
         assert!(
             !out.contains("__pks_cols2"),
             "无类型名不编字段表（UDTF 按文档键序），got: {out}"
+        );
+    }
+
+    /// plan65 S24a：each 族投影形态 → FROM 表函数单列复合文本（rowout）。
+    /// 四名全收（json_each 锚），双参/含列引用不改写护栏。
+    #[test]
+    fn each_projection_rewrites_to_rowout_table() {
+        let mut stmts = crate::sql_compat::parser::parse_sql(
+            "select json_each('{\"f1\":[1,2,3]}')",
+        )
+        .expect("parse");
+        assert!(needs_jsonop_rewrite(&stmts[0]), "each 族应触发 needs 门");
+        assert!(rewrite_jsonop(&mut stmts[0]), "投影形态应改写");
+        let out = stmts[0].to_string();
+        assert!(out.contains("__pks_rowout"), "rowout 标记应注入，got: {out}");
+        assert!(
+            out.contains("row_output"),
+            "投影应折单列 row_output，got: {out}"
+        );
+        // 双参形态不存在于 each 族（单参 SRF），非名单函数不动。
+        let mut keep = crate::sql_compat::parser::parse_sql(
+            "SELECT jsonb_each_text(doc) FROM t",
+        )
+        .expect("parse");
+        // needs 门命中（函数名在册），含列引用 → 不改写。
+        assert!(needs_jsonop_rewrite(&keep[0]));
+        let changed = rewrite_jsonop(&mut keep[0]);
+        let out2 = keep[0].to_string();
+        assert!(
+            !out2.contains("__pks_rowout") || !changed,
+            "含列引用实参不应改写，got: {out2}"
         );
     }
 

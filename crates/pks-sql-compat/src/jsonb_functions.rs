@@ -3391,6 +3391,7 @@ mod plan62_jsonb_set_tests {
             assert_eq!(
                 out(jsonb_set_impl(&[utf8("[]"), utf8(p), utf8(r#"{"foo":123}"#)]).unwrap()),
                 Some(r#"[{"foo": 123}]"#.to_string()),
+                "{}",
                 p
             );
         }
@@ -3672,11 +3673,15 @@ mod batch_hp_tests {
 
 /// each 族行产出：key + value（each_text 的 value 走 `->>` 文本口径）。
 /// plan65 S24a：`raw` = json 型源文档（PG byte-span 语义，值列出**原文切片**
-/// `[1,2,3]`——json.slt:656/663 实锚）；None = jsonb 型（归一渲染
-/// `[1, 2, 3]`，jsonb.slt:740 实锚）。each_text 的文本口径不受 raw 影响
-/// （字符串标量去引号，两型同）。
+/// `[1,2,3]`——json.slt:656/663 实锚，**each_text 同吃**（json.slt:680
+/// `[1,2,3]` 实锚——json 型 ->> 容器子值也是原文））；None = jsonb 型（归一
+/// 渲染 `[1, 2, 3]`，jsonb.slt:740 实锚）。null 口径两族**分叉**：
+/// each 出字面 `null` 文本（`(f4,null)`，jsonb.slt:740/747 实锚——JSON null
+/// 是值）；each_text 出**裸空位**（`(f4,)`，jsonb.slt:774/782 实锚——SQL
+/// NULL）。空位以 `\u{0}` 哨兵承载，出口层（two_col_table / 复合文本）转换。
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_each_rows(json: &str, as_text: bool, raw: Option<&str>) -> Result<Vec<(String, String)>, String> {
+    const NULL_SENTINEL: &str = "\u{0}";
     let v: serde_json::Value = serde_json::from_str(json)
         .map_err(|e| format!("invalid input syntax for type json: {e}"))?;
     let serde_json::Value::Object(m) = v else {
@@ -3685,8 +3690,23 @@ pub fn jsonb_each_rows(json: &str, as_text: bool, raw: Option<&str>) -> Result<V
     };
     Ok(m.into_iter()
         .map(|(k, x)| {
-            let val = if as_text {
-                json_scalar_to_text(&x).unwrap_or_default()
+            let val = if matches!(x, serde_json::Value::Null) {
+                // each：JSON null 是字面 `null` 值；each_text：SQL NULL → 哨兵。
+                if as_text {
+                    NULL_SENTINEL.to_string()
+                } else {
+                    "null".to_string()
+                }
+            } else if as_text {
+                match raw {
+                    Some(src) => crate::jsonb_functions::raw_path_span(
+                        src,
+                        std::slice::from_ref(&PathSeg::Key(k.clone())),
+                    )
+                    .and_then(crate::jsonb_functions::raw_span_to_text)
+                    .unwrap_or_else(|| json_scalar_to_text(&x).unwrap_or_default()),
+                    None => json_scalar_to_text(&x).unwrap_or_default(),
+                }
             } else {
                 match raw {
                     Some(src) => crate::jsonb_functions::raw_path_span(
@@ -3703,10 +3723,28 @@ pub fn jsonb_each_rows(json: &str, as_text: bool, raw: Option<&str>) -> Result<V
         .collect())
 }
 
+/// each 值文本 → 出口形态：哨兵 `\u{0}`（SQL null）→ 裸空位；其余原样
+/// （csv_quote 由调用方按需包）。
+#[cfg(feature = "datafusion-integration")]
+pub fn each_text_cell(v: &str) -> &str {
+    if v == "\u{0}" {
+        ""
+    } else {
+        v
+    }
+}
+
+/// SQL null 哨兵判定（each 双列/复合文本出口共用）。
+#[cfg(feature = "datafusion-integration")]
+pub fn each_is_null(v: &str) -> bool {
+    v == "\u{0}"
+}
+
 /// 批 I-③ 标量形态 each：PG 复合值文本行（`(f1,"[1, 2, 3]")`——key 逗号 +
 /// value 按 CSV 引号转义：含 `"`/`,`/换行 时整体加引号且 `"`→`""`，
 /// jsonb.slt:1785/:1792 实锚）。plan65 S24a：`raw` = json 型源文档（值列原文
-/// 口径 `[1,2,3]`，json.slt:656 实锚）；None = jsonb 归一。
+/// 口径 `[1,2,3]`，json.slt:656 实锚）；None = jsonb 归一。SQL null 哨兵
+/// 出**裸空位**（`(f4,)`，jsonb.slt:774/782 实锚——`""` 是空串非 null）。
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_each_scalar_impl_raw(args: &[ScalarValue], raw: bool) -> Result<ScalarValue, DataFusionError> {
     let ScalarValue::Utf8(Some(json)) = &args[0] else {
@@ -3715,10 +3753,23 @@ pub fn jsonb_each_scalar_impl_raw(args: &[ScalarValue], raw: bool) -> Result<Sca
     let rows = jsonb_each_rows(json, false, raw.then_some(json.as_str())).map_err(exec_error)?;
     let text = rows
         .iter()
-        .map(|(k, v)| format!("({},{})", csv_quote(k), csv_quote(v)))
+        .map(|(k, v)| {
+            let cell = crate::sql_compat::jsonb_functions::each_text_cell(v);
+            format!("({},{})", csv_quote(k), csv_quote_nullable(cell))
+        })
         .collect::<Vec<_>>()
         .join("\n");
     Ok(ScalarValue::Utf8(Some(text)))
+}
+
+/// CSV 引号 + null 空位：空文本裸放（caller 已把 null 归一成空位）。
+#[cfg(feature = "datafusion-integration")]
+fn csv_quote_nullable(s: &str) -> String {
+    if s.is_empty() {
+        String::new()
+    } else {
+        csv_quote(s)
+    }
 }
 
 #[cfg(feature = "datafusion-integration")]
@@ -3729,7 +3780,7 @@ fn jsonb_each_scalar_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusio
 /// PG 复合值字段的 CSV 引号口径：含 `,`/`"`/换行/空 → 整体引号 + `"`→`""`；
 /// 数字文本裸写；空串 → `""`。
 #[cfg(feature = "datafusion-integration")]
-fn csv_quote(s: &str) -> String {
+pub(crate) fn csv_quote(s: &str) -> String {
     let needs = s.is_empty()
         || s.chars()
             .any(|c| c == ',' || c == '"' || c == '\n' || c == ' ');
@@ -3824,7 +3875,18 @@ mod json_udtf_impl {
         ]));
         let n = rows.len();
         let keys: Vec<&str> = rows.iter().map(|(k, _)| k.as_str()).collect();
-        let vals: Vec<&str> = rows.iter().map(|(_, v)| v.as_str()).collect();
+        // plan65 S24a：SQL null 哨兵（`\u{0}`）→ 真_NULL 单元格
+        // （`(f4,)` 期望空位，jsonb.slt:774/782 实锚；`""` 是空串）。
+        let vals: Vec<Option<&str>> = rows
+            .iter()
+            .map(|(_, v)| {
+                if crate::sql_compat::jsonb_functions::each_is_null(v) {
+                    None
+                } else {
+                    Some(v.as_str())
+                }
+            })
+            .collect();
         let batch = RecordBatch::try_new(
             schema.clone(),
             vec![
@@ -4235,7 +4297,20 @@ mod json_udtf_impl {
                     if rowout {
                         let texts: Vec<String> = rows
                             .iter()
-                            .map(|(k, v)| format!("({},{})", csv_quote(k), csv_quote(v)))
+                            .map(|(k, v)| {
+                                // SQL null 哨兵 → 裸空位（csv_quote 不包空串）。
+                                let cell = crate::sql_compat::jsonb_functions::each_text_cell(v);
+                                let vq = if cell.is_empty() {
+                                    String::new()
+                                } else {
+                                    crate::sql_compat::jsonb_functions::csv_quote(cell)
+                                };
+                                format!(
+                                    "({},{})",
+                                    crate::sql_compat::jsonb_functions::csv_quote(k),
+                                    vq
+                                )
+                            })
                             .collect();
                         return one_col_table("row_output", texts);
                     }
@@ -4619,11 +4694,27 @@ mod plan65_s20_raw_span_tests {
 
 /// `jsonb_each` 标量 UDF（SELECT 投影复合文本承载）。plan65 S24a：`raw`
 /// 决定 json 型（值列原文口径，json.slt:656 实锚）与 jsonb 型（归一）。
+/// JsonFn 是 fn 指针（不吃闭包），raw 两态各用具名 fn。
+#[cfg(feature = "datafusion-integration")]
+fn jsonb_each_scalar_impl_jsonb(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    jsonb_each_scalar_impl_raw(args, false)
+}
+
+#[cfg(feature = "datafusion-integration")]
+fn jsonb_each_scalar_impl_json(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    jsonb_each_scalar_impl_raw(args, true)
+}
+
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_each_scalar_udf_raw(name: &'static str, raw: bool) -> ScalarUDF {
+    let func = if raw {
+        jsonb_each_scalar_impl_json
+    } else {
+        jsonb_each_scalar_impl_jsonb
+    };
     ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
         name,
-        move |args: &[ScalarValue]| jsonb_each_scalar_impl_raw(args, raw),
+        func,
         Signature::uniform(1, vec![DataType::Utf8], Volatility::Immutable),
     ))
 }

@@ -1799,3 +1799,19 @@ per-file：json.slt 208/251（mismatch 18 / exec_err 25）、jsonb.slt 580/639�
 > 微差，两窗口各自台账内部自洽）。B2 桶中「`?|`/`?&` 解析」在 BATCH-120 后仅剩
 > `'{}'::text[]` 以外的残余形态（如有）。详见 `docs/audit/BATCH-120.md`。
 
+## 2026-10-23 03:0x S24a（each 族 rowout）——交叉窗口二次接力，实现面收口
+
+**归属**：另一窗口（S22 收尾同一窗口）在同事 `ab0539163`（json_each raw 细化 + split_each，未完）之上完成 B2 的 each 面剩余件；`csv_quote` 空位化与 fn 指针修复为 HEAD 转绿必要件（`ab0539163` 的闭包版 `JsonUdf::new` 实测 E0308，`JsonFn` 是 fn 指针不吃闭包）。
+
+**实现**（`jsonb_functions.rs` +113 净增 / `df_jsonop.rs` +119 / `external.rs` +28）：
+1. **each 族投影改写**（`rewrite_each_projection`）：裸 `SELECT json_each(doc)` → `SELECT row_output FROM json_each(__pks_rowout:1, doc)`——UDTF 出单列复合文本（`(k,v)` CSV 口径）。批 I-③ 的「直接归一 FROM 双列净通过 0」教训正解落地：单复合列 ≠ 双列表，二者期望形态本就不同。json/jsonb 四名全收，needs 门同步。
+2. **双口径分叉**：`jsonb_each_rows(json, as_text, raw)`——json 型值列吃**源文本原文跨度**（`[1,2,3]`，json.slt:665 实锚；each_text 同吃，:673 实锚 `->>` 容器子值原文），jsonb 型归一（`[1, 2, 3]`）。UDTF 四实例（JsonEachFn/JsonEachTextFn 新增 json 变体）+ 标量 UDF 双名四注册（`json_each_text` 投影面此前 Invalid function，json.slt:672 旧锚）。
+3. **null 口径两族分叉**（s24a 首拍实证后修正）：each 出字面 `null`（`(f4,null)`，jsonb.slt 新语料实锚——JSON null 是值）；each_text 出裸空位（`(f4,)`——SQL NULL，`\u{0}` 哨兵承载、`two_col_table` 转 NULL 单元格、复合文本 `csv_quote` 不包空串）。首拍曾把两族统一成空位，each 面 6 条翻红后按语料逐锚回修正。
+4. **HEAD 转绿伴生**：`csv_quote` pub(crate)（宏内全限定引用）；S23 存量测试 `assert_eq!` 第三参变量非字面量（`format argument must be a string literal`）补 `"{}"`。
+
+**验证**：
+- `pks-datafusion --features sql-compat --lib` df_jsonop 组 **31/31** 绿（+1：each 投影改写护栏单测）；`pks-sql-compat --lib` 137 过 / 2 败——2 败均为 S23 set_path 语义变更后的存量断言未随动（`set_deep_path_anchored` 旧断言 vs 语料 3590 实锚 + `jsonb_set_create_append` 第二锚引用错位：写的是 `{d,1}` 引的是 `{d,1,0}`），**实现/锚二选一未定案，归属 S23 窗口**，本窗口不代改语义。
+- corpus：基线（同事 s22d 台账 771/890）→ 本窗口首拍 **792/890 = 88.99%**（+21）；each 族 0 失败。后续同事全量语料重转（`1d7bda6e7`，分母 890→918）使跨版对拍失效；新语料上 json 单文件验 each 族仅剩 1 条 = L629（jsonb L817 同型）**转换器截断伪影**——`parse_expected` 空行截断修复（`dcb811c48`）未传导到磁盘产物（重生用的 expected/*.out 仍带截断），期望块被 `-- extract_path` 注释行切断记 0 值，实现输出与手工读块完全一致。该传导缺口归属语料窗口复跑重生命令。
+- `jsonb.slt L2590/2593` Dot access 非 string key 2 条：`(x).key` 点访问面，S24b 范畴（router/parser，同事在途区）。
+
+**水位**：S22 末 771 → S24a 末 **792/890（88.99%，+21）**（旧语料口径）；新语料（918 分母）口径待语料窗口修完截断传导后统一刷新，本批不交叉报数。
