@@ -1709,3 +1709,19 @@ S19/S20 登记的空行截断伪影，后者是 `.data` 数据资产行数差）
 
 `cargo check --features sql-compat` 全树唯一 error = `pks-distributed/stateless_compute/node_impl.rs` 处 `PaxWalOp::DropTable` 未覆盖（穷尽匹配告警）。根因：工作树 `pks-storage/.../wal_codec/mod.rs` 新增 `DropTable` 枚举变体却漏同步下游 match 臂——典型「枚举加变体 grep 计数漏 match 臂」。`node_impl.rs` 外层 `match entry.op_type` 早已把 `WalOpType::DropTable` 路由到 `_ => Some(lsn)` 跳过（计算节点不持久化 schema），同族空处理见 `ddl.rs`/`backend_persist.rs`；补 `PaxWalOp::DropTable => Ok(())`（insert/update 返回 `PksResult<()>`）→ 行为保持、仅编译穷尽。验证：`cargo check -p pks-distributed` 绿、全量 `cargo check --features sql-compat` 绿。**落库纪律**：本修（`node_impl.rs` 的 `DropTable` match 臂）依赖工作树里**尚未落库**的 `pax_storage::wal_codec::PaxWalOp::DropTable` 变体（`git log -S` 查无提交记录，疑为同事 drop-table WAL 在途工作，归因待定）——该变体不进 HEAD 则 match 臂对父提交编不过。故两者须随该变体一并落库，本窗口**不单独提交**，留工作树与同事在途件共存；不碰序列 WIP。
 
+## 2026-10-23 S22 实现态（工作树，未编译/corpus 验证）—— 阻断于同事在途批
+
+**S22 代码已实现并落工作树（本窗口审读通过，非假设）**，覆盖 record 族**投影形态**标量 + recordset、json+jsonb 双路径（共享 `json_record_udtf!`/`json_recordset_udtf!` 宏，双 `$raw` 调用点均已覆盖）：
+
+- `crates/pks-sql-compat/src/jsonb_functions.rs` (+129)：`split_with_cols2` 增回第 5 元 `rowout:bool`（解析 `__pks_rowout:` 提示）；新增 `rowout_table`（单行文档折成 PG record 元组文本单列 `row_output` 的 `MemTable`）+ `infer_pg_type`（匿名 record 按值定 int8/bool/text）；两个 UDTF impl 的 rowout 分支（有 cols2 提示走 `rowout_table`、裸 rowout 用基行 f1..fN 推 specs，基行缺失诚实报错 `record type cannot be resolved`）。`split_with_cols2` 全部调用点（def/包装/2 宏体）已改 5 元组，无遗漏。
+- `crates/pks-sql-compat/src/json_populate_render.rs` (+33)：导出 `row_tuple_text`（投影形态单列出口，包 `render_composite`）+ 单测 `row_tuple_text_from_object`（锚 json.slt:1358 `(0,1)` / 缺字段空位 / 文本加引号 / 数组→None）。
+- `crates/pks-sql-compat/src/parser/{mod,parse_sql,rewrite_pg_fulltext}.rs` (+20)：投影改写链前置/随行调整。
+- `crates/pks-datafusion/src/router/df_jsonop.rs` (+326，**json 专属、0 sequence 令牌**）：新增 `rewrite_record_projection`——`SELECT json_populate_record(base,doc)` 投影形态改写为 `SELECT row_output FROM f(__pks_rowout:1, [__pks_cols2:…], …原实参)`；护栏单测 3 个（needs 门命中 + rowout 注入 / 含列引用基行不注入 / 含 FROM 不注入）。
+
+**阻断（全树当前红，S22 无法编译/corpus 量增益）**：工作树在 HEAD(`9db526b48`) 之上叠了同事在途两批——① plan66 S9 字符串范围谓词：`pks-common` 的 `FilterOp` 扩 `StrGt/StrGte/StrLt/StrLte/StrBetween`（`op.rs`）但 `backend_utils/utils/filter/mod.rs:302` 的 `match` 未补臂 → `cargo check -p pks-sql-compat` 实报 E0004（该 crate 是基 crate，红则全树不可编）；② sequence 批：`route.rs`(+559)/`apis.rs`/`mod.rs`/`session.rs` 的 `session_lastval` 在途。本窗口**不碰同事红件**（避免「谎言提交」/ 改其在途语义），S22 与 E0004 臂一并留工作树待其落 batch 后转绿。
+
+**下一步（同事落 batch 后本窗口立即执行）**：
+1. `cargo check --features sql-compat` 全树转绿；
+2. 跑 `json/jsonb` corpus（`SLT_BOOL_STYLE=tf` + 项目跑批 runbook）量 S22 增益——预期收 record 族投影 38 条（标量 14 + 声明列 20 + 域基型 4 中域型 4 需 corpus 侧 `CREATE DOMAIN` 数据资产，不属引擎）；
+3. 用 plumbing 私有 index 提交 S22（仅上述 json 文件 + `df_jsonop.rs`，零夹带序列 WIP）；E0004 臂随同事 `DropTable` 变体一并落。
+
