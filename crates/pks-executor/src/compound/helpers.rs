@@ -142,14 +142,6 @@ impl DsqpExecutor {
             FilterOp::Gte(n) => val.as_f64().is_some_and(|v| v >= *n),
             FilterOp::Lt(n) => val.as_f64().is_some_and(|v| v < *n),
             FilterOp::Lte(n) => val.as_f64().is_some_and(|v| v <= *n),
-            // 字符串范围（plan66 S9）：字典序；非字符串行值恒 false（fail-closed）。
-            FilterOp::StrGt(b) => val.as_str().is_some_and(|s| s > b.as_str()),
-            FilterOp::StrGte(b) => val.as_str().is_some_and(|s| s >= b.as_str()),
-            FilterOp::StrLt(b) => val.as_str().is_some_and(|s| s < b.as_str()),
-            FilterOp::StrLte(b) => val.as_str().is_some_and(|s| s <= b.as_str()),
-            FilterOp::StrBetween(lo, hi) => val
-                .as_str()
-                .is_some_and(|s| s >= lo.as_str() && s <= hi.as_str()),
             FilterOp::In(values) => values.contains(val),
             FilterOp::Nin(values) => !values.contains(val),
             FilterOp::Like(pattern) => {
@@ -253,54 +245,6 @@ mod filter_op_semantics_tests {
         assert!(DsqpExecutor::value_matches_filter_op(&v, &FilterOp::In(set.clone())));
         assert!(!DsqpExecutor::value_matches_filter_op(&json!("z"), &FilterOp::In(set.clone())));
         assert!(DsqpExecutor::value_matches_filter_op(&json!("z"), &FilterOp::Nin(set)));
-    }
-
-    /// 字符串范围（plan66 S9）：字典序比较 + 非字符串值 fail-closed。
-    #[test]
-    fn str_range_operators_lexicographic() {        let v = json!("1996-02-29");
-        assert!(DsqpExecutor::value_matches_filter_op(
-            &v, &FilterOp::StrLt("1996-03-01".into())));
-        assert!(!DsqpExecutor::value_matches_filter_op(
-            &v, &FilterOp::StrLt("1996-02-29".into())));
-        assert!(DsqpExecutor::value_matches_filter_op(
-            &v, &FilterOp::StrLte("1996-02-29".into())));
-        assert!(DsqpExecutor::value_matches_filter_op(
-            &v, &FilterOp::StrGt("1996-02-28".into())));
-        assert!(DsqpExecutor::value_matches_filter_op(
-            &v, &FilterOp::StrGte("1996-02-29".into())));
-        assert!(DsqpExecutor::value_matches_filter_op(
-            &v, &FilterOp::StrBetween("1996-01-01".into(), "1996-12-31".into())));
-        assert!(!DsqpExecutor::value_matches_filter_op(
-            &v, &FilterOp::StrBetween("1997-01-01".into(), "1997-12-31".into())));
-        // 非字符串值恒 false（fail-closed，不放行 NULL/数值/容器行）
-        assert!(!DsqpExecutor::value_matches_filter_op(&json!(5), &FilterOp::StrLt("z".into())));
-        assert!(!DsqpExecutor::value_matches_filter_op(
-            &serde_json::Value::Null, &FilterOp::StrLte("z".into())));
-        assert!(!DsqpExecutor::value_matches_filter_op(&json!([1]), &FilterOp::StrGt("".into())));
-    }
-
-    /// $and 分支交集语义（plan66 S9：同字段互斥等值 → 顶层 `$and` 包裹，
-    /// 如 `f1 = TRUE AND f1 = FALSE` —— 恒假谓词，A 侧仍走 DSQP）。
-    #[test]
-    fn and_branches_intersection() {
-        let mut row = HashMap::new();
-        row.insert("f1".to_string(), json!(true));
-        let contradictory = FilterOp::And(vec![
-            vec![("f1".to_string(), FilterOp::Eq(json!(true)))],
-            vec![("f1".to_string(), FilterOp::Eq(json!(false)))],
-        ]);
-        assert!(!DsqpExecutor::data_row_matches_conditions(
-            &row,
-            &[("f1".to_string(), contradictory)]
-        ));
-        let consistent = FilterOp::And(vec![
-            vec![("f1".to_string(), FilterOp::Eq(json!(true)))],
-            vec![("f1".to_string(), FilterOp::Exists(true))],
-        ]);
-        assert!(DsqpExecutor::data_row_matches_conditions(
-            &row,
-            &[("f1".to_string(), consistent)]
-        ));
     }
 
     /// Like/NotLike 通配符（% 任意串 / _ 恰好 1 字符，SQL 标准语义）

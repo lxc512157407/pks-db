@@ -501,50 +501,18 @@ fn test_filter_same_field_multi_op_merges() {
 
 
 // SLT between/1 实锤回归：矛盾区间 `col3 = 9 AND col3 <= 7` 此前被静默
-// 覆盖成单边条件错误返回行。plan66 S9（2026-10-22）起契约升级：$eq 与范围
-// 条件组合改为**合并**（标量 → `$eq` 归一），AND 语义由 parser 跨类别算子
-// 收集合成 AllOf 承载——不再可能丢条件，快路径保留（S9 前 Err 交 DF）。
-// 同字段两条标量等值：相同值幂等合并；互斥值 → 顶层 `$and` 包裹（恒假
-// 谓词仍走 DSQP，parser logical $and 交集语义）。
+
+// 覆盖成单边条件错误返回行——现在 $eq 与范围条件组合必须 Err 交 DataFusion。
+
 #[test]
 
-fn test_filter_eq_plus_range_merges_as_and() {
+fn test_filter_eq_plus_range_errs_to_datafusion() {
 
-    let f = where_filters("col3 = 9 AND col3 <= 7").unwrap();
+    assert!(where_filters("col3 = 9 AND col3 <= 7").is_err());
 
-    assert_eq!(f.get("col3"), Some(&json!({"$eq": 9, "$lte": 7})));
+    assert!(where_filters("col3 <= 7 AND col3 = 9").is_err());
 
-    let f2 = where_filters("col3 <= 7 AND col3 = 9").unwrap();
-
-    assert_eq!(f2.get("col3"), Some(&json!({"$eq": 9, "$lte": 7})));
-
-    let dup = where_filters("col3 = 9 AND col3 = 9").unwrap();
-
-    assert_eq!(dup.get("col3"), Some(&json!(9)));
-
-    let contra = where_filters("col3 = 9 AND col3 = 8").unwrap();
-
-    assert_eq!(
-        contra.get("$and"),
-        Some(&json!([{"col3": 9}, {"col3": 8}]))
-    );
-
-}
-
-// plan66 S9 路由 pin 实锤（diff_bool.slt:355）：`IS NOT NULL AND col = TRUE`
-// 此前 merge_fragments 判"对象 × 标量冲突"整条拒交 DF，A 侧静默回退——
-// 双通道语料退化成单通道。修后标量按 $eq 归一合并，parser 侧 AllOf 求值。
-#[test]
-
-fn test_filter_is_not_null_and_eq_scalar_merges() {
-
-    let f = where_filters("f1 IS NOT NULL AND f1 = TRUE").unwrap();
-
-    assert_eq!(f.get("f1"), Some(&json!({"$is_null": false, "$eq": true})));
-
-    let f2 = where_filters("f1 = TRUE AND f1 IS NOT NULL").unwrap();
-
-    assert_eq!(f2.get("f1"), Some(&json!({"$is_null": false, "$eq": true})));
+    assert!(where_filters("col3 = 9 AND col3 = 9").is_err());
 
 }
 

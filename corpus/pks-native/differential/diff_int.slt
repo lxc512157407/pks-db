@@ -16,7 +16,7 @@
 # 族：int 族（INT2/INT4/INT8）（75 对）
 # 来源：corpus/pg-regress-slt-norm/00_test_setup.slt
 # 行域：源行 + 构造 NULL 行（三值逻辑覆盖）
-# 生成器：scripts/slt_dualpath_gen.py v3 (2026-10-22, plan66 S9——bool 族 + date 范围类恢复)
+# 生成器：scripts/slt_dualpath_gen.py v1 (2026-10-21, plan66 S1)
 
 statement ok
 CREATE TABLE INT2_TBL(f1 int2)

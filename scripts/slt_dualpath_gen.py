@@ -50,7 +50,7 @@ NORM_DIR = ROOT / "corpus" / "pg-regress-slt-norm"
 OUT_DIR = ROOT / "corpus" / "pks-native" / "differential"
 
 PAIRS_PER_FAMILY = 75
-GEN_VERSION = "v3 (2026-10-22, plan66 S9——bool 族 + date 范围类恢复)"
+GEN_VERSION = "v1 (2026-10-21, plan66 S1)"
 
 Row = tuple
 Matcher = Callable[[Row], bool]
@@ -764,21 +764,19 @@ def pred_stream_bool(spec: TableSpec) -> Iterator[Predicate]:
 def pred_stream_date(spec: TableSpec) -> Iterator[Predicate]:
     """date 族谓词流。
 
-    ⚠️ BATCH-104 §一（2026-10-21 二修；2026-10-22 S9 三修）：等值类恢复
-    （SELECT translator 表名折叠 + DF 值槽修复）。**范围类谓词（< <= > >=
-    BETWEEN / NOT BETWEEN / AND 区间）恢复**：FilterOp 新增 Str* 字符串范围
-    变体（StrGt/StrGte/StrLt/StrLte/StrBetween，plan66 S9）——parse_numeric_op
-    对非数字字符串字面量产字典序算子（此前降级 Between(NaN,NaN) 永假），
-    行级 eval 对非字符串行值恒 false（fail-closed）。ISO 8601 日期串字典序
-    = 时序，DSQP 面与 DF 面对同一外部真值（行域三值逻辑求值）对拍。
+    ⚠️ BATCH-104 §一（2026-10-21 二修）：等值类已恢复（SELECT translator 表名
+    折叠修复后 DSQP 字符串等值正确）。**范围类谓词（< <= > >= BETWEEN /
+    NOT BETWEEN / AND 区间）暂裁**：FilterOp 范围算子 f64 单态，无法承载
+    ISO 日期串的字典序比较——`parse_numeric_op` 对非数字串降级
+    Between(NaN,NaN)（永假，fail-closed 0 行；修复前降级 Eq(Null) 会错误
+    放行 NULL 行）。裸 DSQP 面（A）范围恒 0 行 ≠ B（DF 字典序正确）。
+    retire_when：FilterOp 增字符串范围承载（或 scan 链类型感知转换）后
+    恢复，见 docs/audit/BATCH-104.md §一。保留面：eq / IN / NOT IN /
+    ne / IS NULL / IS NOT NULL / no where。
 
-    输出按**类交错**（等值/IN/OR析取/范围/区间 五类轮转各取一条）——target=75
-    时五面均衡覆盖，范围类不再被流尾饿死（首版 S9 按类分段输出，75 对全被
-    等值面占满，范围类 0 入选——selftest 抓到后改交错）。
-
-    流长：单表 ≥75 条唯一 WHERE（两张 date 表轮转 ≥75 对）。
+    流长：单表 ≥40 条唯一 WHERE（两张 date 表轮转 ≥75 对；BATCH-104 §一·B
+    修复后 DF 等值面转绿，等值类可放心扩面）。
     """
-    groups: list[list[Predicate]] = []
     c = spec.cols[0]
     uniq = _nonnull([r[0] for r in spec.rows])  # ISO 字符串，字典序 = 时序
     n = len(uniq)
@@ -786,114 +784,55 @@ def pred_stream_date(spec: TableSpec) -> Iterator[Predicate]:
         yield (None, lambda r: True, "no where 全表投影")
         return
     pick = lambda i: uniq[i % n]  # noqa: E731 — 小表（selftest 4 值）安全取模
-    # 五类谓词分组收集（S9：类交错输出，保证 target=75 时五面均衡覆盖）。
-    # 首版按类分段输出：75 对被等值面填满，范围类 0 入选——生成产物无
-    # BETWEEN 实测后改交错（本条即修复注记）。
-    g_eq: list[Predicate] = []
-    g_in: list[Predicate] = []
-    g_or: list[Predicate] = []
-    g_range: list[Predicate] = []
-    g_interval: list[Predicate] = []
-
-    # 等值类（BATCH-104 §一修复后恢复）：eq / eq miss / ne
+    # 等值类（BATCH-104 §一修复后恢复）：eq / eq miss
     for v in uniq:
-        g_eq.append((f"{c} = '{v}'", lambda r, v=v: r[0] is not None and r[0] == v, f"eq {v}"))
+        yield (f"{c} = '{v}'", lambda r, v=v: r[0] is not None and r[0] == v, f"eq {v}")
     for m in ("1949-01-01", "2050-06-15", "2099-12-31"):
-        g_eq.append((f"{c} = '{m}'", lambda r, m=m: r[0] is not None and r[0] == m, f"eq miss {m}"))
+        yield (f"{c} = '{m}'", lambda r, m=m: r[0] is not None and r[0] == m, f"eq miss {m}")
     for i in range(min(5, n)):
         v = pick(i)
-        g_eq.append((f"{c} <> '{v}'", lambda r, v=v: r[0] is not None and r[0] != v, f"ne {v}"))
-    g_eq.append((f"{c} <> '1949-01-01'",
-                 lambda r: r[0] is not None and r[0] != "1949-01-01", "ne miss 1949-01-01"))
+        yield (f"{c} <> '{v}'", lambda r, v=v: r[0] is not None and r[0] != v, f"ne {v}")
+    yield (f"{c} <> '1949-01-01'",
+           lambda r: r[0] is not None and r[0] != "1949-01-01", "ne miss 1949-01-01")
     # IN（多值等值）：域内三选 / 跨域对选 / 域外全 miss
     for a, b, d in ((0, 1, 2), (3, 4, 5), (6, 7, 8), (9, 10, 11)):
         picks = tuple(dict.fromkeys((pick(a), pick(b), pick(d))))
         picks_sql = ", ".join(f"'{p}'" for p in picks)
-        g_in.append((f"{c} IN ({picks_sql})",
-                     lambda r, picks=picks: r[0] in picks, f"in 三选 {picks[0]}…"))
+        yield (f"{c} IN ({picks_sql})",
+               lambda r, picks=picks: r[0] in picks, f"in 三选 {picks[0]}…")
     for a, b in ((0, n - 1), (1, n - 2)):
         picks = tuple(dict.fromkeys((pick(a), pick(b))))
         picks_sql = ", ".join(f"'{p}'" for p in picks)
-        g_in.append((f"{c} IN ({picks_sql})",
-                     lambda r, picks=picks: r[0] in picks, f"in 对选 {picks[0]}+{picks[-1]}"))
-    g_in.append((f"{c} IN ('1949-01-01', '2050-06-15')",
-                 lambda r: r[0] in ("1949-01-01", "2050-06-15"), "in 全 miss"))
+        yield (f"{c} IN ({picks_sql})",
+               lambda r, picks=picks: r[0] in picks, f"in 对选 {picks[0]}+{picks[-1]}")
+    yield (f"{c} IN ('1949-01-01', '2050-06-15')",
+           lambda r: r[0] in ("1949-01-01", "2050-06-15"), "in 全 miss")
     # NOT IN（多值不等值）
     for i in range(min(2, n)):
         v = pick(i)
-        g_in.append((f"{c} NOT IN ('{v}')",
-                     lambda r, v=v: r[0] is not None and r[0] != v, f"not in ({v})"))
+        yield (f"{c} NOT IN ('{v}')",
+               lambda r, v=v: r[0] is not None and r[0] != v, f"not in ({v})")
     for a, b in ((0, 1), (2, 3)):
         picks = tuple(dict.fromkeys((pick(a), pick(b))))
         picks_sql = ", ".join(f"'{p}'" for p in picks)
-        g_in.append((f"{c} NOT IN ({picks_sql})",
-                     lambda r, picks=picks: r[0] is not None and r[0] not in picks,
-                     f"not in 对 {picks[0]}+{picks[-1]}"))
-    g_in.append((f"{c} NOT IN ('1949-01-01', '2050-06-15')",
-                 lambda r: r[0] is not None, "not in 全 miss（全非 NULL 命中）"))
+        yield (f"{c} NOT IN ({picks_sql})",
+               lambda r, picks=picks: r[0] is not None and r[0] not in picks,
+               f"not in 对 {picks[0]}+{picks[-1]}")
+    yield (f"{c} NOT IN ('1949-01-01', '2050-06-15')",
+           lambda r: r[0] is not None, "not in 全 miss（全非 NULL 命中）")
     # OR-of-eq（等值析取）：对选 / 三支
     for a, b in ((0, 1), (2, 3), (4, 5), (0, n - 1)):
         picks = tuple(dict.fromkeys((pick(a), pick(b))))
         if len(picks) < 2:
             continue
-        g_or.append((f"{c} = '{picks[0]}' OR {c} = '{picks[1]}'",
-                     lambda r, picks=picks: r[0] in picks, f"or 析取 {picks[0]}+{picks[1]}"))
+        yield (f"{c} = '{picks[0]}' OR {c} = '{picks[1]}'",
+               lambda r, picks=picks: r[0] in picks, f"or 析取 {picks[0]}+{picks[1]}")
     for a, b, d in ((0, 2, 4), (1, 3, 5)):
         picks = tuple(dict.fromkeys((pick(a), pick(b), pick(d))))
-        g_or.append((" OR ".join(f"{c} = '{p}'" for p in picks),
-                     lambda r, picks=picks: r[0] in picks, f"or 三支 {picks[0]}…"))
-    # 范围类（S9 恢复：FilterOp Str* 字符串范围变体已落地——StrLt/StrLte/
-    # StrGt/StrGte/StrBetween 字典序承载，行级 eval 非字符串值恒 false）。
-    # lt / le / gt / ge：域内值 + 域外 miss（历史边界 1949/2050）
-    for i in range(min(4, n)):
-        v = pick(i)
-        g_range.append((f"{c} < '{v}'", lambda r, v=v: r[0] is not None and r[0] < v, f"lt {v}"))
-        g_range.append((f"{c} <= '{v}'", lambda r, v=v: r[0] is not None and r[0] <= v, f"le {v}"))
-        g_range.append((f"{c} > '{v}'", lambda r, v=v: r[0] is not None and r[0] > v, f"gt {v}"))
-        g_range.append((f"{c} >= '{v}'", lambda r, v=v: r[0] is not None and r[0] >= v, f"ge {v}"))
-    for m in ("1949-01-01", "2050-06-15"):
-        g_range.append((f"{c} < '{m}'", lambda r, m=m: r[0] is not None and r[0] < m, f"lt miss {m}"))
-        g_range.append((f"{c} >= '{m}'", lambda r, m=m: r[0] is not None and r[0] >= m, f"ge miss {m}"))
-    # BETWEEN 闭区间：域内对选 / 全覆盖 / 矛盾区间恒空集
-    for a, b in ((0, 2), (1, 4), (3, 6), (5, 8)):
-        lo, hi = sorted((pick(a), pick(b)))
-        if lo == hi:
-            continue
-        g_interval.append((f"{c} BETWEEN '{lo}' AND '{hi}'",
-                           lambda r, lo=lo, hi=hi: r[0] is not None and lo <= r[0] <= hi,
-                           f"between {lo}..{hi}"))
-        g_interval.append((f"{c} NOT BETWEEN '{lo}' AND '{hi}'",
-                           lambda r, lo=lo, hi=hi: r[0] is not None and not (lo <= r[0] <= hi),
-                           f"not between {lo}..{hi}"))
-    lo_all, hi_all = min(uniq), max(uniq)
-    g_interval.append((f"{c} BETWEEN '{lo_all}' AND '{hi_all}'",
-                       lambda r: r[0] is not None and lo_all <= r[0] <= hi_all,
-                       f"between 全域 {lo_all}..{hi_all}"))
-    g_interval.append((f"{c} NOT BETWEEN '{lo_all}' AND '{hi_all}'",
-                       lambda r: r[0] is None, "not between 全域（仅 NULL 行）"))
-    g_interval.append((f"{c} BETWEEN '2050-01-01' AND '2049-01-01'",
-                       lambda r: False, "between 矛盾区间恒空集"))
-    # AND 区间（范围合取，T7 变换的差分面）：开闭端点组合
-    for a, b in ((0, 3), (2, 5), (4, 7)):
-        lo, hi = sorted((pick(a), pick(b)))
-        if lo == hi:
-            continue
-        g_interval.append((f"{c} >= '{lo}' AND {c} <= '{hi}'",
-                           lambda r, lo=lo, hi=hi: r[0] is not None and lo <= r[0] <= hi,
-                           f"and 区间闭 {lo}..{hi}"))
-        g_interval.append((f"{c} > '{lo}' AND {c} < '{hi}'",
-                           lambda r, lo=lo, hi=hi: r[0] is not None and lo < r[0] < hi,
-                           f"and 区间开 {lo}..{hi}"))
-    # 类交错：每轮从五类各取一条（等值 → 范围 → IN → 区间 → 析取），
-    # 保证 target=75 时范围/区间类必入选（首版分段输出的饿死修复）。
-    groups.extend([g_eq, g_range, g_in, g_interval, g_or])
-    idx = 0
-    while any(idx < len(g) for g in groups):
-        for g in groups:
-            if idx < len(g):
-                yield g[idx]
-        idx += 1
-    # IS NULL / IS NOT NULL / no where（BATCH-104 保留面延续）
+        yield (" OR ".join(f"{c} = '{p}'" for p in picks),
+               lambda r, picks=picks: r[0] in picks, f"or 三支 {picks[0]}…")
+    # 范围类（lt/le/gt/ge/BETWEEN/NOT BETWEEN/AND 区间）——BATCH-104 §一
+    # 二修裁剪：DSQP 无字符串范围承载（见 docstring），修复后恢复。
     yield (f"{c} IS NULL", lambda r: r[0] is None, "is null（构造 NULL 行）")
     yield (f"{c} IS NOT NULL", lambda r: r[0] is not None, "is not null")
     yield (None, lambda r: True, "no where 全表投影")
@@ -1113,7 +1052,7 @@ FAMILY_META = {
         "file": "diff_date.slt",
         "title": "date 族（DATE_TBL + DIFF_DATE_BOUNDARY）",
         "sources": "corpus/pg-regress-slt-norm/date.slt；DIFF_DATE_BOUNDARY 为构造表",
-        "notes": "源行 + 构造 NULL 行；BC 行与无效历法日期 '1997-02-29' 剔除（BATCH-104 §二）；等值类恢复（§一 折叠修复 + §一·B DF 值槽修复）；范围类恢复（S9 2026-10-22：FilterOp Str* 字符串范围变体字典序承载，retire_when 兑现，见 BATCH-104 §一）；构造边界表覆盖负日序/纪元零点/闰世纪/重复值/远期",
+        "notes": "源行 + 构造 NULL 行；BC 行与无效历法日期 '1997-02-29' 剔除（BATCH-104 §二）；等值类谓词恢复（§一 折叠修复 + §一·B DF 值槽修复），范围类暂裁（FilterOp f64 单态无字符串字典序，retire_when 见 BATCH-104 §一）；构造边界表覆盖负日序/纪元零点/闰世纪/重复值/远期",
     },
     "bool": {
         "file": "diff_bool.slt",
@@ -1358,15 +1297,13 @@ def selftest() -> None:
     assert any(" = '" in w for w in d_wheres), d_wheres   # 等值恢复
     assert any(" IN (" in w for w in d_wheres), d_wheres  # IN 恢复
     assert any(" OR f1 = '" in w or w.startswith("f1 = '") and " OR " in w for w in d_wheres), d_wheres
-    # 范围类恢复（plan66 S9：FilterOp Str* 字符串范围变体落地）
-    assert any("BETWEEN" in w for w in d_wheres), d_wheres
-    assert any(" < '" in w for w in d_wheres) and any(" > '" in w for w in d_wheres), d_wheres
-    assert any(" AND f1 <=" in w for w in d_wheres), d_wheres  # AND 区间类（>=lo AND <=hi）
+    assert not any("BETWEEN" in w for w in d_wheres), d_wheres       # 范围暂裁
+    assert not any(" < '" in w or " > '" in w or " <= '" in w or " >= '" in w for w in d_wheres), d_wheres
     assert any(w.startswith("f1 <> '") for w in d_wheres)
     assert any("IS NULL" in w for w in d_wheres)
-    # 流长门（BATCH-104 §一·B 扩面；S9 范围类再扩）：小样 9 行（8 唯一日期 +
-    # NULL）≥70 条唯一 WHERE；实表 15/10 唯一值分别产更多，两表轮转 ≥75 对。
-    assert len(set(d_wheres)) >= 70, f"date 流长不足: {len(set(d_wheres))}"
+    # 流长门（BATCH-104 §一·B 扩面）：小样 9 行（8 唯一日期 + NULL）≥35 条
+    # 唯一 WHERE；实表 15/10 唯一值分别产更多，两表轮转 ≥75 对。
+    assert len(set(d_wheres)) >= 35, f"date 流长不足: {len(set(d_wheres))}"
 
 
 # ═══════════════════════════════════════════════════════════════════════════

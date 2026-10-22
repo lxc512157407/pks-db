@@ -186,11 +186,47 @@ pub(crate) fn extract_domain_constraints(
             // sqlparser 0.62：`TableConstraint::Check` 是**元组变体**，持有
             // `CheckConstraint { name, expr: Box<Expr>, enforced }`——要的是内部
             // 纯布尔表达式（`VALUE > 0`），不是 `Display` 的 `CHECK (...)` 全文。
-            TableConstraint::Check(chk) => checks.push(trim_expr_paren(&chk.expr.to_string())),
+            TableConstraint::Check(chk) => {
+                let text = trim_expr_paren(&chk.expr.to_string());
+                // plan65 S22：域 `NOT NULL` 在 parse_sql 前被文本层折成
+                // `CHECK (VALUE IS NOT NULL)`（sqlparser 域约束只收 CHECK，
+                // NOT NULL 无 AST 落点，见 parser/rewrite_domain_not_null.rs）。
+                // 此处识别该规范形回填 not_null（PG 口径：列级 NOT NULL，
+                // information_schema.is_nullable 亦如实报 false），CHECK
+                // 不重复落库——引擎 NOT NULL 链路已覆盖 INSERT/UPDATE 两条
+                // 写路径，双落只增一次无用求值。用户显式写同款 CHECK 时
+                // 语义与 NOT NULL 严格等价（IS NOT NULL 永不返回 NULL），
+                // 识别不会改变行为。
+                if is_value_is_not_null(&text) {
+                    not_null = true;
+                } else {
+                    checks.push(text);
+                }
+            }
             _ => {}
         }
     }
     (checks, not_null, default)
+}
+
+/// `VALUE IS NOT NULL` 规范形识别（大小写/连续空白不敏感）——域 NOT NULL
+/// 经文本层折叠后的 CHECK 形态（见 parser/rewrite_domain_not_null.rs）。
+fn is_value_is_not_null(text: &str) -> bool {
+    let mut words = text.split_whitespace();
+    matches!(
+        (
+            words.next(),
+            words.next(),
+            words.next(),
+            words.next(),
+            words.next()
+        ),
+        (Some(a), Some(b), Some(c), Some(d), None)
+            if a.eq_ignore_ascii_case("value")
+                && b.eq_ignore_ascii_case("is")
+                && c.eq_ignore_ascii_case("not")
+                && d.eq_ignore_ascii_case("null")
+    )
 }
 
 fn trim_expr_paren(s: &str) -> String {

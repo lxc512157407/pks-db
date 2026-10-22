@@ -175,78 +175,12 @@ fn parse_numeric_op_string_coercion_and_mismatch() {
 
     ));
 
-    // plan66 S9（2026-10-22，BATCH-104 §一 retire_when 兑现）：非数字字符串
-    // **不再永假**——转 Str* 字符串范围变体（字典序承载，ISO 日期串等可比较
-    // 字符串域；行级 eval 对非字符串值恒 false，fail-closed 方向不变）。
-    assert!(is_str_range(&parse_numeric_op(&json!("abc"), FilterOp::Gt, "$gt")));
+    // A-82-2：非数字 → Eq(Null)（永不匹配）
 
-    assert!(matches!(
-
-        parse_numeric_op(&json!("2024-02-29"), FilterOp::Lte, "$lte"),
-
-        FilterOp::StrLte(v) if v == "2024-02-29"
-
-    ));
-
-    // 非字符串类型（数组/bool）：仍永假降级
+    assert!(is_never_match(&parse_numeric_op(&json!("abc"), FilterOp::Gt, "$gt")));
 
     assert!(is_never_match(&parse_numeric_op(&json!([1]), FilterOp::Gt, "$gt")));
 
-    assert!(is_never_match(&parse_numeric_op(&json!(true), FilterOp::Lt, "$lt")));
-
-}
-
-/// S9 辅助：任一字符串范围变体
-fn is_str_range(op: &FilterOp) -> bool {
-    matches!(
-        op,
-        FilterOp::StrGt(_)
-            | FilterOp::StrGte(_)
-            | FilterOp::StrLt(_)
-            | FilterOp::StrLte(_)
-            | FilterOp::StrBetween(_, _)
-    )
-}
-
-#[test]
-fn parse_str_range_ops_s9() {    // $between 双字符串界 → StrBetween 字典序闭区间
-    assert!(matches!(
-        parse_between_op(&[json!("1996-01-01"), json!("1999-12-31")]),
-        FilterOp::StrBetween(ref lo, ref hi) if lo == "1996-01-01" && hi == "1999-12-31"
-    ));
-    // $gte + $lte 字符串互补对 → StrBetween（numeric_to_between 合并）
-    let ops = vec![
-        parse_numeric_op(&json!("a"), FilterOp::Gte, "$gte"),
-        parse_numeric_op(&json!("z"), FilterOp::Lte, "$lte"),
-    ];
-    assert!(matches!(
-        numeric_to_between(&ops),
-        Some(FilterOp::StrBetween(ref lo, ref hi)) if lo == "a" && hi == "z"
-    ));
-    // 数字互补对仍合并 Between（既有行为不变）
-    let num = vec![FilterOp::Gte(1.0), FilterOp::Lte(9.0)];
-    assert!(matches!(numeric_to_between(&num), Some(FilterOp::Between(_, _))));
-    // 混合（字符串 + 数字）不合并 → 走 AllOf 精确求值路径
-    let mixed = vec![
-        parse_numeric_op(&json!("a"), FilterOp::Gte, "$gte"),
-        FilterOp::Lte(9.0),
-    ];
-    assert!(numeric_to_between(&mixed).is_none());
-}
-
-/// plan66 S9：translator 同字段互斥等值兜底产物 `{"$and": [...]}` 的解析锚
-/// （路由 pin 实锤的 `f1 = TRUE AND f1 = FALSE` 形态——AND 分支交集求值）。
-#[test]
-fn parse_and_json_branches_s9() {
-    let op = parse_filter("$and", &json!([{"f1": true}, {"f1": false}]));
-    match op {
-        FilterOp::And(branches) => {
-            assert_eq!(branches.len(), 2);
-            assert!(matches!(branches[0][0].1, FilterOp::Eq(_)));
-            assert!(matches!(branches[1][0].1, FilterOp::Eq(_)));
-        }
-        other => panic!("expected FilterOp::And, got {other:?}"),
-    }
 }
 
 

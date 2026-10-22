@@ -750,10 +750,13 @@ fn rewrite_jsonpath_srf(stmt: &mut Statement) -> bool {
 /// 已由 `record_factor_impl` 承担，不进本函数。**原查询带 FROM 一律不
 /// 改写**——改写要把 UDTF 写进 `sel.from`，而表函数实参须常量、吃不
 /// 了关联基行，覆盖原 FROM 必丢行数语义（`SELECT f(...) FROM t` 在 PG
-/// 是每外层行一次调用）；留 passthrough 挂账（当前语料无此形态，
-/// 护栏防未来形态误伤）。
-/// 基行含非常量表达式（`row(i,50)` 引用外层列，json.slt:1447）不改写——
-/// 表函数实参必须常量（split_with_cols2 契约），留 passthrough 挂账。
+/// 是每外层行一次调用）；留 passthrough 挂账（s22d 台账实证：
+/// json.slt:1459 / jsonb.slt:2038 的
+/// `json_populate_recordset(row(i,50), …) FROM (VALUES (1),(2)) v(i)`——
+/// SRF 未按外行展开，预期 4 行得 2 行）。
+/// 基行含非常量表达式（列引用/子查询/通配——如 `row(i,50)` 引用外层列
+/// `i`，与上条同源）不改写——表函数实参必须常量（split_with_cols2
+/// 契约），留 passthrough 挂账。
 fn rewrite_record_projection(stmt: &mut Statement) -> bool {
     let Statement::Query(q) = stmt else {
         return false;

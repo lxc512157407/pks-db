@@ -194,3 +194,51 @@ async fn red_probe_column_without_domain_registration() {
         }
     }
 }
+
+/// plan65 S22：域 `NOT NULL`（sqlparser 无 AST 落点，parse_sql 前文本层折成
+/// `CHECK (VALUE IS NOT NULL)`，extract_domain_constraints 识别回填 not_null）
+/// 端到端：建域 → 建表解糖成基类型 + 列级 NOT NULL → NULL 写被拒、合法写放行。
+#[tokio::test]
+async fn domain_not_null_rejects_null_write() {
+    let (db, router) = new_pair();
+    exec(&router, "CREATE DOMAIN nn AS INT NOT NULL")
+        .await
+        .expect("create domain with NOT NULL");
+    exec(&router, "CREATE TABLE t (a nn)")
+        .await
+        .expect("create table with not-null domain column");
+
+    // 解糖成基类型 I64 + 列级 NOT NULL（DomainDef.not_null 回填生效）
+    let def = db.get_entity("t").expect("entity t");
+    let col = def
+        .fields
+        .iter()
+        .find(|f| f.name == "a")
+        .expect("column a");
+    assert!(
+        matches!(col.field_type, crate::entity::field::FieldType::I64),
+        "域列须解糖成基类型 I64，实际 {:?}",
+        col.field_type
+    );
+    assert!(!col.nullable, "域 NOT NULL 须落到列级 nullable=false");
+    // 折叠出的 CHECK 不重复落库（not_null 链路已覆盖，避免双求值）
+    assert!(
+        def.checks.is_empty(),
+        "NOT NULL 不应再落一条 CHECK: {:?}",
+        def.checks.keys().collect::<Vec<_>>()
+    );
+
+    exec(&router, "INSERT INTO t (a) VALUES (5)")
+        .await
+        .expect("合法值必须写入");
+    let got = rows(&router, "SELECT * FROM t").await;
+    assert_eq!(got[0]["a"], json!(5), "写入值: {got:?}");
+
+    let e = exec(&router, "INSERT INTO t (a) VALUES (NULL)")
+        .await
+        .expect_err("NULL 必须被域 NOT NULL 拒绝");
+    assert!(
+        e.to_string().to_uppercase().contains("NULL"),
+        "错误须点明 NOT NULL: {e}"
+    );
+}

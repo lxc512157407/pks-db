@@ -69,14 +69,6 @@ pub(crate) fn parse_between_op(arr: &[Value]) -> FilterOp {
     match (lo, hi) {
         (Some(lo), Some(hi)) => FilterOp::Between(lo, hi),
         _ => {
-            // 字符串界（plan66 S9，BATCH-104 §一 retire_when 兑现）：双界皆
-            // 字符串 → StrBetween 字典序闭区间（ISO 日期串等可字典序域）；
-            // 单边数字单边字符串等混合形态仍降级 Eq(Null)（类型异构不可比）。
-            let lo_s = arr.first().and_then(|v| v.as_str());
-            let hi_s = arr.get(1).and_then(|v| v.as_str());
-            if let (Some(lo_s), Some(hi_s)) = (lo_s, hi_s) {
-                return FilterOp::StrBetween(lo_s.to_string(), hi_s.to_string());
-            }
             // A-82-2: 参数无效降级为 Eq(Null) 而非 Eq(整个过滤器对象)
             tracing::error!(
                 args = ?arr,

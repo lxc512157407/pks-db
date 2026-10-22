@@ -22,18 +22,6 @@ pub enum FilterOp {
     Exists(bool),
     Regex(String),
     Between(f64, f64),
-    // ── 字符串范围谓词（plan66 S9，2026-10-22）：ISO 日期串等可字典序比较的
-    //    字符串域范围承载。此前 f64 单态（BATCH-104 §一）：date 列范围谓词
-    //    `f1 < '1997-01-01'` 在 parse_numeric_op 降级 Between(NaN,NaN) 永假，
-    //    DSQP 面 0 行 ≠ DF 字典序——差分语料范围类整族暂裁。新变体只走
-    //    字典序比较，不进 SIMD/GPU 数值 kernel（scan_kernels 遇到返回 None
-    //    回退行级）。
-    StrGt(String),
-    StrGte(String),
-    StrLt(String),
-    StrLte(String),
-    /// 闭区间 [lo, hi]（SQL BETWEEN 字符串域语义）
-    StrBetween(String, String),
     /// 字符串包含（纯 substring 匹配，不转正则）
     Contains(String),
     /// 逻辑 NOR（所有条件都不满足）

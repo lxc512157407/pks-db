@@ -131,7 +131,6 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 | **S6** | 文档收口：spec §4.4 更新生成器清单；plan65 §七 互引 | ✅ 2026-10-22（spec §4.4 D 项落地 + §5 目录补 `scenario/`；plan65 §七 互引强化；doc-link 绿） |
 | **S7** | 八项留白收口（本轮 2026-10-22）：A1 bool 族扩面 / A2 机械化生成器 / A3 白名单扩面 / R11 窗口帧 / S3b 搜索包含排序 / DSQP 摘要进夜巡 / join_autoinfer 完整不变量集 / route.rs KNN 归属登记 | ✅ 2026-10-22（证据见 §六 S7；发现入 BATCH-117：Utf8View/Int32 渲染 + `$eq` 静默空集均已修） |
 | **S8** | 生成扩面 + 夜巡自动再生成（本轮 2026-10-22）：A2 规则 T7-T13 扩面 / `pks_native_corpus_regen` 夜巡任务（每夜自动再生成 + 三门执行）/ A3 扩面第二批（route.rs KNN 仍让位同事 WIP） | ✅ 2026-10-22（证据见 §六 S8） |
-| **S9** | 生成扩面第二批（2026-10-22/23）：FilterOp 字符串范围变体（StrGt/StrGte/StrLt/StrLte/StrBetween）+ date 族范围类谓词恢复（BATCH-104 §一 retire_when 兑现）+ translator 同字段标量×对象 AND 合并 / 互斥标量 `$and` 兜底（BATCH-119） | ✅ 2026-10-22（证据见 §六 S9） |
 
 ## 五、风险与边界
 
@@ -467,71 +466,3 @@ pks-sql-compat 107/107、pgvector halfvec+cast 面修复前后逐条一致（零
   knn-fastpath 分支的已知态，非回归）；
 - 语料 lint：pairs_v5_a2 0E/0W；tasks.json JSON 合法性校验过；
 - 生成器 selftest ×2 OK（13 规则/26 query）。
-
-### S9 · 生成扩面第二批：date 范围类恢复 + translator 同字段 AND 合并（2026-10-22/23 落地）
-
-**动机**（活茬清单）：BATCH-104 §一挂账的 DSQP 字符串范围承载缺口
-（retire_when：FilterOp 增字符串范围变体）是 date 族范围类谓词整族暂裁
-的唯一根因。S9 直接兑现该 retire_when，把暂裁面恢复入语料；连带由路由
-pin 抓出 translator 同字段 AND 冲突拒译缺陷（BATCH-119 §二）。
-
-**源码**：
-- `pks-common` FilterOp 新增 `StrGt/StrGte/StrLt/StrLte/StrBetween` 五变体
-  （字典序语义，独立于既有 f64 变体——SIMD/GPU 数值 kernel 零扰动）；
-- parser：`parse_numeric_op` 对非数字字符串字面量产 Str*（此前降级
-  Between(NaN,NaN) 永假）；`parse_between_op` 双字符串界产 StrBetween；
-  `numeric_to_between` 支持 $gte+$lte 字符串互补对合并；
-- eval 链三处消费：`pks-common backend_utils::filter`（两处：
-  eval_filter_op / row 过滤内联臂）、`pks-executor compound::helpers`
-  value_matches_filter_op；非字符串值恒 false（fail-closed 方向不变）；
-- SIMD 快路径 `scan_kernels` 兜底 `_ => None` 天然回退行级（注释更新）；
-- **路由 pin 抓出的连带修复（BATCH-119 §二）**：`pks-sql-compat
-  translator_filters::merge_fragments` 同字段「标量 × 算子对象」AND 此前
-  整条拒交 DF（`f1 IS NOT NULL AND f1 = TRUE` → diff_bool.slt A 侧静默
-  回退，双通道退化）——标量按 `$eq` 归一后并入算子对象；同字段互斥标量
-  （`f1 = TRUE AND f1 = FALSE`）→ 顶层 `$and` 包裹（parser logical
-  `$and` 已支持，eval 分支交集）；相同标量幂等合并。契约变更：
-  `col=9 AND col<=7` 从 Err→DF 改为合并入快路径（旧测试
-  `test_filter_eq_plus_range_errs_to_datafusion` →
-  `test_filter_eq_plus_range_merges_as_and`）。
-
-**生成器**（`scripts/slt_dualpath_gen.py` v3）：
-- `pred_stream_date` 恢复 lt/le/gt/ge/BETWEEN/NOT BETWEEN/AND 区间
-  （开闭端点组合 + 全域 + 矛盾区间恒空集）；
-- **类交错输出修复饿死**：首版按类分段，assemble 轮转到 target=75 时
-  等值面填满、范围类 0 入选（生成产物 grep BETWEEN=0 实测）→ 改
-  eq/range/in/interval/or 五类轮转各取一条；selftest 流长门 35→70 并加
-  范围/区间存在性断言。
-
-**验证**（2026-10-22/23，本机）：
-- date 差分 **150/150 = 100%**（mismatch 0；范围类 46 处双通道全绿——
-  修复前 DSQP 面范围类恒 0 行）；**五族差分 660/660 = 100%**（最终
-  translator `$and` 兜底版 runner——bool 互斥等值类 A 侧走 `$and` 端到端
-  对拍；其余四族仅 GEN_VERSION 头行变化）；variant **173/173 = 100%**
-  （merge 改动零回归）；
-- `pks-common --lib protocol_types::filter` **44/44**（含
-  `parse_str_range_ops_s9` 与 `parse_and_json_branches_s9`）；
-  `pks-sql-compat --lib --features sql-compat translator_filters`
-  **29/29**（含 `test_filter_eq_plus_range_merges_as_and` /
-  `test_filter_is_not_null_and_eq_scalar_merges`）；
-  `pks-executor --lib compound` **52/52**（含
-  `str_range_operators_lexicographic` / `and_branches_intersection`）；
-  `dualpath_route_pin_tests` **绿（330 对）**——translator 全接受，A 侧
-  无静默回退；`cargo check --lib` 全链绿（修复窗口内 2m31s）；
-- 语料 lint：diff_date 0E/0W；生成器确定性两次逐字节一致。
-
-**边界（诚实登记）**：
-- **text 族范围类仍裁**：VARCHAR 字典序受 collation 影响，字节序 ≠ 语言
-  序；恢复需先定 collation 语义（另行评估，不在本轮）；
-- 差分扩族（numeric/timestamp）未做：源语料可用但需新族夹具与谓词流，
-  S9 聚焦范围承载缺口，扩族挂后续；
-- 路由 pin：date 范围类 A 记录走 DSQP 快路径由 translate_statement_to_dsqp
-  产 Str* 算子（原 f64 降级路径不再命中），pin 测试动态解析记录覆盖。
-
-**环境事故记录（2026-10-23）**：F 盘被仓库根 7 个陈旧 target 目录
-（target-night-test 125G / target-probe 33G / target-plan36 17G /
-target-night-check 12G / target-v11 7.4G / target-r31 7G / target-v12
-6.1G，均 2026-08~09 末次写入）填满至 0 字节，一次文档编辑遇 ENOSPC
-把本文件写空——按 AGENTS.md target 治理条清理 7 目录（释放 ~204G）后
-从 commit 9db526b48 恢复本文件并重补 S9 内容。后续建议：仓库根 target-*
-一律外置（E 盘）或挂 sweep 定期 GC。
