@@ -41,6 +41,20 @@ if ($env:NIGHTLY_DEADLINE) {
     Write-Host "deadline: $($deadline.ToString('yyyy-MM-dd HH:mm')) (auto)"
 }
 
+# ── 2026-10-22 心跳 + 哨兵：四晚 watcher 静默消失（10-17/18/21/22，mutations 长任务时段
+# 高发，无 124 无脚本结束 banner、state 零推进），当夜覆盖全丢、次日 19:05 才被发现。
+# ① 心跳：Run-Guarded 每个任务前后摸一次 reports/nightly_heartbeat.txt 的 mtime，
+#   哨兵按"心跳超 90min"判死（兼容旧版：文件缺失=视同超时，仅凭进程存活判定）。
+# ② 哨兵：benches/nightly_sentinel.ps1 后台常驻，双确认（间隔 60s 复测）"心跳超时 +
+#   无 nightly_watch 进程"后当夜补拉一次接替实例（终生一次，防繁殖；白天不补，
+#   19:05 定时任务兜底）。补拉记录落 reports/sentinel.log，次晨复盘可查。
+function Update-Heartbeat {
+    $null = New-Item -ItemType File -Path (Join-Path $PSScriptRoot 'reports\nightly_heartbeat.txt') -Force -ErrorAction SilentlyContinue
+}
+Update-Heartbeat
+Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',(Join-Path $PSScriptRoot 'nightly_sentinel.ps1')) -WindowStyle Hidden -ErrorAction SilentlyContinue
+Write-Host "sentinel: started (heartbeat=reports/nightly_heartbeat.txt)"
+
 function Wait-ForSlot {
     param($label)
     # FIX 2026-08-30 白等 10h 教训：soak_tests 类 24h 长跑只占 2.4GB，旧逻辑
@@ -75,11 +89,13 @@ function Run-Guarded {
     # SKIPPED 不上报（防陈旧产物冒名当日 run）。
     if ((Get-Date) -ge $deadline) { return 'SKIPPED' }
     Write-Host "=== $Label start: $(Get-Date -Format HH:mm:ss)"
+    Update-Heartbeat
     Wait-ForSlot $Label
     if ((Get-Date) -ge $deadline) { return 'SKIPPED' }
     $freeGb = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
     $rounded = [math]::Round($freeGb, 1)
     Write-Host "[$Label] free mem: $rounded GB"
+    Update-Heartbeat
     if ($freeGb -lt 8) {
         Write-Host "[$Label] mem below 8GB, skip"
         return 'SKIPPED'
@@ -143,6 +159,7 @@ function Run-Guarded {
         $ErrorActionPreference='SilentlyContinue'
         Write-Host "[$Label] exit code: $($child.ExitCode) (log: $taskLog)"
         Write-Host "=== $Label done: $(Get-Date -Format HH:mm:ss)"
+        Update-Heartbeat
         Start-Sleep -Seconds 60
         if ($null -eq $child.ExitCode) { return 0 } else { return $child.ExitCode }
     }
@@ -151,6 +168,7 @@ function Run-Guarded {
     # FIX 2026-08-28: 记录退出码，秒退/失败不再伪装成 done
     Write-Host "[$Label] exit code: $LASTEXITCODE (log: $taskLog)"
     Write-Host "=== $Label done: $(Get-Date -Format HH:mm:ss)"
+    Update-Heartbeat
     Start-Sleep -Seconds 60
     # P3: 退出码上抛（null 兜底 0——纯 PS 命令不设 $LASTEXITCODE）
     if ($null -eq $LASTEXITCODE) { return 0 } else { return $LASTEXITCODE }

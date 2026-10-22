@@ -179,6 +179,7 @@
 | `crates/pks-datafusion/src/check_estimated_rows_table_fn.rs` | PG 回归辅助表函数 `check_estimated_rows`（plan63 批 E：SQL→(estimated, actual) 单行对拍，pg-regress 扩展统计验证用） |
 | `crates/pks-datafusion/src/pg_json_agg.rs` | PG `json_object_agg` / `jsonb_object_agg` 聚合 UDAF（plan65 S13：插入序、NULL key 跳过、json/jsonb 双输出格式、DISTINCT 自去重） |
 | `crates/pks-datafusion/src/pg_row_json.rs` | 子查询别名复合行的 JSON 聚合 UDAF（plan65 S14：`pks_json[b]_agg_named`——列名清单 + 逐列值组对象数组，json 紧凑 / jsonb 空格） |
+| `crates/pks-datafusion/src/pg_sequence_parameters_table_fn.rs` | PG 表函数 `pg_sequence_parameters(regclass)`（plan65 序列批，2026-10-22：按序列 OID 返回单行参数 start/min/max/increment/cycle/cache/类型 OID；数据源 `PksDb.sequences` 与 `pg_sequences` 视图同源，序列不存在报 PG 原文 `relation "x" does not exist`） |
 
 ### feature crate 一览（一行一 crate）
 
