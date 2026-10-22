@@ -16,7 +16,7 @@
 # 族：date 族（DATE_TBL + DIFF_DATE_BOUNDARY）（75 对）
 # 来源：corpus/pg-regress-slt-norm/date.slt；DIFF_DATE_BOUNDARY 为构造表
 # 行域：源行 + 构造 NULL 行；BC 行与无效历法日期 '1997-02-29' 剔除（BATCH-104 §二）；等值类恢复（§一 折叠修复 + §一·B DF 值槽修复）；范围类恢复（S9 2026-10-22：FilterOp Str* 字符串范围变体字典序承载，retire_when 兑现，见 BATCH-104 §一）；构造边界表覆盖负日序/纪元零点/闰世纪/重复值/远期
-# 生成器：scripts/slt_dualpath_gen.py v3 (2026-10-22, plan66 S9——bool 族 + date 范围类恢复)
+# 生成器：scripts/slt_dualpath_gen.py v4 (2026-10-23, plan66 S10——text 范围类 + decimal/timestamp 两族)
 
 statement ok
 CREATE TABLE DATE_TBL (f1 date)

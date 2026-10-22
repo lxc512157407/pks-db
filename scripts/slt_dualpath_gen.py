@@ -50,7 +50,7 @@ NORM_DIR = ROOT / "corpus" / "pg-regress-slt-norm"
 OUT_DIR = ROOT / "corpus" / "pks-native" / "differential"
 
 PAIRS_PER_FAMILY = 75
-GEN_VERSION = "v3 (2026-10-22, plan66 S9——bool 族 + date 范围类恢复)"
+GEN_VERSION = "v4 (2026-10-23, plan66 S10——text 范围类 + decimal/timestamp 两族)"
 
 Row = tuple
 Matcher = Callable[[Row], bool]
@@ -226,6 +226,9 @@ def sql_literal(v, typ: str) -> str:
         return str(int(v))
     if typ == "float":
         return float_lit(v)
+    if typ == "decimal":
+        # 两位小数定长字面量（与 DECIMAL(10,2) 存储 scale 对齐；S10）
+        return f"{float(v):.2f}"
     if typ == "bool":
         return "TRUE" if v else "FALSE"
     return "'" + str(v).replace("'", "''") + "'"
@@ -251,6 +254,9 @@ def render_value(v, typ: str) -> str:
         return str(int(v))
     if typ == "float":
         return render_float(v)
+    if typ == "decimal":
+        # 两位小数定长渲染（DECIMAL(10,2)；A/B 两侧探针实锤同为 "0.25" 形态）
+        return f"{float(v):.2f}"
     if typ == "bool":
         # 本 runner 的布尔渲染口径：SQLite 语义 1/0（pairs_v3/v4 同口径）
         return "1" if v else "0"
@@ -486,6 +492,67 @@ def build_date_tables() -> list[TableSpec]:
     ]
 
 
+def build_decimal_tables() -> list[TableSpec]:
+    """decimal 族（plan66 S10）：构造 DECIMAL(10,2) 夹具。
+
+    值域取二元精确两位小数（0.25/0.50/1.25/2.50/5.00/10.00）——f64 精确
+    表示，等值/范围字面量与存储 scale 2 对齐；探针实锤 A（storage）与
+    B（DF）两侧渲染同为 "0.25" 形态、range/eq/between 计数一致。
+    """
+    rows = [
+        (1, 0.25),
+        (2, 0.50),
+        (3, 1.25),
+        (4, 2.50),
+        (5, 5.00),
+        (6, 10.00),
+        (7, 0.25),   # 重复值：eq/IN 应 2 行命中
+        (8, None),
+    ]
+    return [
+        TableSpec(
+            "DIFF_DEC",
+            ["id", "f1"],
+            ["int", "decimal"],
+            "CREATE TABLE DIFF_DEC(id BIGINT PRIMARY KEY, f1 DECIMAL(10,2))",
+            rows,
+            "构造表（decimal 两位小数二元精确域；oracle 同行域求值）",
+            note="重复值 0.25（eq/IN 多行命中）；末行 NULL 为构造行",
+        ),
+    ]
+
+
+def build_timestamp_tables() -> list[TableSpec]:
+    """timestamp 族（plan66 S10）：构造夹具，时间列**仅入 WHERE 不投影**。
+
+    探针实锤（2026-10-23）：A 面 storage 渲染 "1996-02-28 00:00:00"（空格
+    分隔），B 面 DF 渲染 "1996-02-28T00:00:00"（T 分隔）——投影时间列会
+    造双通道渲染假红；故投影 id（整数），时间列只承载过滤语义对拍。
+    ISO 定长串字典序 = 时序（同日不同时刻/闰日/远期边界可判定）。
+    """
+    rows = [
+        (1, "1970-01-01 00:00:00"),   # 纪元零点
+        (2, "1996-02-28 00:00:00"),
+        (3, "1996-02-28 23:59:59"),   # 同日不同时刻
+        (4, "1996-02-29 00:00:00"),   # 闰日
+        (5, "1997-03-01 00:00:00"),
+        (6, "2262-04-11 23:47:16"),   # 远期边界（PG timestamp 上限域）
+        (7, "1996-02-28 00:00:00"),   # 重复值
+        (8, None),
+    ]
+    return [
+        TableSpec(
+            "DIFF_TS",
+            ["id"],
+            ["int", "timestamp"],
+            "CREATE TABLE DIFF_TS(id BIGINT PRIMARY KEY, f1 TIMESTAMP)",
+            rows,
+            "构造表（timestamp 过滤域：纪元零点/闰日/同日不同时刻/重复值/远期；oracle 同行域求值）",
+            note="时间列仅入 WHERE（渲染面 A/B 分叉，探针实锤）；重复值 1996-02-28 00:00:00；末行 NULL 为构造行",
+        ),
+    ]
+
+
 def build_float_tables() -> list[TableSpec]:
     creates, inserts = load_source(NORM_DIR / "00_test_setup.slt")
     f4_creates, f4_inserts = load_source(NORM_DIR / "float4.slt")
@@ -556,6 +623,14 @@ def build_float_tables() -> list[TableSpec]:
 
 def _nonnull(vals: list) -> list:
     return sorted({v for v in vals if v is not None})
+
+
+def _ascii_domain(vals: list) -> bool:
+    """范围谓词 ASCII 门（plan66 S10）：字符串范围 oracle 用字节序；非 ASCII
+    值在 PG 默认 en_US 排序下字节序 ≠ 语言序，oracle 有歧义——非 ASCII 行域
+    不生成范围类谓词（宁缺毋滥）。本引擎无 collation 层，DSQP/DF 同为字节序，
+    ASCII 域上字节序 = C locale = en_US 一致序。"""
+    return all(v is None or v.isascii() for v in vals)
 
 
 def _int_uniq(spec: TableSpec, col: int = 0) -> list[int]:
@@ -690,9 +765,36 @@ def pred_stream_text(spec: TableSpec) -> Iterator[Predicate]:
                lambda r, a=a, b=b: r[0] in (a, b), f"in ({a!r},{b!r})")
         yield (f"{c} NOT IN ({sql_literal(a, 'text')})",
                lambda r, a=a: r[0] is not None and r[0] != a, f"not in ({a!r})")
-        # 范围 lt / and 区间——BATCH-104 §一 二修裁剪：DSQP FilterOp 范围
-        # 算子 f64 单态无字符串字典序承载（A 面 0 行 / B 面 DF 正确），
-        # 修复后恢复，见 docs/audit/BATCH-104.md §一。
+        # 范围类恢复（plan66 S10，BATCH-104 §一 retire_when 兑现）：FilterOp
+        # Str* 字符串范围变体已落地（S9），文本列 lt/le/gt/ge/BETWEEN/AND 区间
+        # 走字典序。**collation 语义声明**：本引擎无 collation 层，DSQP
+        # （Rust String Ord）与 DF（Arrow UTF-8 字节序）同为字节序；语料
+        # 行域经 ASCII 门守卫（非 ASCII 值不生成范围谓词）——ASCII 域上
+        # 字节序 = C locale，与 PG 默认 en_US 排序在 ASCII 上一致，oracle
+        # 无歧义。retire_when：引擎引入 collation 支持时重评审。
+        if _ascii_domain([r[0] for r in spec.rows]):
+            if len(uniq) >= 2:
+                lo, hi = sorted((uniq[0], uniq[-1]))
+                yield (f"{c} < {sql_literal(hi, 'text')}",
+                       lambda r, hi=hi: r[0] is not None and r[0] < hi, f"lt {hi!r}")
+                yield (f"{c} <= {sql_literal(lo, 'text')}",
+                       lambda r, lo=lo: r[0] is not None and r[0] <= lo, f"le {lo!r}")
+                yield (f"{c} > {sql_literal(lo, 'text')}",
+                       lambda r, lo=lo: r[0] is not None and r[0] > lo, f"gt {lo!r}")
+                yield (f"{c} >= {sql_literal(hi, 'text')}",
+                       lambda r, hi=hi: r[0] is not None and r[0] >= hi, f"ge {hi!r}")
+                yield (f"{c} BETWEEN {sql_literal(lo, 'text')} AND {sql_literal(hi, 'text')}",
+                       lambda r, lo=lo, hi=hi: r[0] is not None and lo <= r[0] <= hi,
+                       f"between {lo!r}..{hi!r}")
+                yield (f"{c} NOT BETWEEN {sql_literal(lo, 'text')} AND {sql_literal(hi, 'text')}",
+                       lambda r, lo=lo, hi=hi: r[0] is not None and not (lo <= r[0] <= hi),
+                       f"not between {lo!r}..{hi!r}")
+                yield (f"{c} >= {sql_literal(lo, 'text')} AND {c} <= {sql_literal(hi, 'text')}",
+                       lambda r, lo=lo, hi=hi: r[0] is not None and lo <= r[0] <= hi,
+                       f"and 区间 {lo!r}..{hi!r}")
+            yield (f"{c} < 'zzzz'", lambda r: r[0] is not None and r[0] < "zzzz",
+                   "lt miss 'zzzz'（全命中非 NULL）")
+            yield (f"{c} > 'zzzz'", lambda r: False, "gt miss 'zzzz'（恒空集）")
         yield (f"{c} = {sql_literal(a, 'text')} OR {c} = {sql_literal(b, 'text')}",
                lambda r, a=a, b=b: r[0] in (a, b), "or 析取")
     # 扩面模板（保证每表流长 ≥30：三表轮转可达 75 对）
@@ -714,9 +816,6 @@ def pred_stream_text(spec: TableSpec) -> Iterator[Predicate]:
         yield (f"{c} = {sql_literal(uniq[0], 'text')} OR {c} = {sql_literal(uniq[1], 'text')}"
                f" OR {c} = {sql_literal(uniq[-1], 'text')}",
                lambda r, picks=picks: r[0] in picks, "or 三支析取")
-    if len(uniq) >= 2:
-        # ge 域下界 / gt 域中值——BATCH-104 §一 二修裁剪（字符串范围，同上）。
-        pass
     yield (f"{c} IS NULL", lambda r: r[0] is None, "is null（构造 NULL 行）")
     yield (f"{c} IS NOT NULL", lambda r: r[0] is not None, "is not null")
     yield (None, lambda r: True, "no where 全表投影")
@@ -899,6 +998,127 @@ def pred_stream_date(spec: TableSpec) -> Iterator[Predicate]:
     yield (None, lambda r: True, "no where 全表投影")
 
 
+def pred_stream_decimal(spec: TableSpec) -> Iterator[Predicate]:
+    """decimal 族谓词流（plan66 S10）：两位小数二元精确域，全类谓词。
+
+    字面量统一两位小数形态（0.50 而非 0.5）——与存储 scale 2 对齐；
+    探针实锤 f64 等值/范围/区间在 A/B 两侧计数一致。
+    """
+    c = "f1"
+    uniq = _nonnull([r[1] for r in spec.rows])
+    lit = lambda v: f"{float(v):.2f}"  # noqa: E731
+
+    def hit(r, f):
+        return r[1] is not None and f(r[1])
+
+    for v in uniq:
+        yield (f"{c} = {lit(v)}", lambda r, v=v: hit(r, lambda x: x == v), f"eq {lit(v)}")
+    for m in (1.00, 99.99):
+        yield (f"{c} = {lit(m)}", lambda r, m=m: hit(r, lambda x: x == m), f"eq miss {lit(m)}")
+    for v in uniq:
+        yield (f"{c} <> {lit(v)}", lambda r, v=v: hit(r, lambda x: x != v), f"ne {lit(v)}")
+    yield (f"{c} <> 99.99", lambda r: hit(r, lambda x: x != 99.99), "ne miss 99.99")
+    yield (f"{c} IN (0.25, 10.00)",
+           lambda r: hit(r, lambda x: x in (0.25, 10.00)), "in 两端")
+    yield (f"{c} IN (0.50, 1.25, 5.00)",
+           lambda r: hit(r, lambda x: x in (0.50, 1.25, 5.00)), "in 三选")
+    yield (f"{c} IN (99.00, 98.00)", lambda r: hit(r, lambda x: x in (99.00, 98.00)),
+           "in 全 miss")
+    yield (f"{c} NOT IN (0.25)", lambda r: hit(r, lambda x: x != 0.25), "not in 0.25")
+    yield (f"{c} NOT IN (0.25, 0.50)", lambda r: hit(r, lambda x: x not in (0.25, 0.50)),
+           "not in 对")
+    for v in uniq:
+        vv = lit(v)
+        yield (f"{c} < {vv}", lambda r, v=v: hit(r, lambda x: x < v), f"lt {vv}")
+        yield (f"{c} <= {vv}", lambda r, v=v: hit(r, lambda x: x <= v), f"le {vv}")
+        yield (f"{c} > {vv}", lambda r, v=v: hit(r, lambda x: x > v), f"gt {vv}")
+        yield (f"{c} >= {vv}", lambda r, v=v: hit(r, lambda x: x >= v), f"ge {vv}")
+    yield (f"{c} < 0.10", lambda r: hit(r, lambda x: x < 0.10), "lt miss 0.10")
+    yield (f"{c} >= 99.00", lambda r: hit(r, lambda x: x >= 99.00), "ge miss 99.00")
+    for lo, hi in ((0.25, 1.25), (0.50, 2.50), (1.25, 5.00), (2.50, 10.00)):
+        yield (f"{c} BETWEEN {lit(lo)} AND {lit(hi)}",
+               lambda r, lo=lo, hi=hi: hit(r, lambda x: lo <= x <= hi),
+               f"between {lit(lo)}..{lit(hi)}")
+        yield (f"{c} NOT BETWEEN {lit(lo)} AND {lit(hi)}",
+               lambda r, lo=lo, hi=hi: hit(r, lambda x: not (lo <= x <= hi)),
+               f"not between {lit(lo)}..{lit(hi)}")
+        yield (f"{c} >= {lit(lo)} AND {c} <= {lit(hi)}",
+               lambda r, lo=lo, hi=hi: hit(r, lambda x: lo <= x <= hi),
+               f"and 区间 {lit(lo)}..{lit(hi)}")
+    yield (f"{c} BETWEEN 0.10 AND 99.00",
+           lambda r: hit(r, lambda x: 0.10 <= x <= 99.00), "between 全域")
+    yield (f"{c} BETWEEN 2.00 AND 1.00", lambda r: False, "between 矛盾区间恒空集")
+    yield (f"{c} = 0.25 OR {c} = 10.00",
+           lambda r: hit(r, lambda x: x in (0.25, 10.00)), "or 析取两端")
+    yield (f"{c} = 0.50 OR {c} = 1.25 OR {c} = 2.50",
+           lambda r: hit(r, lambda x: x in (0.50, 1.25, 2.50)), "or 三支")
+    yield (f"{c} IS NULL", lambda r: r[1] is None, "is null（构造 NULL 行）")
+    yield (f"{c} IS NOT NULL", lambda r: r[1] is not None, "is not null")
+    yield (None, lambda r: True, "no where 全表投影")
+
+
+def pred_stream_timestamp(spec: TableSpec) -> Iterator[Predicate]:
+    """timestamp 族谓词流（plan66 S10）：时间列仅入 WHERE，投影 id。
+
+    ISO 定长串字典序 = 时序（等值/范围/区间均可用串比较求值）；
+    字面量带引号（storage 渲染空格格式，BATCH 探针实锤）。
+    """
+    c = "f1"
+    uniq = _nonnull([r[1] for r in spec.rows])
+
+    def hit(r, f):
+        return r[1] is not None and f(r[1])
+
+    for v in uniq:
+        yield (f"{c} = '{v}'", lambda r, v=v: hit(r, lambda x: x == v), f"eq {v}")
+    for m in ("1900-01-01 00:00:00", "2199-12-31 23:59:59"):
+        yield (f"{c} = '{m}'", lambda r, m=m: hit(r, lambda x: x == m), f"eq miss {m}")
+    for v in uniq:
+        yield (f"{c} <> '{v}'", lambda r, v=v: hit(r, lambda x: x != v), f"ne {v}")
+    yield (f"{c} <> '1900-01-01 00:00:00'",
+           lambda r: hit(r, lambda x: x != "1900-01-01 00:00:00"), "ne miss 1900")
+    yield (f"{c} IN ('1996-02-28 00:00:00', '2262-04-11 23:47:16')",
+           lambda r: hit(r, lambda x: x in ("1996-02-28 00:00:00", "2262-04-11 23:47:16")),
+           "in 重复值+远期")
+    yield (f"{c} NOT IN ('1970-01-01 00:00:00')",
+           lambda r: hit(r, lambda x: x != "1970-01-01 00:00:00"), "not in 纪元")
+    for v in uniq:
+        yield (f"{c} < '{v}'", lambda r, v=v: hit(r, lambda x: x < v), f"lt {v}")
+        yield (f"{c} <= '{v}'", lambda r, v=v: hit(r, lambda x: x <= v), f"le {v}")
+        yield (f"{c} > '{v}'", lambda r, v=v: hit(r, lambda x: x > v), f"gt {v}")
+        yield (f"{c} >= '{v}'", lambda r, v=v: hit(r, lambda x: x >= v), f"ge {v}")
+    yield (f"{c} < '1900-01-01 00:00:00'",
+           lambda r: hit(r, lambda x: x < "1900-01-01 00:00:00"), "lt miss 1900")
+    yield (f"{c} >= '2199-12-31 23:59:59'",
+           lambda r: hit(r, lambda x: x >= "2199-12-31 23:59:59"), "ge miss 2199")
+    for lo, hi in (
+        ("1970-01-01 00:00:00", "1996-02-29 00:00:00"),
+        ("1996-02-28 00:00:00", "1996-02-28 23:59:59"),
+        ("1996-02-29 00:00:00", "1997-03-01 00:00:00"),
+        ("1996-02-28 00:00:00", "2262-04-11 23:47:16"),
+    ):
+        yield (f"{c} BETWEEN '{lo}' AND '{hi}'",
+               lambda r, lo=lo, hi=hi: hit(r, lambda x: lo <= x <= hi),
+               f"between {lo}..{hi}")
+        yield (f"{c} NOT BETWEEN '{lo}' AND '{hi}'",
+               lambda r, lo=lo, hi=hi: hit(r, lambda x: not (lo <= x <= hi)),
+               f"not between {lo}..{hi}")
+        yield (f"{c} >= '{lo}' AND {c} <= '{hi}'",
+               lambda r, lo=lo, hi=hi: hit(r, lambda x: lo <= x <= hi),
+               f"and 区间 {lo}..{hi}")
+    yield (f"{c} BETWEEN '1970-01-01 00:00:00' AND '2262-04-11 23:47:16'",
+           lambda r: hit(r, lambda x: "1970-01-01 00:00:00" <= x <= "2262-04-11 23:47:16"),
+           "between 全域")
+    yield (f"{c} BETWEEN '2000-01-01 00:00:00' AND '1990-01-01 00:00:00'",
+           lambda r: False, "between 矛盾区间恒空集")
+    yield (f"{c} = '1996-02-28 00:00:00' OR {c} = '1970-01-01 00:00:00'",
+           lambda r: hit(r, lambda x: x in ("1996-02-28 00:00:00", "1970-01-01 00:00:00")),
+           "or 析取重复值+纪元")
+    yield (f"{c} IS NULL", lambda r: r[1] is None, "is null（构造 NULL 行）")
+    yield (f"{c} IS NOT NULL", lambda r: r[1] is not None, "is not null")
+    yield (None, lambda r: True, "no where 全表投影")
+
+
 def pred_stream_float(spec: TableSpec) -> Iterator[Predicate]:
     c = spec.cols[0]
     uniq = _nonnull([r[0] for r in spec.rows])
@@ -1065,7 +1285,8 @@ def assemble(
                 proj_idx = [spec.cols.index(c) for c in proj]
                 lines = render_lines(spec, hit, proj_idx)
                 type_str = "".join(
-                    {"int": "I", "text": "T", "date": "T", "float": "R", "bool": "I"}[spec.types[i]] for i in proj_idx
+                    {"int": "I", "text": "T", "date": "T", "float": "R", "bool": "I",
+                     "decimal": "R", "timestamp": "T"}[spec.types[i]] for i in proj_idx
                 )
                 shapes = available_shapes(spec, proj, lines)
                 shape = shapes[len(pairs) % len(shapes)]
@@ -1107,7 +1328,7 @@ FAMILY_META = {
         "file": "diff_text.slt",
         "title": "text 族（TEXT/VARCHAR/构造字符串域）",
         "sources": "corpus/pg-regress-slt-norm/00_test_setup.slt",
-        "notes": "源行 + 构造 NULL 行；VARCHAR 尾空格源行剔除；DIFF_TEXT_TBL 为构造表",
+        "notes": "源行 + 构造 NULL 行；VARCHAR 尾空格源行剔除；DIFF_TEXT_TBL 为构造表；范围类恢复（S10 2026-10-23：Str* 字典序 + ASCII 门守卫——非 ASCII 行域不生成范围谓词，collation 歧义宁缺毋滥；retire_when 引擎引入 collation）",
     },
     "date": {
         "file": "diff_date.slt",
@@ -1126,6 +1347,18 @@ FAMILY_META = {
         "title": "float 族（二元精确值域）",
         "sources": "corpus/pg-regress-slt-norm/00_test_setup.slt（FLOAT8_TBL）; corpus/pg-regress-slt-norm/float4.slt（FLOAT4_TBL）",
         "notes": "源表仅 0.0 行可断言；float4 溢出字面量行剔除（'10e70' 静默存 0.0，BATCH-104 §三）；DIFF_DYADIC8/4 为构造的二元精确表（k/2^m，spec §1.4 例外三）；构造 NULL 行",
+    },
+    "decimal": {
+        "file": "diff_decimal.slt",
+        "title": "decimal 族（DECIMAL(10,2) 两位小数二元精确域）",
+        "sources": "构造表 DIFF_DEC（0.25/0.50/1.25/2.50/5.00/10.00 + 重复 0.25 + NULL）",
+        "notes": "构造行；值域 f64 二元精确、字面量两位小数与 scale 对齐（S10 探针实锤 A/B 渲染同为 '0.25' 形态）；末行 NULL 为构造行",
+    },
+    "timestamp": {
+        "file": "diff_timestamp.slt",
+        "title": "timestamp 族（时间过滤域，时间列仅入 WHERE）",
+        "sources": "构造表 DIFF_TS（纪元零点/同日不同时刻/闰日/重复值/远期 2262 边界 + NULL）",
+        "notes": "构造行；时间列不投影（渲染面 A 空格 vs B 'T' 分叉，S10 探针实锤——投影 id 整数对拍）；ISO 定长串字典序 = 时序；末行 NULL 为构造行",
     },
 }
 
@@ -1368,6 +1601,26 @@ def selftest() -> None:
     # NULL）≥70 条唯一 WHERE；实表 15/10 唯一值分别产更多，两表轮转 ≥75 对。
     assert len(set(d_wheres)) >= 70, f"date 流长不足: {len(set(d_wheres))}"
 
+    # 10. text 谓词流范围类恢复（plan66 S10）：ASCII 域生成 lt/le/gt/ge/
+    #     BETWEEN/AND 区间；非 ASCII 域整类不生成（collation 歧义守卫）。
+    t_spec = TableSpec(
+        "ST_T", ["f1"], ["text"], "CREATE TABLE ST_T(f1 text)",
+        [("alpha",), ("beta",), ("gamma",), ("delta",), (None,)], "selftest",
+    )
+    t_wheres = [w for (w, _m, _n) in pred_stream_text(t_spec) if w]
+    assert any("BETWEEN" in w for w in t_wheres), t_wheres
+    assert any(" < '" in w for w in t_wheres), t_wheres
+    assert any(" >= '" in w and " AND f1 <= '" in w for w in t_wheres), t_wheres
+    # 非 ASCII 域：范围类不出现（ASCII 门）
+    na_spec = TableSpec(
+        "ST_NA", ["f1"], ["text"], "CREATE TABLE ST_NA(f1 text)",
+        [("甲",), ("乙",), (None,)], "selftest",
+    )
+    na_wheres = [w for (w, _m, _n) in pred_stream_text(na_spec) if w]
+    assert not any((" < '" in w or " <= '" in w or " > '" in w or " >= '" in w
+                   or "BETWEEN" in w) for w in na_wheres), na_wheres
+    assert _ascii_domain(["alpha", None, "beta"]) and not _ascii_domain(["甲", None])
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # main
@@ -1391,6 +1644,12 @@ def gen_family(fam: str, target: int) -> tuple[list[Pair], list[TableSpec], dict
     elif fam == "float":
         specs = build_float_tables()
         fns = [pred_stream_float_src, pred_stream_float_src, pred_stream_float, pred_stream_float]
+    elif fam == "decimal":
+        specs = build_decimal_tables()
+        fns = [pred_stream_decimal] * len(specs)
+    elif fam == "timestamp":
+        specs = build_timestamp_tables()
+        fns = [pred_stream_timestamp] * len(specs)
     else:
         raise ValueError(fam)
     pairs = assemble(fam, specs, fns, target, stats)
@@ -1419,13 +1678,18 @@ def main() -> int:
     all_ok = True
     total = 0
     outputs: dict[str, str] = {}
-    # 五族（S7 扩面：bool 族入列）。目标按族可配：bool 语义域仅
-    # {TRUE,FALSE,NULL} 三值，30 个谓词形态类已穷尽（等值/不等/IS 族/IN 族/
+    # 七族（S7 bool / S10 decimal+timestamp 扩面）。目标按族可配：bool 语义域
+    # 仅 {TRUE,FALSE,NULL} 三值，30 个谓词形态类已穷尽（等值/不等/IS 族/IN 族/
     # 复合/矛盾/三值面），每表 30 对两表轮转 = 60 对——不注水凑 75。
+    # decimal(65)/timestamp(61) 单表夹具谓词流长度即形态类总数（全类已覆盖：
+    # eq/ne/in/nin/lt/le/gt/ge/between/nbetween/and 区间/or/is-null/no-where），
+    # target 按流长配——同谓词配不同 B 形态已由 assemble 内 shape 轮转覆盖，
+    # 不注水重复对（S10 实测流耗尽后按实际配额）。
     family_targets = {"int": args.target, "text": args.target, "date": args.target,
-                      "bool": min(args.target, 30), "float": args.target}
+                      "bool": min(args.target, 30), "float": args.target,
+                      "decimal": min(args.target, 65), "timestamp": min(args.target, 61)}
 
-    for fam in ("int", "text", "date", "bool", "float"):
+    for fam in ("int", "text", "date", "bool", "float", "decimal", "timestamp"):
         tgt = family_targets[fam]
         pairs, specs, stats = gen_family(fam, tgt)
         text = emit_file(fam, pairs, specs)

@@ -680,10 +680,13 @@ fn eval_filter_op_type_array_false() {
 
 #[test]
 fn eval_filter_op_ne_with_null_semantics() {
-    // Ne 的语义：!v.eq_json(ev)，即使 v 是 null 也按 eq_json 逻辑
+    // SQL 三值逻辑（plan66 S10 差分 decimal 族实锤修复）：NULL <> x =
+    // UNKNOWN → 行排除。旧 Mongo 风格 `Null Ne 1 = true`（!eq_json 对 NULL
+    // 取反恒真）会把 ne 谓词静默放行全部 NULL 行（fail-open，diff_decimal
+    // ne 类 16 条全表返回实锚）。
     let val = CompactValue::Null;
     assert!(!eval_filter_op(&val, &FilterOp::Ne(json!(null))), "Null Ne null 应 false");
-    assert!(eval_filter_op(&val, &FilterOp::Ne(json!(1))), "Null Ne 1 应 true");
+    assert!(!eval_filter_op(&val, &FilterOp::Ne(json!(1))), "Null Ne 1 应 false（SQL UNKNOWN）");
 }
 
 #[test]

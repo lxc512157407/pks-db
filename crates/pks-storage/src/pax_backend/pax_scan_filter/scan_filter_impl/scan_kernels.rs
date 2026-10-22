@@ -95,9 +95,18 @@ impl super::PaxTable {
 
         let matched = simd_filter_i64(&block.columns[col_idx], target, cmp);
         let out_names = proj.map(|p| &p.field_names_arc).unwrap_or(field_names_arc);
+        // SQL 三值逻辑（plan66 S10 差分 decimal 族实锤）：SIMD 路径读 typed
+        // buffer 不看 null_bitmap——NULL 行是占位值（如 0），Eq 恒 false 天然
+        // 排除，但 **Ne 对任意占位值恒真** → NULL 行被 `<>` 静默放行（diff_
+        // decimal ne 类 16 条全表返回实锚）。收尾统一按 null_bitmap 剔除 NULL
+        // 行（SQL：NULL 与任何值比较均 UNKNOWN → 排除）。
+        let nulls = &block.columns[col_idx].null_bitmap;
         let mut rows = Vec::new();
         for offset in matched {
-            if offset >= block.row_count || block.deleted[offset] {
+            if offset >= block.row_count
+                || block.deleted[offset]
+                || nulls.get(offset).copied().unwrap_or(false)
+            {
                 continue;
             }
             rows.push(Row {

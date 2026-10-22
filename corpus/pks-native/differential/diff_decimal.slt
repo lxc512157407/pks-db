@@ -1,0 +1,1176 @@
+# ---
+# id: pks-native/differential/decimal
+# anchors:
+#   - plan66 S1（A1 双通道差分轨道）
+#   - tests/dualpath_route_pin_tests.rs（路由 pin 复验）
+# retire_when: router 仲裁（is_complex_statement / translate_statement_to_dsqp）
+#   语义变更、或源语料行域变更时，重跑生成器并复核 pin；BATCH-104 的行域/谓词类
+#   裁剪项随修复恢复（docs/audit/BATCH-104.md）
+# notes: 生成产物，勿手改——再生成：py scripts/slt_dualpath_gen.py
+# ---
+# oracle: 行数据 = 源语料（PG upstream 保真转换）；期望值 = 谓词在行域上的
+#   三值逻辑求值（变换推导，spec §4.4；不跑引擎取输出）。每对 = A 记录（裸投影
+#   → DSQP 快路径）+ B 记录（CTE/派生表/DISTINCT/表达式别名 → DataFusion 兜底），
+#   两侧共享同一期望块：双通道必须同时命中外部真值，任一侧漂移即 red。
+# route pin: 每条 query 前 `# route:` 行声明预期路由；记录级复验见 anchors。
+# 族：decimal 族（DECIMAL(10,2) 两位小数二元精确域）（65 对）
+# 来源：构造表 DIFF_DEC（0.25/0.50/1.25/2.50/5.00/10.00 + 重复 0.25 + NULL）
+# 行域：构造行；值域 f64 二元精确、字面量两位小数与 scale 对齐（S10 探针实锤 A/B 渲染同为 '0.25' 形态）；末行 NULL 为构造行
+# 生成器：scripts/slt_dualpath_gen.py v4 (2026-10-23, plan66 S10——text 范围类 + decimal/timestamp 两族)
+
+statement ok
+CREATE TABLE DIFF_DEC(id BIGINT PRIMARY KEY, f1 DECIMAL(10,2))
+
+statement ok
+INSERT INTO DIFF_DEC VALUES (1, 0.25), (2, 0.50), (3, 1.25), (4, 2.50), (5, 5.00), (6, 10.00), (7, 0.25), (8, NULL)
+
+# pair decimal-001 table=DIFF_DEC pred=eq 0.25 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 = 0.25
+----
+1 0.25
+7 0.25
+
+# route: b=df shape=cte
+query IR rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT id, f1 FROM g WHERE f1 = 0.25
+----
+1 0.25
+7 0.25
+
+# pair decimal-002 table=DIFF_DEC pred=eq 0.50 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 = 0.50
+----
+0.50
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 = 0.50
+----
+0.50
+
+# pair decimal-003 table=DIFF_DEC pred=eq 1.25 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 = 1.25
+----
+3 1.25
+
+# route: b=df shape=distinct
+query IR rowsort
+SELECT DISTINCT id, f1 FROM DIFF_DEC WHERE f1 = 1.25
+----
+3 1.25
+
+# pair decimal-004 table=DIFF_DEC pred=eq 2.50 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 = 2.50
+----
+2.50
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT f1 FROM g WHERE f1 = 2.50
+----
+2.50
+
+# pair decimal-005 table=DIFF_DEC pred=eq 5.00 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 = 5.00
+----
+5 5.00
+
+# route: b=df shape=derived
+query IR rowsort
+SELECT id, f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 = 5.00
+----
+5 5.00
+
+# pair decimal-006 table=DIFF_DEC pred=eq 10.00 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 = 10.00
+----
+10.00
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DEC WHERE f1 = 10.00
+----
+10.00
+
+# pair decimal-007 table=DIFF_DEC pred=eq miss 1.00 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 = 1.00
+----
+
+# route: b=df shape=cte
+query IR rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT id, f1 FROM g WHERE f1 = 1.00
+----
+
+# pair decimal-008 table=DIFF_DEC pred=eq miss 99.99 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 = 99.99
+----
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 = 99.99
+----
+
+# pair decimal-009 table=DIFF_DEC pred=ne 0.25 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 <> 0.25
+----
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+
+# route: b=df shape=distinct
+query IR rowsort
+SELECT DISTINCT id, f1 FROM DIFF_DEC WHERE f1 <> 0.25
+----
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+
+# pair decimal-010 table=DIFF_DEC pred=ne 0.50 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 <> 0.50
+----
+0.25
+1.25
+2.50
+5.00
+10.00
+0.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 <> 0.50
+----
+0.25
+1.25
+2.50
+5.00
+10.00
+0.25
+
+# pair decimal-011 table=DIFF_DEC pred=ne 1.25 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 <> 1.25
+----
+1 0.25
+2 0.50
+4 2.50
+5 5.00
+6 10.00
+7 0.25
+
+# route: b=df shape=derived
+query IR rowsort
+SELECT id, f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 <> 1.25
+----
+1 0.25
+2 0.50
+4 2.50
+5 5.00
+6 10.00
+7 0.25
+
+# pair decimal-012 table=DIFF_DEC pred=ne 2.50 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 <> 2.50
+----
+0.25
+0.50
+1.25
+5.00
+10.00
+0.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 <> 2.50
+----
+0.25
+0.50
+1.25
+5.00
+10.00
+0.25
+
+# pair decimal-013 table=DIFF_DEC pred=ne 5.00 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 <> 5.00
+----
+1 0.25
+2 0.50
+3 1.25
+4 2.50
+6 10.00
+7 0.25
+
+# route: b=df shape=cte
+query IR rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT id, f1 FROM g WHERE f1 <> 5.00
+----
+1 0.25
+2 0.50
+3 1.25
+4 2.50
+6 10.00
+7 0.25
+
+# pair decimal-014 table=DIFF_DEC pred=ne 10.00 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 <> 10.00
+----
+0.25
+0.50
+1.25
+2.50
+5.00
+0.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 <> 10.00
+----
+0.25
+0.50
+1.25
+2.50
+5.00
+0.25
+
+# pair decimal-015 table=DIFF_DEC pred=ne miss 99.99 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 <> 99.99
+----
+1 0.25
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+7 0.25
+
+# route: b=df shape=distinct
+query IR rowsort
+SELECT DISTINCT id, f1 FROM DIFF_DEC WHERE f1 <> 99.99
+----
+1 0.25
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+7 0.25
+
+# pair decimal-016 table=DIFF_DEC pred=in 两端 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 IN (0.25, 10.00)
+----
+0.25
+10.00
+0.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 IN (0.25, 10.00)
+----
+0.25
+10.00
+0.25
+
+# pair decimal-017 table=DIFF_DEC pred=in 三选 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 IN (0.50, 1.25, 5.00)
+----
+2 0.50
+3 1.25
+5 5.00
+
+# route: b=df shape=derived
+query IR rowsort
+SELECT id, f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 IN (0.50, 1.25, 5.00)
+----
+2 0.50
+3 1.25
+5 5.00
+
+# pair decimal-018 table=DIFF_DEC pred=in 全 miss oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 IN (99.00, 98.00)
+----
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DEC WHERE f1 IN (99.00, 98.00)
+----
+
+# pair decimal-019 table=DIFF_DEC pred=not in 0.25 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 NOT IN (0.25)
+----
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+
+# route: b=df shape=cte
+query IR rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT id, f1 FROM g WHERE f1 NOT IN (0.25)
+----
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+
+# pair decimal-020 table=DIFF_DEC pred=not in 对 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 NOT IN (0.25, 0.50)
+----
+1.25
+2.50
+5.00
+10.00
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 NOT IN (0.25, 0.50)
+----
+1.25
+2.50
+5.00
+10.00
+
+# pair decimal-021 table=DIFF_DEC pred=lt 0.25 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 < 0.25
+----
+
+# route: b=df shape=distinct
+query IR rowsort
+SELECT DISTINCT id, f1 FROM DIFF_DEC WHERE f1 < 0.25
+----
+
+# pair decimal-022 table=DIFF_DEC pred=le 0.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 <= 0.25
+----
+0.25
+0.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 <= 0.25
+----
+0.25
+0.25
+
+# pair decimal-023 table=DIFF_DEC pred=gt 0.25 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 > 0.25
+----
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+
+# route: b=df shape=derived
+query IR rowsort
+SELECT id, f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 > 0.25
+----
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+
+# pair decimal-024 table=DIFF_DEC pred=ge 0.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 >= 0.25
+----
+0.25
+0.50
+1.25
+2.50
+5.00
+10.00
+0.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 >= 0.25
+----
+0.25
+0.50
+1.25
+2.50
+5.00
+10.00
+0.25
+
+# pair decimal-025 table=DIFF_DEC pred=lt 0.50 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 < 0.50
+----
+1 0.25
+7 0.25
+
+# route: b=df shape=cte
+query IR rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT id, f1 FROM g WHERE f1 < 0.50
+----
+1 0.25
+7 0.25
+
+# pair decimal-026 table=DIFF_DEC pred=le 0.50 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 <= 0.50
+----
+0.25
+0.50
+0.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 <= 0.50
+----
+0.25
+0.50
+0.25
+
+# pair decimal-027 table=DIFF_DEC pred=gt 0.50 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 > 0.50
+----
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+
+# route: b=df shape=distinct
+query IR rowsort
+SELECT DISTINCT id, f1 FROM DIFF_DEC WHERE f1 > 0.50
+----
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+
+# pair decimal-028 table=DIFF_DEC pred=ge 0.50 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 >= 0.50
+----
+0.50
+1.25
+2.50
+5.00
+10.00
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT f1 FROM g WHERE f1 >= 0.50
+----
+0.50
+1.25
+2.50
+5.00
+10.00
+
+# pair decimal-029 table=DIFF_DEC pred=lt 1.25 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 < 1.25
+----
+1 0.25
+2 0.50
+7 0.25
+
+# route: b=df shape=derived
+query IR rowsort
+SELECT id, f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 < 1.25
+----
+1 0.25
+2 0.50
+7 0.25
+
+# pair decimal-030 table=DIFF_DEC pred=le 1.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 <= 1.25
+----
+0.25
+0.50
+1.25
+0.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 <= 1.25
+----
+0.25
+0.50
+1.25
+0.25
+
+# pair decimal-031 table=DIFF_DEC pred=gt 1.25 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 > 1.25
+----
+4 2.50
+5 5.00
+6 10.00
+
+# route: b=df shape=cte
+query IR rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT id, f1 FROM g WHERE f1 > 1.25
+----
+4 2.50
+5 5.00
+6 10.00
+
+# pair decimal-032 table=DIFF_DEC pred=ge 1.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 >= 1.25
+----
+1.25
+2.50
+5.00
+10.00
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 >= 1.25
+----
+1.25
+2.50
+5.00
+10.00
+
+# pair decimal-033 table=DIFF_DEC pred=lt 2.50 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 < 2.50
+----
+1 0.25
+2 0.50
+3 1.25
+7 0.25
+
+# route: b=df shape=distinct
+query IR rowsort
+SELECT DISTINCT id, f1 FROM DIFF_DEC WHERE f1 < 2.50
+----
+1 0.25
+2 0.50
+3 1.25
+7 0.25
+
+# pair decimal-034 table=DIFF_DEC pred=le 2.50 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 <= 2.50
+----
+0.25
+0.50
+1.25
+2.50
+0.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 <= 2.50
+----
+0.25
+0.50
+1.25
+2.50
+0.25
+
+# pair decimal-035 table=DIFF_DEC pred=gt 2.50 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 > 2.50
+----
+5 5.00
+6 10.00
+
+# route: b=df shape=derived
+query IR rowsort
+SELECT id, f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 > 2.50
+----
+5 5.00
+6 10.00
+
+# pair decimal-036 table=DIFF_DEC pred=ge 2.50 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 >= 2.50
+----
+2.50
+5.00
+10.00
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DEC WHERE f1 >= 2.50
+----
+2.50
+5.00
+10.00
+
+# pair decimal-037 table=DIFF_DEC pred=lt 5.00 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 < 5.00
+----
+1 0.25
+2 0.50
+3 1.25
+4 2.50
+7 0.25
+
+# route: b=df shape=cte
+query IR rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT id, f1 FROM g WHERE f1 < 5.00
+----
+1 0.25
+2 0.50
+3 1.25
+4 2.50
+7 0.25
+
+# pair decimal-038 table=DIFF_DEC pred=le 5.00 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 <= 5.00
+----
+0.25
+0.50
+1.25
+2.50
+5.00
+0.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 <= 5.00
+----
+0.25
+0.50
+1.25
+2.50
+5.00
+0.25
+
+# pair decimal-039 table=DIFF_DEC pred=gt 5.00 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 > 5.00
+----
+6 10.00
+
+# route: b=df shape=distinct
+query IR rowsort
+SELECT DISTINCT id, f1 FROM DIFF_DEC WHERE f1 > 5.00
+----
+6 10.00
+
+# pair decimal-040 table=DIFF_DEC pred=ge 5.00 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 >= 5.00
+----
+5.00
+10.00
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT f1 FROM g WHERE f1 >= 5.00
+----
+5.00
+10.00
+
+# pair decimal-041 table=DIFF_DEC pred=lt 10.00 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 < 10.00
+----
+1 0.25
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+7 0.25
+
+# route: b=df shape=derived
+query IR rowsort
+SELECT id, f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 < 10.00
+----
+1 0.25
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+7 0.25
+
+# pair decimal-042 table=DIFF_DEC pred=le 10.00 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 <= 10.00
+----
+0.25
+0.50
+1.25
+2.50
+5.00
+10.00
+0.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 <= 10.00
+----
+0.25
+0.50
+1.25
+2.50
+5.00
+10.00
+0.25
+
+# pair decimal-043 table=DIFF_DEC pred=gt 10.00 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 > 10.00
+----
+
+# route: b=df shape=cte
+query IR rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT id, f1 FROM g WHERE f1 > 10.00
+----
+
+# pair decimal-044 table=DIFF_DEC pred=ge 10.00 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 >= 10.00
+----
+10.00
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 >= 10.00
+----
+10.00
+
+# pair decimal-045 table=DIFF_DEC pred=lt miss 0.10 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 < 0.10
+----
+
+# route: b=df shape=distinct
+query IR rowsort
+SELECT DISTINCT id, f1 FROM DIFF_DEC WHERE f1 < 0.10
+----
+
+# pair decimal-046 table=DIFF_DEC pred=ge miss 99.00 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 >= 99.00
+----
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT f1 FROM g WHERE f1 >= 99.00
+----
+
+# pair decimal-047 table=DIFF_DEC pred=between 0.25..1.25 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 BETWEEN 0.25 AND 1.25
+----
+1 0.25
+2 0.50
+3 1.25
+7 0.25
+
+# route: b=df shape=derived
+query IR rowsort
+SELECT id, f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 BETWEEN 0.25 AND 1.25
+----
+1 0.25
+2 0.50
+3 1.25
+7 0.25
+
+# pair decimal-048 table=DIFF_DEC pred=not between 0.25..1.25 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 NOT BETWEEN 0.25 AND 1.25
+----
+2.50
+5.00
+10.00
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DEC WHERE f1 NOT BETWEEN 0.25 AND 1.25
+----
+2.50
+5.00
+10.00
+
+# pair decimal-049 table=DIFF_DEC pred=and 区间 0.25..1.25 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 >= 0.25 AND f1 <= 1.25
+----
+1 0.25
+2 0.50
+3 1.25
+7 0.25
+
+# route: b=df shape=cte
+query IR rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT id, f1 FROM g WHERE f1 >= 0.25 AND f1 <= 1.25
+----
+1 0.25
+2 0.50
+3 1.25
+7 0.25
+
+# pair decimal-050 table=DIFF_DEC pred=between 0.50..2.50 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 BETWEEN 0.50 AND 2.50
+----
+0.50
+1.25
+2.50
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 BETWEEN 0.50 AND 2.50
+----
+0.50
+1.25
+2.50
+
+# pair decimal-051 table=DIFF_DEC pred=not between 0.50..2.50 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 NOT BETWEEN 0.50 AND 2.50
+----
+1 0.25
+5 5.00
+6 10.00
+7 0.25
+
+# route: b=df shape=distinct
+query IR rowsort
+SELECT DISTINCT id, f1 FROM DIFF_DEC WHERE f1 NOT BETWEEN 0.50 AND 2.50
+----
+1 0.25
+5 5.00
+6 10.00
+7 0.25
+
+# pair decimal-052 table=DIFF_DEC pred=and 区间 0.50..2.50 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 >= 0.50 AND f1 <= 2.50
+----
+0.50
+1.25
+2.50
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT f1 FROM g WHERE f1 >= 0.50 AND f1 <= 2.50
+----
+0.50
+1.25
+2.50
+
+# pair decimal-053 table=DIFF_DEC pred=between 1.25..5.00 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 BETWEEN 1.25 AND 5.00
+----
+3 1.25
+4 2.50
+5 5.00
+
+# route: b=df shape=derived
+query IR rowsort
+SELECT id, f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 BETWEEN 1.25 AND 5.00
+----
+3 1.25
+4 2.50
+5 5.00
+
+# pair decimal-054 table=DIFF_DEC pred=not between 1.25..5.00 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 NOT BETWEEN 1.25 AND 5.00
+----
+0.25
+0.50
+10.00
+0.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 NOT BETWEEN 1.25 AND 5.00
+----
+0.25
+0.50
+10.00
+0.25
+
+# pair decimal-055 table=DIFF_DEC pred=and 区间 1.25..5.00 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 >= 1.25 AND f1 <= 5.00
+----
+3 1.25
+4 2.50
+5 5.00
+
+# route: b=df shape=cte
+query IR rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT id, f1 FROM g WHERE f1 >= 1.25 AND f1 <= 5.00
+----
+3 1.25
+4 2.50
+5 5.00
+
+# pair decimal-056 table=DIFF_DEC pred=between 2.50..10.00 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 BETWEEN 2.50 AND 10.00
+----
+2.50
+5.00
+10.00
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 BETWEEN 2.50 AND 10.00
+----
+2.50
+5.00
+10.00
+
+# pair decimal-057 table=DIFF_DEC pred=not between 2.50..10.00 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 NOT BETWEEN 2.50 AND 10.00
+----
+1 0.25
+2 0.50
+3 1.25
+7 0.25
+
+# route: b=df shape=distinct
+query IR rowsort
+SELECT DISTINCT id, f1 FROM DIFF_DEC WHERE f1 NOT BETWEEN 2.50 AND 10.00
+----
+1 0.25
+2 0.50
+3 1.25
+7 0.25
+
+# pair decimal-058 table=DIFF_DEC pred=and 区间 2.50..10.00 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 >= 2.50 AND f1 <= 10.00
+----
+2.50
+5.00
+10.00
+
+# route: b=df shape=cte
+query R rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT f1 FROM g WHERE f1 >= 2.50 AND f1 <= 10.00
+----
+2.50
+5.00
+10.00
+
+# pair decimal-059 table=DIFF_DEC pred=between 全域 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 BETWEEN 0.10 AND 99.00
+----
+1 0.25
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+7 0.25
+
+# route: b=df shape=derived
+query IR rowsort
+SELECT id, f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 BETWEEN 0.10 AND 99.00
+----
+1 0.25
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+7 0.25
+
+# pair decimal-060 table=DIFF_DEC pred=between 矛盾区间恒空集 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 BETWEEN 2.00 AND 1.00
+----
+
+# route: b=df shape=distinct
+query R rowsort
+SELECT DISTINCT f1 FROM DIFF_DEC WHERE f1 BETWEEN 2.00 AND 1.00
+----
+
+# pair decimal-061 table=DIFF_DEC pred=or 析取两端 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 = 0.25 OR f1 = 10.00
+----
+1 0.25
+6 10.00
+7 0.25
+
+# route: b=df shape=cte
+query IR rowsort
+WITH g AS (SELECT * FROM DIFF_DEC) SELECT id, f1 FROM g WHERE f1 = 0.25 OR f1 = 10.00
+----
+1 0.25
+6 10.00
+7 0.25
+
+# pair decimal-062 table=DIFF_DEC pred=or 三支 oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 = 0.50 OR f1 = 1.25 OR f1 = 2.50
+----
+0.50
+1.25
+2.50
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 = 0.50 OR f1 = 1.25 OR f1 = 2.50
+----
+0.50
+1.25
+2.50
+
+# pair decimal-063 table=DIFF_DEC pred=is null（构造 NULL 行） oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC WHERE f1 IS NULL
+----
+8 NULL
+
+# route: b=df shape=distinct
+query IR rowsort
+SELECT DISTINCT id, f1 FROM DIFF_DEC WHERE f1 IS NULL
+----
+8 NULL
+
+# pair decimal-064 table=DIFF_DEC pred=is not null oracle=变换推导
+# route: a=dsqp
+query R rowsort
+SELECT f1 FROM DIFF_DEC WHERE f1 IS NOT NULL
+----
+0.25
+0.50
+1.25
+2.50
+5.00
+10.00
+0.25
+
+# route: b=df shape=derived
+query R rowsort
+SELECT f1 FROM (SELECT * FROM DIFF_DEC) AS sub WHERE f1 IS NOT NULL
+----
+0.25
+0.50
+1.25
+2.50
+5.00
+10.00
+0.25
+
+# pair decimal-065 table=DIFF_DEC pred=no where 全表投影 oracle=变换推导
+# route: a=dsqp
+query IR rowsort
+SELECT id, f1 FROM DIFF_DEC
+----
+1 0.25
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+7 0.25
+8 NULL
+
+# route: b=df shape=derived
+query IR rowsort
+SELECT id, f1 FROM (SELECT * FROM DIFF_DEC) AS sub
+----
+1 0.25
+2 0.50
+3 1.25
+4 2.50
+5 5.00
+6 10.00
+7 0.25
+8 NULL

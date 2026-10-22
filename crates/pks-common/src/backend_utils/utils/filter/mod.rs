@@ -99,7 +99,12 @@ pub fn clear_regex_cache() {
 pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
     match op {
         FilterOp::Eq(ev) => v.eq_json(ev),
-        FilterOp::Ne(ev) => !v.eq_json(ev),
+        // SQL 三值逻辑（plan66 S10 差分 decimal 族实锤）：NULL <> x = UNKNOWN
+        // → 行排除。原实现 `!v.eq_json(ev)` 对 NULL 行取反 false 成 true——
+        // ne 谓词静默放行全部 NULL 行（fail-open；diff_decimal ne 类 16 条
+        // 全表 7 行 vs 期望 6 行实锚）。NULL 语义对其余比较算子已由
+        // as_f64().is_some_and 链自然 fail-closed，仅 Ne 需显式守卫。
+        FilterOp::Ne(ev) => !v.is_null() && !v.eq_json(ev),
         FilterOp::Gt(n) => v.as_f64().is_some_and(|f| f > *n),
         FilterOp::Gte(n) => v.as_f64().is_some_and(|f| f >= *n),
         FilterOp::Lt(n) => v.as_f64().is_some_and(|f| f < *n),
@@ -301,7 +306,8 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                 match row.get(key) {
                     Some(row_val) => match op {
                         FilterOp::Eq(ref v) => row_val.eq_json(v),
-                        FilterOp::Ne(ref v) => !row_val.eq_json(v),
+                        // SQL 三值逻辑（plan66 S10）：NULL <> x = UNKNOWN → 排除。
+                        FilterOp::Ne(ref v) => !row_val.is_null() && !row_val.eq_json(v),
                         FilterOp::Gt(n) => row_val.as_f64().is_some_and(|f| f > n),
                         FilterOp::Gte(n) => row_val.as_f64().is_some_and(|f| f >= n),
                         FilterOp::Lt(n) => row_val.as_f64().is_some_and(|f| f < n),

@@ -132,6 +132,7 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 | **S7** | 八项留白收口（本轮 2026-10-22）：A1 bool 族扩面 / A2 机械化生成器 / A3 白名单扩面 / R11 窗口帧 / S3b 搜索包含排序 / DSQP 摘要进夜巡 / join_autoinfer 完整不变量集 / route.rs KNN 归属登记 | ✅ 2026-10-22（证据见 §六 S7；发现入 BATCH-117：Utf8View/Int32 渲染 + `$eq` 静默空集均已修） |
 | **S8** | 生成扩面 + 夜巡自动再生成（本轮 2026-10-22）：A2 规则 T7-T13 扩面 / `pks_native_corpus_regen` 夜巡任务（每夜自动再生成 + 三门执行）/ A3 扩面第二批（route.rs KNN 仍让位同事 WIP） | ✅ 2026-10-22（证据见 §六 S8） |
 | **S9** | 生成扩面第二批（2026-10-22/23）：FilterOp 字符串范围变体（StrGt/StrGte/StrLt/StrLte/StrBetween）+ date 族范围类谓词恢复（BATCH-104 §一 retire_when 兑现）+ translator 同字段标量×对象 AND 合并 / 互斥标量 `$and` 兜底（BATCH-119） | ✅ 2026-10-22（证据见 §六 S9） |
+| **S10** | 生成扩面第三批（2026-10-23）：text 族范围类恢复（ASCII 守卫 + 字节序 oracle）+ decimal/timestamp 两新族（456→七族差分）+ Ne 谓词 NULL fail-open 双链修复（BATCH-123 §一）/ bitcask DECIMAL 写读错位挂账（§二，同事域） | ✅ 2026-10-23（证据见 §六 S10） |
 
 ## 五、风险与边界
 
@@ -535,3 +536,63 @@ target-night-check 12G / target-v11 7.4G / target-r31 7G / target-v12
 把本文件写空——按 AGENTS.md target 治理条清理 7 目录（释放 ~204G）后
 从 commit 9db526b48 恢复本文件并重补 S9 内容。后续建议：仓库根 target-*
 一律外置（E 盘）或挂 sweep 定期 GC。
+
+### S10 · 生成扩面第三批：text 范围类 + decimal/timestamp 新族 + Ne NULL 双链修复（2026-10-23 落地）
+
+**用户拍板**："继续不要留活茬。"清 S9 边界登记的两项：text 族范围类（collation
+语义确定）与差分扩族（numeric/timestamp 探测）。
+
+**text 族范围类恢复**（`pred_stream_text`）：`_ascii_domain` 守卫——行域全
+ASCII 才生成 lt/le/gt/ge/BETWEEN/NOT BETWEEN/AND 区间（含域外 miss/恒空集），
+非 ASCII 行域整类不生成。**collation 语义声明**：本引擎无 collation 层，
+DSQP（Rust String Ord）与 DF（Arrow UTF-8）同为字节序，ASCII 域上字节序 =
+C locale = en_US 一致序，oracle 无歧义；retire_when：引擎引入 collation 时
+重评审。selftest 补正反两域断言（ASCII 域范围类俱在 / 非 ASCII 域整类缺席）。
+
+**decimal/timestamp 两新族**（探针先行，`target/probe-slt/` 件）：
+- **decimal**（DIFF_DEC，DECIMAL(10,2)）：值域 0.25/0.50/1.25/2.50/5.00/
+  10.00 全二元精确（f64 精确表示），重复 0.25 行验 eq/IN 多行命中；探针
+  实锤 A/B 两侧投影渲染同为 "0.25" 形态、范围/等值计数一致；字面量统一
+  两位小数与 scale 对齐（`sql_literal`/`render_value` 增 decimal 分支）。
+- **timestamp**（DIFF_TS）：**时间列仅入 WHERE 不投影**——探针实锤 A 面
+  storage 渲染空格格式、B 面 DF 渲染 'T' 分隔，投影时间列造双通道假红；
+  投影 id 整数对拍过滤语义。纪元零点/同日不同时刻/闰日/重复值/远期 2262
+  边界 + NULL 行。渲染分叉记入 FAMILY_META notes。
+- 谓词流全类（eq/ne/in/nin/四向范围/between/nbetween/and 区间/or/is-null/
+  no-where），流长即形态类总数：decimal 65 对 / timestamp 61 对（不注水）。
+
+**差分轨道从五族扩到七族**（456 对/912 query）：`family_targets` 增
+decimal/timestamp；SIMD 投影类型映射增 decimal(R)/timestamp(T)。
+
+**BATCH-123 §一（真缺陷，双链修复）**：新族 ne 类 sweep 16 条全红实锤
+**Ne 谓词对 NULL 行 fail-open**——①行级 eval 链 `!eq_json` 对 NULL 取反
+恒真（pks-common ×2 + pks-executor，修 `!is_null() &&` 守卫）；②PAX SIMD
+快路径读 typed buffer 不看 null_bitmap，NULL 占位值对 Ne 恒真（scan_kernels
+收尾按 null_bitmap 剔除）。旧测试 Mongo 风格断言（Null Ne 1 = true）按
+SQL 三值契约更新。五族回归 660/660 零扰动。
+
+**BATCH-123 §二（真缺陷，挂账）**：decimal 族 eq 类也红——`filter_rows`
+探针铁证 f1 落盘为 `SmallStr(len=0)`：bitcask V3 写侧按值类型编码
+（F64→8B），读侧按 schema FieldType::Decimal 解码（4B len+bytes 字符串）
+——布局错位产出空串。修复涉 `pks-bitcask/serialize` 同事活跃域，挂账
+retire_when；`slt_pks_native_diff` 夜巡 SLT_FILES 暂收窄五族（tasks.json
+注记恢复时机）。
+
+**timestamp 边界修正**：'2300-01-01' 超引擎 Timestamp 域（Arrow cast
+Overflow，exec_err 2 条）——生成器远期 miss 改 2199-12-31 23:59:59
+（域内），重生成后 0 exec_err。
+
+**验证**（2026-10-23，本机）：
+- 六族差分（int/text/date/bool/float/timestamp）：**782/782 = 100%**
+  （mismatch 0 / exec_err 0）；
+- `pks-common --lib backend_utils::utils::filter` **93/93**（Ne 新契约）；
+- 语料 lint：七文件 ERROR 0 / WARN 0；生成器 selftest OK（含 text 正反域
+  新断言）；
+- exec_err 挂账：0（2300 域修正后）。
+
+**边界（诚实登记）**：
+- **decimal 族挂账**（BATCH-123 §二）：diff_decimal 130 query 在 bitcask
+  写读错位修复前维持红（期望值即真值，红即精确暴露），不入夜巡门禁线；
+- route.rs KNN 扩面：仍同事 WIP，让位不变；
+- 差分 timestamp 族投影面（时间列值对拍）受 A/B 渲染分叉限制，仅过滤域
+  对拍——值渲染统一后可扩（挂 BATCH-123 §二 同期评估）。

@@ -137,7 +137,9 @@ impl DsqpExecutor {
     pub fn value_matches_filter_op(val: &Value, op: &FilterOp) -> bool {
         match op {
             FilterOp::Eq(expected) => val == expected,
-            FilterOp::Ne(expected) => val != expected,
+            // SQL 三值逻辑（plan66 S10 差分 decimal 族实锤）：NULL <> x =
+            // UNKNOWN → 行排除；原 `val != expected` 对 NULL 恒 true（fail-open）。
+            FilterOp::Ne(expected) => !val.is_null() && val != expected,
             FilterOp::Gt(n) => val.as_f64().is_some_and(|v| v > *n),
             FilterOp::Gte(n) => val.as_f64().is_some_and(|v| v >= *n),
             FilterOp::Lt(n) => val.as_f64().is_some_and(|v| v < *n),
