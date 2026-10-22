@@ -1843,3 +1843,15 @@ per-file：json.slt 208/251（mismatch 18 / exec_err 25）、jsonb.slt 580/639�
   + BATCH-122 build_object 数组值 2 条收口）。
 - 水位口径自本段起统一为：**已提交语料（890）+ 含 `.data` 资产 + 当前
   HEAD**。918 分母口径随 `65eaf16ae` 撤回作废。
+
+## 2026-10-23 03:4x S25 首件：jsonb_exists_all 空键集全称永真根修（+1，零回退）
+
+**排产核对**：S25 桶（B3 语义 + C 渲染）本窗口接手可独立件。C 桶 11 条全部依赖**列级 json 型区分**（`test_json` 列 `->` 出原文需列型镜像，route.rs 列型注册面 = 同事序列批在途同文件），本窗口不碰，归属同事窗口排产。
+
+**根因链**（探针三层追踪，`tests/probe_rowout_base.rs::probe_exists_all_empty_array`）：`jsonb_exists_all(doc, '{}'::text[])` 期望 t（PG 空集全称量词永真，jsonb.slt:934 锚）实得 f。三层排查（剪枝侧 `gin_probes_from_selections` 空集 continue ✓、纯函数 impl `all()` 空集恒真 ✓——直接单测先证纯层无罪）后于执行到达形态落网：**`'{}'::text[]` 经 DF text[] cast 产 `List([{}])`——一个空 Struct 元素的 List**（PG 空数组字面量被当单元素承载），`list_array_strings` 取元素 `try_from_array` 文本化成 `"{}"`，键集误成 `["{}"]` 单键 → `json_has_key(doc, "{}")` = f。**PG 空数组语义在 DF cast 承载层丢失**。
+
+**修法**（`args_key_list` List 分支，最小面）：单元素恰为 PG 空数组字面量 `"{}"` → 剥成**空键集**（`?&` 全称永真 / `?|` 任一恒假，两族共用解析天然各归其位）。非误伤实证：`{a,b}`→t / `{c,d}`→f / any 空集→f 三形态探针回归全对。
+
+**验证**：impl 直测 + 空 List 键集用例（`exists_all_empty_key_set_is_true`）；corpus **796 → 797/890（89.55%）**，fixed 1 / new 0。`pks-sql-compat --lib` 139 过 / 2 败（S23 set_path 存量断言，归属 S23 窗口）；df_jsonop 31/31。
+
+**S25 残余**：B3 剩 3 条（`count(distinct j)` 894↔895 差 1 为**语料 .data 行数差**已登记；`j >`/`j =` 2 条 = jsonb 比较序语义，独立小批）+ C 桶 11 条（列型镜像，归属同事）+ each 避让面 5 条（`json_each` 无别名 statement-ok 面，PG SRF 复合单元格表达力缺口挂账不追）。

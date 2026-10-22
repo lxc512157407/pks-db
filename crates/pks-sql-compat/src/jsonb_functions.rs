@@ -2388,7 +2388,16 @@ fn args_key_list(args: &[ScalarValue]) -> Result<Option<Vec<String>>, DataFusion
             // 到达形态 List(List(...))：外层 = make_array 常量折叠的单"行"
             // 包装（探针实锤 len=1 且元素型 List），内层才是键数组——剥层后
             // 下转具体 ListArray 取元素（Arc<dyn Array> 无 .value()）。
-            return Ok(Some(list_array_strings(arr)));
+            // plan65 S25：`'{}'::text[]` 经 DF cast 产 `List([{}])`——**一个
+            // 空 Struct 元素**的数组（PG 空数组字面量被当单元素承载，
+            // `try_from_array` 文本化成 `"{}"`），键集误成 `["{}"]` 单键 →
+            // 终判 f（jsonb.slt:934 期望 t 实锚）。单元素恰为 PG 空数组
+            // 字面量 `{}` → **空键集**（全称永真 / 任一恒假）。
+            let mut keys = list_array_strings(arr);
+            if keys.as_slice() == ["{}"] {
+                keys.clear();
+            }
+            return Ok(Some(keys));
         }
         ScalarValue::Utf8(None)
         | ScalarValue::LargeUtf8(None)
@@ -3396,6 +3405,41 @@ mod plan62_jsonb_set_tests {
             );
         }
     }
+}
+
+
+/// plan65 S25：exists_all 空键集全称量词永真（PG 9.4 语义；
+/// jsonb.slt:934 '{}'::text[] 期望 t）。
+#[test]
+fn exists_all_empty_key_set_is_true() {
+    let out = jsonb_exists_all_impl(&[
+        ScalarValue::Utf8(Some(r#"{"a":null, "b":"qq"}"#.to_string())),
+        ScalarValue::Utf8(Some("{}".to_string())),
+    ])
+    .unwrap();
+    assert_eq!(out, ScalarValue::Boolean(Some(true)), "空键集全称量词永真");
+    let out2 = jsonb_exists_all_impl(&[
+        ScalarValue::Utf8(Some(r#"{"a":null, "b":"qq"}"#.to_string())),
+        ScalarValue::Utf8(Some("{c,d}".to_string())),
+    ])
+    .unwrap();
+    assert_eq!(out2, ScalarValue::Boolean(Some(false)));
+    // plan65 S25 根修：空 List 键集（`'{}'::text[]` 经 DF cast 的承载形态，
+    // `List([{}])` 单空 Struct 元素已被 args_key_list 剥成空集）→ 全称永真。
+    let empty_list: datafusion::arrow::array::GenericListArray<i32> =
+        datafusion::arrow::array::ListArray::from(
+            datafusion::arrow::array::GenericListBuilder::new(
+                datafusion::arrow::array::builder::StringBuilder::new(),
+            )
+            .finish(),
+        );
+    let empty_utf8 = ScalarValue::List(std::sync::Arc::new(empty_list));
+    let out3 = jsonb_exists_all_impl(&[
+        ScalarValue::Utf8(Some(r#"{"a":null, "b":"qq"}"#.to_string())),
+        empty_utf8,
+    ])
+    .unwrap();
+    assert_eq!(out3, ScalarValue::Boolean(Some(true)), "空 List 键集全称永真");
 }
 
 /// plan63 批 H：row_wise_invoke 逐行桥锚测试——列参数（整列 Array）此前
