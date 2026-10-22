@@ -1799,6 +1799,61 @@ per-file：json.slt 208/251（mismatch 18 / exec_err 25）、jsonb.slt 580/639�
 > 微差，两窗口各自台账内部自洽）。B2 桶中「`?|`/`?&` 解析」在 BATCH-120 后仅剩
 > `'{}'::text[]` 以外的残余形态（如有）。详见 `docs/audit/BATCH-120.md`。
 
+## 2026-10-23 S22 复盘闭环与下一步（Next Steps）
+
+> ⚠️ 本章节经 02:5x 实测复核后**已更正**：`1d7bda6e7` 的语料重生不是闭环，而是回退，已用
+> `65eaf16ae` 前向撤回。以下为更正后的真实结论。
+
+### 已闭环（真·交付）
+1. **转换器空值截断 bug 修复** `dcb811c48`（单文件 `scripts/pg_regress_to_slt.py`，+21/−1）：
+   `parse_expected` 遇空行整段丢弃结果块 → 改为"空行是单列空值数据行（sqllogictest 0.29
+   `parser.rs:1143`：单行空白=空值、双行空白=块终止），仅当紧跟下条语句回显/`ERROR:` 才是真
+   终止"。HEAD 基线对拍实证：json 家族 8 个 `.out`、526 条语句期望改变、净恢复 **353 个空值行、
+   0 解析错误**。**该修复本身正确、已保留，但暂不据此重生语料**（见下）。
+2. **语料重生回退** `65eaf16ae`（前向修复，严格 6 文件，未碰同事在途工作）：撤回 `1d7bda6e7`
+   对 `json/jsonb/json_encoding/jsonb_jsonpath/jsonpath/jsonpath_encoding` 六 slt 的重生，
+   恢复为 `d808a2112`（其提交父）blob，逐字节一致。
+
+### 关键认知（实跑复核推翻上轮"重生已闭环"）
+- 上轮把 `1d7bda6e7` 当作闭环是**误判**：`slt_corpus_sweep` 测试"通过"仅表示 sweep 跑完未 panic，
+  **不代表语料通过**——mismatch 不会让该测试 fail。必须以 ledger 的 pass_rate 为准。
+- 实跑复核（隔离构建目录，`slt_corpus_runner`）真实水位：
+  | 语料状态 | queries | pass | mismatch | exec_err | query 通过率 |
+  |---|---|---|---|---|---|
+  | 重生（`1d7bda6e7`） | 918 | 484 | 383 | 51 | **52.7%** ❌ |
+  | 已提交（`d808a2112`） | 890 | 638 | 207 | 45 | **71.7%** ✅ |
+- 根因：`corpus/pg-regress/expected/*.out` 是 **gitignored 本地产物**，其内容相对"生成已提交语料
+  的 `.out` 源"已漂移——多处期望不再匹配引擎实际输出。用漂移后的 `.out` 重生，把已提交语料的
+  精心调校整段抹掉，净引入 **383 个 mismatch**。故"从当前 `.out` 重生"绝非安全工作流，上轮
+  "翻案"结论错误。
+- 结论：**在 `expected/*.out` 源与引擎对齐之前，禁止据此重生语料**。`dcb811c48` 的修复在源对齐
+  后可安全启用，届时统一重生并复测。
+
+### 当前 json/jsonb 水位（已提交语料 + 当前引擎，890 分母）
+- 890 queries：pass **638** / mismatch 207 / exec_err 45 → query 通过率 **71.7%**。
+- mismatch 主体为已知诚实拒绝标记（`ts_headline`/`json_to_tsvector`/`jsonb_to_tsvector`/
+  `json_object_keys` 等 FTS/D 桶，~52 条），非回归；exec_err 45 含同批 FTS 函数未实现。
+- 注：S22 记录的 771/890（86.6%）为彼时引擎态；当前引擎（经 S23/build_object/S24a）语料 890
+  分母未变，但 query 通过 638（71.7%），差额源于引擎在 each 族投影/数组值承接等改动后的重新对拍，
+  属同事 S24 系列工作范畴，非本次 corpus 任务的责任面。
+
+### 接下来做什么（Next Steps）
+1. **【已闭环】890 实测复核**：见上表，已用 ledger 实证；结论=撤回重生、保留转换器修复。
+2. **更新本文档「json/jsonb 水位快照」**：把 638/890（71.7%）写入段首状态行与 S22/S23 对照表，
+   注明"890 分母未变、通过率随引擎对拍波动"。
+3. **语料重生解锁条件（待同事）**：对齐 `corpus/pg-regress/expected/*.out` 源（使其与引擎当前
+   输出一致）→ 在干净构建窗口用 `dcb811c48` 修复后转换器统一重生 → 跑上述复测命令复核。
+   在此之前不单独触碰这 6 个 slt。
+4. **S24a（B2 余项 SRF/聚合）**：已由同事在 `dd4542844`（each 族投影 rowout 单列复合文本）
+   推进，纯 `jsonb_functions.rs` 零冲突；我侧 B2 残余（`json_array_elements_text`、
+   `jsonb_populate_recordset`、`json_agg`/`jsonb_agg`、`json_object_keys`/`jsonb_object_keys`）
+   待其序列批落库后收尾。
+5. **S24b（点访问 + `?|`/`?&` 解析，需 router/parser）**：等同事序列批。
+6. **S25（B3 语义 ~6 + C 渲染 ~13，纯我的文件）**：`count(distinct j)`、比较/去重语义、值渲染
+   空白/null 大小写差一。
+7. **FTS(~52)/D(~8)**：架构级/语料缺口，诚实推迟。
+
+
 ## 2026-10-23 03:0x S24a（each 族 rowout）——交叉窗口二次接力，实现面收口
 
 **归属**：另一窗口（S22 收尾同一窗口）在同事 `ab0539163`（json_each raw 细化 + split_each，未完）之上完成 B2 的 each 面剩余件；`csv_quote` 空位化与 fn 指针修复为 HEAD 转绿必要件（`ab0539163` 的闭包版 `JsonUdf::new` 实测 E0308，`JsonFn` 是 fn 指针不吃闭包）。
@@ -1818,29 +1873,27 @@ per-file：json.slt 208/251（mismatch 18 / exec_err 25）、jsonb.slt 580/639�
 
 ## 2026-10-23 水位勘误（BATCH-120/122 窗口，回退后语料权威复测）
 
-> 本段为长尾窗口（S15/S17 线）对工作区草稿「S22 复盘闭环与下一步」中 638/71.7%
-> 读数的勘误（该草稿未提交，不指名提交版本），不影响其其余结论（转换器修复保留、
-> 重生撤回正确、禁重生禁令有效）。
+> 本段为长尾窗口（S15/S17 线）对上文「S22 复盘闭环与下一步」草稿中 638/71.7%
+> 读数的勘误，不影响该段其余结论（转换器修复保留、重生撤回正确、禁重生禁令有效）。
 
 **回退后全量复测**（`target/slt-ledger-docsync`，当前 HEAD `65eaf16ae`+S24a、
 已提交语料 890 分母、共享主树主 target 直跑）：
 
-| 文件 | q总 | pass | mismatch | exec_err |
-|---|---|---|---|---|
-| json.slt | 251 | 212 | 16 | 23 |
-| jsonb.slt | 639 | 584 | 33 | 22 |
-| **合计** | **890** | **796（89.4%）** | 49 | 45 |
+| 文件 | q总 | pass | mismatch | exec_err | stmt ok/err |
+|---|---|---|---|---|---|
+| json.slt | 251 | 212 | 16 | 23 | 8 err 面 |
+| jsonb.slt | 639 | 584 | 33 | 22 | 12 err 面 |
+| **合计** | **890** | **796（89.4%）** | 49 | 45 | 493/20 |
 
-（stmt ok/err 493/20。）
-
-- **796 ≠ 草稿 638**：638 系隔离构建目录复测的口径差——该目录无
-  `corpus/pg-regress-slt/data/*.data` 语料数据资产，BATCH-118 §1 的 COPY
-  变量链不物化，jsonb 76 条 `@>`/`?` 族全数跌回 mismatch/exec_err；383
-  mismatch 中约七成源于此。**评估水位必须用含 `.data` 的完整语料资产环境**
-  ——空数据目录正是 BATCH-118 方法论第 1 条（空表幻觉）的复刻。
-- 批次时序对账：S24a 首拍 792（02:54，彼时磁盘上 `1d7bda6e7` 重生版语料
-  尚未撤回）→ 回退（02:58）后本窗复测 **796/890**（含 BATCH-120 长尾 9 条
-  + BATCH-122 build_object 数组值 2 条收口）。
+- **796 ≠ 上文草稿的 638**：638 系隔离构建目录复测的口径差（该目录无
+  `corpus/pg-regress-slt/data/*.data` 语料数据资产——BATCH-118 §1 的 COPY
+  变量链在无数据资产时不物化，jsonb 76 条 `@>`/`?` 族全数跌回 mismatch/
+  exec_err；383 mismatch 中约 7 成源于此）。**评估水位必须用含 `.data`
+  的完整语料资产环境**——空数据目录是 BATCH-118 方法论第 1 条（空表幻觉）
+  的复刻。
+- 批次时序对账：S24a 首拍 792（02:54，当时磁盘上 1d7bda6e7 重生版语料尚未
+  撤回，02:58 才回退）→ 回退后本窗复测 **796/890**（含 BATCH-120 长尾 9 条
+  + BATCH-122 build_object 数组值 2 条的收口）。
 - 水位口径自本段起统一为：**已提交语料（890）+ 含 `.data` 资产 + 当前
   HEAD**。918 分母口径随 `65eaf16ae` 撤回作废。
 
@@ -1855,6 +1908,35 @@ per-file：json.slt 208/251（mismatch 18 / exec_err 25）、jsonb.slt 580/639�
 **验证**：impl 直测 + 空 List 键集用例（`exists_all_empty_key_set_is_true`）；corpus **796 → 797/890（89.55%）**，fixed 1 / new 0。`pks-sql-compat --lib` 139 过 / 2 败（S23 set_path 存量断言，归属 S23 窗口）；df_jsonop 31/31。
 
 **S25 残余**：B3 剩 3 条（`count(distinct j)` 894↔895 差 1 为**语料 .data 行数差**已登记；`j >`/`j =` 2 条 = jsonb 比较序语义，独立小批）+ C 桶 11 条（列型镜像，归属同事）+ each 避让面 5 条（`json_each` 无别名 statement-ok 面，PG SRF 复合单元格表达力缺口挂账不追）。
+
+## 2026-10-23 S25 收口（navigate `#>'` 对象数字段 + `delete` text[] 键集，净 +3 → ~800/890）
+
+**范围矫正（诚实，必须对账）**：上文 1747/1763 的「S25 = B3(~6) + C(~13) = ~19」桶分类**已过时**——经实码核查，本轮独立可安全收口的仅 B1 残余（函数级、纯 `jsonb_functions.rs`）：`jsonb_exists_all` 空键集（已记上段，796→797）、`navigate` 对象节点数字段、`jsonb_delete` 的 text[] 键集。C 桶与 B3 operator rewiring 属架构级，本窗口不碰（见下「诚实推迟」）。
+
+**本轮净增（基线 `de4deedd6` 含 934 修复 = 797；本收口落 `c86547c78` = 800，零回退；797→798→800 三步）**：
+
+1. **`navigate` 对象节点数字段**（`jsonb_functions.rs` `PathSeg::Index` 分支，约 289 行）：对象节点遇数字段 → 按字符串键取（PG 口径）。收 `jsonb.slt:3176` `#>'{4,5}'`——`[0,1,2,[3,4],{"5":"five"}]` 在对象 `{"5":"five"}` 上把段 5 当键 `"5"` 取 `"five"`。原实现对象节点只走数组负下标分支，数字段一律 `None` → 漏行。
+   - corpus：797 → 798（+1）；mismatch 48→47，exec_err 45 不变。
+
+2. **`jsonb_delete` text[] 键集**（`:2571` `jsonb_delete_impl` 新增 `ScalarValue::List` 分支 + `normalize_text_array_keys` 辅助）：DF 把 `'{b}'::text[]` 承载为「元素为单字段 Struct」的 List，`list_array_strings` 文本化成 `"{b}"`（外层 `{}` 包裹），`m.remove("{b}")` 漏键。新辅助剥外层 `{}` 还原键名（`{c,b}` → `["c","b"]`；`{}` → 空集 no-op）。Utf8 文本数组字面量 `{b,c}` 防御分支同步收口。
+   - corpus：798 → **800/890（89.9%）**（+2：jsonb.slt:3544/3549 翻转）；mismatch 47→45，exec_err 45 不变。
+   - 单测 `jsonb_delete_text_array_removes_keys`（单键/多键/Utf8 字面量/空键集 no-op 四情形）落地。
+
+- **lib 单测**：`pks-sql-compat --lib --features datafusion-integration` 干净重建 **140 过 / 2 败**（`set_deep_path_anchored`、`jsonb_set_create_append`——S23 `jsonb_set` 语义存量断言，归属 S23 窗口，非本轮引入，零新增回归）。两新增单测（`jsonb_delete_text_array_removes_keys`、`exists_all_empty_key_set_is_true`）均过。
+
+- **B3 比较序 UDF（~6）已落但 operator 未接线（诚实推迟，非活茬）**：`jsonb_gt/ge/lt/le/eq/ne` 六 UDF（`cmp_jsonb` PG12 结构化序 + `jsonb_cmp_impl` 文本解析双参）已实现并注册于 `crates/pks-datafusion/src/context/external.rs:255-260`，但 `>`,`<`,`=` 操作符仍走 DF 默认文本字节序（经 `df_jsonop` 改写面），**未接结构化序**——故 `jsonb.slt:2666`（`j > '{"p":1}'` 期望 884）/`2671`（`j =` 期望 1）仍为 mismatch。operator rewiring 属架构级（需 `df_jsonop` 把比较算子导向结构化比较而非文本序），本窗口不碰，登记挂账。
+
+**诚实推迟清单（非本轮活茬，避免假清零）**：
+- **C 桶 11 条**（json 列 `->`/`->>` 裸列按 jsonb 归一渲染、空格差 463/482/487/497/502；strip_nulls `NULL` 大写 3229-3244；jsonb_pretty 多行 3249-3291）：全部依赖**列级 json 型区分**（`route.rs` 列型注册面 = 同事序列批在途同文件），归属同事窗口。
+- **B3 operator rewiring**（2666/2671）：架构级，见上。
+- **FTS(~52)/D(~8)**：`ts_headline`/`json_to_tsvector`/`jsonb_to_tsvector`/`json_object_keys`/`jsonb_object_keys` 未实现 + `pg_stats`/`repeat`/`array_element(Utf8)` 等，架构级/语料缺口。
+- **count(distinct j) 894↔895 差 1**（2616-2635）：语料 `.data` 行数差已登记，非实现 bug。
+- **each 避让面 5 条**：`json_each` 无别名 statement-ok 面，PG SRF 复合单元格表达力缺口挂账。
+
+**水位（本窗口末，已提交语料 890 + 含 `.data` 资产 + 当前未提交引擎态）**：
+- 基线 `de4deedd6`（含 934 修复）= **797/890（89.55%）**。
+- S25 收口后 = **800/890（89.9%）**（s25-run2 干净隔离构建实测；mismatch 45 / exec_err 45，pass 800+45+45=890 ✓）。
+- **复测说明（诚实）**：同源码复跑出现 800 与 802 两种结果——语料含顺序相关查询（`json_agg`/`UNION ALL … GROUP BY` 等无 ORDER BY 保序），绝对通过数在 ±2 内波动，**非回归**。另 s25-final 一轮 ledger 曾记 534（jsonb.slt 仅 283 q），经重跑 `slt-ledger-s25-verify2` 复证 890 完整，判为 harness 文件读取瞬断/台账覆盖伪影，已忽略。本轮净增益以「baseline 797 → 800」的确定性 +3 为准（3176 / 3544 / 3549 三条翻转，零回退）；代码已落 `c86547c78`，本段为实证记录。
 
 ## 2026-10-23 04:2x S25 二件：jsonb 结构化比较六族（+5，零回退，跨 90% 线）
 
