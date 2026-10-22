@@ -6324,7 +6324,8 @@ impl PksSqlRouter {
             })
     }
 
-    /// `SELECT nextval('s')` / `currval('s')` / `setval('s', n[, is_called])` 求值。
+    /// `SELECT nextval('s')` / `currval('s')` / `setval('s', n[, is_called])` /
+    /// `lastval()` 求值。
     ///
     /// 仅识别「整句就是该函数调用」的形态；其他形态返回 None，交回通用路径处理，
     /// 避免误吞普通查询（例如列名恰好叫 nextval 的表）。
@@ -6336,6 +6337,17 @@ impl PksSqlRouter {
         // 用 to_ascii_lowercase（保字节长度）以便按同一偏移回切原串、保留序列名大小写。
         let s = sql.trim().trim_end_matches(';').trim();
         let lower = s.to_ascii_lowercase();
+        // lastval() 无实参：取本会话最近一次 nextval 的值（PG 会话语义）。
+        if lower == "select lastval()" {
+            return match *self.session_lastval.lock() {
+                Some(v) => Some(Ok(("lastval".to_string(), v))),
+                None => Some(Err(RouterError::Dsqp(
+                    crate::error::PksError::ValidationError(
+                        "lastval is not yet defined in this session".into(),
+                    ),
+                ))),
+            };
+        }
         let (fname, offset) = if lower.starts_with("select nextval(") {
             ("nextval", "select nextval(".len())
         } else if lower.starts_with("select currval(") {
@@ -6360,7 +6372,13 @@ impl PksSqlRouter {
                 self.db.sequence_setval(&name, value, is_called)
             }
         };
-        Some(res.map(|v| (fname.to_string(), v)).map_err(RouterError::Dsqp))
+        let out = res.map(|v| (fname.to_string(), v)).map_err(RouterError::Dsqp);
+        if fname == "nextval"
+            && let Ok((_, v)) = &out
+        {
+            *self.session_lastval.lock() = Some(*v);
+        }
+        Some(out)
     }
 
     /// 序列函数实参切分（顶层逗号；跳过引号与括号内逗号）。
