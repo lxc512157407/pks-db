@@ -42,6 +42,15 @@ return None 回退行级同永假）。效果：fail-closed 0 行（不再错答
   （B 面 DF 字典序正确）。语料处置：date/text 族范围类**暂裁**
   （生成器 `pred_stream_date` / `pred_stream_text`，date 目标 75→26 对）；
   retire_when：FilterOp 增字符串范围变体或 scan 链类型感知转换。
+  → **已兑现（plan66 S9，2026-10-22）**：FilterOp 新增 `StrGt/StrGte/
+  StrLt/StrLte/StrBetween` 五个字符串范围变体（字典序承载）；parser 对
+  非数字字符串字面量产该族（`parse_numeric_op` / `parse_between_op`），
+  `$gte+$lte` 字符串互补对合并 `StrBetween`；行级 eval 三处消费
+  （`pks-common backend_utils filter` ×2 / `pks-executor compound helpers`），
+  非字符串值恒 false（fail-closed 方向不变）；SIMD/GPU 数值 kernel 遇
+  新变体回退行级（scan_kernels `_ => None`）。date 族范围类谓词已恢复
+  入语料（差分 diff_date 151 query，范围/区间类 46 处）。text 族范围类
+  仍裁（VARCHAR 字典序受 collation 影响，非字节序——另行评估）。
 - ~~DF 侧（B 面）date 等值仍 0 行~~ → **已修（见下 §一·B）**。
 
 **§一·B DF 侧 date 等值 0 行——已修（2026-10-21，pks_provider 值槽转换）**

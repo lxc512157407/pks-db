@@ -363,12 +363,18 @@ pub fn translate_expr_to_filters(
 }
 
 /// 合并两个 AND 片段（均为 filter 对象）。同字段且均为算子对象时，合并其算子键
-/// （如 `{"$gte":0}` + `{"$lte":9}` → `{"$gte":0,"$lte":9}`）；其余冲突（含重复算子键、
+/// （如 `{"$gte":0}` + `{"$lte":9}` → `{"$gte":0,"$lte":9}`）；标量 × 算子对象
+/// 混合时标量按 `$eq` 归一后并入（plan66 S9：`col IS NOT NULL AND col = TRUE`
+/// 此前整条谓词被拒交 DF——路由 pin 实锤 A 侧静默回退）；其余冲突（含重复算子键、
 /// 顶层逻辑键碰撞）交 DataFusion。
 fn merge_fragments(
     a: serde_json::Value,
     b: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    // S9：冲突兜底要原始片段（$and 包裹）；平铺合并只是优化，冲突回退的
+    // 语义载体是「AND(a_orig, b_orig)」——与逐步合并结果恒等。
+    let a_orig = a.clone();
+    let b_orig = b.clone();
     let mut base = match a {
         serde_json::Value::Object(m) => m,
         _ => {
@@ -394,6 +400,37 @@ fn merge_fragments(
                             merged.insert(kk.clone(), vv.clone());
                         }
                         base.insert(k, serde_json::Value::Object(merged));
+                    }
+                    // plan66 S9：标量 × 算子对象混合 → 标量按 $eq 归一后并入
+                    // （AND 语义由 parser 的跨类别算子收集合成 AllOf 承载）。
+                    // 已存在 $eq（两条等值可能互斥）→ 顶层 $and 兜底。
+                    (serde_json::Value::Object(ao), scalar) => {
+                        let mut merged = ao.clone();
+                        if merged.contains_key("$eq") {
+                            return Ok(json!({ "$and": [a_orig, b_orig] }));
+                        }
+                        merged.insert("$eq".to_string(), scalar.clone());
+                        base.insert(k, serde_json::Value::Object(merged));
+                    }
+                    (scalar, serde_json::Value::Object(vo)) => {
+                        let mut merged = vo.clone();
+                        if merged.contains_key("$eq") {
+                            return Ok(json!({ "$and": [a_orig, b_orig] }));
+                        }
+                        merged.insert("$eq".to_string(), scalar.clone());
+                        base.insert(k, serde_json::Value::Object(merged));
+                    }
+                    // 标量 × 标量（同字段两条等值，如 `f1 = TRUE AND f1 = FALSE`，
+                    // 路由 pin 实锤）：相同值 → AND 幂等保留一条；不同值 → 恒假
+                    // 谓词，但同一字段键无法并列两个 $eq——顶层 $and 表达
+                    // （DSQP parser logical `$and` 已支持，eval 为分支交集）。
+                    (av_scalar, v_scalar)
+                        if !av_scalar.is_object() && !v_scalar.is_object() =>
+                    {
+                        if av_scalar != v_scalar {
+                            return Ok(json!({ "$and": [a_orig, b_orig] }));
+                        }
+                        // 相等：保留既有值，丢弃重复标量。
                     }
                     _ => {
                         return Err(pks_common::i18n::msg(

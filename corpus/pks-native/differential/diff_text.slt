@@ -16,7 +16,7 @@
 # 族：text 族（TEXT/VARCHAR/构造字符串域）（75 对）
 # 来源：corpus/pg-regress-slt-norm/00_test_setup.slt
 # 行域：源行 + 构造 NULL 行；VARCHAR 尾空格源行剔除；DIFF_TEXT_TBL 为构造表
-# 生成器：scripts/slt_dualpath_gen.py v1 (2026-10-21, plan66 S1)
+# 生成器：scripts/slt_dualpath_gen.py v3 (2026-10-22, plan66 S9——bool 族 + date 范围类恢复)
 
 statement ok
 CREATE TABLE TEXT_TBL (f1 text)
