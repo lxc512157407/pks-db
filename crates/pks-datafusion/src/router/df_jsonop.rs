@@ -102,6 +102,52 @@ fn json_family_cast(expr: &Expr) -> bool {
     }
 }
 
+/// 整数类型目标（PG 的 `int2`/`int4`/`int8` 在 sqlparser 里是 Custom 名，
+/// 不是原生 SmallInt/Int/BigInt 变体）。
+fn is_int_data_type(dt: &sqlparser::ast::DataType) -> bool {
+    match dt {
+        // sqlparser 0.62：PG 的 `int2/int4/int8` 是**专属变体**
+        // （data_type.rs:178/202/…），不是 Custom 名——漏掉这族会让
+        // `'12345.05'::jsonb::int2` 的浮点中转永不触发。
+        sqlparser::ast::DataType::Int(_)
+        | sqlparser::ast::DataType::Integer(_)
+        | sqlparser::ast::DataType::SmallInt(_)
+        | sqlparser::ast::DataType::BigInt(_)
+        | sqlparser::ast::DataType::Int2(_)
+        | sqlparser::ast::DataType::Int4(_)
+        | sqlparser::ast::DataType::Int8(_) => true,
+        sqlparser::ast::DataType::Custom(ObjectName(parts), _) => {
+            matches!(parts.as_slice(), [ObjectNamePart::Identifier(id)]
+                if matches!(id.value.to_ascii_lowercase().as_str(),
+                    "int2" | "int4" | "int8" | "smallint" | "integer" | "bigint"))
+        }
+        _ => false,
+    }
+}
+
+/// **jsonb → 整数** cast（plan65 S17）：`<json 值>::intN`。
+///
+/// PG 语义是先把 jsonb numeric 取数值再按整数**截断**小数
+/// （`'12345.05'::jsonb::int2` → `12345`，jsonb.slt:4499 实锚）。本层把
+/// `::jsonb` 剥除后裸串直转整数，Arrow 拒带小数点的字符串
+/// （`Cannot cast string '12345.05' to value of Int16`，6 条指纹）。
+/// 内层是否已确定是 **JSON 值**：json 家族 cast，或批 J 由 `::jsonb`
+/// 脱壳而来 的 `jsonb_normalize(…)` 调用（字面量 cast 走该形态，
+/// 见 :1226）。
+fn inner_is_json_value(inner: &Expr) -> bool {
+    if json_family_cast(inner) {
+        return true;
+    }
+    matches!(inner, Expr::Function(f)
+        if matches!(f.name.0.as_slice(), [ObjectNamePart::Identifier(id)]
+            if matches!(id.value.to_ascii_lowercase().as_str(), "jsonb_normalize" | "json_normalize")))
+}
+
+fn is_json_int_cast_expr(expr: &Expr) -> bool {
+    matches!(expr, Expr::Cast { expr: inner, data_type, .. }
+        if is_int_data_type(data_type) && inner_is_json_value(inner))
+}
+
 /// jsonpath 五函数名单（plan63 批 C）：命名参数需剥壳为位置参数。
 const JSONPATH_FNS: [&str; 5] = [
     "jsonb_path_query",
@@ -721,6 +767,11 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
                 self.0.set(true);
                 return ControlFlow::Break(());
             }
+            // plan65 S17：jsonb → 整数 cast 需插浮点中转（`'12345.05'::jsonb::int2`）。
+            if is_json_int_cast_expr(expr) {
+                self.0.set(true);
+                return ControlFlow::Break(());
+            }
             // plan65 S8：jsonb 下标 `('…'::jsonb)['k']` / `col['k']` 触发链路。
             if let Expr::CompoundFieldAccess { root, access_chain } = expr {
                 let hit = access_chain.iter().any(|a| {
@@ -994,6 +1045,39 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
             // ≡ `json_contains(arr, v)`（json_deep_contains 的 (Array,
             // scalar) 分支即成员包含；`->` 子表达式由 visitor 随后下降改写
             // 为 json_get，嵌套序正确）。`NOT MEMBER OF` 语料普查为 0。
+            // plan65 S17：jsonb → 整数 cast 插一层浮点中转（截断小数）。
+            // 必须在 MemberOf / 二元操作符之前判定——节点形态互不重叠，
+            // 顺序只为可读性。
+            if is_json_int_cast_expr(&replaced) {
+                if let Expr::Cast {
+                    expr: inner,
+                    data_type,
+                    format,
+                    kind,
+                    ..
+                } = &replaced
+                {
+                    // 内层整体（json cast 或 jsonb_normalize(…) 调用）包一层
+                    // 浮点 cast，外层整数目标不变——不必区分内层形态。
+                    *expr = Expr::Cast {
+                        kind: kind.clone(),
+                        expr: Box::new(Expr::Cast {
+                            kind: sqlparser::ast::CastKind::DoubleColon,
+                            expr: inner.clone(),
+                            // sqlparser 0.62 无 `Double` 变体；DOUBLE
+                            // PRECISION 是 DF 接受的浮点目标类型。
+                            data_type: sqlparser::ast::DataType::DoublePrecision,
+                            format: None,
+                            array: false,
+                        }),
+                        data_type: data_type.clone(),
+                        format: format.clone(),
+                        array: false,
+                    };
+                    self.changed = true;
+                    return ControlFlow::Continue(());
+                }
+            }
             if let Expr::MemberOf(m) = replaced {
                 *expr = json_call("json_contains", vec![*m.array, *m.value]);
                 self.changed = true;
@@ -1342,6 +1426,20 @@ mod tests {
     /// 消失 → df_jsonop 前置检查永不命中 → 40 条 jsonb.slt `@@` 断言全落
     /// "Binary operator 'AtAt' is not supported"）。AST 须保 BinaryOp(AtAt)，
     /// 且能改写成 jsonpath_op_match。
+    /// plan65 S17：`'12345.05'::jsonb::int2`（PG 截断小数得 12345）。
+    /// json cast 剥除后若裸串直转整数，Arrow 拒带小数点的字符串
+    /// （jsonb.slt:4499 族 6 条）——须插一层浮点中转。
+    #[test]
+    fn jsonb_to_int_cast_routes_through_double() {
+        let out = rewrite_text("SELECT '12345.05'::jsonb::int2");
+        assert!(
+            out.contains("DOUBLE PRECISION"),
+            "应插浮点中转: {out}"
+        );
+        // sqlparser 渲染 Int2 为大写 `INT2`
+        assert!(out.to_uppercase().contains("INT2"), "目标整数类型须保留: {out}");
+    }
+
     #[test]
     fn at_at_jsonpath_survives_fulltext_layer() {
         let stmts = parse_sql("SELECT '[1]' @@ '$[*] > 0'").unwrap();

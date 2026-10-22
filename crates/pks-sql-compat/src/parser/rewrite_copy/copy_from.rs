@@ -281,6 +281,23 @@ pub fn rewrite_copy_from_dialect(sql: &str) -> String {
         }
     }
 
+    // PG regress 数据文件（`.data`）：COPY FROM 未声明 FORMAT 时 PG 语义是
+    // **text 格式**（tab 分隔、无 CSV 引号规则），而本仓未知扩展名兜底按
+    // DuckDB CSV 逗号分隔——会把 PG 的单列文本行（jsonb.data 每行一条 JSON，
+    // 值内含逗号）切碎成多列 → INSERT 列数不匹配（jsonb.slt:10 实锚：整张
+    // testjsonb 灌不进数据，后续 ~72 条 count(*) 断言全成假 mismatch）。
+    // 此处对 `.data` 补 PG 默认语义（显式 DELIMITER/HEADER 优先）。
+    if file_path.to_lowercase().ends_with(".data") {
+        if !query_pairs.iter().any(|(k, _)| k == "delimiter") {
+            // `\t` 两字符字面量：percent_encode 不碰反斜杠，UDTF 侧
+            // unescape_char 还原为真实 tab（与 PG 语料 `DELIMITER '\t'` 同路）。
+            query_pairs.push(("delimiter".into(), "\\t".into()));
+        }
+        if !query_pairs.iter().any(|(k, _)| k == "header") {
+            query_pairs.push(("header".into(), "false".into()));
+        }
+    }
+
     // 根据格式选择表函数。四种文件格式（arrow/parquet/csv/json）均有本仓 UDTF
     // ——DF 55 有 FileFormat 的格式全部可 COPY FROM SQL 导入。
     // 未知扩展名兜底 CSV（DuckDB COPY FROM 默认 CSV；compression_flag 语料

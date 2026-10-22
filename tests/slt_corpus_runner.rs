@@ -2013,7 +2013,17 @@ fn replace_data_dir(script: &str, corpus_root: &std::path::Path) -> String {
     // 文件不存在的（road.data 等 PG 构建时生成式）变量置空 → COPY 块由
     // strip_psql_artifacts 的 SkipBlock 剔除（诚实 skip 而非空表伪影）。
     let pg_data = corpus_root.join("data");
-    if pg_data.is_dir() && corpus_root.file_name().map(|n| n == "pg-regress").unwrap_or(false) {
+    // 语料根名守卫放宽为前缀：转换后的 slt 语料根叫 `pg-regress-slt`
+    // （原始 .sql/.out 在 `pg-regress`），两者共用同一份 <root>/data 资产。
+    // 2026-10-22 前守卫只认 `pg-regress`，导致 pg-regress-slt 全量语料的
+    // `COPY t FROM :'filename'` 变量链从不物化 → 表空 → 断言全 mismatch
+    // （jsonb.slt 72 条假失败，语料数据缺失被误记成产品缺陷）。
+    if pg_data.is_dir()
+        && corpus_root
+            .file_name()
+            .map(|n| n.to_string_lossy().starts_with("pg-regress"))
+            .unwrap_or(false)
+    {
         let mut vars: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         let mut out_lines: Vec<String> = Vec::with_capacity(script.lines().count());
         for line in script.lines() {

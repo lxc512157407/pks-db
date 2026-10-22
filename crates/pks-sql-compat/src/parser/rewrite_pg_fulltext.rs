@@ -222,6 +222,27 @@ fn rewrite_ts_match(sql: &str) -> String {
         }
         // 命中 @@ 操作符（引号/注释外）。
         if ch == b'@' && i + 1 < n && b[i + 1] == b'@' {
+            // plan65 S17（2026-10-22）：`@@` 在 PG 里有**两种**语义——全文
+            // 检索（`tsvector @@ tsquery`）与 SQL/JSON 的 jsonpath 谓词
+            // 匹配（`jsonb @@ jsonpath`）。本层无条件吃 `@@` 会把 jsonpath
+            // 形态改成 match_against(...)，df_jsonop 永远拿不到 AtAt 节点：
+            // jsonb.slt 40 条 `j @@ '$.wait == null'` 全落
+            // "Binary operator 'AtAt' is not supported"，且 df_jsonop 自带
+            // `at_question_at_at_rewritten` 单测因此长期红（2026-10-22 实测）。
+            // 判据：右操作数是**以 `$` 开头的字符串字面量**即 jsonpath
+            // （tsquery 语法不以 `$` 起始），本层原样放过，交给 df_jsonop
+            // 改写为 jsonpath_op_match。
+            let after = sql[i + 2..].trim_start();
+            if after
+                .strip_prefix('\'')
+                .and_then(|s| s.find('\'').map(|e| &s[..e]))
+                .map(is_jsonpath_expr)
+                .unwrap_or(false)
+            {
+                out.push('@');
+                i += 1;
+                continue;
+            }
             // 提取左/右操作数（引号/括号/关键字边界感知）。
             let left_end = i; // 指向第一个 @
             let (left, left_start) = extract_left_operand(sql, left_end);
@@ -246,6 +267,27 @@ fn rewrite_ts_match(sql: &str) -> String {
         i += c.len_utf8();
     }
     out
+}
+
+/// `@@` 右操作数是否为 **jsonpath** 表达式（plan65 S17）。
+///
+/// jsonpath 字面量不止 `$.a` 一种起手式——语料实锚还有 `'exists($.x)'`、
+/// `'exists($ ? (@.a == null))'`、`'strict $.x'`。tsquery 语法（词 +
+/// `& | ! <->` + 括号）不含 `$`，故"含 `$` 且以 jsonpath 起手式开头"是
+/// 安全判据（双向都不误伤：`'cat'` 无 `$` → 全文；`'$.a'` → jsonpath）。
+fn is_jsonpath_expr(lit: &str) -> bool {
+    let t = lit.trim();
+    // 起手式不止 `$.a`：字面量可前置（`'\"CC\" == $.wait'`）、可包
+    // `exists(…)`、可带 `strict`/`lax` 模式前缀——故除起手式外再认体内
+    // 的 `$.` / `$[` / `$ ?` 路径片段（tsquery 语法无 `$`，双向不误伤）。
+    t.contains('$')
+        && (t.starts_with('$')
+            || t.starts_with("exists(")
+            || t.starts_with("strict ")
+            || t.starts_with("lax ")
+            || t.contains("$.")
+            || t.contains("$[")
+            || t.contains("$ ?"))
 }
 
 /// 从 `at`（@@ 左 `@` 的位置）向左提取左操作数（文档/tsvector 侧）。
@@ -632,6 +674,27 @@ mod tests {
             rw("SELECT to_tsvector(body) FROM docs"),
             "SELECT body FROM docs"
         );
+    }
+
+    /// plan65 S17：`@@` 是**双语义**操作符——全文检索（`tsvector @@ tsquery`）
+    /// 与 SQL/JSON jsonpath 谓词（`jsonb @@ jsonpath`）。右操作数为 `'$…'`
+    /// 字面量即 jsonpath，本层必须原样放过（交给 df_jsonop 改写成
+    /// jsonpath_op_match）；旧行为无条件改成 match_against，吞掉 40 条
+    /// jsonb.slt `@@` 断言。
+    #[test]
+    fn at_at_jsonpath_left_alone() {
+        for sql in [
+            "SELECT j FROM t WHERE j @@ '$.a == 1'",
+            "SELECT j FROM t WHERE j @@ 'exists($.a)'",
+            "SELECT j FROM t WHERE j @@ 'exists($ ? (@.a == null))'",
+            "SELECT j FROM t WHERE j @@ 'strict $.a'",
+            // 字面量前置的谓词（jsonb.slt:2241 实锚）
+            "SELECT count(*) FROM testjsonb WHERE j @@ '\"CC\" == $.wait'",
+        ] {
+            assert_eq!(rw(sql), sql, "jsonpath @@ 应原样放过");
+        }
+        // tsquery 侧不受影响（不以 $ 开头）
+        assert!(rw("SELECT * FROM docs WHERE body @@ 'cat'").contains("match_against"));
     }
 
     #[test]

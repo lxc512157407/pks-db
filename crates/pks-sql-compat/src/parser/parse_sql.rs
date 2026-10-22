@@ -45,6 +45,11 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     // ④-e `json[b]_build_array/object(VARIADIC …)` 展开（plan65 S10）：
     // sqlparser 不认 VARIADIC 前缀；按 PG 数组文本拍平/类型化后逐元素展开。
     let sql = super::rewrite_variadic::rewrite_variadic(&sql);
+    // ④-f 表函数别名列定义（plan65 S17）：`FROM f(...) AS (x int, y int)` →
+    // `AS __pks_srf (x, y)`（sqlparser 的 TableAlias 只收列名，带类型的列
+    // 定义落 ParserError → 整句进不了 AST，列名提示注入也无从发生）。
+    // 必须置于 rewrite_variadic **之后**：VARIADIC 展开会改变括号结构。
+    let sql = super::rewrite_srf_alias::rewrite_srf_alias_columns(&sql);
     // ④ GENERATED ... AS IDENTITY (opts) 括号内选项顺序归一（BATCH-99）：
     // sqlparser 的 sequence 选项解析是单遍顺序匹配，`start with 7 increment
     // by 5` 因 START 在前报 "Expected: ), found: increment"——重排为解析器

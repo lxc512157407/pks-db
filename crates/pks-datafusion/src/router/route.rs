@@ -2560,10 +2560,17 @@ impl PksSqlRouter {
                             continue;
                         }
                         let field_type = arrow_type_to_field_type(f.data_type())?;
+                        // PG 语义：CTAS 不传播源列的 NOT NULL（PG 只有
+                        // CREATE TABLE ... LIKE 才复制约束）。此前按 Arrow
+                        // schema 的 nullable 照搬，CREATE TEMP TABLE rows AS
+                        // SELECT x ... FROM generate_series(...) 的 x 列被判
+                        // NOT NULL -> 后续 UPDATE rows SET x = NULL 被约束
+                        // 拒绝（json.slt:379 / jsonb.slt:297 实锚，PG 里该
+                        // 语句是 statement ok）。
                         fields.push(FieldDef {
                             name: f.name().clone(),
                             field_type,
-                            nullable: f.is_nullable(),
+                            nullable: true,
                             ..Default::default()
                         });
                     }
