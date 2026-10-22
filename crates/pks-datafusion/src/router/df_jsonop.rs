@@ -266,6 +266,9 @@ fn record_factor_impl(alias: &Option<TableAlias>, args: &mut Vec<FunctionArg>) -
     let type_name = first_custom_cast_type(args);
     let mut changed = strip_arg_list(args);
     let mut cols: Option<Vec<String>> = None;
+    // plan65 S16：复合类型字段表带 PG 类型文本（`__pks_cols2:` 提示，UDTF
+    // 按型渲染列值——int[] 族 JSON→PG 数组文本、json/jsonb/text 分型）。
+    let mut typed: Option<Vec<(String, String)>> = None;
     if let Some(a) = alias {
         if !a.columns.is_empty() {
             cols = Some(a.columns.iter().map(|c| c.name.value.clone()).collect());
@@ -273,28 +276,108 @@ fn record_factor_impl(alias: &Option<TableAlias>, args: &mut Vec<FunctionArg>) -
     }
     if cols.is_none() {
         if let Some(t) = type_name {
-            cols = super::domains::mirrored_composite_fields(&t)
-                .map(|attrs| attrs.into_iter().map(|(n, _)| n).collect());
+            let attrs = super::domains::mirrored_composite_fields(&t);
+            if let Some(attrs) = attrs {
+                typed = Some(
+                    attrs
+                        .into_iter()
+                        .map(|(n, dt)| (n, pg_type_text(&dt)))
+                        .collect(),
+                );
+                cols = typed.as_ref().map(|v| v.iter().map(|(n, _)| n.clone()).collect());
+            }
         }
     }
     if let Some(cols) = cols {
         if !cols.is_empty() {
-            args.insert(
-                0,
-                FunctionArg::Unnamed(FunctionArgExpr::Expr(cols_hint_literal(&cols))),
-            );
+            let hint = match typed {
+                Some(t) => cols2_hint_literal(&t),
+                None => cols_hint_literal(&cols),
+            };
+            args.insert(0, FunctionArg::Unnamed(FunctionArgExpr::Expr(hint)));
             changed = true;
         }
     }
     changed
 }
 
+/// plan65 S16：sqlparser DataType → PG 类型文本（复合字段表的形态域；
+/// 实现在 pks-datafusion 侧——pks-sql-compat 的 datafusion-integration
+/// feature 不含 sqlparser 依赖）。
+fn pg_type_text(dt: &sqlparser::ast::DataType) -> String {
+    use sqlparser::ast::DataType as D;
+    match dt {
+        D::Int(_) => "int4".into(),
+        D::BigInt(_) => "int8".into(),
+        D::SmallInt(_) => "int2".into(),
+        D::Float(_) | D::Double(_) | D::DoublePrecision | D::Real => "float8".into(),
+        D::Boolean => "bool".into(),
+        D::Text => "text".into(),
+        D::Varchar(_) => "varchar".into(),
+        D::Char(n) => match n {
+            Some(cl) => format!("bpchar({cl})"),
+            None => "bpchar".into(),
+        },
+        D::JSON => "json".into(),
+        D::JSONB => "jsonb".into(),
+        D::Timestamp(_, tz) => {
+            if matches!(tz, sqlparser::ast::TimezoneInfo::Tz) {
+                "timestamptz".into()
+            } else {
+                "timestamp".into()
+            }
+        }
+        D::Array(elem) => match elem {
+            sqlparser::ast::ArrayElemTypeDef::SquareBracket(inner, _)
+            | sqlparser::ast::ArrayElemTypeDef::AngleBracket(inner) => {
+                format!("{}[]", pg_type_text(inner))
+            }
+            _ => "text[]".into(),
+        },
+        // 域类型列（js_int_array_1d 等）：先查域基型镜像（CREATE DOMAIN
+        // 落账，plan65 S16）；镜像未命中（其他库/未定义）按 Custom 名透传，
+        // UDTF 端按未知型兜底文本承载。
+        D::Custom(name, _) => {
+            let bare = name
+                .0
+                .last()
+                .map(|p| match p {
+                    sqlparser::ast::ObjectNamePart::Identifier(i) => i.value.clone(),
+                    _ => String::new(),
+                })
+                .unwrap_or_default();
+            match super::domains::mirrored_domain_base(&bare) {
+                Some(base) => pg_type_text(&base),
+                None => bare,
+            }
+        }
+        _ => "text".into(),
+    }
+}
+
 /// plan65 S6a：schema 提示字面量前缀（UDTF `split` 识别，不出现在 PG 语法面）。
 const COLS_HINT_PREFIX: &str = "__pks_cols:";
+/// plan65 S16：带类型提示前缀（`__pks_cols2:` + JSON `[[名,类型],…]`）。
+const COLS2_HINT_PREFIX: &str = "__pks_cols2:";
 
 fn cols_hint_literal(cols: &[String]) -> Expr {
     Expr::Value(
         Value::SingleQuotedString(format!("{COLS_HINT_PREFIX}{}", cols.join(","))).into(),
+    )
+}
+
+fn cols2_hint_literal(cols: &[(String, String)]) -> Expr {
+    let payload = crate::sql_compat::json_populate_render::encode_cols2(
+        &cols
+            .iter()
+            .map(|(n, t)| crate::sql_compat::json_populate_render::ColSpec {
+                name: n.clone(),
+                pg_type: t.clone(),
+            })
+            .collect::<Vec<_>>(),
+    );
+    Expr::Value(
+        Value::SingleQuotedString(format!("{COLS2_HINT_PREFIX}{payload}")).into(),
     )
 }
 
@@ -1252,6 +1335,24 @@ mod tests {
     fn arrow_rewrites_to_json_get() {
         let out = rewrite_text("SELECT data -> 'a' FROM t");
         assert!(out.contains("json_get(data, 'a')"), "got: {out}");
+    }
+
+    /// plan65 S17 回归：`@@` 右操作数是 jsonpath 字面量（`'$…'`）时**不被**
+    /// 全文检索层吃掉（旧行为：改写成 `match_against(...) > 0`，AtAt 节点
+    /// 消失 → df_jsonop 前置检查永不命中 → 40 条 jsonb.slt `@@` 断言全落
+    /// "Binary operator 'AtAt' is not supported"）。AST 须保 BinaryOp(AtAt)，
+    /// 且能改写成 jsonpath_op_match。
+    #[test]
+    fn at_at_jsonpath_survives_fulltext_layer() {
+        let stmts = parse_sql("SELECT '[1]' @@ '$[*] > 0'").unwrap();
+        let text = stmts[0].to_string();
+        assert!(text.contains("@@"), "jsonpath @@ 应原样保留: {text}");
+        assert!(
+            !text.contains("match_against"),
+            "jsonpath @@ 不应落全文改写: {text}"
+        );
+        let out = rewrite_text("SELECT '[1]' @@ '$[*] > 0'");
+        assert!(out.contains("jsonpath_op_match("), "got: {out}");
     }
 
     /// 解析形态探针（批 D 前置，转正回归）：@? / @@ / TypedString / _tz 均可达

@@ -325,6 +325,37 @@ pub fn mirrored_composite_fields(name: &str) -> Option<Vec<(String, DataType)>> 
     m.get(&name.to_lowercase()).cloned()
 }
 
+/// plan65 S16：域基型进程级镜像（`js_int_array_1d` → `int4[]`）。
+/// record 族改写层拿不到 PksDb 槽（注册期 UDTF 同款问题），同 ENUM_MIRROR/
+/// COMPOSITE_MIRROR 机制；串名挂账同上。
+static DOMAIN_BASE_MIRROR: LazyLock<RwLock<HashMap<String, DataType>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+/// `CREATE DOMAIN name AS base` 落账后同步基型镜像。
+pub fn mirror_domain_base(name: &str, base: &DataType) {
+    DOMAIN_BASE_MIRROR
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(name.to_lowercase(), base.clone());
+}
+
+/// `DROP DOMAIN` 时清理镜像。
+pub fn unmirror_domain_base(name: &str) {
+    DOMAIN_BASE_MIRROR
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&name.to_lowercase());
+}
+
+/// 按域名查基型。
+pub fn mirrored_domain_base(name: &str) -> Option<DataType> {
+    DOMAIN_BASE_MIRROR
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&name.to_lowercase())
+        .cloned()
+}
+
 /// 建表期类型解糖结果。
 #[derive(Debug)]
 pub struct ResolvedColumnType {

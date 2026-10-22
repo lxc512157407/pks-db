@@ -3275,6 +3275,7 @@ mod json_udtf_impl {
     fn exec_error(msg: String) -> DataFusionError {
         DataFusionError::Execution(msg)
     }
+    use crate::json_populate_render::ColSpec;
     use datafusion::arrow::array::StringArray;
     use datafusion::arrow::datatypes::{DataType, Field, Schema};
     use datafusion::arrow::record_batch::RecordBatch;
@@ -3323,8 +3324,18 @@ mod json_udtf_impl {
     /// 拆解实参：返回 (JSON 文本, 列名提示)。列名提示由 df_jsonop 的
     /// S6a 改写注入（`__pks_cols:a,b,c` 字面量，非用户可写语法）。
     fn split_with_cols(args: &TableFunctionArgs) -> Result<(String, Option<Vec<String>>)> {
+        let (json, cols, _typed) = split_with_cols2(args)?;
+        Ok((json, cols))
+    }
+
+    /// plan65 S16：同 [`split_with_cols`]，另回带类型列描述
+    /// （`__pks_cols2:` 提示；旧 `__pks_cols:` 时 typed=None）。
+    fn split_with_cols2(
+        args: &TableFunctionArgs,
+    ) -> Result<(String, Option<Vec<String>>, Option<Vec<ColSpec>>)> {
         let mut out = String::new();
         let mut cols: Option<Vec<String>> = None;
+        let mut typed: Option<Vec<ColSpec>> = None;
         for e in args.exprs() {
             let Expr::Literal(sv, _) = e else {
                 return Err(exec_error(
@@ -3335,7 +3346,12 @@ mod json_udtf_impl {
                 datafusion::scalar::ScalarValue::Utf8(Some(s))
                 | datafusion::scalar::ScalarValue::LargeUtf8(Some(s))
                 | datafusion::scalar::ScalarValue::Utf8View(Some(s)) => {
-                    if let Some(rest) = s.strip_prefix("__pks_cols:") {
+                    if let Some(rest) = s.strip_prefix("__pks_cols2:") {
+                        let specs = crate::json_populate_render::decode_cols2(rest)
+                            .map_err(exec_error)?;
+                        cols = Some(specs.iter().map(|c| c.name.clone()).collect());
+                        typed = Some(specs);
+                    } else if let Some(rest) = s.strip_prefix("__pks_cols:") {
                         cols = Some(
                             rest.split(',')
                                 .filter(|c| !c.is_empty())
@@ -3358,7 +3374,7 @@ mod json_udtf_impl {
                 "table function requires a json text argument".to_string(),
             ));
         }
-        Ok((out, cols))
+        Ok((out, cols, typed))
     }
 
     /// 通用 1~2 参字面量拆解：`(json)` 或 `(json, as_text 覆盖)`。
@@ -3404,6 +3420,47 @@ mod json_udtf_impl {
         Ok(Arc::new(table))
     }
 
+    /// plan65 S16：带类型的多列表——值按 PG 类型渲染（`render_typed`）。
+    /// 输入是**原始 JSON 值**（对象对的内层 serde 值，非文本化结果）。
+    pub fn typed_cols_table(
+        cols: &[ColSpec],
+        rows: &[Vec<(String, serde_json::Value)>],
+    ) -> Result<Arc<dyn TableProvider>> {
+        let fields: Vec<Field> = cols
+            .iter()
+            .map(|c| Field::new(&c.name, DataType::Utf8, true))
+            .collect();
+        let schema = Arc::new(Schema::new(fields));
+        let mut arrays: Vec<Arc<dyn datafusion::arrow::array::Array>> =
+            Vec::with_capacity(cols.len());
+        for c in cols {
+            let vals: Vec<Option<String>> = rows
+                .iter()
+                .map(|m| {
+                    m.iter()
+                        .find(|(k, _)| k == &c.name)
+                        .and_then(|(_, v)| crate::json_populate_render::render_typed(v, &c.pg_type))
+                })
+                .collect();
+            let vals: Vec<Option<&str>> = vals.iter().map(|v| v.as_deref()).collect();
+            arrays.push(Arc::new(StringArray::from(vals)));
+        }
+        let batch = RecordBatch::try_new(schema.clone(), arrays)
+            .map_err(|e| DataFusionError::Execution(format!("record batch: {e}")))?;
+        let table = MemTable::try_new(schema, vec![vec![batch]])
+            .map_err(|e| DataFusionError::Execution(format!("record table: {e}")))?;
+        Ok(Arc::new(table))
+    }
+
+    /// 对象文本 → 有序 (键, 原始 JSON 值) 对（plan65 S16：类型化渲染需要
+    /// 原始值，非文本化结果）。
+    fn object_value_pairs(json: &str) -> Vec<(String, serde_json::Value)> {
+        match serde_json::from_str::<serde_json::Value>(json) {
+            Ok(serde_json::Value::Object(m)) => m.into_iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
     macro_rules! json_udtf {
         ($name:ident, $col:literal, $rows:expr) => {
             #[derive(Debug)]
@@ -3442,13 +3499,19 @@ mod json_udtf_impl {
     // S6a 行为（df_jsonop 注入 `__pks_cols:` 提示）：按复合类型字段表 / 别名
     // 列清单建多列，一行承载该对象，缺键 → NULL——`SELECT ia FROM
     // json_populate_record(NULL::jsrec, …)` 的字段选择由此可达。
+    // S16 行为（`__pks_cols2:` 带类型提示）：值按 PG 类型渲染（int[] 族
+    // JSON→PG 数组文本、json/jsonb/text 分型——json.slt:1072 实锚）。
     macro_rules! json_record_udtf {
         ($name:ident, $col:literal) => {
             #[derive(Debug)]
             pub struct $name;
             impl TableFunctionImpl for $name {
                 fn call_with_args(&self, args: TableFunctionArgs) -> Result<Arc<dyn TableProvider>> {
-                    let (json, cols) = split_with_cols(&args)?;
+                    let (json, cols, typed) = split_with_cols2(&args)?;
+                    if let Some(specs) = typed {
+                        let vrows = vec![object_value_pairs(&json)];
+                        return typed_cols_table(&specs, &vrows);
+                    }
                     let pairs = object_pairs(&json);
                     if let Some(cols) = cols {
                         return cols_table(&cols, &[pairs]);
@@ -3458,7 +3521,7 @@ mod json_udtf_impl {
             }
         };
     }
-    // recordset 族：数组每元素一行。有列名提示 → 每元素一行的多列表；
+    // recordset 族：数组每元素一行。有列名/类型提示 → 每元素一行的多列表；
     // 无提示 → 沿用 S5（元素文本竖排单列）。
     macro_rules! json_recordset_udtf {
         ($name:ident, $col:literal) => {
@@ -3466,10 +3529,15 @@ mod json_udtf_impl {
             pub struct $name;
             impl TableFunctionImpl for $name {
                 fn call_with_args(&self, args: TableFunctionArgs) -> Result<Arc<dyn TableProvider>> {
-                    let (json, cols) = split_with_cols(&args)?;
+                    let (json, cols, typed) = split_with_cols2(&args)?;
                     let elems =
                         crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(&json, false)
                             .map_err(exec_error)?;
+                    if let Some(specs) = typed {
+                        let vrows: Vec<Vec<(String, serde_json::Value)>> =
+                            elems.iter().map(|e| object_value_pairs(e)).collect();
+                        return typed_cols_table(&specs, &vrows);
+                    }
                     if let Some(cols) = cols {
                         let rows: Vec<Vec<(String, String)>> =
                             elems.iter().map(|e| object_pairs(e)).collect();

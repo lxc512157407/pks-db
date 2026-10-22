@@ -147,6 +147,10 @@ pub mod jsonb_functions;
 /// `pks_row_to_json_named` / `pks_json[b]_agg_named` 共用。
 #[cfg(feature = "datafusion-integration")]
 pub mod json_value_render;
+/// plan65 S16：populate_record 列值的 PG 类型化渲染（int[] 族 JSON→PG 数组
+/// 文本、json/jsonb/text/数值/布尔列分型；`__pks_cols2` 提示编解码）。
+#[cfg(feature = "datafusion-integration")]
+pub mod json_populate_render;
 /// PG jsonpath 函数族（plan63 批 C，2026-10-16）：jsonb_path_query/query_array/
 /// query_first/exists/match。解析器+求值器+PG jsonb 渲染器非门控（决策 2：
 /// 纯 check 下也被编译覆盖），UDF 桥在模块内 `datafusion-integration` 门控。

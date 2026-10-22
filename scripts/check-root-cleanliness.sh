@@ -55,6 +55,11 @@ ALLOW_PATTERNS=(
     'test_data_*'
     # benchmark 结果输出（非入库，本地参考）
     'sm_crypto_bench_result.txt'
+    # KNN SQL↔VectorSearch 对拍输出（plan66 KNN 批 bench 产物；
+    # 同 sm_crypto_bench_result 先例：非入库，本地参考）
+    'pks_bench.out'
+    'pks_bench_result.txt'
+    'pg_bench_result.txt'
     # 测试进度跟踪文档（活跃工作文档）
     'test-willing.md'
     # llm.txt — LLM 友好的项目导览（根目录便于发现）

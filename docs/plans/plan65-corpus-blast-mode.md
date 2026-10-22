@@ -1089,3 +1089,62 @@ sql-compat` 0 error。
 展开；子查询投影含 `*`/未命名复杂表达式不展开；`row_to_json(q,true)` /
 `array_to_json(…,true)` 不展开（见残余）；表函数别名与真实列同名时按别名
 折叠（PG 本身歧义，语料无此形态）。
+
+### 2026-10-22 S16：populate_record 列值 PG 类型化渲染——int[] 族收口
+
+**背景**：S15（同事窗口，0e6467f59）后 json/jsonb mismatch 池最大单簇 =
+`json[b]_populate_record` 列值形态差（46 条）：S6a 的 record UDTF 只按列名
+建 Utf8 列、值放 JSON 原文，PG 期望列值按**字段类型**渲染——
+`SELECT ia FROM json_populate_record(NULL::jsrec, '{"ia": [1,"2",null,4]}')`
+期望 int[] 文本 `{1,2,NULL,4}`，实际 JSON 文本 `[1, "2", null, 4]`
+（json.slt:1072 实锚；json 17 + jsonb 29）。
+
+**实现**（三件）：
+1. `sql-compat/json_populate_render.rs`（新）：JSON 值 → PG 类型化文本——
+   数组型列（`int[]`/`_int4`/`char(10)[]`…）：JSON 数组递归转 PG 数组文本
+   （字符串强转数字、null→NULL、含空白/引号/逗号/花括号的元素加引号——
+   char(10)[] 尾空格 `{"1 ","2 ",NULL,"4 "}` jsonb.slt:1802 实锚；嵌套
+   `{{1,2},{3,4}}`）；**全空嵌套递归收缩**（`[[],[]]` → `{}`，多维空=
+   整体空，json.slt:1133/:1162 PG 源 `.out` 实锚）；**字符串承载的 PG 数组
+   文本再解析**（`{"ia": "{1,2,3}"}` → `{1,2,3}`，json.slt:1088）；
+   json 列保原文 / jsonb 列归一化 / text 列剥引号 / 数值·布尔分型。
+   `__pks_cols2` 提示编解码（`[[名,类型],…]` JSON，向后兼容 `__pks_cols:`）。
+2. `df_jsonop.record_factor_impl`：复合字段表编入提示时带 PG 类型文本
+   （`pg_type_text`：sqlparser DataType → `int4`/`text`/`bpchar(n)`/`json`/
+   `jsonb`/`int4[]`…；**Custom 域名先查域基型镜像展开**）；UDTF 端
+   `split_with_cols2` 识别 `__pks_cols2:` → `typed_cols_table` 按型渲染
+   （json/jsonb_to_record(set) 同族受益）。
+3. `domains.rs` 域基型进程级镜像（`js_int_array_1d` → `int4[]`；CREATE
+   DOMAIN 落账 / DROP DOMAIN 清理，机制挂账同 ENUM_MIRROR）。
+
+**效果**（v19 语料，`target/slt-ledger-s15probe` → `target/slt-ledger-s16c`，
+基线 541 为同事 S15 提交后水位）：
+
+| 文件 | query pass 前 | 后 |
+|:--|--:|--:|
+| json.slt | 136 / 251 | **149 / 251** |
+| jsonb.slt | 405 / 639 | **472 / 639** |
+| 合计 | 541 / 890 | **641 / 890（+100，57.6%→72.0%）** |
+
+`SELECT ia` 数组族 mismatch 46 → **4**（剩 ia1d/ia2d 域列——见残余）；
+statements 水位另受同事窗口 CTAS 批影响，不在本批归因。
+
+**残余（4 条，挂账）**：`ia1d`/`ia2d` 域类型列——`CREATE DOMAIN
+js_int_array_1d AS int[] …` 在语料转换时被 `SKIP_LINE` 丢弃（
+pg_regress_to_slt.py 只保留 CREATE TYPE AS ( 复合体），SLT 里无域定义 →
+镜像空 → Custom 名兜底文本承载。修法 = 转换器增 DOMAIN 保留分支 + 语料
+重生成（跨面改动，另批）。
+
+**回归**：时间域五文件与 S12 基线逐项一致；rowtypes/jsonpath/jsonb_jsonpath/
+json_encoding 与前轮持平（jsonb_jsonpath 261 pass = 同事 S15 后水位）。
+
+**验证**：`json_populate_render` 单测 10/10（int[] 强转/嵌套/尾空格引号/
+json 保原文/jsonb 归一/文本剥引号/cols2 往返/PG 数组文本再解析/域前缀/
+全空收缩）；`cargo check -p pks-datafusion --lib --features sql-compat`
+0 error。
+
+**协作注记**：本轮与同事窗口高并发撞面——①提交时工作区混入其 KNN WIP
+（route.rs 38 行）与 vector 4 文件暂存，route.rs 按 S14 先例从 HEAD 重放
+本批 2 处 hunk（mirror 落账/清理）生成独立 blob 入索引；pks-vector 与
+feature-matrix 等从暂存区撤出，其 WIP 原样保留。②jsonb_jsonpath.slt 的
+水位变化（258→261）归属其 S15 批，本批对拍以其提交后基线（s15probe）为准。

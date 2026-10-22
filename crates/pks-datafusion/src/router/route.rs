@@ -3241,6 +3241,9 @@ impl PksSqlRouter {
                 if let Err(msg) = reg.create_domain(&name, def) {
                     return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(msg)));
                 }
+                // plan65 S16：域基型镜像（record 族列值渲染按域名反查基型，
+                // 如 js_int_array_1d → int4[]；进程级机制挂账同 ENUM_MIRROR）。
+                super::domains::mirror_domain_base(&name, &cd.data_type);
                 tracing::info!(domain = %name, "CREATE DOMAIN 已登记");
                 return Ok(RouteResult::DataFusion(vec![]));
             }
@@ -3288,6 +3291,8 @@ impl PksSqlRouter {
                         format!("domain \"{name}\" does not exist"),
                     )));
                 }
+                // plan65 S16：基型镜像同步清理。
+                super::domains::unmirror_domain_base(&name);
                 return Ok(RouteResult::DataFusion(vec![]));
             }
             // DROP TYPE [IF EXISTS] name —— sqlparser 0.62 无 DropType 变体，
