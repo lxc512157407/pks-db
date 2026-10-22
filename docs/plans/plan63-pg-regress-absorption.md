@@ -420,7 +420,7 @@ gin/identity 仍倾向单文件可复现方向。累积态二分成本高（每�
 - `to_json`/`to_jsonb` 标量面（JSON 文本原样 / 非 JSON 字面量化 / 数值布尔承载；timestamp 面在改写层已剥为文本）；
 - `json_strip_nulls`/`jsonb_strip_nulls`（对象 null 键递归删、数组 null 保留 :3397 锚；json 紧凑 / jsonb PG 渲染双口径）；
 - `json_object`/`jsonb_object`（PG 数组文本解析：引号元素剥引号、嵌套 `{{..},{..}}` 深度计数；值是 text 数组成员→**纯字符串承载** `"1"` 非 JSON 数字 :1181 锚；json `" : "` 插入序 / jsonb PG 键序）；
-- `jsonb_pretty`（4 空格/层 PG 缩进；**3 条挂账**——SLT 期望块是 psql `+` 续行多行形态，单值多行单元格表达力缺口）。
+- `jsonb_pretty`（4 空格/层 PG 缩进；**3 条挂账**——SLT 期望块是 psql `+` 续行多行形态，单值多行单元格表达力缺口。 **2026-10-22 定案：不做**——plan65 S15 评估：pretty 非标准 SQL、PG 专有（9.2 `row_to_json` 第二参 / 9.5 `jsonb_pretty`；对比 MySQL `JSON_PRETTY()`、Oracle `JSON_SERIALIZE(... PRETTY)`），且期望块的 psql `+` 续行是**显示层产物**，runner 逐行字面比对无法复刻；`df_aliasrow.rs` 保留「第二参 true 不展开」的诚实早退）。
 
 **顺带**：`jsonb_set`/`jsonb_insert` 全部出口（含原样返回路径）挂 PG 渲染器——`:3721`-`:3766` 族 8 条键序/空格差全消。
 
@@ -498,7 +498,7 @@ gin/identity 仍倾向单文件可复现方向。累积态二分成本高（每�
 **立项（批 H+ 后 fingerprints 全量聚类定矿位）**：extract_path 族 24 / contains 函数面 14 / each 族 UDTF ~20 / delete 8 / array_length 4 / build_array+零参 build_object 5。
 
 **交付**：
-- **标量件八 UDF**（jsonb_functions.rs）：`jsonb_contains`（函数名形态，与改写层 json_contains 同义）、`jsonb_contained`（操作数交换 ≡ `<@`，:1660-:1690 锚）、`jsonb_extract_path(_text)` 变参（复用 parse_path/navigate，`0::text` 数字段、负下标同 `->` 口径）、`jsonb_delete`（对象键删/数组下标删双态，键缺失原样 :4660-:4680 锚）、`jsonb_delete_path`（递归剥路径）、`jsonb_array_length`（非数组诚实 Err——error 块契约 :2624 锚）、`jsonb_build_array`（variadic 零参合法）。json 同名经 with_aliases 收编。return_type Boolean 名单扩 contains/contained（批 D 坑防复发）。
+- **标量件八 UDF**（jsonb_functions.rs）：`jsonb_contains`（函数名形态，与改写层 json_contains 同义）、`jsonb_contained`（操作数交换 ≡ `<@`，:1660-:1690 锚）、`jsonb_extract_path(_text)` 变参（复用 parse_path/navigate，`0::text` 数字段、负下标同 `->` 口径）、`jsonb_delete`（对象键删/数组下标删双态，键缺失原样 :4660-:4680 锚）、`jsonb_delete_path`（递归剥路径）、`jsonb_array_length`（非数组诚实 Err——error 块契约 :2624 锚）、`jsonb_build_array`。json 同名经 with_aliases 收编。（**2026-10-22 更正**：原文「variadic 零参合法」是错的——DF 的 `Signature::variadic_any` **实测拒零参**（`does not support zero arguments. Use TypeSignature::Nullary`），plan65 S15 改为 `Signature::one_of([Nullary, VariadicAny])` 后零参才通；见 `docs/audit/BATCH-118.md`）return_type Boolean 名单扩 contains/contained（批 D 坑防复发）。
 - **each 族双形态**：UDTF（FROM 直达——`jsonb_each(_text)` **双列** key/value 表 :1800 实锚、`object_keys` 单列、`array_elements(_text)` 单列；MemTable 模式复制批 C）+ 标量 each（SELECT 投影复合文本 `(f1,"[1, 2, 3]")`，CSV 引号转义 :1785/:1792 锚）。**SRF 归一名单只收 array_elements 族**——each 族投影期望是单列复合文本，归一成 FROM 双列表反而破坏期望。
 - **顺带**：`json_scalar_to_text` 容器子值出口挂 PG 渲染器（`->>` 数组/对象子值 `", "` 空格差 :1349/:1354/:1509 三锚）。
 
@@ -515,7 +515,7 @@ gin/identity 仍倾向单文件可复现方向。累积态二分成本高（每�
 - **set_path 两处根修**：①`Index` 负下标从尾数（`{b,-1}` 替换尾元素 :4774 锚；此前直接 Err）+ **越界不建不扩**（此前 `while len<=idx` Null 填充产出 `[NULL,...]` 垃圾值 :4779 实锤——PG 语义越界即路径不可达原样返回）；②`Key` 臂中间段是**数组**时保留导航（此前 `!entry.is_object()` 强转 `{}` 毁型——`{b,-1}` 走不进数组，负下标锚首跑失败暴露）。
 - **`jsonb_insert` 数组元素位**：路径末端指元素时插入语义（`{a,1}` 下标 1 前插；`insert_after=true` 后插 :5015/:5025 双锚；此前 4 参从简尾插不生效）。`navigate_mut` 可变导航同构辅助。**API 踩坑**：`slice::split_last` 返回 `(末元素, 前导切片)`——与 split_first 绑定序相反，首版 `(init, last)` 写反编译器 E0308 拦下（横切注释已留）。
 - **`@>` 数值域相等**：PG jsonb 数值统一 numeric——`25 == 25.0`（:3358/:3363 计数 2 锚）；serde Number 整/浮表示互不相等，`json_deep_contains` 标量臂改 `as_f64` 归一比较。
-- **`jsonb_set_lax` 别名**（:4965 族 3 exec）：第 4 参语料全简形态，与 set 同构 with_aliases 收编；深 lax 语义（null_value_treatment 四态）挂账。
+- **`jsonb_set_lax` 别名**（:4965 族 3 exec）：第 4 参语料全简形态，与 set 同构 with_aliases 收编；深 lax 语义（null_value_treatment 四态）挂账。（**2026-10-22 更正：已落地**——plan65 S15 把 `jsonb_set_impl` 扩为 5 参支持 null_value_treatment 四态（raise_exception / return_target / delete_key / use_json_null），`df_jsonop::rewrite_jsonb_set_args` 把 `null_value_treatment => 'X'` 剥为第 5 位置参，lax 变体无显式值时默认注入 `'use_json_null'`；**严格 `jsonb_set` 的 NULL→结果 NULL 语义保持不变**——两条路径语义不同，不可合并）
 
 **验证**：批 J 锚测试 4（normalize/set 深路径/insert 数组位/数值相等）+ 存量全绿，sql-compat 93/93；json.slt 51 / jsonb_jsonpath 251 零倒退。jsonb.slt 310→315（normalize）→**327**（set/insert/lax/数值域）。
 
@@ -542,7 +542,7 @@ gin/identity 仍倾向单文件可复现方向。累积态二分成本高（每�
 
 **验证**：batch_k 改写锚 2（row 折叠文本 + cast 剥除）+ df_jsonop 全量 907→911、sql-compat 93/93 双绿；A/B json.slt 51→**53**（首刀字面量块；子查询 row 形态 `FROM (SELECT ... ) q` 需行对象多值投影承载，下刀）、jsonb 335 / jsonpath 251 / json_encoding 12 零倒退。
 
-**批 K 残差（下刀候选）**：子查询行 `row_to_json(q)` 多值行承载（8 条主体，需 DF Struct 列型投影）；`pretty=true` psql `+` 续行形态（挂账族同 jsonb_pretty）；to_json(timestamp/int 复合) 6 条；零参 build_object 3 条（DF does not support zero arguments——variadic_any 已承载仍报，DF55 侧 zero-arg 拦截需绕）。
+**批 K 残差（下刀候选）**：子查询行 `row_to_json(q)` 多值行承载（8 条主体，需 DF Struct 列型投影）；`pretty=true` psql `+` 续行形态（挂账族同 jsonb_pretty）；to_json(timestamp/int 复合) 6 条；零参 build_object 3 条（DF does not support zero arguments——variadic_any 已承载仍报，DF55 侧 zero-arg 拦截需绕；**2026-10-22 更正：绕法已定** = `Signature::one_of([Nullary, VariadicAny])`，plan65 S15 在 `jsonb_build_array` 上落地，同型零参 UDF 一律照此办理）。
 
 **运维**：主 target runner exe 同事跑批占锁三次（LNK1104），批 K 数据面 A/B 延至锁释放窗口收口；期间 df_jsonop test 块 `--features sql-compat` 组合 E0308 曾被默认 features 编译路径掩盖（**421 pass 假绿**——`use crate::sql_compat::parser` 无 feature 时 test 块整体未编），教训：新增 test 引用 feature 门内路径时必须 `--features <f> --no-run` 空跑验证编译。
 if [ "$__zcode_status" -eq 0 ]; then pwd -P > '/d/PKS-CA~1/temp/zcode-d9979cad-b8cf-438d-9c3a-ac8f669a9489-cwd'; fi

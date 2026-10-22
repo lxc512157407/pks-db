@@ -5,7 +5,7 @@
 > 铁律：**本规范只写已实现的行为**。每条语义都标注出处（上游 crate / slt_ext / runner）；
 > 规划中的能力（plan55 的 `:var` 插值、ER_XXX 错误码表等）一律不在此出现——那些属于外部转换语料的元层，见 §6。
 >
-> 版本：**v3.11（2026-10-21）**——v1 初版；v2 补四形态/渲染口径/矩阵/生命周期 + §4 特性设计章；v3 外部评审收敛；v3.1 修三处口径偏差；v3.2 消内部矛盾 + 连带污染登记；v3.3 门禁可操作性定案；v3.4 可观测性收口；v3.4.1 全量自审补漏（§7 kind 词表补 `query_timeout`——runner 字面量 grep 出 24 个 kind、spec 只写了 23 个；§6 `Record::Let` 断言降级为"未验证"——runner 无 Let 分支、透传落 apply_record 兜底；§2.6 DROP 名单补全 16 项全集 + 透传白名单 11 项）；v3.5 存量合规对账（§1.4 补例外三"二元精确值直接投影"；新增 §4.4 自动生成变体语料章——生成器契约此前只在 plan55、规范侧欠账；§5 目录树补 `variant/`；§5.3 结构化头在 5 个锚点语料落地）；v3.6（2026-10-20）——§4.4 补 plan66 扩展轨道登记（differential/dsqp/scenario 规划态，未落地）；**v3.7（2026-10-21）——§4.4 A1 双通道差分落地 S1**（`scripts/slt_dualpath_gen.py` + `corpus/pks-native/differential/` 四族 300 对 + 路由 pin 测试 + 夜巡 `slt_pks_native_diff`）；§5 目录树补 `differential/`；§8 清单补差分语料纪律；首跑发现四组入 `docs/audit/BATCH-104.md`；**v3.8（2026-10-21）——BATCH-104 收口**：date 等值三处修复（含 DF Date32 值槽回写 ISO），差分 date 族恢复 75 对（新增构造边界表 DIFF_DATE_BOUNDARY），600/600 与 752/752 复验 100%，date/text 仅范围类暂裁；**v3.9（2026-10-21）——S2 B 规则 R8-R10 落地**（`variant/pairs_v3.slt` 25 query 全绿；全量 777/777），json_extract 对象路径与 E8 误报入 `docs/audit/BATCH-110.md`；**v3.10（2026-10-21）——S3 DSQP 操作矩阵落地**（`tests/dsqp_op_matrix.rs` 30 全绿，30+ 操作不变量；BulkUpsert 数组漏写与枚举测试欠账入 `docs/audit/BATCH-112.md`；**v3.11（2026-10-21）——S4 A2 变换推导 + A3 方言白名单落地**（`variant/pairs_v4.slt` 17 query 全绿；全量 794/794），MySQL `LIMIT o,c` 逗号分页静默全表返回入 `docs/audit/BATCH-114.md`（已修，三层挂接 + mysql-mtr 1210 文件复验）。历史：演进与 plan55 对齐，变更摘要记入 plan55 日志，此处只留版本号；五轮评审的翻车模式与解药沉淀于 [`AUDIT-SOP.md` §10](AUDIT-SOP.md)（规范审核专章），本规范后续演进沿用其终检三项 + 集合 diff 门。
+> 版本：**v3.13（2026-10-22）**——v1 初版；v2 补四形态/渲染口径/矩阵/生命周期 + §4 特性设计章；v3 外部评审收敛；v3.1 修三处口径偏差；v3.2 消内部矛盾 + 连带污染登记；v3.3 门禁可操作性定案；v3.4 可观测性收口；v3.4.1 全量自审补漏（§7 kind 词表补 `query_timeout`——runner 字面量 grep 出 24 个 kind、spec 只写了 23 个；§6 `Record::Let` 断言降级为"未验证"——runner 无 Let 分支、透传落 apply_record 兜底；§2.6 DROP 名单补全 16 项全集 + 透传白名单 11 项）；v3.5 存量合规对账（§1.4 补例外三"二元精确值直接投影"；新增 §4.4 自动生成变体语料章——生成器契约此前只在 plan55、规范侧欠账；§5 目录树补 `variant/`；§5.3 结构化头在 5 个锚点语料落地）；v3.6（2026-10-20）——§4.4 补 plan66 扩展轨道登记（differential/dsqp/scenario 规划态，未落地）；**v3.7（2026-10-21）——§4.4 A1 双通道差分落地 S1**（`scripts/slt_dualpath_gen.py` + `corpus/pks-native/differential/` 四族 300 对 + 路由 pin 测试 + 夜巡 `slt_pks_native_diff`）；§5 目录树补 `differential/`；§8 清单补差分语料纪律；首跑发现四组入 `docs/audit/BATCH-104.md`；**v3.8（2026-10-21）——BATCH-104 收口**：date 等值三处修复（含 DF Date32 值槽回写 ISO），差分 date 族恢复 75 对（新增构造边界表 DIFF_DATE_BOUNDARY），600/600 与 752/752 复验 100%，date/text 仅范围类暂裁；**v3.9（2026-10-21）——S2 B 规则 R8-R10 落地**（`variant/pairs_v3.slt` 25 query 全绿；全量 777/777），json_extract 对象路径与 E8 误报入 `docs/audit/BATCH-110.md`；**v3.10（2026-10-21）——S3 DSQP 操作矩阵落地**（`tests/dsqp_op_matrix.rs` 30 全绿，30+ 操作不变量；BulkUpsert 数组漏写与枚举测试欠账入 `docs/audit/BATCH-112.md`；**v3.11（2026-10-21）——S4 A2 变换推导 + A3 方言白名单落地**（`variant/pairs_v4.slt` 17 query 全绿；全量 794/794），MySQL `LIMIT o,c` 逗号分页静默全表返回入 `docs/audit/BATCH-114.md`（已修，三层挂接 + mysql-mtr 1210 文件复验）；**v3.13（2026-10-22）——新增 §5.4 外部语料数据资产约定**（`corpus/<族>/data/` 承载 PG regress 原始 `.data`；`COPY t FROM :'filename'` 按 **PG COPY text 语义**解析 = tab 分隔 + 无表头；目录缺失时表为空、其上的谓词断言"通过"是能力幻觉，跑批前先验数据文件在位；`pg-regress-slt` 的 15 个文件已由 plan65 S17 入库；v3.12 系同事窗口 S7 批，随其提交落地）。历史：演进与 plan55 对齐，变更摘要记入 plan55 日志，此处只留版本号；五轮评审的翻车模式与解药沉淀于 [`AUDIT-SOP.md` §10](AUDIT-SOP.md)（规范审核专章），本规范后续演进沿用其终检三项 + 集合 diff 门。
 
 ## 1. 基础语法（标准 SLT，上游 0.29.1 实测语义）
 
@@ -311,7 +311,9 @@ corpus/
 │   ├── scenario/          # S5 场景集语料（手写骨架 + 参数域，driver 测试双入口对拍；与 variant/ 隔离，不进生成器）
 │   └── (vector/ 未建)     # ⚠️ SQL 层无 vector 语法（sql_compat 零支持），待引擎落地；
 │                          #    不建占位目录（空目录毒化 sweep 台账）
-├── pg-regress-slt-norm/   # 外部转换语料（PG regress）
+├── pg-regress-slt/        # 外部转换语料（PG regress，跑批主用；含 data/ 原始数据资产，见 §5.4）
+│   └── data/              # PG regress 原始 .data（COPY FROM :'filename' 的目标，15 文件 / 1.7M）
+├── pg-regress-slt-norm/   # 外部转换语料（PG regress，规范化变体）
 ├── mysql-mtr-slt-norm/    # 外部转换语料（MySQL MTR 子集）
 ├── tidb-mtr-10pct/        # 外部转换语料（TiDB MTR 密度子集）
 └── _retired/              # 退役语料（不进任何门，仅存档）
@@ -353,6 +355,46 @@ corpus/
 ```
 
 非强制（现有自由注释风格可继续用），但**锚点语料**（对应 bug 修复的回归钉）必须写 `anchors`，便于反查。`id` 现约定为物理路径形——语料迁目录（如 §5.1 的锚点迁顶层待办）时 id 会变，**迁目录必须同步改 id 并全量 grep 引用**（无自动检查，靠纪律；见 §10 登记行）。
+
+### 5.4 外部语料数据资产（`data/`，v3.13 新增）
+
+外部转换器（如 `scripts/pg_regress_to_slt.py`）只产出 `.slt`，**不产出被导入的
+原始数据文件**；PG regress 一类语料靠 psql 变量链引用它们：
+
+```sql
+\set filename :abs_srcdir '/data/jsonb.data'
+CREATE TABLE testjsonb (j jsonb);
+COPY testjsonb FROM :'filename';
+SELECT count(*) FROM testjsonb WHERE j @> '{"public": true}';
+```
+
+**约定**（四条）：
+
+1. **位置与命名**：`corpus/<族>/data/<name>.data`，文件名与上游同（`PG
+   src/test/regress/data/`），runner 的 `PgMetaHandler` 把 `:'filename'` 物化为
+   绝对路径。runner 侧识别 `corpus/<族>/data/` 时**校验语料根名前缀**（当前
+   `pg-regress*`——2026-10-22 前只认字面 `pg-regress`，导致 `pg-regress-slt`
+   全量语料的变量链从不物化）。**新增语料族时必须同步该前缀守卫**，否则
+   数据静默缺失。
+2. **解析语义**：PG 的 `COPY … FROM` **默认 text 格式** = tab 分隔、无表头、
+   反斜杠转义。`.data` 走此语义（2026-10-22 起，`rewrite_copy/copy_from.rs`
+   显式传 `delimiter='\t'` + `header=false`）；**未知扩展名仍兜底 CSV 逗号**——
+   这是历史坑：逗号把单列 JSON 行切碎 → INSERT 列数不匹配，且症状表现为
+   "导入语句成功但数据不对"。
+3. **缺数据的症状是"通过"不是"失败"**（最危险的一条）：目录缺失 → 表为空 →
+   空集上的谓词断言（`@>` / `?` / `@@` 等）全部成立 → 台账记成产品能力，
+   实为**能力幻觉**（plan65 S17：72 条断言在空表下"通过"，数据入库后其中
+   43 条暴露为 `@@` 改写断点）。**评估任何一族能力前先 `SELECT count(*)` 验
+   数据真的在位。**
+4. **上游版本要反算校验，不要凭记忆**：用语料期望值反推上游 tag（pg-regress
+   语料对齐 `REL_17_STABLE`——jsonb 五条计数 194/0/337/42/1 与数据文件逐条
+   对上后才确认）。数据文件换版必须重跑该校验，否则整族期望值静默失效。
+
+**当前资产**：`corpus/pg-regress-slt/data/` 15 文件 / 1.7M（agg / array /
+desc / emp / hash / jsonb / onek / person / real_city / rect / streets /
+stud_emp / student / tenk / tsearch），2026-10-22 plan65 S17 入库。含
+`COPY … :'filename'` 的受影响语料：jsonb / aggregates / arrays /
+btree_index 等。
 
 ## 6. 与外部转换语料的分层（plan55）
 

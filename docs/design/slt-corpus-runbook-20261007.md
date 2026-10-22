@@ -106,6 +106,43 @@ paste -sd,                                                        # 拼成 SLT_F
 自测：`python scripts/mysql_mtr_to_slt.py --self-test`（41 用例）+ `python scripts/mysql_dialect_normalizer.py --self-test`（14 用例）——改脚本后先跑自测再重生成。
 
 ## 4 相关文档
-- `docs/PKS_SLT_CORPUS_SPEC.md`：pks-native 语料 / runner 契约
+- `docs/PKS_SLT_CORPUS_SPEC.md`：pks-native 语料 / runner 契约（§5.4 外部语料数据资产）
 - `docs/plans/plan55-superset-runner.md`
 - `docs/audit/BATCH-47.md`、`BATCH-48.md`（失败分析与 RED/YELLOW 定案）
+
+## 5 跑批前必查（2026-10-22 补，四条铁律 + 环境清单）
+
+前三条是「不查就会得出错误结论」的级别——它们不产生失败，只产生**看起来正常的
+错误台账**。
+
+1. **数据资产在位**（`corpus/<族>/data/`）。`COPY t FROM :'filename'` 的数据
+   文件缺失时表是空的，空集上的谓词断言全部"通过" → 台账把幻觉记成能力。
+   plan65 S17 实锚：jsonb 语料 72 条 `@>`/`?`/`@@` 断言在空表下"通过"，数据
+   入库后其中 43 条立刻暴露为 `@@` 改写断点。**评估某族能力前先
+   `SELECT count(*)`。** 详见 `PKS_SLT_CORPUS_SPEC.md` §5.4。
+2. **布尔渲染样式**：`SLT_BOOL_STYLE=tf`（PG 语料期望 `t`/`f`）。默认值 `01`
+   是 SQLite 口径的 `1`/`0`，跑 PG 语料会凭空造约 40 条假 mismatch——按这些
+   指纹排产会把投资方向带偏（2026-10-22 S15 排产前校准才看清真缺口）。
+3. **探针跑批前确认二进制是新的**。编译失败时 `cargo test` 会退回跑旧二进
+   制，输出看似正常的台账——按旧结论改代码等于白改一轮（2026-10-22 S17 踩
+   到：探针结果实为上一版产物）。跑批命令里把 `error[`/`panicked` 一并
+   grep 出来，或先 `--no-run` 确认编译通过。
+4. **台账目录每次换新**（`SLT_LEDGER_DIR=target/slt-ledger-<批次>`），否则
+   读到的是上一批的 `slt-ledger-latest.*`——与上一条同源的错误结论。
+
+**环境变量清单**（sweep runner）：
+
+| 变量 | 作用 | 备注 |
+|:--|:--|:--|
+| `SLT_CORPUS_DIR` | 语料根 | 如 `corpus/pg-regress-slt`（根名须匹配 runner 的前缀守卫，见 SPEC §5.4） |
+| `SLT_FILES` | 文件子集 | 逗号分隔；`@all` 递归全目录 |
+| `SLT_LEDGER_DIR` | 台账输出 | 每批换目录（铁律 4） |
+| `SLT_BOOL_STYLE` | 布尔渲染 | **PG 语料必须 `tf`**（铁律 2） |
+| `SLT_MAX_ENTRIES_PER_FILE` | 明细上限 | 默认 50 会截断，排查期调到 300~400 |
+| `SLT_SHARED_CATALOG` | 共享 catalog | 跨文件共享态跑批 |
+
+**构建环境**（本机，F/D 盘与网络约束）：`TMPDIR=TEMP=TMP=E:/tmp`（D 盘满会
+ENOSPC，表现为 cargo 莫名失败）、`CARGO_TARGET_DIR=E:/pks-iso-target`、
+`CARGO_HOME=F:/rust/cargo`、一律 `--offline`（在线会撞 crates.io 403 后卡住）。
+共享检出上他人 WIP 若编译不过，临时 `git checkout -- <file>` 到 HEAD、跑完
+用备份归还（勿直接删其改动）。

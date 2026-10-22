@@ -1,9 +1,15 @@
 # Plan 65 — 通用数据库语料「爆破模式」：时区渲染会话化与跨语料解锁
 
-> 状态：planned（2026-10-20 立项）
+> 状态：**in-progress**（2026-10-20 立项；2026-10-22 改——S1~S18 十八批已落地，段号跨
+> 本窗口与同事窗口。最新单项水位见文末「json/jsonb 水位快照」：505→**679/890**）
 > 立项依据：2026-10-20 语料定位复盘会——SQLite 域 99.91% 已到守成线、MySQL/TiDB 63-92%、
 > pg-regress 17.81%（v16 定基）。方法论从「逐文件扫楼」切换为「按一次根修解锁量排产」
 > （爆破模式）：优先做架构级单点（时区渲染/会话变量/函数族），不做低产出的逐文件磨。
+>
+> **段号与窗口约定**：S1–S4 / S7 / S7b / S11–S15 / S17 属本窗口（含 S15/S17 两轮
+> json/jsonb 长尾清偿），S5/S5b/S5c/S6a/S8a/S8b/S9/S10/S16/S18 属同事窗口；两窗口同时在
+> 共享检出上施工，批号按提交时序编排，跨窗口台账数字**不可直比**（runner 环境变量与语料
+> 数据资产状态不同），逐批净增以各自台账为准。
 > 归属边界：另一窗口负责 rowsort 口径 / pg_input_* 函数族 / ALTER-DROP 解析 / ctid / 挂死
 > 根因；本计划不碰其施工面（`tests/slt_corpus_runner.rs` 比较逻辑、pg_input 函数文件、
 > DDL 解析臂、provider 虚拟列）。共享文件仅在错峰后追加（runner 渲染分支 vs 其排序逻辑
@@ -34,6 +40,11 @@
    不可与 v19 直比**：旧转换器把连续带行注释的语句并成一个 statement 块（块内
    后续语句被吞/误记）；v18 修了块内切分但 expected 映射仍被 psql 消息前缀
    污染（见 S7b）。v16 定基 17.81%、b94 16.9%、v18 25.6% 均不再作为产品水位引用。
+4. **外部语料可能缺数据资产**（2026-10-22 S17 实锚）：`COPY t FROM :'filename'` 这类
+   psql 变量导入依赖 `corpus/<族>/data/` 下的原始数据文件；目录缺失时表是**空的**，
+   空集上的谓词断言会"通过"，台账记成产品能力、实为幻觉。跑批前先确认数据文件在位，
+   再谈该族的通过率（pg-regress-slt 的 15 个 `.data` 已于 S17 入库，按 PG COPY text
+   = tab 分隔解析）。同类受影响语料：aggregates / arrays / btree_index。
 
 **SQLite 处置决定（2026-10-20）**：冻结推进，转守成。真残差仅 2,101 mm + 687 exec_err
 （3.98M 中），chunk06 的 1,805 条已锚定语料侧 b833 label 族；继续磨为负 ROI。新角色 =
@@ -1090,6 +1101,71 @@ sql-compat` 0 error。
 `array_to_json(…,true)` 不展开（见残余）；表函数别名与真实列同名时按别名
 折叠（PG 本身歧义，语料无此形态）。
 
+### 2026-10-22 S15：json/jsonb 长尾清偿第一批（4 修 2 证否 + G-15 附带）
+
+> 段号注记：本批与 S17 同属本窗口（json/jsonb 长尾清偿），S16/S18 为同事
+> 窗口；两窗口并发，段号按提交时序编排。commit `0e6467f59`（主修复）、
+> `b0488f6f3`（each 族回退）、`a3652ee47`（G-15 CTAS）。
+
+**背景**：S14 收尾时 json/jsonb 的错误面高度零散（mismatch 415，无单一大
+簇），且**相当一部分是 runner 环境造成的假 mismatch**——harness 布尔渲染
+默认 `01`（SQLite 口径 1/0），PG 语料期望 `t`/`f`，单此一项约 40 条。跑批
+前必须显式 `SLT_BOOL_STYLE=tf`，否则按错误指纹排产会误伤。
+
+**实现（四处修复，均在既有管道挂载）**：
+
+1. **零参 `jsonb_build_array()`**（`jsonb_functions.rs`）：DF 的
+   `Signature::variadic_any` **实测不允许零参**（报 `does not support zero
+   arguments. Use TypeSignature::Nullary`——文件内旧注释"零参合法"是错的）。
+   改为 `Signature::one_of([Nullary, VariadicAny])`。
+2. **`jsonb_set_lax` 命名参**（同文件 + `df_jsonop.rs`）：`jsonb_set_impl`
+   扩为 5 参支持 `null_value_treatment`（`raise_exception` /
+   `return_target` / `delete_key` / `use_json_null`）；新增
+   `rewrite_jsonb_set_args` 把 `null_value_treatment => 'X'` 剥为第 5 位置参
+   （sqlparser 0.62 的 `ObjectNamePart` 是枚举，无 `.value`）；lax 变体无显
+   式值时默认注入 `'use_json_null'`，**严格 `jsonb_set` 保持 NULL→结果 NULL
+   的旧语义**（PG 两条路径语义不同，不可合并）。
+3. **`build_object` 数值键**（`jsonpath_functions.rs`）：键不再要求必须是
+   Utf8，Int64/Boolean 等标量按 PG 转文本键。
+4. **json / jsonb object 渲染分型**（`jsonb_functions.rs`）：json 走
+   `render_pg_json_object(&entries, " : ")`（保插入序、紧凑分隔符），jsonb 走
+   `render_pg_jsonb`（键按长度再字节序排序、`": "` 分隔）——二者运行时同为
+   Utf8 无类型标记，只能在**各自的构造函数**处分流。同批修
+   `parse_pg_text_array` 的**递归无出口卡死**（`{a,b,c}` 外形是 `{...}` 但剥
+   不出内层时无限下钻，跑批挂住 25 分钟）：剥不出即整段作单元素；双数组形
+   态比较**元素数**而非行数（曾误判致 4 条假报错）。
+
+**附带修复（G-15）**：`a3652ee47`——CTAS 岔路漏 `register_temp_table`。列
+定义式建表会登记逻辑名→物理名 `pg_temp_<sid>_<name>`，CTAS 只建物理表不
+登记 → `FROM t` 报 `table 'datafusion.public.t' not found`（json.slt:288 /
+jsonb.slt:292 的 `rows` 族 7 条）。回归用例
+`g15_ctas_temp_table_registers_logical_alias`。
+
+**证否两项（有意不做，各自留下理由）**：
+
+| 项 | 结论与判据 |
+|:--|:--|
+| each 族 SRF 归一（`jsonb_each` / `json_each` / `each_text`） | **试做后回退**（`b0488f6f3`）。PG 裸 `SELECT jsonb_each(...)` 期望**单复合列** `(f1,"[1,2,3]")`，`SELECT * FROM` 才是双列；按双列归一后净通过 **0** 且产出形状错误的数据——**错误数据比诚实报错更坏**。`json_object_keys` 仍是 `Invalid function`（架构级，需 SRF 子系统） |
+| Pretty 模式（`jsonb_pretty` / `row_to_json(rec, true)`） | **不做**。Pretty 非标准 SQL、PG 专有（9.2 `row_to_json` 第二参 / 9.5 `jsonb_pretty`；MySQL `JSON_PRETTY()`、Oracle `JSON_SERIALIZE(... PRETTY)`）；语料期望块含 psql 的 `+` 续行包裹，是**显示层产物**，runner 逐行字面比对无法复刻。`df_aliasrow.rs` 保留"第二参 true 不展开"的诚实早退 |
+
+**效果**（本窗口连续台账 `target/slt-ledger-json`）：
+
+| 阶段 | pass | 说明 |
+|:--|--:|:--|
+| 起点 | 399 / 890 | 含 bool 样式假 mismatch，指纹面不可直接排产 |
+| `SLT_BOOL_STYLE=tf` + 四处修复 | 533 | 假 mismatch 消退后真缺口才显形 |
+| G-15 CTAS | 537 | `rows not found` 指纹 7→0 |
+| 收尾 | **541 / 890（60.8%）** | mismatch 415→260 |
+
+**教训（两条）**：①**错误指纹消失 ≠ 通过数上涨**——G-15 修好后 `rows not
+found` 归零，但那 7 条前移到新缺口（json_agg 带 ORDER BY 4 / CTAS 列 NOT
+NULL 过严 2 / pretty 1），净增被吃掉；②**runner 默认口径要先校准再排产**，
+否则把 harness 差异当成产品缺陷，投资方向全错。
+
+**验证**：`pks-sql-compat` 单测 106 passed（含新增
+`jsonb_object_impl(&["{{a,1},{b,2}}"])` → `{"a": "1", "b": "2"}`）；
+`--features sql-compat` 下 G-15 回归 2 passed。
+
 ### 2026-10-22 S16：populate_record 列值 PG 类型化渲染——int[] 族收口
 
 **背景**：S15（同事窗口，0e6467f59）后 json/jsonb mismatch 池最大单簇 =
@@ -1148,6 +1224,88 @@ json 保原文/jsonb 归一/文本剥引号/cols2 往返/PG 数组文本再解�
 本批 2 处 hunk（mirror 落账/清理）生成独立 blob 入索引；pks-vector 与
 feature-matrix 等从暂存区撤出，其 WIP 原样保留。②jsonb_jsonpath.slt 的
 水位变化（258→261）归属其 S15 批，本批对拍以其提交后基线（s15probe）为准。
+
+### 2026-10-22 S17：json/jsonb 长尾再清偿 + PG regress 数据资产补齐
+
+> commit `d52b54e2a`（23 文件，plumbing 私有 index 隔离提交）。本批最大
+> 单项不是产品代码，而是**语料数据资产缺失**——它此前让整族断言变成幻觉。
+
+**背景（一个必须写下来的教训）**：`jsonb.slt` 起始处
+`COPY testjsonb FROM :'filename'` 的变量链在语料里是完整的，但
+`corpus/pg-regress-slt/data/` **目录根本不存在**（转换器从未处理 COPY），
+且 runner 的守卫只认语料根名 `pg-regress`、实际跑批根名是 `pg-regress-slt`
+→ 变量链从不物化 → **testjsonb 是空表**。空表下 72 条 `@>`/`?`/`@@` 断言
+全部"通过"（谓词被空集短路），被台账记成产品能力；数据灌进去才暴露真缺口。
+**评估任何一族能力前，先确认表里真的有数据。**
+
+**实现①：数据资产入库（+76，最大单项）**
+- 补齐 15 个 PG 官方数据文件到 `corpus/pg-regress-slt/data/`（agg/array/
+  desc/emp/hash/jsonb/onek/person/real_city/rect/streets/stud_emp/student/
+  tenk/tsearch）。版本不是猜的：用语料期望值 **194 / 0 / 337 / 42 / 1 逐条
+  反算校验**确认 `REL_17_STABLE` 对得上；
+- runner 守卫放宽为前缀 `pg-regress*`（`tests/slt_corpus_runner.rs:2015`）；
+- `copy_from.rs` 让 `.data` 按 **PG COPY text 语义**（tab 分隔、
+  header=false）。本仓未知扩展名兜底走 CSV 逗号，把单列 JSON 行切碎 →
+  INSERT 列数不匹配（这也是数据入库后第一轮收益比预期小的原因）。
+
+**实现②：`@@` 双语义分流（+43）**
+`@@` 在 PG 里是双语义：全文检索 **和** jsonpath 谓词。
+`rewrite_pg_fulltext` 此前无条件把它改成 `match_against`，jsonpath 的 `@@`
+永远到不了 `df_jsonop`。修法：右操作数是 jsonpath 字面量（`'$…'` /
+`'exists(…)'` / `'strict …'` / 体内含 `$.`）时原样放过，交给 df_jsonop 改写
+为 `jsonpath_op_match`。连带把 df_jsonop 自带的
+`at_question_at_at_rewritten`（**此前长期红**）转正——这条红的根因一直在
+别处，在单测里待了很久没人归因。
+
+**实现③：表函数别名列定义 `AS (x int, y int)`（+6）**
+sqlparser 的 `TableAlias` 只收列名不收类型，`AS (` 落 ParserError → 整句进
+不了 AST，列名提示注入无从发生。新建 `rewrite_srf_alias.rs`：改写为
+`AS __pks_srf (x, y)`，窄化到 `) AS (` 形态（`CREATE TYPE … AS (` 零扰动）。
+
+**实现④：两处 PG 语义偏差（+9）**
+- **CTAS 不传播源列 NOT NULL**（`route.rs`）：PG 只有 `CREATE TABLE … LIKE`
+  才复制约束。此前按 Arrow schema 的 nullable 照搬，`CREATE TEMP TABLE rows
+  AS SELECT x …FROM generate_series(…)` 的 x 列被判 NOT NULL → 后续
+  `UPDATE rows SET x = NULL` 被约束拒绝（json.slt:379 / jsonb.slt:297）；
+- **jsonb → 整数 cast 插浮点中转**（`df_jsonop.rs`）：PG 是截断小数语义
+  （`'12345.05'::jsonb::int2` → 12345），Arrow 拒带小数点的字符串直转整数。
+  改写层在两层 cast 之间插 `::DOUBLE PRECISION`。
+
+**坑（sqlparser 0.62 三连）**：`Int2/Int4/Int8` 是**专属变体**不是 Custom
+名（按 Custom 判定永不触发）；`Expr::Cast` 有 5 个字段；**没有**
+`DataType::Double`（须用 `DoublePrecision`）。各多花一轮编译。另外误读过
+一次**旧二进制的探针输出**，差点按错误结论改代码——探针跑批前先确认编译
+产物是最新的。
+
+**效果**（本窗口连续台账 `target/slt-ledger-json`）：
+
+| 阶段 | pass | 增量 |
+|:--|--:|--:|
+| 起点（同事 S16 代码生效） | 565 / 890 | — |
+| 数据资产入库 + tab 分隔 | 641 | **+76** |
+| `@@` 让路 + `AS (` 改写 | 666 | +25 |
+| CTAS NOT NULL + `@@` 判据放宽 | 669 | +3 |
+| jsonb→int 浮点中转 | **675 / 890（75.8%）** | +6 |
+
+跨窗口口径说明：同事 `slt-ledger-s16c` 报 641，本窗同代码测得 565，差 76
+条正是数据资产——其台账跑批时点晚于数据入库，已含该项收益。**逐批净增以各
+自台账为准，两窗口数字不可直比。**
+
+**验证**：`df_jsonop` 26 项全绿（原 1 红转绿）、`rewrite_pg_fulltext` 12 项
+全绿（含 jsonpath 放过回归）、sql-compat lib 545 passed（4 项失败与批前完全
+相同，归属同事 timestamptz / BATCH-68 SET 改动，非本批引入）。
+
+**协作注记**：提交走 plumbing 私有 index（`GIT_INDEX_FILE` + `read-tree` +
+`update-index --cacheinfo` + `commit-tree`），只含本人 23 文件，未夹带同事
+WIP。提交后共享 index 仍停在旧 HEAD，会①把新增 data 文件显示成 staged 删除
+②同事下一次 commit 时回退本提交——已用 `git read-tree HEAD` 追平。另：中途
+为编译临时 `checkout` 过 `search_ops.rs`，已核实与 HEAD 仅行尾差异、无内容
+损失。
+
+**残余分类**（详见 `docs/audit/BATCH-118.md`）：架构级（tsvector/FTS 族 48
+需专项立项、json/jsonb 运行时无法区分 ~16）；已证否（SRF 裸调用 4、pretty
+1）；长尾单项 ~15（`?| '{}'::text[]`、整行引用 `array_agg(q)`、REGCLASS、
+`(f(x)).*`、`array(subquery)`）；值级 mismatch 160（不在 error 面清偿范围）。
 
 ### 2026-10-22 S18：populate_record 基行缺省 + jsonb 顶层大数字面量展开
 
@@ -1214,3 +1372,15 @@ S17（同事）长尾再清偿 +语料数据资产（自报 675）｜ S18 基行
 **下批候选**（mismatch 125 的构成）：`jpop[]`/复合元组渲染（`(abc,3,…)`
 形态 ~6 条）、jsonb 数组缺省空格口径分叉（~3 条）、json_each 标量形态
 （7 条，避让面）、全文检索族（他窗口）、json 原文渲染空格差残余。
+
+**error 面剩余挂账**见 `docs/audit/BATCH-118.md`（S15/S17 两轮清偿的逐项
+根因、证否记录与残余分类）：架构级（tsvector/FTS 族 48、json/jsonb 运行时
+无法区分 ~16）、已证否（SRF 裸调用 4、pretty 1）、长尾单项 ~15。
+
+**更正（2026-10-22 交叉验证，据此排产勿再避让）**：上文「全文检索族（他窗口）」
+与 §S5e 的「`rewrite_pg_fulltext.rs` untracked，本窗避让」均已过时——该文件自
+`d737aab5c`（10-21）入库、`d52b54e2a`（10-22）再改，工作区零改动、全仓无在途
+施工。实测该面真缺口不在「函数没注册」，而在：① `websearch_to_tsquery` /
+`ts_lexize` / `ts_headline` / `tsvector_update_trigger` 全仓零实现；② SQL 面
+未接 `pks-fulltext` 的 BM25 倒排（`match_against` 是行级命中率打分，头注已按
+实现实况更正）；③ 无 PG 词典/词位，GIN 仅支持 JSON key 不支持 tsvector 词位。
