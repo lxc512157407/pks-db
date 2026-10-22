@@ -1175,20 +1175,50 @@ fn set_path(
             set_path(entry, rest, val, create_missing)
         }
         PathSeg::Index(i) => {
-            // 批 J：负下标从尾数（`{b,-1}` 替换尾元素，:4774 锚）；
-            // 越界（含负越界）→ 路径不可达，Err 原样返回（PG `jsonb_set`
-            // 对越界下标不建不扩——`'[0]' + '{5}'` 原样；此前 Null 填充
-            // 产出 `[NULL,...]` 垃圾值，:4779 实锤）。
-            let len = cur.as_array().map(|a| a.len() as i64).unwrap_or(0);
-            let idx = if *i < 0 { len + *i } else { *i };
-            if idx < 0 || idx >= len {
-                return Err(());
+            // PG `jsonb_set` 路径解析：数字段在**对象**节点上按 key 解析
+            // （`{d,1,0}` 先在对象取键 "1" 得到数组，再取下标 0；3569/3571/3587
+            // 实锤——此前预分类成 Index 在 object 上直接失配，整族回退原状）。
+            if cur.is_object() {
+                let key = i.to_string();
+                let obj = cur.as_object_mut().ok_or(())?;
+                if !obj.contains_key(&key) && !create_missing {
+                    return Err(());
+                }
+                let entry = obj.entry(key).or_insert_with(|| {
+                    if rest.is_empty() {
+                        serde_json::Value::Null
+                    } else {
+                        serde_json::json!({})
+                    }
+                });
+                return set_path(entry, rest, val, create_missing);
             }
-            if !cur.is_array() {
-                return Err(());
-            }
+            // 数组节点：下标替换 / 尾插 / 负越界前插。create_missing 时越界夹紧——
+            // 负越界→**前插移位**（`'{b,-33}'` 在 `[0,1,2]` 上得 `[{v},0,1,2]`，:3693
+            // 实锤，此前误替换首元素得 `[{v},1,2]`）、正越界→尾插（`'{b,33}'` 与
+            // `'[]' + '{0}/{99}/{-99}'` 实锤；此前越界 Err 回退原状，3693/3729/3733/3741
+            // 整族假绿）。
             let arr = cur.as_array_mut().ok_or(())?;
-            set_path(&mut arr[idx as usize], rest, val, create_missing)
+            let len = arr.len() as i64;
+            let mut idx = if *i < 0 { len + *i } else { *i };
+            if create_missing {
+                if idx < 0 {
+                    arr.insert(0, val);
+                    return Ok(());
+                }
+                if idx > len {
+                    arr.push(val);
+                    return Ok(());
+                }
+            } else if idx < 0 || idx >= len {
+                return Err(());
+            }
+            if idx == len {
+                arr.push(val);
+                Ok(())
+            } else {
+                set_path(&mut arr[idx as usize], rest, val, create_missing)
+            }
         }
     }
 }
@@ -3301,6 +3331,69 @@ mod plan62_jsonb_set_tests {
             Some(r#"{"a": 1, "b": 5}"#.to_string()),
             "键缺失插入"
         );
+    }
+
+    /// S23a：jsonb_set 路径创建 / 越界追加语义（jsonb.slt 3569/3587/3693/3698/
+    /// 3700/3703/3729 逐条对拍，PG 口径锁死）。
+    #[test]
+    fn jsonb_set_create_append() {
+        // 数字段在对象上按 key 解析 + 数组下标替换（3569/3587）
+        assert_eq!(
+            out(jsonb_set_impl(&[
+                utf8(r#"{"d":{"1":[2,3]}}"#),
+                utf8("{d,1,0}"),
+                utf8("[1,2,3]")
+            ])
+            .unwrap()),
+            Some(r#"{"d": {"1": [[1, 2, 3], 3]}}"#.to_string())
+        );
+        assert_eq!(
+            out(jsonb_set_impl(&[
+                utf8(r#"{"d":{"1":[2,3]}}"#),
+                utf8("{d,1}"),
+                utf8(r#"{"1": 2}"#)
+            ])
+            .unwrap()),
+            Some(r#"{"d": {"1": [{"1": 2}, 3]}}"#.to_string())
+        );
+        // 负越界 → 前插移位（3693：[{v},0,1,2] 而非 [{v},1,2]）
+        assert_eq!(
+            out(jsonb_set_impl(&[
+                utf8(r#"{"b":[0,1,2]}"#),
+                utf8("{b,-33}"),
+                utf8(r#"{"foo":123}"#)
+            ])
+            .unwrap()),
+            Some(r#"{"b": [{"foo": 123}, 0, 1, 2]}"#.to_string())
+        );
+        // 正越界 → 尾插（3698）
+        assert_eq!(
+            out(jsonb_set_impl(&[
+                utf8(r#"{"b":[0,1,2]}"#),
+                utf8("{b,33}"),
+                utf8(r#"{"foo":123}"#)
+            ])
+            .unwrap()),
+            Some(r#"{"b": [0, 1, 2, {"foo": 123}]}"#.to_string())
+        );
+        // 嵌套越界追加（3703）
+        assert_eq!(
+            out(jsonb_set_impl(&[
+                utf8(r#"{"b":[4,5,[0,1,2],6,7]}"#),
+                utf8("{b,2,33}"),
+                utf8(r#"{"foo":123}"#)
+            ])
+            .unwrap()),
+            Some(r#"{"b": [4, 5, [0, 1, 2, {"foo": 123}], 6, 7]}"#.to_string())
+        );
+        // 空数组下标 0 / 99 / -99 一律尾插为单元素（3729/3733/3741）
+        for p in ["{0}", "{99}", "{-99}"] {
+            assert_eq!(
+                out(jsonb_set_impl(&[utf8("[]"), utf8(p), utf8(r#"{"foo":123}"#)]).unwrap()),
+                Some(r#"[{"foo": 123}]"#.to_string()),
+                p
+            );
+        }
     }
 }
 

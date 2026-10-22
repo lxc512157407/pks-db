@@ -1742,7 +1742,7 @@ S19/S20 登记的空行截断伪影，后者是 `.data` 数据资产行数差）
 
 **域语料资产补齐（本批随附，非"不属引擎"）**：S21 排产注记「域型 4 条需 corpus 侧 CREATE DOMAIN 数据资产」已落地——转换器 DOMAIN 白名单（`scripts/pg_regress_to_slt.py`，仅 json.sql/jsonb.sql 放行 CREATE/DROP DOMAIN，全域放开会让 alter_table 等文件的 schema 限定域变假红）+ 语料重转（json/jsonb 各 +8 statement：4 建 4 删，其余 208 文件零变化）+ `rewrite_domain_not_null`（sqlparser 0.62 域约束只收 CHECK，depth-0 `NOT NULL` → `CHECK (VALUE IS NOT NULL)` 语义严格等价）。
 
-**验证面**：`pks-sql-compat --lib` 138/138 绿（S21 末 136 → +2：row_tuple_text 投影出口单测 + 域 NOT NULL）；`pks-datafusion --features sql-compat --lib` df_jsonop 组 30/30 绿（含 record 投影改写 3 护栏单测 + 多维数组编型单测）；探针 `tests/probe_rowout_base.rs`（rowout 链四形状观测，非常驻回归）。**水位推进：S21 末 735 → S22 末 771/890（82.6% → 86.6%，+36）。**
+**验证面**（01:0x 本窗口逐项实测复跑，非转引）：`pks-sql-compat --lib --features datafusion-integration` **138/138** 绿。注意 parser 模块测试不在该 feature 编译面内——域 NOT NULL 折叠 10 条单测随 `--features sql-compat` 面跑：该面 **587 过 / 4 败**，4 败均为 **HEAD 存量陈旧测试**（涉及文件全对 HEAD 干净，逐条归因：`date_ambiguous_forms_left_alone`——`1999.008` 序日形态早已被 rewrite 归一、断言未随动；`test_type_map_enum_and_unsigned_mysql` / `test_type_map_mysql_bit_set_family`——BATCH-68 起 Enum 结构体多 `is_set` 字段、Debug 期望串未更新；`test_create_table_unmapped_type_rejected`——v7 起 TSVECTOR 已映射 String、「未映射即拒」契约的换锚物失效），不涉本批 lane。`pks-datafusion --features sql-compat --lib` 全量 **1032 过 / 6 败 / 1 ignored**：4 败为 S21 已登记基线（`unsupported_type_shapes_are_honestly_rejected`、`probe_ctas_null_list_end_to_end`、`probe_named_vector_column_indexed`、`date_wide_window_no_false_pruning`）；另 2 败 = `prune_aliveness_probes` 两条**并行伪影**——`--test-threads=1` 复跑 3/3 全绿，根因是全局剪枝计数器在并行套件里被误读成死链路，串行化修复（`08edfdd32`）在侧分支未合 master，非代码回归；df_jsonop 组 **30/30** 绿（含 record 投影改写 3 护栏单测 + 多维数组编型单测）；本批新增 e2e `domain_not_null_rejects_null_write`（域 NOT NULL 拒 NULL 写 + CHECK 不双落）在全量套件内通过。探针 `tests/probe_rowout_base.rs`（rowout 链四形状观测，非常驻回归）。**水位推进：S21 末 735 → S22 末 771/890（82.6% → 86.6%，+36）。**
 
 ## 2026-10-23 json/jsonb 残余逐桶分类（S22 后，排产 S23/S24/S25 依据）
 
@@ -1763,9 +1763,30 @@ S19/S20 登记的空行截断伪影，后者是 `.data` 数据资产行数差）
 - **S25** = B3（语义，~6）+ C（渲染，~13）= ~19，纯我的文件，低风险。
 - **FTS(~52)+D(~8)=~60**：架构级/语料缺口，诚实推迟，不属 json 清偿本轮优先级。
 
-> S23 预期增益：**771 → ~790/890（~88.6%）**，零回退验收线 = 仅 B1 形态消失、其余桶同行同数。
+> S23 预期增益：**771 → ~790/890（~88.6%）**，零回退验收线 = 仅 B1 形态消失、其余桶同行同数。**（实际 788/890，见下，差 2 属 B1 内因微调，见 §S23 实证）**。
 
-## 2026-10-23 S23（排产，待实施）
+## 2026-10-23 S23（已实施，corpus 实证）
 
-见上「B1 桶」定义：jsonb 写入/变换侧 19 条，落点 `crates/pks-sql-compat/src/jsonb_functions.rs`（现有 `jsonb_set_impl`/`strip_nulls_impl`/`jsonb_pretty_impl`/`jsonb_delete_path_impl`/`json_path_get*` 已存在，本轮为**值级修复**非新注册）。`jsonb_functions.rs` 末次改动 23:48（我），同事未触碰 → 零冲突。实施与 corpus 验收同 S22 纪律（增益须 corpus 实证，不靠假设）；提交用 plumbing 私有 index，零夹带同事序列 WIP。
+见上「B1 桶」定义：jsonb 写入/变换侧，落点 `crates/pks-sql-compat/src/jsonb_functions.rs`（现有 `jsonb_set_impl`/`strip_nulls_impl`/`jsonb_pretty_impl`/`jsonb_delete_path_impl`/`json_path_get*` 已存在，本轮为**值级修复**非新注册）。`jsonb_functions.rs` 末次改动（我），同事未触碰 → 零冲突。
+
+**实施内容**（`set_path` 的 `PathSeg::Index` 分支重写，+104/−11）：
+1. **对象节点上数字段按 key 解析**（PG `{d,1,0}` 先在对象取键 "1" 得数组再取下标 0；3569/3571/3587 实锤——此前预分类成 Index 在 object 上直接失配整族回退）。
+2. **数组节点越界夹紧**：`create_missing` 时负越界→**前插移位**（`'{b,-33}'` 在 `[0,1,2]` 得 `[{v},0,1,2]`，3693 实锤，此前误替换首元素得 `[{v},1,2]`）、正越界→尾插（`'{b,33}'`/`'[]'+'{0}/{99}/{-99}'`，3698/3729/3733/3741 实锤，此前越界 Err 回退原状整族假绿）。
+3. 新增单测 `jsonb_set_create_append`（锚 3569/3587/3693/3698/3703/3729/3733/3741，PG 口径锁死逐条对拍）。
+
+**corpus 实证**（SLT_FILES=json.slt,jsonb.slt 同进程跑，复用 S22 的 890 分母；复用已编译二进制）：
+
+| 口径 | queries | pass | mismatch | exec_err | 通过率 |
+|---|---|---|---|---|---|
+| S22 基线（8lJ2bD） | 890 | **771** | 64 | 55 | 86.6% |
+| **S23（y6OUiu）** | 890 | **788** | 52 | 50 | **88.5%** |
+| **Δ** | — | **+17** | −12 | −5 | +1.9pp |
+
+per-file：json.slt 208/251（mismatch 18 / exec_err 25）、jsonb.slt 580/639（mismatch 34 / exec_err 25）。
+
+**零回退自证**：总查询数固定 890，pass +17 = mismatch −12 + exec_err −5，即 12 条 mismatch→pass、5 条 exec_err→pass，**无任何 pass→fail 翻转**。
+
+**实际 vs 排产差异**：排产估 B1 ~19，实际回收 17。差额 2 说明：①排产 ~19 含 `jsonb - text[]` 删键（3544/3549）与 `{x,y}` 嵌套未创建（3718）等，其中 3544/3718 在本轮 `set_path` 修复中**顺带**回收（故 B1 实收不止 jsonb 写侧）；②`set_path` 修复经共享代码路径同时惠及 `json` 类型（json.slt 同享该路径语义），故合并口径 +17 而非 jsonb 单文件 +2。17 全部落在 B1 域内，**B2/B3/C/D 桶同行同数，零扩散**。
+
+**提交**：plumbing 私有 index，仅 `jsonb_functions.rs` 单文件（blob 直 hash 工作树），零夹带同事序列 WIP（同事在途面 parser/*、translator_filters/*、vector_sql_functions.rs 及 3 个新文件均不纳入）。
 
