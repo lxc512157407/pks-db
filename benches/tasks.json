@@ -905,6 +905,11 @@
           "command": "cargo test --test dsqp_op_matrix --features sql-full,ai-native,vector-search,fulltext,graph -- --test-threads=2"
         },
         {
+          "label": "pks_native_corpus_regen",
+          "_comment": "plan66 S8（2026-10-22 接线）：pks-native 可再生语料每夜自动再生成——差分五族（slt_dualpath_gen）+ A2 变换规则（slt_transform_gen）两个生成器在门禁 sweep 前重跑落盘。意义：①语料始终与生成器最新规则同步（手改产物会被覆盖，防腐化）；②生成确定性逐夜受试（生成器规则自检不过或对数漂移即拒绝落盘，exit 1/2 阻断进 failures 台账）。oracle 纪律不变：期望值 = 规则在行域/源语料上的推导，不跑引擎取输出。产物随即由同组 slt_pks_native @all / slt_pks_native_diff / slt_corpus_format_gate 三门执行与校验。注意：pairs_v1-v4/v6 与 scenario/ 等手写语料不受影响（生成器只写各自 OUT 路径）。",
+          "command": "py -3 scripts/slt_dualpath_gen.py; $a=$LASTEXITCODE; py -3 scripts/slt_transform_gen.py; $b=$LASTEXITCODE; if ($a -ne 0 -or $b -ne 0) { $global:LASTEXITCODE = 1 } else { $global:LASTEXITCODE = 0 }"
+        },
+        {
           "label": "slt_corpus_format_gate",
           "_comment": "2026-09-25 补线：pks-native 语料格式 lint（spec v3.5 可机械判定项，E1~E9 ERROR/W1~W3 WARN）此前从未挂夜巡——sweep 绿≠格式合规（裸 query rowsort 排序落空曾 51/51 静默）。ERROR exit 1 阻断进 failures 台账。",
           "command": "py -3 scripts/check_slt_corpus_format.py corpus/pks-native"

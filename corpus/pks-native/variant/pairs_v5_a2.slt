@@ -3,7 +3,7 @@
 # anchors:
 #   - plan66 S7（A2 变换推导机械化生成器）
 #   - scripts/slt_transform_gen.py（生成器；改规则先改生成器再重生成）
-# retire_when: 变换规则集重评审（T1-T6）；生成器规则函数级单测不过时拒绝再生成
+# retire_when: 变换规则集重评审（T1-T13）；生成器规则函数级单测不过时拒绝再生成
 # notes: 生成产物，勿手改——再生成：py scripts/slt_transform_gen.py
 #   期望值 = 变换规则在构造行域上的直接求值（不跑引擎取输出）；
 #   每条规则 = 基线 Q + 变换 Q' 两条 query，期望块按变换语义同步迁移。
@@ -120,3 +120,117 @@ SELECT id + 0, val FROM xf_src WHERE val = 10
 ----
 1 10
 5 10
+
+# T7 — 基线：val BETWEEN 20 AND 40（闭区间）
+query II rowsort
+SELECT id, val FROM xf_src WHERE val BETWEEN 20 AND 40
+----
+2 20
+3 30
+4 40
+6 20
+
+# T7 — BETWEEN 展开：val >= 20 AND val <= 40（标准等价式，行集不变）
+query II rowsort
+SELECT id, val FROM xf_src WHERE val >= 20 AND val <= 40
+----
+2 20
+3 30
+4 40
+6 20
+
+# T8 — 基线：val IN (20, 30)
+query II rowsort
+SELECT id, val FROM xf_src WHERE val IN (20, 30)
+----
+2 20
+3 30
+6 20
+
+# T8 — IN 展开析取链：val = 20 OR val = 30（成员枚举等价式）
+query II rowsort
+SELECT id, val FROM xf_src WHERE val = 20 OR val = 30
+----
+2 20
+3 30
+6 20
+
+# T9 — 基线：val = 30（投影 id, val）
+query II rowsort
+SELECT id, val FROM xf_src WHERE val = 30
+----
+3 30
+
+# T9 — 乘法恒等：val * 1 = 30（单位元恒等式，谓词与值均不变）
+query II rowsort
+SELECT id, val FROM xf_src WHERE val * 1 = 30
+----
+3 30
+
+# T10 — 基线：COALESCE(val, 0) 全行投影（NULL 回填 0）
+query II rowsort
+SELECT id, COALESCE(val, 0) FROM xf_src
+----
+1 10
+2 20
+3 30
+4 40
+5 10
+6 20
+7 0
+8 0
+
+# T10 — CASE 等价式：CASE WHEN val IS NOT NULL THEN val ELSE 0 END
+query II rowsort
+SELECT id, CASE WHEN val IS NOT NULL THEN val ELSE 0 END FROM xf_src
+----
+1 10
+2 20
+3 30
+4 40
+5 10
+6 20
+7 0
+8 0
+
+# T11 — 基线：DISTINCT val 非 NULL 域去重
+query I rowsort
+SELECT DISTINCT val FROM xf_src WHERE val IS NOT NULL
+----
+10
+20
+30
+40
+
+# T11 — GROUP BY 等价式：val 分组去重（无聚合列，行集不变）
+query I rowsort
+SELECT val FROM xf_src WHERE val IS NOT NULL GROUP BY val
+----
+10
+20
+30
+40
+
+# T12 — 基线：MIN(val) 全域最小
+query I rowsort
+SELECT MIN(val) FROM xf_src
+----
+10
+
+# T12 — 排序取首等价式：ORDER BY val LIMIT 1（NULL 不参与排序命中）
+query I rowsort
+SELECT val FROM xf_src WHERE val IS NOT NULL ORDER BY val LIMIT 1
+----
+10
+
+# T13 — 基线：NULLIF 判空计数（val=20 或 val NULL）
+query I rowsort
+SELECT COUNT(*) FROM xf_src WHERE NULLIF(val, 20) IS NULL
+----
+4
+
+# T13 — CASE 等价式：val=20 置 NULL 后判空计数
+query I rowsort
+SELECT COUNT(*) FROM xf_src WHERE CASE WHEN val = 20 THEN NULL ELSE val END IS NULL
+----
+4

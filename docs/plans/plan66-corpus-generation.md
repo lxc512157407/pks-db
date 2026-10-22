@@ -130,6 +130,7 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 | **S5** | D 场景集（混合/时间旅行/钩子/国密/双方言/多形态） | ✅ 2026-10-21（证据见 §六：4 驱动测试 7/7 全绿 + 4 场景 SLT 入库 `corpus/pks-native/scenario/`；route.rs KNN + runner dual_dialect 修复；夜巡 @all 递归覆盖） |
 | **S6** | 文档收口：spec §4.4 更新生成器清单；plan65 §七 互引 | ✅ 2026-10-22（spec §4.4 D 项落地 + §5 目录补 `scenario/`；plan65 §七 互引强化；doc-link 绿） |
 | **S7** | 八项留白收口（本轮 2026-10-22）：A1 bool 族扩面 / A2 机械化生成器 / A3 白名单扩面 / R11 窗口帧 / S3b 搜索包含排序 / DSQP 摘要进夜巡 / join_autoinfer 完整不变量集 / route.rs KNN 归属登记 | ✅ 2026-10-22（证据见 §六 S7；发现入 BATCH-117：Utf8View/Int32 渲染 + `$eq` 静默空集均已修） |
+| **S8** | 生成扩面 + 夜巡自动再生成（本轮 2026-10-22）：A2 规则 T7-T13 扩面 / `pks_native_corpus_regen` 夜巡任务（每夜自动再生成 + 三门执行）/ A3 扩面第二批（route.rs KNN 仍让位同事 WIP） | ✅ 2026-10-22（证据见 §六 S8） |
 
 ## 五、风险与边界
 
@@ -437,3 +438,31 @@ NULL 行。修复三处（父级 null 判定/裸 Null 分支/to_vector NULL 传�
 `tests/probe_null_vec_dist.rs` 同因暂不入库（断言修复后行为，master 必红）。
 验证：vector_hybrid 13/13、pks-native 全量 **911/911=100%**、
 pks-sql-compat 107/107、pgvector halfvec+cast 面修复前后逐条一致（零扰动）。
+
+### S8 · 生成扩面 + 夜巡自动再生成（2026-10-22 落地）
+
+用户拍板："要每天晚上自动生成几批每天都要跑。"三件事：
+
+1. **A2 生成器扩规则 T7-T13**（`scripts/slt_transform_gen.py` v2）：BETWEEN
+   闭区间展开 / IN↔OR 析取链 / 乘法单位元 val*1 / COALESCE↔CASE 回填 /
+   DISTINCT↔GROUP BY / MIN↔ORDER BY+LIMIT 1 / NULLIF↔CASE 判空计数。
+   selftest 补域计数断言（T7=4/T8=3/T10 回填序/T12=10/T13=4）。
+   产物 `variant/pairs_v5_a2.slt` 12→**26 query 全绿**（mismatch 0）。
+2. **夜巡自动再生成**：`benches/tasks.json` 新任务 `pks_native_corpus_regen`
+   （slt_corpus 组内、门禁 sweep 前）——每夜重跑两个生成器落盘，产物随即由
+   同组 `slt_pks_native @all` / `slt_pks_native_diff` / `slt_corpus_format_gate`
+   三门执行校验；生成器规则自检不过或对数漂移即拒绝落盘（exit 1/2 阻断）。
+   端到端验证：夜巡命令路径再生成 ×2，六产物逐字节一致（确定性保持）。
+3. **A3 扩面第二批 / route.rs KNN**：仍让位同事活跃 WIP（knn-fastpath
+   分支 + route.rs 未提交改面），本轮不碰；A3 第二批（日期字面量扩展域）
+   探测到 CAST/EXTRACT 之外无新增可互译形态（CONCAT NULL 语义两侧分叉
+   已实锚 BATCH-117 §四），宁缺毋滥挂账。
+
+**验证**（2026-10-22，本机，预编译 runner 直跑绕同事 cargo 锁）：
+- `pairs_v5_a2`（T7-T13 新 26 query）：26/26 = 100%；
+- 分目录 sweep（同事占内存触发全量 @all 内存熔断，改小批）：differential
+  660/660、variant 173/173、dsqp 8/8、pax 36/36、integration 10/10、txn 2/2、
+  probe 7/7、basis 7/7 全 100%；scenario 19/22（3 红为 S7 补遗载体在
+  knn-fastpath 分支的已知态，非回归）；
+- 语料 lint：pairs_v5_a2 0E/0W；tasks.json JSON 合法性校验过；
+- 生成器 selftest ×2 OK（13 规则/26 query）。

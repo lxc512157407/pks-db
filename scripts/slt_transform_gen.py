@@ -10,6 +10,13 @@ S4 落地的 pairs_v4 A2 段为手写 10 query；本生成器把 plan66 §二 A2
   T4 比较镜像（val < 25 ↔ 25 > val）
   T5 字面量等值镜像（val = 30 ↔ 30 = val）
   T6 谓词列替换（布尔列等值替换值谓词：flag = true 行集 ↔ flag 列直投影非 NULL 集）
+  T7 BETWEEN 闭区间 ↔ 范围合取（S8 扩面）
+  T8 IN 成员枚举 ↔ OR 析取链（S8 扩面）
+  T9 乘法单位元恒等 val*1（S8 扩面）
+  T10 COALESCE 缺省回填 ↔ CASE WHEN…ELSE（S8 扩面）
+  T11 DISTINCT ↔ GROUP BY 去重（S8 扩面）
+  T12 MIN 极值 ↔ ORDER BY+LIMIT 1（S8 扩面）
+  T13 NULLIF 判空计数 ↔ CASE 置 NULL 判空（S8 扩面）
 
 oracle：行域 = 生成器构造夹具（8 行，含 NULL 行三值逻辑覆盖）；期望值 = 变换
 规则在行域上的直接求值（plan66 §一 oracle 三「变换推导」）。每条规则产出
@@ -31,7 +38,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OUT_PATH = ROOT / "corpus" / "pks-native" / "variant" / "pairs_v5_a2.slt"
 
-GEN_VERSION = "v1 (2026-10-22, plan66 S7)"
+GEN_VERSION = "v2 (2026-10-22, plan66 S8——T1-T6 基础 + T7-T13 扩面)"
 
 # ───────────────────────── 夹具行域（构造，非引擎产物） ─────────────────────────
 # (id, name, val, flag)：8 行；id=8 全 NULL 行 + id=7 val NULL 行（三值覆盖）
@@ -155,6 +162,88 @@ def rules() -> list[tuple[Q, Q]]:
         Q("T6", "整数列恒等复制列替换：id + 0 恒等 id（算术恒等式，行集与值不变）",
           "SELECT id + 0, val FROM xf_src WHERE val = 10", "II", exp_t6),
     ))
+
+    # T7 BETWEEN 展开（S8 扩面）：BETWEEN 闭区间 ↔ 范围合取（SQL 标准等价式）
+    hit_t7 = lambda r: r[2] is not None and 20 <= r[2] <= 40
+    rows_t7 = base_rows(hit_t7)
+    exp_t7 = [fmt_row([(r[0], "int"), (r[2], "int")]) for r in rows_t7]
+    out.append((
+        Q("T7", "基线：val BETWEEN 20 AND 40（闭区间）",
+          "SELECT id, val FROM xf_src WHERE val BETWEEN 20 AND 40", "II", exp_t7),
+        Q("T7", "BETWEEN 展开：val >= 20 AND val <= 40（标准等价式，行集不变）",
+          "SELECT id, val FROM xf_src WHERE val >= 20 AND val <= 40", "II", exp_t7),
+    ))
+
+    # T8 IN ↔ OR 析取链（S8 扩面）：成员枚举 ↔ 等值析取
+    hit_t8 = lambda r: r[2] is not None and r[2] in (20, 30)
+    rows_t8 = base_rows(hit_t8)
+    exp_t8 = [fmt_row([(r[0], "int"), (r[2], "int")]) for r in rows_t8]
+    out.append((
+        Q("T8", "基线：val IN (20, 30)",
+          "SELECT id, val FROM xf_src WHERE val IN (20, 30)", "II", exp_t8),
+        Q("T8", "IN 展开析取链：val = 20 OR val = 30（成员枚举等价式）",
+          "SELECT id, val FROM xf_src WHERE val = 20 OR val = 30", "II", exp_t8),
+    ))
+
+    # T9 乘法恒等（S8 扩面）：val * 1 恒等 val（谓词与投影两面的算术恒等式）
+    hit_t9 = lambda r: r[2] == 30
+    rows_t9 = base_rows(hit_t9)
+    exp_t9 = [fmt_row([(r[0], "int"), (r[2], "int")]) for r in rows_t9]
+    out.append((
+        Q("T9", "基线：val = 30（投影 id, val）",
+          "SELECT id, val FROM xf_src WHERE val = 30", "II", exp_t9),
+        Q("T9", "乘法恒等：val * 1 = 30（单位元恒等式，谓词与值均不变）",
+          "SELECT id, val FROM xf_src WHERE val * 1 = 30", "II", exp_t9),
+    ))
+
+    # T10 COALESCE 缺省回填 ↔ CASE（S8 扩面）：NULL 回填两形态同值
+    #   全 8 行投影（含两条 NULL val 行回填 0），期望块按行文本排序预排。
+    hit_t10 = lambda r: True
+    rows_t10 = base_rows(hit_t10)
+    exp_t10 = sorted(
+        fmt_row([(r[0], "int"), (0 if r[2] is None else r[2], "int")]) for r in rows_t10
+    )
+    out.append((
+        Q("T10", "基线：COALESCE(val, 0) 全行投影（NULL 回填 0）",
+          "SELECT id, COALESCE(val, 0) FROM xf_src", "II", exp_t10),
+        Q("T10", "CASE 等价式：CASE WHEN val IS NOT NULL THEN val ELSE 0 END",
+          "SELECT id, CASE WHEN val IS NOT NULL THEN val ELSE 0 END FROM xf_src", "II",
+          exp_t10),
+    ))
+
+    # T11 DISTINCT ↔ GROUP BY（S8 扩面）：去重两形态同行集
+    hit_t11 = lambda r: r[2] is not None
+    rows_t11 = sorted({r[2] for r in base_rows(hit_t11)})
+    exp_t11 = [str(v) for v in rows_t11]
+    out.append((
+        Q("T11", "基线：DISTINCT val 非 NULL 域去重",
+          "SELECT DISTINCT val FROM xf_src WHERE val IS NOT NULL", "I", exp_t11),
+        Q("T11", "GROUP BY 等价式：val 分组去重（无聚合列，行集不变）",
+          "SELECT val FROM xf_src WHERE val IS NOT NULL GROUP BY val", "I", exp_t11),
+    ))
+
+    # T12 MIN ↔ ORDER BY + LIMIT 1（S8 扩面）：极值 ↔ 排序首行
+    vals_t12 = [r[2] for r in ROWS if r[2] is not None]
+    exp_t12 = [str(min(vals_t12))]
+    out.append((
+        Q("T12", "基线：MIN(val) 全域最小",
+          "SELECT MIN(val) FROM xf_src", "I", exp_t12),
+        Q("T12", "排序取首等价式：ORDER BY val LIMIT 1（NULL 不参与排序命中）",
+          "SELECT val FROM xf_src WHERE val IS NOT NULL ORDER BY val LIMIT 1", "I",
+          exp_t12),
+    ))
+
+    # T13 NULLIF 判空计数 ↔ CASE（S8 扩面）：判空两形态同计数
+    #   NULLIF(val,20) IS NULL ⟺ val=20 或 val IS NULL → ids {2,6,7,8} = 4。
+    n_t13 = sum(1 for r in ROWS if r[2] is None or r[2] == 20)
+    out.append((
+        Q("T13", "基线：NULLIF 判空计数（val=20 或 val NULL）",
+          "SELECT COUNT(*) FROM xf_src WHERE NULLIF(val, 20) IS NULL", "I",
+          [str(n_t13)]),
+        Q("T13", "CASE 等价式：val=20 置 NULL 后判空计数",
+          "SELECT COUNT(*) FROM xf_src WHERE CASE WHEN val = 20 THEN NULL ELSE val END IS NULL",
+          "I", [str(n_t13)]),
+    ))
     return out
 
 
@@ -172,6 +261,19 @@ def selftest() -> None:
     # 每条规则两条 query 的期望行数一致（同域不同形）
     pairs = rules()
     assert all(len(b.expected) == len(x.expected) for b, x in pairs)
+    # T7 域计数：BETWEEN [20,40] 命中 ids {2,3,4,6}
+    assert len(base_rows(lambda r: r[2] is not None and 20 <= r[2] <= 40)) == 4
+    # T8 域计数：IN (20,30) 命中 ids {2,3,6}
+    assert len(base_rows(lambda r: r[2] is not None and r[2] in (20, 30))) == 3
+    # T10 回填语义：val NULL 行（7/8）回填 0，排序后尾部两行
+    exp_t10 = sorted(
+        fmt_row([(r[0], "int"), (0 if r[2] is None else r[2], "int")]) for r in ROWS
+    )
+    assert exp_t10[-2:] == ["7 0", "8 0"] and exp_t10[0] == "1 10"
+    # T12 极值：全域非 NULL 最小 = 10
+    assert min(r[2] for r in ROWS if r[2] is not None) == 10
+    # T13 判空计数：val=20（ids 2/6）∪ val NULL（ids 7/8）= 4
+    assert sum(1 for r in ROWS if r[2] is None or r[2] == 20) == 4
 
 
 def emit() -> str:
@@ -181,7 +283,7 @@ def emit() -> str:
     out.append("# anchors:")
     out.append("#   - plan66 S7（A2 变换推导机械化生成器）")
     out.append("#   - scripts/slt_transform_gen.py（生成器；改规则先改生成器再重生成）")
-    out.append("# retire_when: 变换规则集重评审（T1-T6）；生成器规则函数级单测不过时拒绝再生成")
+    out.append("# retire_when: 变换规则集重评审（T1-T13）；生成器规则函数级单测不过时拒绝再生成")
     out.append("# notes: 生成产物，勿手改——再生成：py scripts/slt_transform_gen.py")
     out.append("#   期望值 = 变换规则在构造行域上的直接求值（不跑引擎取输出）；")
     out.append("#   每条规则 = 基线 Q + 变换 Q' 两条 query，期望块按变换语义同步迁移。")
