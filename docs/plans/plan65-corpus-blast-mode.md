@@ -1790,3 +1790,5 @@ per-file：json.slt 208/251（mismatch 18 / exec_err 25）、jsonb.slt 580/639�
 
 **提交**：plumbing 私有 index，仅 `jsonb_functions.rs` 单文件（blob 直 hash 工作树），零夹带同事序列 WIP（同事在途面 parser/*、translator_filters/*、vector_sql_functions.rs 及 3 个新文件均不纳入）。
 
+> **拆分注记（审计）**：工作树在 `jsonb_functions.rs` 上另累积了 B2 范畴的部分细化——`jsonb_each_rows` 加 `raw` 参数、`json_each_scalar_impl`→`_raw` 重命名+包装、`json_udtf_impl split_each` 等——与 S23 拆分提交为 **`ab0539163`**（plan65 json/jsonb 在途累积，B2 部分、未完成、corpus 无回归）。本 S23 提交 **`50f6807ed`** 仅含 set_path 修复+测试+本文档，便于有界审计；两提交皆 plumbing 私有 index、零同事 WIP 夹带。
+
