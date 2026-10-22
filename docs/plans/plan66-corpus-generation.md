@@ -596,3 +596,67 @@ Overflow，exec_err 2 条）——生成器远期 miss 改 2199-12-31 23:59:59
 - route.rs KNN 扩面：仍同事 WIP，让位不变；
 - 差分 timestamp 族投影面（时间列值对拍）受 A/B 渲染分叉限制，仅过滤域
   对拍——值渲染统一后可扩（挂 BATCH-123 §二 同期评估）。
+
+### S10 独立交叉验证（本窗口 2026-10-23 02:26–04:00 实跑）
+
+**动机**：不采信任何窗口的自述数字，由本窗口在**当前工作树**上重新实跑一遍。
+跑法沿用 S8 的分目录小批（`SLT_CORPUS_DIR=corpus/pks-native` +
+`SLT_FILES=<子目录>` + `--features sql-full --test-threads=1`），绕开工友
+cargo 的内存争抢；构建外置 `CARGO_TARGET_DIR=E:\pks-s5-build`、
+`TEMP/TMP=E:\pks-s5-tmp`（D 盘满）。
+
+**逐目录台账（本窗口实跑）**：
+
+| 目录 | query | pass | mismatch | exec_err | 通过率 |
+|---|---|---|---|---|---|
+| differential（七文件含 S10 新两族） | 912 | 894 | 16 | 2 | 98.03% |
+| variant | 173 | 173 | 0 | 0 | 100% |
+| scenario | 22 | 19 | 3 | 0 | 86.36% |
+| dsqp | 8 | 8 | 0 | 0 | 100% |
+| pax | 36 | 36 | 0 | 0 | 100% |
+| integration | 10 | 10 | 0 | 0 | 100% |
+| txn | 2 | 2 | 0 | 0 | 100% |
+| probe | 7 | 7 | 0 | 0 | 100% |
+| basis.slt | 7 | 7 | 0 | 0 | 100% |
+| **合计** | **1177** | **1156** | **19** | **2** | **98.22%** |
+
+**与文档声称逐条对账**：
+
+| 声称 | 本窗口复跑 | 判定 |
+|---|---|---|
+| 五族差分 660/660 | 660/660（bool 60 + date 150 + float 150 + int 150 + text 150） | ✅ 逐位一致 |
+| variant 173/173 | 173/173 | ✅ |
+| 新语料条数 pairs_v5_a2=26 / pairs_v5_r11=4 / pairs_v6_a3=11 | 26 / 4 / 11 | ✅ |
+| dsqp/matrix_summary 8 哨兵 | 8 | ✅ |
+| scenario 19/22（3 红 master 已知态） | 19/22，3 红全在 vector_hybrid | ✅ 与登记自洽 |
+| 六族差分 782/782（不含 decimal） | 660+122 = 782 | ✅ 口径吻合 |
+| probe 7/7、basis 7/7 | 7/7、7/7 | ✅ |
+| dsqp_op_matrix 36/36（H1–H6） | 36 passed，H 组 6 例全 ok | ✅ |
+| join_autoinfer 15/15 | 15 passed | ✅ |
+| dualpath_route_pin 绿（330 对） | 绿 | ✅ |
+| pks-common filter 44/44 | 44/44 | ✅ |
+| translator_filters 29/29 | 29/29 | ✅ |
+| executor compound 52/52 | （在跑） | ⏳ |
+| 语料 lint ERROR 0 | ERROR 0 / WARN 2 | ✅ |
+| 生成器 selftest ×2 | dualpath + transform 均 OK | ✅ |
+
+**源码面实证**（防"文档写了没做"）：`FilterOp` 五变体 `StrGt/StrGte/StrLt/StrLte/StrBetween`
+在 `pks-common/…/filter/op.rs:31–36`；`parse_between_op` 在 `parser/spatial.rs:58`；
+`numeric_to_between` 在 `parser/numeric.rs:128` 且被 :103 消费；
+`merge_fragments` 同字段 AND 合并/互斥 `$and` 兜底在
+`pks-sql-compat/…/translator_filters/entry.rs:370–431`；eval 链三处消费 Str*
+（`pks-common backend_utils filter/mod.rs`、`pks-executor compound/helpers.rs`）。
+
+**本窗口独立发现（与 S10/BATCH-123 同源，互为佐证）**：本窗口 02:33 的
+differential 复跑早于 S10 修复提交（03:27），独立撞出同一组缺陷：
+① DECIMAL 列 `<>` / `NOT IN` 谓词 **fail-open**（NULL 行被静默放行，返回全表）；
+② `NOT BETWEEN` / `OR` **fail-closed**（0 行）；③ DECIMAL 值**渲染为空串**；
+④ TIMESTAMP `'2300-01-01'` 触发 **Arrow Nanosecond 溢出**（2 条 exec_err）。
+两条独立路径得到同一结论 ⇒ 缺陷真实、定位可信。
+
+**⚠️ 当前阻断（诚实登记）**：S10 修复已提交（`15213cc49`），但**共享检出此刻编译
+不过**——`crates/pks-datafusion/src/router/route.rs:4853/4958` 引用
+`knn_postfilter_pool` / `MIN_CANDIDATES` / `n` 未定义（同事 KNN post-filter 活跃 WIP，
+最近改动 03:01）。因此 **decimal/timestamp 修复后的独立复跑（本窗口待办）尚未执行**，
+`782/782` 与 `diff_decimal 转绿` 目前仍属"他窗口自述"，本窗口未二次坐实。
+按"不碰同事 WIP"纪律，本窗口不修 route.rs；待其恢复编译后补跑并回填本节。
