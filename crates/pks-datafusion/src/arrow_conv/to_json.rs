@@ -1,8 +1,8 @@
 use super::*;
 use datafusion::arrow::array::{
     Array, BinaryArray, BooleanArray, Date32Array, Decimal128Array, FixedSizeBinaryArray,
-    Float32Array, Float64Array, Int64Array, LargeStringArray, StringArray,
-    Time64MicrosecondArray, TimestampMicrosecondArray, TimestampMillisecondArray,
+    Float32Array, Float64Array, Int16Array, Int32Array, Int64Array, Int8Array, LargeStringArray,
+    StringArray, Time64MicrosecondArray, TimestampMicrosecondArray, TimestampMillisecondArray,
     TimestampNanosecondArray, TimestampSecondArray, UInt16Array, UInt32Array, UInt64Array,
     UInt8Array,
 };
@@ -303,6 +303,16 @@ pub(super) fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Valu
     let any = col.as_any();
     if let Some(a) = any.downcast_ref::<Int64Array>() {
         serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<Int32Array>() {
+        // Int32 无分支时落兜底输出类型名字符串 "Int32"（2026-10-22 plan66 S7
+        // 探针实锤：date_part/EXTRACT 整数字段返回 Int32——CAST 文本/日期
+        // 字面量算术面同族）。同族先例：Float32（2026-09-13）/UInt64
+        // （2026-09-20）/LargeUtf8（plan62 F-02②）。
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<Int16Array>() {
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<Int8Array>() {
+        serde_json::json!(a.value(i))
     } else if let Some(a) = any.downcast_ref::<Float64Array>() {
         f64_to_json(a.value(i))
     } else if let Some(a) = any.downcast_ref::<Float32Array>() {
@@ -326,6 +336,11 @@ pub(super) fn array_value_to_json(col: &dyn Array, i: usize) -> serde_json::Valu
     } else if let Some(a) = any.downcast_ref::<LargeStringArray>() {
         // plan62 F-02②：string_agg/group_concat 出 LargeUtf8（DF 内置聚合
         // 返回类型），此前落兜底渲染类型名 "LargeUtf8" 字符串。
+        serde_json::json!(a.value(i))
+    } else if let Some(a) = any.downcast_ref::<datafusion::arrow::array::StringViewArray>() {
+        // Utf8View 无分支时落兜底渲染类型名 "Utf8View" 字符串（2026-10-22
+        // plan66 S7 探针实锤：CAST(x AS VARCHAR) 在 DF 54+ 产 StringView——
+        // A3 方言白名单 CAST 互译整列不可断言的同根）。
         serde_json::json!(a.value(i))
     } else if let Some(a) = any.downcast_ref::<BooleanArray>() {
         serde_json::json!(a.value(i))

@@ -16,6 +16,20 @@
 //! 覆盖：INNER 单跳、主表过滤、目标表过滤（FFX 下推面）、LEFT JOIN 孤儿行、
 //! 多跳（users→orders→items）、无关联路径显式报错、一对多行膨胀。
 //!
+//! plan66 S7 扩面组（§"S1 期间发现"清单收口，2026-10-22）：
+//! - via 消歧：同源双关系边（不同 join key）via 指定 key 选边；
+//! - 同名歧义：主表与目标表同名列的投影归属（前缀限定语义）；
+//! - compound OR：主表过滤 `$or` 复合析取（scan_filtered 逻辑算子面）；
+//! - join 上聚合：Aggregate + 多表 fields 走 `execute_aggregate_joined_route`
+//!   （A60），与 SQL GROUP BY 聚合双通道对拍；
+//! - smart-error 契约：dry_run 对未知字段返回 FIELD_NOT_FOUND + relation
+//!   path 建议（dispatch_validate.rs 真实契约面）。
+//!
+//! AccessLevel（auto/explicit/private）**无行为可断言**：RelationGraph/
+//! RelationEdge（pks-common/src/entity/graph.rs:20）不消费 access 字段——
+//! find_path 寻路不看 access；serde 契约（序列化往返）由 relation.rs 单测
+//! 覆盖。若未来 access 参与寻路过滤，此处补行为断言（plan66 登记边界）。
+//!
 //! 已知缺陷修复（BATCH-106，2026-10-21）：文档承诺的点号 filters
 //! （`{"orders.amount": ...}`）此前在执行器 `extract_table_filters` 不被拆分
 //! （只认 `{表: {...}}` 或裸字段），主表扫描对未知字段按 SQL 语义判 false →
@@ -29,6 +43,7 @@ use std::collections::HashMap;
 use pks_db::datafusion::{arrow_conv::record_batches_to_rows, PksSessionContext};
 use pks_db::entity::{AccessLevel, EntityDef, FieldDef, FieldType, RelationDef};
 use pks_db::protocol::{DsqpOperation, DsqpRequest, DsqpResponse};
+use pks_db::protocol::types::{AggregateField, AggregateFunction, AggregateSpec};
 use pks_db::PksDb;
 use serde_json::{json, Value};
 
@@ -507,4 +522,208 @@ fn update_with_dotted_filter_fails_closed() {
     .expect("复核 SELECT 失败");
     assert_eq!(rows.data.len(), 1);
     assert_eq!(rows.data[0].get("name"), Some(&json!("alice")), "拒绝更新后数据不得变更");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// plan66 S7 扩面组：via 消歧 / 同名歧义 / compound OR / join 上聚合 / smart-error
+// ═══════════════════════════════════════════════════════════════════════════
+
+/// via 消歧：orders → users 有两条语义边（buyer=user_id / auditor=audited_by），
+/// 不带 via 时 BFS 取其一（首条边），带 via["orders"]="audited_by" 时选审核人边。
+/// A=DSQP via 指定边 vs B=SQL JOIN ON 显式同边——两侧与同一构造期望比对。
+#[test]
+fn s7_via_disambiguation_selects_named_edge() {
+    use pks_db::entity::RelationDef;
+    let db = PksDb::open_memory().expect("open_memory");
+    let mut orders = entity(
+        "orders",
+        vec![
+            field("id", FieldType::I64, true),
+            field("user_id", FieldType::I64, false),
+            field("audited_by", FieldType::I64, false),
+            field("amount", FieldType::I64, false),
+        ],
+        vec![],
+    );
+    // 双边：buyer 走 user_id，auditor 走 audited_by（同一目标表 users）
+    orders.relations.insert(
+        "buyer".into(),
+        RelationDef { target_table: "users".into(), key: "user_id".into(), target_key: "id".into(), access: AccessLevel::Auto },
+    );
+    orders.relations.insert(
+        "auditor".into(),
+        RelationDef { target_table: "users".into(), key: "audited_by".into(), target_key: "id".into(), access: AccessLevel::Auto },
+    );
+    db.create_table(entity(
+        "users",
+        vec![field("id", FieldType::I64, true), field("name", FieldType::String, false)],
+        vec![],
+    ))
+    .expect("create users");
+    db.create_table(orders).expect("create orders");
+    // users: 1=alice（买家），2=bob（审核人）；订单 10 由 1 下单、2 审核
+    insert(&db, "users", json!({"id": 1, "name": "alice"}));
+    insert(&db, "users", json!({"id": 2, "name": "bob"}));
+    insert(&db, "orders", json!({"id": 10, "user_id": 1, "audited_by": 2, "amount": 100}));
+
+    // via 指定 audited_by 边 → 目标列应取审核人 bob
+    let req = DsqpRequest {
+        operation: DsqpOperation::Select,
+        table: "orders".to_string(),
+        fields: fields_map(&[("orders", &["id"]), ("users", &["name"])]),
+        via: HashMap::from([("orders".to_string(), "audited_by".to_string())]),
+        ..Default::default()
+    };
+    let resp = exec_dsqp(&db, &req).expect("DSQP via 消歧 JOIN 失败");
+    let a = norm(a_rows(&resp, &["id", "users.name"]));
+    let b = norm(b_rows(
+        &exec_df(
+            &db,
+            "SELECT o.id AS oid, u.name AS uname FROM orders o JOIN users u ON o.audited_by = u.id",
+        )
+        .expect("DF JOIN 失败"),
+        &["oid", "uname"],
+    ));
+    let exp = expected(vec![vec![json!(10), json!("bob")]]);
+    assert_eq!(a, exp, "via=audited_by 应选审核人边（bob），实际: {a:?}");
+    assert_eq!(b, exp, "B 侧对照失配");
+}
+
+/// 同名歧义：主表与目标表都有 `name` 列——DSQP 侧目标表列以 `表名.列` 前缀
+/// 回带（users.name），主表列裸名回带；不混淆、不丢弃。
+#[test]
+fn s7_same_name_columns_qualified_not_confused() {
+    let db = setup();
+    // items 加一列 name 与 users.name 同名：构造表里没有——改用 orders/users
+    // 均含 id 同名列验证：投影 users.name + orders.id，id 同名但取值域不同
+    let req = DsqpRequest {
+        operation: DsqpOperation::Select,
+        table: "users".to_string(),
+        fields: fields_map(&[("users", &["id", "name"]), ("orders", &["id", "amount"])]),
+        filters: HashMap::from([("users".to_string(), json!({"id": 1}))]),
+        ..Default::default()
+    };
+    let resp = exec_dsqp(&db, &req).expect("DSQP JOIN 失败");
+    // 主表 id 裸名、目标表 id 前缀 orders.id——两列都应存在且不窜值
+    let a = norm(a_rows(&resp, &["id", "name", "orders.id", "orders.amount"]));
+    let exp = expected(vec![
+        vec![json!(1), json!("alice"), json!(10), json!(100)],
+        vec![json!(1), json!("alice"), json!(11), json!(250)],
+    ]);
+    assert_eq!(a, exp, "同名 id 列应前缀限定不窜值: {a:?}");
+}
+
+/// compound OR：主表过滤 `$or` 复合析取（id=1 OR id=2）——scan_filtered
+/// 逻辑算子面与 SQL OR 双通道同真值。分支内混用裸值与显式 $eq 形态
+/// （$eq 修复回归锚：object_ops 映射批此前无 $eq 项，Eq(整对象) 恒
+/// false → 静默空集，2026-10-22 修）。
+#[test]
+fn s7_compound_or_main_filter_matches_sql_or() {
+    let db = setup();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Select,
+        table: "users".to_string(),
+        fields: fields_map(&[("users", &["name"])]),
+        filters: HashMap::from([(
+            "$or".to_string(),
+            json!([
+                {"id": {"$eq": 1}},
+                {"id": 2}
+            ]),
+        )]),
+        ..Default::default()
+    };
+    let resp = exec_dsqp(&db, &req).expect("DSQP compound OR 失败");
+    let a = norm(a_rows(&resp, &["name"]));
+    let b = norm(b_rows(
+        &exec_df(&db, "SELECT u.name AS uname FROM users u WHERE u.id = 1 OR u.id = 2")
+            .expect("DF OR 失败"),
+        &["uname"],
+    ));
+    let exp = expected(vec![vec![json!("alice")], vec![json!("bob")]]);
+    assert_eq!(a, exp, "compound OR 应命中 alice+bob: {a:?}");
+    assert_eq!(b, exp, "B 侧对照失配");
+}
+
+/// join 上聚合：Aggregate + 多表 fields 走 `execute_aggregate_joined_route`
+/// （A60）——COUNT + SUM over JOIN 膨胀行与 SQL GROUP BY 聚合双通道对拍。
+/// 夹具不变：alice 2 单（100+250）、bob 1 单（50）。
+#[test]
+fn s7_aggregate_on_join_matches_sql_groupby() {
+    let db = setup();
+    let req = DsqpRequest {
+        operation: DsqpOperation::Aggregate,
+        table: "users".to_string(),
+        fields: fields_map(&[("users", &["name"]), ("orders", &["amount"])]),
+        aggregate: Some(AggregateSpec {
+            aggregates: vec![
+                AggregateField { function: AggregateFunction::Count, field: Some("*".into()), alias: Some("cnt".into()) },
+                AggregateField { function: AggregateFunction::Sum, field: Some("orders.amount".into()), alias: Some("total".into()) },
+            ],
+            group_by: vec!["name".into()],
+            having: HashMap::new(),
+        }),
+        ..Default::default()
+    };
+    let resp = exec_dsqp(&db, &req).expect("DSQP join 聚合失败");
+    let a = norm(a_rows(&resp, &["name", "cnt", "total"]));
+    let b = norm(b_rows(
+        &exec_df(
+            &db,
+            "SELECT u.name AS uname, COUNT(*) AS cnt, SUM(o.amount) AS total \
+             FROM users u JOIN orders o ON u.id = o.user_id GROUP BY u.name",
+        )
+        .expect("DF GROUP BY 失败"),
+        &["uname", "cnt", "total"],
+    ));
+    let exp = expected(vec![
+        vec![json!("alice"), json!(2), json!(350)],
+        vec![json!("bob"), json!(1), json!(50)],
+    ]);
+    assert_eq!(a, exp, "A join 聚合（A60 路由）失配: {a:?}");
+    assert_eq!(b, exp, "B 侧对照失配");
+}
+
+/// smart-error 契约：dry_run 对未知过滤字段返回 data 内 FIELD_NOT_FOUND 条目
+/// + relation path 建议（dispatch_validate.rs 真实契约面——MCP 层
+/// suggestion.corrected_query 生产者为零，契约可断言面即此）。
+#[test]
+fn s7_smart_error_field_not_found_with_hint() {
+    let db = setup();
+    let mut req = DsqpRequest {
+        operation: DsqpOperation::Select,
+        table: "users".to_string(),
+        fields: fields_map(&[("users", &["name"])]),
+        filters: HashMap::from([("amount".to_string(), json!({"$gte": 100}))]), // users 无 amount（orders 才有）
+        ..Default::default()
+    };
+    req.dry_run = Some(true);
+    let resp = exec_dsqp(&db, &req).expect("dry_run 不应传输层失败");
+    let payload = serde_json::to_string(&resp.data).unwrap();
+    assert!(
+        payload.contains("FIELD_NOT_FOUND"),
+        "未知字段应标记 FIELD_NOT_FOUND: {payload}"
+    );
+    assert!(
+        payload.contains("relation path") || payload.contains("other_table"),
+        "建议文本应指向 relation path 形态: {payload}"
+    );
+    // 裸执行语义（实况锚定）：未知字段过滤按 SQL 语义判 false → 静默空集
+    //（join/helpers.rs A-82-5"字段不存在按 SQL 语义返回 false"——文档化
+    // 选择，非缺陷；与 delete.rs 的"解析不出条件即拒绝"护栏不同面）。
+    // 契约钉两点：成功状态 + 零行（不得部分命中/全表放行）。
+    let real = DsqpRequest {
+        operation: DsqpOperation::Select,
+        table: "users".to_string(),
+        fields: fields_map(&[("users", &["name"])]),
+        filters: HashMap::from([("amount".to_string(), json!({"$gte": 100}))]),
+        ..Default::default()
+    };
+    let r = exec_dsqp(&db, &real).expect("裸执行不应传输层失败");
+    assert_eq!(r.status, "success");
+    assert!(
+        r.data.is_empty(),
+        "未知字段按 SQL 语义应过滤为空集（不得全表放行）: {:?}",
+        r.data
+    );
 }

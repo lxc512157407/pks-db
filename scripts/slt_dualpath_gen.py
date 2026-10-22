@@ -56,6 +56,8 @@ Row = tuple
 Matcher = Callable[[Row], bool]
 Predicate = tuple  # (where_sql | None, matcher, note)
 
+BOOL_LIT = {"t": "TRUE", "true": "TRUE", "True": "TRUE", "f": "FALSE", "false": "FALSE", "False": "FALSE", "FALSE": "FALSE"}
+
 
 # ═══════════════════════════════════════════════════════════════════════════
 # 源语料解析（仅 statement ok 记录；statement error 的 INSERT 不入行域）
@@ -195,6 +197,22 @@ def conv_text(raw: str) -> Optional[str]:
     return _unquote(raw)
 
 
+def conv_bool(raw: str) -> Optional[bool]:
+    """`bool 't'` / 'TRUE' / 'f' → Python bool；NULL → None。"""
+    t = _unquote(raw).strip()
+    # 源语句形态 `bool 't'`：剥 bool 前缀
+    m = re.match(r"(?i)^bool\s+'(.+)'$", t)
+    if m:
+        t = m.group(1)
+    if t.upper() == "NULL":
+        return None
+    if t.lower() in ("t", "true", "1"):
+        return True
+    if t.lower() in ("f", "false", "0"):
+        return False
+    raise ValueError(f"not a bool literal: {raw!r}")
+
+
 def conv_float(raw: str) -> Optional[float]:
     if raw.strip().upper() == "NULL":
         return None
@@ -208,6 +226,8 @@ def sql_literal(v, typ: str) -> str:
         return str(int(v))
     if typ == "float":
         return float_lit(v)
+    if typ == "bool":
+        return "TRUE" if v else "FALSE"
     return "'" + str(v).replace("'", "''") + "'"
 
 
@@ -231,6 +251,9 @@ def render_value(v, typ: str) -> str:
         return str(int(v))
     if typ == "float":
         return render_float(v)
+    if typ == "bool":
+        # 本 runner 的布尔渲染口径：SQLite 语义 1/0（pairs_v3/v4 同口径）
+        return "1" if v else "0"
     return str(v)
 
 
@@ -285,7 +308,7 @@ def dyadic_stable(value: float, literal: str) -> bool:
 class TableSpec:
     name: str
     cols: list[str]
-    types: list[str]  # 'int' | 'text' | 'date' | 'float'
+    types: list[str]  # 'int' | 'text' | 'date' | 'float' | 'bool'
     create_sql: str
     rows: list[Row]
     provenance: str
@@ -372,6 +395,41 @@ def build_text_tables() -> list[TableSpec]:
             "CREATE TABLE DIFF_TEXT_TBL(f1 text)",
             constructed,
             "构造表（string 域扩面：大小写/空格/空域 NOT IN 面；oracle 同行域求值）",
+        ),
+    ]
+
+
+def build_bool_tables() -> list[TableSpec]:
+    creates, inserts = load_source(NORM_DIR / "boolean.slt")
+    prov = "corpus/pg-regress-slt-norm/boolean.slt（PG upstream 保真行）"
+    # conv_bool 对非布尔字面量（bool 'XXX'）抛 ValueError——源语料 PG expected
+    # 实际 4 行 f（该插入在 upstream 静默失败），非布尔行剔除不入行域。
+    def safe_rows(table: str) -> list[tuple]:
+        out: list[tuple] = []
+        for row in inserts.get(table, []):
+            try:
+                out.append(tuple(conv_bool(x) for x in row))
+            except ValueError:
+                continue
+        return out
+
+    t1 = safe_rows("BOOLTBL1")
+    t1.append((None,))
+    t2 = safe_rows("BOOLTBL2")
+    t2.append((None,))
+    # BOOLTBL1 的 CREATE 在源语料被前一 statement ok 多行块吸走（块首语句无
+    # 分号，扫描吃到 CREATE 行尾的 ';'）——不通用化改扫描器（其余族行为已
+    # 验证锁定），此处手写等价 DDL（bool 单列，与源 schema 同构）。
+    ddl1 = creates.get("BOOLTBL1", "CREATE TABLE BOOLTBL1 (f1 bool)")
+    ddl2 = creates.get("BOOLTBL2", "CREATE TABLE BOOLTBL2 (f1 bool)")
+    return [
+        TableSpec(
+            "BOOLTBL1", ["f1"], ["bool"], ddl1, t1, prov,
+            note="末行 NULL 为构造行；非布尔字面量行剔除（bool 'XXX' upstream 静默失败）",
+        ),
+        TableSpec(
+            "BOOLTBL2", ["f1"], ["bool"], ddl2, t2, prov,
+            note="末行 NULL 为构造行；非布尔字面量行剔除（同上）",
         ),
     ]
 
@@ -664,6 +722,45 @@ def pred_stream_text(spec: TableSpec) -> Iterator[Predicate]:
     yield (None, lambda r: True, "no where 全表投影")
 
 
+def pred_stream_bool(spec: TableSpec) -> Iterator[Predicate]:
+    """bool 族谓词流：等值/IS NULL/IS NOT NULL/IN/NOT IN/OR/AND（三值逻辑覆盖）。
+
+    渲染口径：本 runner 布尔渲染 1/0（SQLite 语义，pairs_v3/v4 布尔等价同口径）；
+    字面量形态 TRUE/FALSE（生成器统一出口，避免 PG 't'/'f' 方言渲染面）。
+    """
+    c = spec.cols[0]
+    yield (f"{c} = TRUE", lambda r: r[0] is True, "eq TRUE")
+    yield (f"{c} = FALSE", lambda r: r[0] is False, "eq FALSE")
+    yield (f"{c} <> TRUE", lambda r: r[0] is not None and r[0] is not True, "ne TRUE")
+    yield (f"{c} <> FALSE", lambda r: r[0] is not None and r[0] is not False, "ne FALSE")
+    yield (f"{c} IS NULL", lambda r: r[0] is None, "is null（构造 NULL 行）")
+    yield (f"{c} IS NOT NULL", lambda r: r[0] is not None, "is not null")
+    yield (f"{c} IN (TRUE, FALSE)", lambda r: r[0] is not None, "in 双值（全非 NULL 命中）")
+    yield (f"{c} NOT IN (TRUE)", lambda r: r[0] is not None and r[0] is not True, "not in TRUE")
+    yield (f"{c} NOT IN (FALSE)", lambda r: r[0] is not None and r[0] is not False, "not in FALSE")
+    yield (f"{c} = TRUE OR {c} = FALSE", lambda r: r[0] is not None, "or 双支析取（全非 NULL）")
+    yield (f"{c} IS NOT NULL AND {c} = TRUE", lambda r: r[0] is True, "and 合取")
+    yield (f"{c} IS NOT NULL AND {c} = FALSE", lambda r: r[0] is False, "and 合取 FALSE 支")
+    yield (f"NOT ({c} = TRUE)", lambda r: r[0] is not None and r[0] is not True, "not 括号（NULL 行三值逻辑不命中）")
+    yield (f"NOT ({c} = FALSE)", lambda r: r[0] is not None and r[0] is not False, "not 括号 FALSE 支")
+    yield (f"{c} = TRUE AND {c} = FALSE", lambda r: False, "矛盾合取（恒空集——fail 面）")
+    yield (f"{c} = TRUE OR {c} IS NULL", lambda r: r[0] is True or r[0] is None, "or 含 NULL 支")
+    yield (f"{c} = FALSE OR {c} IS NULL", lambda r: r[0] is False or r[0] is None, "or 含 NULL 支 FALSE")
+    yield (f"{c} IS NULL OR {c} IS NOT NULL", lambda r: True, "or 互补（全表命中）")
+    yield (f"{c} IN (TRUE)", lambda r: r[0] is True, "in 单值 TRUE")
+    yield (f"{c} IN (FALSE)", lambda r: r[0] is False, "in 单值 FALSE")
+    yield (f"{c} NOT IN (TRUE, FALSE)", lambda r: False, "not in 双值（恒空集）")
+    yield (f"({c} = TRUE) IS NOT NULL", lambda r: r[0] is not None, "比较结果非 NULL（全非 NULL 命中）")
+    yield (f"({c} = TRUE) IS NULL", lambda r: r[0] is None, "比较结果 IS NULL（仅 NULL 行）")
+    yield (f"{c} IS TRUE", lambda r: r[0] is True, "IS TRUE 谓词")
+    yield (f"{c} IS FALSE", lambda r: r[0] is False, "IS FALSE 谓词")
+    yield (f"{c} IS NOT TRUE", lambda r: r[0] is None or r[0] is False, "IS NOT TRUE（FALSE+NULL）")
+    yield (f"{c} IS NOT FALSE", lambda r: r[0] is None or r[0] is True, "IS NOT FALSE（TRUE+NULL）")
+    yield (f"{c} IS UNKNOWN", lambda r: r[0] is None, "IS UNKNOWN（仅 NULL 行）")
+    yield (f"{c} IS NOT UNKNOWN", lambda r: r[0] is not None, "IS NOT UNKNOWN（全非 NULL）")
+    yield (None, lambda r: True, "no where 全表投影")
+
+
 def pred_stream_date(spec: TableSpec) -> Iterator[Predicate]:
     """date 族谓词流。
 
@@ -907,7 +1004,7 @@ def assemble(
                 proj_idx = [spec.cols.index(c) for c in proj]
                 lines = render_lines(spec, hit, proj_idx)
                 type_str = "".join(
-                    {"int": "I", "text": "T", "date": "T", "float": "R"}[spec.types[i]] for i in proj_idx
+                    {"int": "I", "text": "T", "date": "T", "float": "R", "bool": "I"}[spec.types[i]] for i in proj_idx
                 )
                 shapes = available_shapes(spec, proj, lines)
                 shape = shapes[len(pairs) % len(shapes)]
@@ -956,6 +1053,12 @@ FAMILY_META = {
         "title": "date 族（DATE_TBL + DIFF_DATE_BOUNDARY）",
         "sources": "corpus/pg-regress-slt-norm/date.slt；DIFF_DATE_BOUNDARY 为构造表",
         "notes": "源行 + 构造 NULL 行；BC 行与无效历法日期 '1997-02-29' 剔除（BATCH-104 §二）；等值类谓词恢复（§一 折叠修复 + §一·B DF 值槽修复），范围类暂裁（FilterOp f64 单态无字符串字典序，retire_when 见 BATCH-104 §一）；构造边界表覆盖负日序/纪元零点/闰世纪/重复值/远期",
+    },
+    "bool": {
+        "file": "diff_bool.slt",
+        "title": "bool 族（BOOLTBL1/BOOLTBL2）",
+        "sources": "corpus/pg-regress-slt-norm/boolean.slt",
+        "notes": "源行 + 构造 NULL 行（三值逻辑覆盖）；渲染口径 1/0（runner SQLite 布尔语义）；字面量统一 TRUE/FALSE 形态",
     },
     "float": {
         "file": "diff_float.slt",
@@ -1219,6 +1322,9 @@ def gen_family(fam: str, target: int) -> tuple[list[Pair], list[TableSpec], dict
     elif fam == "date":
         specs = build_date_tables()
         fns = [pred_stream_date] * len(specs)
+    elif fam == "bool":
+        specs = build_bool_tables()
+        fns = [pred_stream_bool] * len(specs)
     elif fam == "float":
         specs = build_float_tables()
         fns = [pred_stream_float_src, pred_stream_float_src, pred_stream_float, pred_stream_float]
@@ -1250,11 +1356,13 @@ def main() -> int:
     all_ok = True
     total = 0
     outputs: dict[str, str] = {}
-    # 四族同目标（BATCH-104 §一·B 修复后 date 等值类扩面：DATE_TBL +
-    # DIFF_DATE_BOUNDARY 两表轮转，流长 ≥75，恢复 plan66 S1 的 4×75 验收）。
-    family_targets = {fam: args.target for fam in ("int", "text", "date", "float")}
+    # 五族（S7 扩面：bool 族入列）。目标按族可配：bool 语义域仅
+    # {TRUE,FALSE,NULL} 三值，30 个谓词形态类已穷尽（等值/不等/IS 族/IN 族/
+    # 复合/矛盾/三值面），每表 30 对两表轮转 = 60 对——不注水凑 75。
+    family_targets = {"int": args.target, "text": args.target, "date": args.target,
+                      "bool": min(args.target, 30), "float": args.target}
 
-    for fam in ("int", "text", "date", "float"):
+    for fam in ("int", "text", "date", "bool", "float"):
         tgt = family_targets[fam]
         pairs, specs, stats = gen_family(fam, tgt)
         text = emit_file(fam, pairs, specs)

@@ -892,12 +892,17 @@
         },
         {
           "label": "slt_pks_native_diff",
-          "_comment": "plan66 S1 双通道差分语料门禁（2026-10-21 接线）：corpus/pks-native/differential 四族 300 对（int/text/date/float，75 对/族）——每对 A 记录裸投影走 DSQP 快路径、B 记录 CTE/派生表/DISTINCT/表达式别名强制 DF 兜底，两侧共享源语料（PG upstream 保真）期望块，任一侧漂移即 red。门禁同 slt_pks_native：MISMATCH=1 + PASS_RATE=100.0。台账独立 target/slt-ledger-pks-native-diff（差分面单独归因）。注意：slt_pks_native 的 @all 已递归含 differential/（分母自动扩，100% 口径不变），本任务为差分面独立台账/快速定位用。路由 pin 由 tests/dualpath_route_pin_tests.rs 复验。",
+          "_comment": "plan66 S1 双通道差分语料门禁（2026-10-21 接线）：corpus/pks-native/differential 四族 300 对（int/text/date/float，75 对/族）——每对 A 记录裸投影走 DSQP 快路径、B 记录 CTE/派生表/DISTINCT/表达式别名强制 DF 兜底，两侧共享源语料（PG upstream 保真）期望块，任一侧漂移即 red。门禁同 slt_pks_native：MISMATCH=1 + PASS_RATE=100.0。台账独立 target/slt-ledger-pks-native-diff（差分面单独归因）。注意：slt_pks_native 的 @all 已递归含 differential/（分母自动扩，100% 口径不变），本任务为差分面独立台账/快速定位用。路由 pin 由 tests/dualpath_route_pin_tests.rs 复验。（S7 扩面 2026-10-22：bool 族入列，五族 330 对——bool 语义域三值 30 谓词形态类已穷尽，不注水凑 75。）",
           "command": "$env:SLT_CORPUS_DIR='corpus/pks-native'; $env:SLT_FILES='differential'; $env:SLT_LEDGER_DIR='target/slt-ledger-pks-native-diff'; $env:SLT_GATE_MISMATCH='1'; $env:SLT_GATE_PASS_RATE='100.0'; cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1; $ec=$LASTEXITCODE; Remove-Item Env:SLT_CORPUS_DIR,Env:SLT_FILES,Env:SLT_LEDGER_DIR,Env:SLT_GATE_MISMATCH,Env:SLT_GATE_PASS_RATE -ErrorAction:SilentlyContinue; $global:LASTEXITCODE = $ec",
           "report": {
             "kind": "census",
             "artifact": "target/slt-ledger-pks-native-diff/slt-ledger-latest.json"
           }
+        },
+        {
+          "label": "dsqp_op_matrix_nightly",
+          "_comment": "plan66 S7（C 轨第二半收口，2026-10-22 接线）：DSQP 操作矩阵夜巡——tests/dsqp_op_matrix.rs 真断言面（A 事务/B 幂等/C 记忆/D 图/E fail-closed/F Saga/G 错误稳定/H S3b 搜索包含排序，30+7 用例）。SLT 摘要哨兵在 corpus/pks-native/dsqp/matrix_summary.slt（slt_pks_native @all 递归可见性），本任务跑真断言。全 feature 门（sql-full,ai-native,vector-search,fulltext,graph）与文件 cfg 一致。",
+          "command": "cargo test --test dsqp_op_matrix --features sql-full,ai-native,vector-search,fulltext,graph -- --test-threads=2"
         },
         {
           "label": "slt_corpus_format_gate",

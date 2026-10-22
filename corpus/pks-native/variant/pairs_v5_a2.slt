@@ -1,0 +1,122 @@
+# ---
+# id: pks-native/variant/pairs_v5_a2
+# anchors:
+#   - plan66 S7（A2 变换推导机械化生成器）
+#   - scripts/slt_transform_gen.py（生成器；改规则先改生成器再重生成）
+# retire_when: 变换规则集重评审（T1-T6）；生成器规则函数级单测不过时拒绝再生成
+# notes: 生成产物，勿手改——再生成：py scripts/slt_transform_gen.py
+#   期望值 = 变换规则在构造行域上的直接求值（不跑引擎取输出）；
+#   每条规则 = 基线 Q + 变换 Q' 两条 query，期望块按变换语义同步迁移。
+# ---
+
+statement ok
+CREATE TABLE xf_src (id BIGINT PRIMARY KEY, name VARCHAR, val BIGINT, flag BOOLEAN)
+
+statement ok
+CREATE TABLE xf_renamed (id BIGINT PRIMARY KEY, label VARCHAR, score BIGINT, flag BOOLEAN)
+
+statement ok
+INSERT INTO xf_src VALUES (1, 'alpha', 10, true), (2, 'beta', 20, true), (3, 'gamma', 30, false), (4, 'delta', 40, false), (5, 'epsilon', 10, NULL), (6, 'zeta', 20, true), (7, 'eta', NULL, false), (8, NULL, NULL, NULL)
+
+statement ok
+INSERT INTO xf_renamed VALUES (1, 'alpha', 10, true), (2, 'beta', 20, true), (3, 'gamma', 30, false), (4, 'delta', 40, false), (5, 'epsilon', 10, NULL), (6, 'zeta', 20, true), (7, 'eta', NULL, false), (8, NULL, NULL, NULL)
+
+# T1 — 基线：val >= 20（重命名前）
+query TI rowsort
+SELECT name, val FROM xf_src WHERE val >= 20
+----
+beta 20
+gamma 30
+delta 40
+zeta 20
+
+# T1 — 表名/列名重命名（xf_src→xf_renamed, name→label, val→score）：标识符重命名不改行集
+query TI rowsort
+SELECT label, score FROM xf_renamed WHERE score >= 20
+----
+beta 20
+gamma 30
+delta 40
+zeta 20
+
+# T2 — 基线：投影 (name, val)
+query TI rowsort
+SELECT name, val FROM xf_src WHERE val <= 20
+----
+alpha 10
+beta 20
+epsilon 10
+zeta 20
+
+# T2 — 投影列序交换 (val, name)：期望块逐行换列序（行集不变）
+query IT rowsort
+SELECT val, name FROM xf_src WHERE val <= 20
+----
+10 alpha
+20 beta
+10 epsilon
+20 zeta
+
+# T3 — 基线：val >= 10 AND val <= 30
+query II rowsort
+SELECT id, val FROM xf_src WHERE val >= 10 AND val <= 30
+----
+1 10
+2 20
+3 30
+5 10
+6 20
+
+# T3 — AND 交换律：val <= 30 AND val >= 10（合取交换不改命中集）
+query II rowsort
+SELECT id, val FROM xf_src WHERE val <= 30 AND val >= 10
+----
+1 10
+2 20
+3 30
+5 10
+6 20
+
+# T4 — 基线：val < 25
+query II rowsort
+SELECT id, val FROM xf_src WHERE val < 25
+----
+1 10
+2 20
+5 10
+6 20
+
+# T4 — 比较镜像：25 > val（字面量在左，比较方向翻转语义不变）
+query II rowsort
+SELECT id, val FROM xf_src WHERE 25 > val
+----
+1 10
+2 20
+5 10
+6 20
+
+# T5 — 基线：val = 30
+query IT rowsort
+SELECT id, name FROM xf_src WHERE val = 30
+----
+3 gamma
+
+# T5 — 字面量等值镜像：30 = val
+query IT rowsort
+SELECT id, name FROM xf_src WHERE 30 = val
+----
+3 gamma
+
+# T6 — 基线：val = 10（投影 id, val）
+query II rowsort
+SELECT id, val FROM xf_src WHERE val = 10
+----
+1 10
+5 10
+
+# T6 — 整数列恒等复制列替换：id + 0 恒等 id（算术恒等式，行集与值不变）
+query II rowsort
+SELECT id + 0, val FROM xf_src WHERE val = 10
+----
+1 10
+5 10

@@ -1,0 +1,493 @@
+# ---
+# id: pks-native/differential/bool
+# anchors:
+#   - plan66 S1（A1 双通道差分轨道）
+#   - tests/dualpath_route_pin_tests.rs（路由 pin 复验）
+# retire_when: router 仲裁（is_complex_statement / translate_statement_to_dsqp）
+#   语义变更、或源语料行域变更时，重跑生成器并复核 pin；BATCH-104 的行域/谓词类
+#   裁剪项随修复恢复（docs/audit/BATCH-104.md）
+# notes: 生成产物，勿手改——再生成：py scripts/slt_dualpath_gen.py
+# ---
+# oracle: 行数据 = 源语料（PG upstream 保真转换）；期望值 = 谓词在行域上的
+#   三值逻辑求值（变换推导，spec §4.4；不跑引擎取输出）。每对 = A 记录（裸投影
+#   → DSQP 快路径）+ B 记录（CTE/派生表/DISTINCT/表达式别名 → DataFusion 兜底），
+#   两侧共享同一期望块：双通道必须同时命中外部真值，任一侧漂移即 red。
+# route pin: 每条 query 前 `# route:` 行声明预期路由；记录级复验见 anchors。
+# 族：bool 族（BOOLTBL1/BOOLTBL2）（30 对）
+# 来源：corpus/pg-regress-slt-norm/boolean.slt
+# 行域：源行 + 构造 NULL 行（三值逻辑覆盖）；渲染口径 1/0（runner SQLite 布尔语义）；字面量统一 TRUE/FALSE 形态
+# 生成器：scripts/slt_dualpath_gen.py v1 (2026-10-21, plan66 S1)
+
+statement ok
+CREATE TABLE BOOLTBL1 (f1 bool)
+
+statement ok
+INSERT INTO BOOLTBL1 VALUES (TRUE), (TRUE), (TRUE), (FALSE), (NULL)
+
+statement ok
+CREATE TABLE BOOLTBL2 (f1 bool)
+
+statement ok
+INSERT INTO BOOLTBL2 VALUES (FALSE), (FALSE), (FALSE), (FALSE), (NULL)
+
+# pair bool-001 table=BOOLTBL1 pred=eq TRUE oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE f1 = TRUE
+----
+1
+1
+1
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM BOOLTBL1) SELECT f1 FROM g WHERE f1 = TRUE
+----
+1
+1
+1
+
+# pair bool-002 table=BOOLTBL2 pred=eq TRUE oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE f1 = TRUE
+----
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM BOOLTBL2) AS sub WHERE f1 = TRUE
+----
+
+# pair bool-003 table=BOOLTBL1 pred=eq FALSE oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE f1 = FALSE
+----
+0
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM BOOLTBL1 WHERE f1 = FALSE
+----
+0
+
+# pair bool-004 table=BOOLTBL2 pred=eq FALSE oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE f1 = FALSE
+----
+0
+0
+0
+0
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM BOOLTBL2) AS sub WHERE f1 = FALSE
+----
+0
+0
+0
+0
+
+# pair bool-005 table=BOOLTBL1 pred=ne TRUE oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE f1 <> TRUE
+----
+0
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM BOOLTBL1) AS sub WHERE f1 <> TRUE
+----
+0
+
+# pair bool-006 table=BOOLTBL2 pred=ne TRUE oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE f1 <> TRUE
+----
+0
+0
+0
+0
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM BOOLTBL2) AS sub WHERE f1 <> TRUE
+----
+0
+0
+0
+0
+
+# pair bool-007 table=BOOLTBL1 pred=ne FALSE oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE f1 <> FALSE
+----
+1
+1
+1
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM BOOLTBL1) SELECT f1 FROM g WHERE f1 <> FALSE
+----
+1
+1
+1
+
+# pair bool-008 table=BOOLTBL2 pred=ne FALSE oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE f1 <> FALSE
+----
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM BOOLTBL2) AS sub WHERE f1 <> FALSE
+----
+
+# pair bool-009 table=BOOLTBL1 pred=is null（构造 NULL 行） oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE f1 IS NULL
+----
+NULL
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM BOOLTBL1 WHERE f1 IS NULL
+----
+NULL
+
+# pair bool-010 table=BOOLTBL2 pred=is null（构造 NULL 行） oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE f1 IS NULL
+----
+NULL
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM BOOLTBL2) SELECT f1 FROM g WHERE f1 IS NULL
+----
+NULL
+
+# pair bool-011 table=BOOLTBL1 pred=is not null oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE f1 IS NOT NULL
+----
+1
+1
+1
+0
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM BOOLTBL1) SELECT f1 FROM g WHERE f1 IS NOT NULL
+----
+1
+1
+1
+0
+
+# pair bool-012 table=BOOLTBL2 pred=is not null oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE f1 IS NOT NULL
+----
+0
+0
+0
+0
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM BOOLTBL2) AS sub WHERE f1 IS NOT NULL
+----
+0
+0
+0
+0
+
+# pair bool-013 table=BOOLTBL1 pred=in 双值（全非 NULL 命中） oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE f1 IN (TRUE, FALSE)
+----
+1
+1
+1
+0
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM BOOLTBL1) SELECT f1 FROM g WHERE f1 IN (TRUE, FALSE)
+----
+1
+1
+1
+0
+
+# pair bool-014 table=BOOLTBL2 pred=in 双值（全非 NULL 命中） oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE f1 IN (TRUE, FALSE)
+----
+0
+0
+0
+0
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM BOOLTBL2) AS sub WHERE f1 IN (TRUE, FALSE)
+----
+0
+0
+0
+0
+
+# pair bool-015 table=BOOLTBL1 pred=not in TRUE oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE f1 NOT IN (TRUE)
+----
+0
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM BOOLTBL1 WHERE f1 NOT IN (TRUE)
+----
+0
+
+# pair bool-016 table=BOOLTBL2 pred=not in TRUE oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE f1 NOT IN (TRUE)
+----
+0
+0
+0
+0
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM BOOLTBL2) AS sub WHERE f1 NOT IN (TRUE)
+----
+0
+0
+0
+0
+
+# pair bool-017 table=BOOLTBL1 pred=not in FALSE oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE f1 NOT IN (FALSE)
+----
+1
+1
+1
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM BOOLTBL1) SELECT f1 FROM g WHERE f1 NOT IN (FALSE)
+----
+1
+1
+1
+
+# pair bool-018 table=BOOLTBL2 pred=not in FALSE oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE f1 NOT IN (FALSE)
+----
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM BOOLTBL2 WHERE f1 NOT IN (FALSE)
+----
+
+# pair bool-019 table=BOOLTBL1 pred=or 双支析取（全非 NULL） oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE f1 = TRUE OR f1 = FALSE
+----
+1
+1
+1
+0
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM BOOLTBL1) SELECT f1 FROM g WHERE f1 = TRUE OR f1 = FALSE
+----
+1
+1
+1
+0
+
+# pair bool-020 table=BOOLTBL2 pred=or 双支析取（全非 NULL） oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE f1 = TRUE OR f1 = FALSE
+----
+0
+0
+0
+0
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM BOOLTBL2) AS sub WHERE f1 = TRUE OR f1 = FALSE
+----
+0
+0
+0
+0
+
+# pair bool-021 table=BOOLTBL1 pred=and 合取 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE f1 IS NOT NULL AND f1 = TRUE
+----
+1
+1
+1
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM BOOLTBL1) SELECT f1 FROM g WHERE f1 IS NOT NULL AND f1 = TRUE
+----
+1
+1
+1
+
+# pair bool-022 table=BOOLTBL2 pred=and 合取 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE f1 IS NOT NULL AND f1 = TRUE
+----
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM BOOLTBL2) SELECT f1 FROM g WHERE f1 IS NOT NULL AND f1 = TRUE
+----
+
+# pair bool-023 table=BOOLTBL1 pred=and 合取 FALSE 支 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE f1 IS NOT NULL AND f1 = FALSE
+----
+0
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM BOOLTBL1) AS sub WHERE f1 IS NOT NULL AND f1 = FALSE
+----
+0
+
+# pair bool-024 table=BOOLTBL2 pred=and 合取 FALSE 支 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE f1 IS NOT NULL AND f1 = FALSE
+----
+0
+0
+0
+0
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM BOOLTBL2) AS sub WHERE f1 IS NOT NULL AND f1 = FALSE
+----
+0
+0
+0
+0
+
+# pair bool-025 table=BOOLTBL1 pred=not 括号（NULL 行三值逻辑不命中） oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE NOT (f1 = TRUE)
+----
+0
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM BOOLTBL1) SELECT f1 FROM g WHERE NOT (f1 = TRUE)
+----
+0
+
+# pair bool-026 table=BOOLTBL2 pred=not 括号（NULL 行三值逻辑不命中） oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE NOT (f1 = TRUE)
+----
+0
+0
+0
+0
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM BOOLTBL2) AS sub WHERE NOT (f1 = TRUE)
+----
+0
+0
+0
+0
+
+# pair bool-027 table=BOOLTBL1 pred=not 括号 FALSE 支 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE NOT (f1 = FALSE)
+----
+1
+1
+1
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM BOOLTBL1) SELECT f1 FROM g WHERE NOT (f1 = FALSE)
+----
+1
+1
+1
+
+# pair bool-028 table=BOOLTBL2 pred=not 括号 FALSE 支 oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE NOT (f1 = FALSE)
+----
+
+# route: b=df shape=cte
+query I rowsort
+WITH g AS (SELECT * FROM BOOLTBL2) SELECT f1 FROM g WHERE NOT (f1 = FALSE)
+----
+
+# pair bool-029 table=BOOLTBL1 pred=矛盾合取（恒空集——fail 面） oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL1 WHERE f1 = TRUE AND f1 = FALSE
+----
+
+# route: b=df shape=derived
+query I rowsort
+SELECT f1 FROM (SELECT * FROM BOOLTBL1) AS sub WHERE f1 = TRUE AND f1 = FALSE
+----
+
+# pair bool-030 table=BOOLTBL2 pred=矛盾合取（恒空集——fail 面） oracle=变换推导
+# route: a=dsqp
+query I rowsort
+SELECT f1 FROM BOOLTBL2 WHERE f1 = TRUE AND f1 = FALSE
+----
+
+# route: b=df shape=distinct
+query I rowsort
+SELECT DISTINCT f1 FROM BOOLTBL2 WHERE f1 = TRUE AND f1 = FALSE
+----

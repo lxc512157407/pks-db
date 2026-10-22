@@ -129,6 +129,7 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 | **S4** | A2 变换推导 + A3 方言白名单 | ✅ 2026-10-21（pairs_v4 17 query 全绿；探测发现入 BATCH-114：MySQL LIMIT 逗号分页静默全表返回已修） |
 | **S5** | D 场景集（混合/时间旅行/钩子/国密/双方言/多形态） | ✅ 2026-10-21（证据见 §六：4 驱动测试 7/7 全绿 + 4 场景 SLT 入库 `corpus/pks-native/scenario/`；route.rs KNN + runner dual_dialect 修复；夜巡 @all 递归覆盖） |
 | **S6** | 文档收口：spec §4.4 更新生成器清单；plan65 §七 互引 | ✅ 2026-10-22（spec §4.4 D 项落地 + §5 目录补 `scenario/`；plan65 §七 互引强化；doc-link 绿） |
+| **S7** | 八项留白收口（本轮 2026-10-22）：A1 bool 族扩面 / A2 机械化生成器 / A3 白名单扩面 / R11 窗口帧 / S3b 搜索包含排序 / DSQP 摘要进夜巡 / join_autoinfer 完整不变量集 / route.rs KNN 归属登记 | ✅ 2026-10-22（证据见 §六 S7；发现入 BATCH-117：Utf8View/Int32 渲染 + `$eq` 静默空集均已修） |
 
 ## 五、风险与边界
 
@@ -141,6 +142,11 @@ MVP 先 300 对（int/float/text/date 四族），全绿后扩到全量可解析
 4. **生成器是代码也会坏**：生成器自身入 review + 自带单测（规则函数级）；生成
    语料与生成器同批提交（可复现）。
 5. **运行成本**：DSQP 矩阵与全量差分不进 PR 门（夜巡/手动跑），避免拖慢日常。
+   （S7 实况修正 2026-10-22：`default` feature 含 distributed/crypto-gm/
+   datafusion-integration，ci.yml `cargo test --all-targets` 实际已把
+   dsqp_op_matrix / join_autoinfer / dualpath_route_pin / scenario_* 等驱动
+   拉进每次 push/PR 的 CI——无专属 job，靠 all-targets 覆盖，与"不进 PR 门"
+   的原表述相反；本条按实现实况登记，运行成本实测可接受（矩阵 ~5s）。）
 6. **边界**：不替代外来语料（兼容性由 plan63/65 负责）；不与另一窗口的
    rowsort/pg_input_*/ctid 施工面交叉——`tests/slt_corpus_runner.rs` 若需扩展
    （如 DSQP 摘要格式）错峰合入。
@@ -340,3 +346,94 @@ driver 形态同 `dsqp_op_matrix`）：
   executor utils 单测 8/8、join 驱动 8/8、executor_utils 集成 21/21、
   `cargo check --lib` 0 error；同时修正 `executor_utils_tests` 中与
   2026-10-03 逻辑键保留语义冲突的过期断言。
+
+### S7 · 八项留白收口（2026-10-22 落地）
+
+用户拍板："把没做的一起都做了不留活茬"。八项逐一收口，发现入 BATCH-117
+（两处源码修复：DF 渲染缺 Utf8View/Int32 分支、filter `$eq` 显式算子
+静默空集；一处同事半成品 E0502 最小修复）。逐项：
+
+1. **A1 差分扩面——bool 族**（`scripts/slt_dualpath_gen.py` v2）：
+   - 源 = `corpus/pg-regress-slt-norm/boolean.slt` BOOLTBL1/2（PG upstream
+     保真行）；非布尔字面量 `bool 'XXX'` 行剔除（upstream 静默失败，PG
+     expected 实际 4 行 f）；BOOLTBL1 的 CREATE 被源多行语句块吸走（块首
+     无分号）——DDL 走 fallback 手写单行，不改通用扫描器。
+   - 谓词流 30 条形态类（等值/不等/IS 族含 IS UNKNOWN/IN 族/复合/矛盾
+     恒空集/三值面）——bool 语义域仅 {TRUE,FALSE,NULL}，30 已穷尽，不注水
+     凑 75：`family_targets` 按族可配（bool=30）。
+   - 渲染口径 1/0（runner SQLite 布尔语义）；字面量统一 TRUE/FALSE。
+   - 产物 `differential/diff_bool.slt` 30 对；**差分五族 sweep 660/660=100%**
+     （0 mismatch / 0 exec_err）；其余四族逐字节不变（生成确定性保持）。
+     `slt_pks_native_diff` 任务注释同步（330 对口径）。
+2. **A2 机械化生成器**（`scripts/slt_transform_gen.py`，v1）：T1 表/列重命名 /
+   T2 投影列序交换（期望块逐行换列序）/ T3 AND 交换律 / T4 比较镜像 /
+   T5 字面量等值镜像 / T6 整数恒等复制列替换（id+0）；期望 = 变换规则在
+   构造行域直接求值（8 行含双 NULL 行），selftest 拒绝坏规则落盘（首跑
+   抓到 Python None 比较三值坑）。产物 `variant/pairs_v5_a2.slt` 12 query
+   全绿；lint 0E/0W。
+3. **A3 白名单扩面**（探测先行，探针件 `tests/probe_r11_dialect.rs` 留档）：
+   CAST(x AS VARCHAR) ↔ x::TEXT、CAST 文本→整数、MySQL CAST AS CHAR、
+   CONCAT 函数 ↔ PG `||`、DATE 关键字 ↔ CAST 字符串、EXTRACT 互译——
+   实证后入库 `variant/pairs_v6_a3.slt` 11 query 全绿。**探针抓出真缺陷**
+   （BATCH-117 §一）：CAST/EXTRACT 整列渲染类型名（"Utf8View"/"Int32"）
+   ——to_json.rs 补四分支后值正确；CONCAT NULL=MySQL 口径（空串）/PG `||`
+   传染，两侧不互译实锚入库。
+4. **R11 窗口帧等价**（S2 边界遗留）：探针实证窗口函数面全绿（ROWS 滑动帧/
+   分区累计/row_number/lag 值全对手工推导）；**对照面**（手工累计子查询）
+   不可达——ScalarSubquery 物理计划不支持（BATCH-66 已登记引擎缺口，237
+   条），按可断言形态入库 `variant/pairs_v5_r11.slt` 4 query 全绿，
+   retire_when 指向 BATCH-66 清偿。
+5. **S3b 搜索包含/排序关系**（`tests/dsqp_op_matrix.rs` 新增 H 组 6 用例，
+   全套 36/36）：真向量/文本 fixture（Cosine 语义手工推导——store 默认
+   Cosine，零向量归一化除零不可用；轴对齐余弦 0/0.4/2/3/1 可精确比较）。
+   H1 top-1 最近邻 / H2 k 单调包含（top-1∈top-2∈top-4 + 精确成员序）/
+   H3 分数降序契约 / H4 文本命中⊇含词集（A46 查询扩展捎带实锚——冷索引
+   首查恰等 + 热索引包含方向）/ H5 未含词空集 / H6 Hybrid 融合 id ⊆ 真实
+   文档集。坑：TestDbBuilder TEST_LOCK 不可重入（二次 build 死锁，H4 首跑
+   挂死实锚，改同实例首查）。
+6. **DSQP 矩阵转 SLT 摘要进夜巡**（§二 C 第二半）：SLT 哨兵
+   `corpus/pks-native/dsqp/matrix_summary.slt`（A–H 八组 SELECT 1 哨兵，
+   夜巡 @all 递归可见）+ `benches/tasks.json` 新任务 `dsqp_op_matrix_nightly`
+   （真断言面，全 feature 门同文件 cfg）。
+7. **route.rs KNN 算子扩面——归属登记不入工**：实锤为同事活跃 WIP
+   （`docs/design/sql-vector-knn-routing-2026.md` 2026-10-22 未跟踪设计文档
+   + `knn_bridge_probe_tests.rs` 未提交改动 + 正在跑的探针测试进程；P2/P3
+   分期覆盖 Bind 参数/EXPLAIN/更多算子）——按"不重复造轮子"纪律让位，
+   本轮不碰 route.rs。
+8. **join_autoinfer 完整不变量集**（`tests/join_autoinfer_dualpath_tests.rs`
+   +5 组，全套 15/15）：via 消歧（同源双边 orders→users buyer/auditor，
+   via 指定 audited_by 选边 vs SQL JOIN ON 对拍）/ 同名歧义（主表裸名 vs
+   目标表前缀限定不窜值）/ compound OR（$or 复合析取 vs SQL OR——**抓出
+   `$eq` 显式算子静默空集缺陷**，BATCH-117 §二已修：object_ops 映射批缺
+   $eq 项，单元+集成双回归锚）/ join 上聚合（Aggregate+多表 fields 走
+   A60 execute_aggregate_joined_route vs SQL GROUP BY 对拍，alice 2 单
+   350/bob 1 单 50）/ smart-error 契约（dry_run FIELD_NOT_FOUND + relation
+   path 建议；裸执行 = SQL 语义空集——A-82-5 文档化选择，两态同钉）。
+   **AccessLevel 无行为可断言**（诚实登记）：RelationGraph/RelationEdge
+   不消费 access 字段（find_path 寻路不看），serde 往返由 relation.rs 单测
+   覆盖；未来 access 参与寻路时补行为断言。
+
+**验证**（2026-10-22，本机）：
+- 差分 sweep（五族含 bool）：660/660 = 100%；S7 新语料三件（pairs_v5_a2/
+  pairs_v5_r11/pairs_v6_a3）27/27 = 100%；
+- `dsqp_op_matrix` 36/36；`join_autoinfer_dualpath_tests` 15/15；
+  `pks-common --lib` 826/826（$eq 修复无回归）；
+- 语料格式 lint：pks-native 全树（含 3 新文件 + dsqp/ 新目录）ERROR 0；
+- 生成器自检：slt_dualpath_gen --selftest + slt_transform_gen --selftest OK。
+
+### S7 补遗 · vector_hybrid 3 红根因收口（2026-10-22 第二轮）
+
+S7 收口时全量 sweep 911 query 中 vector_hybrid.slt 3 条红（NULL 向量距离
+0.0 / 距离谓词 NULL 行误命中 / 聚合污染），当时按"route.rs 同事施工面临时红"
+挂账——**误归因**。第二轮探针（`tests/probe_null_vec_dist.rs`）实锤：
+红的三条全走 DF l2_distance UDF 路径（干净文件 `vector_sql_functions.rs`），
+NULL 行的 FixedSizeList 子数组不继承父 null 位 → values 0 填充读成
+[0,0,0] → 自距离 0.0；同事的 KNN 桥接（ORDER BY+LIMIT）反而正确排除
+NULL 行。修复三处（父级 null 判定/裸 Null 分支/to_vector NULL 传播）+
+单元回归锚 `columnar_null_row_propagates`，详见 `docs/audit/BATCH-117.md`
+§五。**载体注记**：本节源码修复不在 master 工作树——`vector_sql_functions.rs`
+改动随同事 KNN 快路径收进分支 `knn-fastpath-20261022`（`723f8cc95`）；该分支
+合入前 `vector_hybrid.slt` 三条 query 在 master 维持红，探针
+`tests/probe_null_vec_dist.rs` 同因暂不入库（断言修复后行为，master 必红）。
+验证：vector_hybrid 13/13、pks-native 全量 **911/911=100%**、
+pks-sql-compat 107/107、pgvector halfvec+cast 面修复前后逐条一致（零扰动）。

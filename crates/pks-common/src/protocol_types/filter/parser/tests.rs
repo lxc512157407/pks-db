@@ -657,3 +657,18 @@ fn build_simple_op_regex_size_limit_arithmetic() {
 
 }
 
+
+// plan66 S7（2026-10-22）：$eq 显式算子回归锚——映射批此前无 $eq 项，
+// `{"col": {"$eq": v}}` 落兜底 Eq(整对象) 恒 false → 静默空集。
+#[test]
+fn build_simple_op_eq_explicit_matches_scalar() {
+    use crate::protocol_types::FilterOp;
+    let mut cond = 0usize;
+    let op = super::parse_filter_depth(
+        "id",
+        &serde_json::json!({"$eq": 1}),
+        0,
+        &mut cond,
+    );
+    assert!(matches!(op, FilterOp::Eq(ref v) if v == &serde_json::json!(1)), "{op:?}");
+}

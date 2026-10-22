@@ -1,0 +1,66 @@
+# ---
+# id: pks-native/variant/pairs_v5_r11
+# anchors:
+#   - plan66 S7（R11 窗口帧等价——S2 边界遗留项收口）
+#   - docs/audit/BATCH-66.md（标量子查询物理计划不支持——R11 手工子查询对照面受限的引擎缺口）
+#   - crates/pks-datafusion/src/arrow_conv/to_json.rs（Int32/Utf8View 渲染修复，探针实锤后补分支）
+# retire_when: DF 标量子查询 decorrelation 补齐后（BATCH-66 清偿）补子查询对照对；
+#   窗口帧语义变更时重评审
+# notes: 期望值 = 手工按窗口帧语义推导（ROWS 1 PRECEDING = 前一行+当前行；
+#   RANGE UNBOUNDED..CURRENT ROW 分组内累计；row_number 恒等 1..N；lag 取前
+#   行值），**不跑引擎取输出**。子查询对照面（Q ↔ 手工累计子查询）因
+#   ScalarSubquery 物理计划不支持暂不可达（探针 2026-10-22 实锚），本文件
+#   先钉窗口函数自身的可推导值——帧语义一旦漂移（如默认帧改行）即 red。
+#   探针件 tests/probe_r11_dialect.rs 留档探测过程。
+# ---
+
+# ===== R11 窗口帧（ROWS 帧累计 / 分区累计 / row_number / lag）=====
+# 夹具 r11_t：id 1..5 连续，grp: a,a,a,b,b；val: 10,20,30,40,50
+
+statement ok
+CREATE TABLE r11_t (id BIGINT PRIMARY KEY, grp VARCHAR, val BIGINT)
+
+statement ok
+INSERT INTO r11_t VALUES (1,'a',10),(2,'a',20),(3,'a',30),(4,'b',40),(5,'b',50)
+
+# R11 — ROWS BETWEEN 1 PRECEDING AND CURRENT ROW：滑动窗口累计
+#   手工推导：10 | 10+20 | 20+30 | 30+40 | 40+50
+query IR rowsort
+SELECT id, SUM(val) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) FROM r11_t
+----
+1 10
+2 30
+3 50
+4 70
+5 90
+
+# R11 — 默认帧（RANGE UNBOUNDED PRECEDING AND CURRENT ROW）分组累计：
+#   grp=a 内 10 | 30 | 60；grp=b 内 40 | 90（分区隔离——b 组不累积 a 组）
+query IR rowsort
+SELECT id, SUM(val) OVER (PARTITION BY grp ORDER BY id) FROM r11_t
+----
+1 10
+2 30
+3 60
+4 40
+5 90
+
+# R11 — ROW_NUMBER 恒等：ORDER BY id 升序时行号 = id 本身
+query II rowsort
+SELECT id, ROW_NUMBER() OVER (ORDER BY id) FROM r11_t
+----
+1 1
+2 2
+3 3
+4 4
+5 5
+
+# R11 — LAG(val, 1)：前行值；首行无前值 → NULL（三值逻辑面）
+query IR rowsort
+SELECT id, LAG(val, 1) OVER (ORDER BY id) FROM r11_t
+----
+1 NULL
+2 10
+3 20
+4 30
+5 40

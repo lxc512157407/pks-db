@@ -1,0 +1,90 @@
+# ---
+# id: pks-native/variant/pairs_v6_a3
+# anchors:
+#   - plan66 S7（A3 方言白名单扩面——S4 边界遗留项收口）
+#   - crates/pks-datafusion/src/arrow_conv/to_json.rs（Utf8View/Int32 渲染修复——
+#     CAST/EXTRACT 整列此前渲染类型名字符串，探针实锤后入库）
+# retire_when: 方言白名单扩面规则重评审；CAST/CONCAT 语义变更
+# notes: 期望值 = 手工推导 + 探针先行核对（tests/probe_r11_dialect.rs 留档），
+#   **不跑引擎取输出入库**。探测实证两处语义边界，已按实锚写期望：
+#   ① CONCAT 函数按 MySQL 口径 NULL 参数视为空串（concat(NULL,'z')='z'），
+#   PG || 才 NULL 传染——两侧不互译；② 同名表达式双投影触发 DF
+#   "unique expression names" 计划错——互证对拆两条单投影（pairs_v3 先例）。
+# ---
+
+statement ok
+CREATE TABLE dl_t (id BIGINT PRIMARY KEY, name VARCHAR, val BIGINT)
+
+statement ok
+INSERT INTO dl_t VALUES (1,'alpha',10),(2,'beta',20),(3,'gamma',30),(4,NULL,NULL)
+
+# ===== A3 CAST（PG :: 运算符 ↔ 标准 CAST；跨类型字符串化）=====
+
+# A3 — CAST(x AS VARCHAR) ↔ x::TEXT：整数列字符串化同值（Utf8View 修复后可断言）
+query T rowsort
+SELECT CAST(id AS VARCHAR) FROM dl_t WHERE id = 1
+----
+1
+
+query T rowsort
+SELECT id::TEXT FROM dl_t WHERE id = 1
+----
+1
+
+# A3 — CAST 文本→整数：字符串字面量 '42' 与整数 42（跨方言同义基础面）
+query IT rowsort
+SELECT CAST('42' AS BIGINT), '42'
+----
+42 42
+
+# A3 — MySQL CAST AS CHAR ↔ PG CAST AS VARCHAR（字符串化同义）
+query T rowsort
+SELECT CAST(val AS CHAR) FROM dl_t WHERE id = 1
+----
+10
+
+# ===== A3 CONCAT（MySQL 函数 ↔ PG || 操作符）=====
+
+# A3 — CONCAT 两参 ↔ || 两参：非 NULL 域同拼接语义
+query TT rowsort
+SELECT CONCAT('a', 'b'), 'a' || 'b'
+----
+ab ab
+
+# A3 — CONCAT 三参含列：表达式内拼接
+query T rowsort
+SELECT CONCAT(name, '-', 'x') FROM dl_t WHERE id = 1
+----
+alpha-x
+
+# A3 — CONCAT NULL 语义：DF CONCAT 按 MySQL 口径 NULL 参数视为空串
+#   （探针实证 concat(NULL,'z')='z'）；PG || 才 NULL 传染——语义不同，
+#   白名单内各自断言不互译（宁缺毋滥纪律）。
+query T rowsort
+SELECT CONCAT(name, 'z') FROM dl_t WHERE id = 4
+----
+z
+
+# ===== A3 日期字面量（DATE 关键字 ↔ CAST 字符串）=====
+
+# A3 — DATE '…' ↔ CAST('…' AS DATE)：闰日合法日期往返（同名表达式双投影
+#   触发 DF unique expression names 计划错，互证对拆两条单投影——pairs_v3 先例）
+query T rowsort
+SELECT CAST('2024-02-29' AS DATE)
+----
+2024-02-29
+
+query T rowsort
+SELECT DATE '2024-02-29'
+----
+2024-02-29
+
+query I rowsort
+SELECT EXTRACT(YEAR FROM DATE '2024-02-29')
+----
+2024
+
+query I rowsort
+SELECT EXTRACT(YEAR FROM CAST('2024-02-29' AS DATE))
+----
+2024

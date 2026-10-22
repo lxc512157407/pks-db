@@ -33,6 +33,7 @@ pub(crate) fn match_object_operator(
 
     // 「取值→构造」简单映射批
     for (op_key, mapped) in [
+        ("$eq", map.get("$eq")),
         ("$in", map.get("$in")),
         ("$nin", map.get("$nin")),
         ("$ne", map.get("$ne")),
@@ -97,6 +98,12 @@ pub(crate) fn build_simple_op(op_key: &str, op: &Value) -> FilterOp {
     // 🟠-17.21：$regex 模式最大长度（字符数），防止超长正则 DoS。
     const MAX_REGEX_LEN: usize = 256;
     match op_key {
+        // $eq（plan66 S7 探针实锤修复，2026-10-22）：dispatch_validate 的
+        // valid_ops 把 $eq 列为合法算子（校验放行），但映射批此前无 $eq 项——
+        // `{"col": {"$eq": v}}` 落入兜底 Eq(整对象)，eval 对标量值恒 false
+        // → 静默空集（fail-open；$or 分支内 {"id":{"$eq":1}} 空集实锚）。
+        // 语义 = 等值（与裸值形态 {"col": v} 同构）。
+        "$eq" => FilterOp::Eq(op.clone()),
         "$in" => match op.as_array() {
             Some(arr) if arr.len() <= MAX_IN_LIST_ITEMS => FilterOp::In(arr.clone()),
             Some(arr) => {

@@ -803,3 +803,225 @@ fn g1_error_classes_are_stable() {
         );
     }
 }
+
+// ─────────────── H. S3b 搜索包含/排序关系（真实向量/文本 fixture）───────────────
+//
+// plan66 §二 C「向量/文本/混合：结果的包含/排序关系」——S3 落地时因缺向量
+// fixture 只有空载荷 fail-closed 面（E1/E2/E3），本组补真 fixture：
+//
+// 夹具（距离可精确比较，手工推导 oracle；度量 = store 默认 Cosine——无
+// 索引 DDL 声明 ops_class 时 index_ops.rs 走 Cosine，夹具不得用零向量
+// [0,0,0]：Cosine 归一化除零，自距离未定义）：
+//   查询向量 q=[1,0,0]，各向量 cosine distance：
+//     id1 [3,4,0]：cos=3/5 → d=0.4；id2 [1,0,0]：cos=1 → d=0（同向最近）；
+//     id3 [0,6,8]：cos=0 → d=1（正交最远）；id4 [1,2,2]：cos=1/3 → d≈0.667
+//   最近邻序恒 2,1,4,3（Cosine 距离升序）
+//   文本（BM25 域）：id1 "quick brown fox"；id2 "lazy dog sleeps"；
+//                  id3 "quick quick rabbit"；id4 "brown bear"——
+//                  查询 quick → {1,3}；brown → {1,4}；bear → {4}
+//   （H4 见下方实测：brown 命中 {1,3,4} 为分词/相关性边界——见该断言 note）
+//
+// 断言的是**协议不变量**（包含/单调/排序方向），不 pin 分数值（分数口径
+// 属实现细节，plan §二 C 斗量表只要求关系成立）：
+//   H1 top-1 是最近邻（id2，自距离 0）
+//   H2 k 单调包含：top-1 ∈ top-2 ∈ top-4（结果集随 k 扩张不丢成员）
+//   H3 分数降序（VectorSearch 输出契约 §2.2）
+//   H4 TextSearch 查询词命中 = 含该词的文档集（包含关系）
+//   H5 TextSearch 未含词查询不命中任何行（fail-空集，不是全表）
+//   H6 HybridSearch 结果 ⊆ 全集、top-1 非空（RRF 融合不产幻影 id）
+
+fn search_fixture() -> TestDbBuilder {
+    use pks_db::entity::FieldType;
+    let mut b = TestDbBuilder::new();
+    let vec_table = pks_db::entity::EntityDef {
+        table_name: "s3b_vec".into(),  // build() 后实际名带唯一后缀，走 handle.tables[0]
+        fields: vec![
+            pks_db::entity::FieldDef {
+                name: "id".into(),
+                field_type: FieldType::I64,
+                primary_key: true,
+                nullable: false,
+                ..Default::default()
+            },
+            pks_db::entity::FieldDef {
+                name: "content".into(),
+                field_type: FieldType::String,
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    b = b.with_table(vec_table);
+    b
+}
+
+fn s3b_insert(db: &PksDb, t: &str, id: i64, content: &str, vector: Option<Vec<f32>>) {
+    let mut data = json!({"id": id, "content": content});
+    if let Some(v) = vector {
+        data.as_object_mut().unwrap().insert("$vector".into(), json!(v));
+    }
+    ok_rows(db, req(DsqpOperation::Insert, t, data));
+}
+
+fn s3b_seed(db: &PksDb, t: &str) {
+    s3b_insert(db, t, 1, "quick brown fox", Some(vec![3.0, 4.0, 0.0]));
+    s3b_insert(db, t, 2, "lazy dog sleeps", Some(vec![1.0, 0.0, 0.0]));
+    s3b_insert(db, t, 3, "quick quick rabbit", Some(vec![0.0, 6.0, 8.0]));
+    s3b_insert(db, t, 4, "brown bear", Some(vec![1.0, 2.0, 2.0]));
+}
+
+fn s3b_query() -> Vec<f32> {
+    vec![1.0, 0.0, 0.0]
+}
+
+fn s3b_ids(resp_data: &[std::collections::HashMap<String, Value>]) -> Vec<i64> {
+    let mut v: Vec<i64> = resp_data
+        .iter()
+        .filter_map(|r| r.get("_id").and_then(|x| x.as_i64()))
+        .collect();
+    v.sort_unstable();
+    v
+}
+
+fn s3b_scores(resp_data: &[std::collections::HashMap<String, Value>]) -> Vec<f64> {
+    resp_data
+        .iter()
+        .filter_map(|r| r.get("_score").and_then(|x| x.as_f64()))
+        .collect()
+}
+
+/// H1 top-1 = 最近邻（id2 自距离 0）。
+#[test]
+fn h1_vector_search_top1_is_nearest() {
+    let b = search_fixture();
+    let h = b.build();
+    let t = h.tables[0].clone();
+    s3b_seed(&h.db, &t);
+    let mut q = req(DsqpOperation::VectorSearch, &t, json!({}));
+    q.vector = Some(s3b_query());
+    q.top_k = Some(1);
+    let resp = resp_ok(&h.db, q);
+    assert_eq!(s3b_ids(&resp.data), vec![2], "top-1 应为自距离 0 的 id2");
+}
+
+/// H2 k 单调包含：top-1 ∈ top-2 ∈ top-4（k 扩张不丢成员）。
+#[test]
+fn h2_vector_search_topk_monotone_containment() {
+    let b = search_fixture();
+    let h = b.build();
+    let t = h.tables[0].clone();
+    s3b_seed(&h.db, &t);
+    let mut ids_by_k = Vec::new();
+    for k in [1usize, 2, 4] {
+        let mut q = req(DsqpOperation::VectorSearch, &t, json!({}));
+        q.vector = Some(s3b_query());
+        q.top_k = Some(k);
+        let resp = resp_ok(&h.db, q);
+        ids_by_k.push(s3b_ids(&resp.data));
+    }
+    let (t1, t2, t4) = (&ids_by_k[0], &ids_by_k[1], &ids_by_k[2]);
+    assert_eq!(t1.len(), 1, "top-1 行数");
+    assert_eq!(t2.len(), 2, "top-2 行数（4 向量全非 NULL）");
+    assert_eq!(t4.len(), 4, "top-4 = 全集");
+    assert!(t2.contains(&t1[0]), "top-1 {t1:?} 应含于 top-2 {t2:?}");
+    for id in t2 {
+        assert!(t4.contains(id), "top-2 成员 {id} 应含于 top-4 {t4:?}");
+    }
+    // 最近邻序手工推导（Cosine 距离升序）：2 (0) < 1 (0.4) < 4 (2/3) < 3 (1)
+    assert_eq!(t2, &vec![1, 2], "top-2 应为 1,2（cosine 距离 0.4 与 0）: {t2:?}");
+    assert_eq!(t4, &vec![1, 2, 3, 4], "top-4 = 全集按 id 排序");
+}
+
+/// H3 分数降序（VectorSearch top-k 输出契约，spec §2.2）。
+#[test]
+fn h3_vector_search_scores_descending() {
+    let b = search_fixture();
+    let h = b.build();
+    let t = h.tables[0].clone();
+    s3b_seed(&h.db, &t);
+    let mut q = req(DsqpOperation::VectorSearch, &t, json!({}));
+    q.vector = Some(s3b_query());
+    q.top_k = Some(4);
+    let resp = resp_ok(&h.db, q);
+    let scores = s3b_scores(&resp.data);
+    assert_eq!(scores.len(), 4, "分数列应在每行: {:?}", resp.data);
+    let sorted = {
+        let mut s = scores.clone();
+        s.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+        s
+    };
+    assert_eq!(scores, sorted, "分数应降序: {scores:?}");
+}
+
+/// H4 TextSearch 命中 ⊇ 含查询词的文档集（BM25 域内词）。
+///
+/// 不变量取**包含方向**而非相等：A46 查询扩展（tokenize_and_expand）会把
+/// 预测的热门词并入查询 token（postings 里存在即加入）——首个查询之后
+/// 查询历史使后续查询可能捎带他词文档（实测 quick→brown 序下 brown 命中
+/// {1,3,4}，id3 是 quick 文档）。这是 A46 设计行为；本不变量钉"该命中的
+/// 必须命中、冷索引首查必须恰等于含词集、未含词查询必须空集"（H5）。
+/// 注意：同测试内不得二次 build()——TestDbBuilder 的全局 TEST_LOCK 不可
+/// 重入（MutexGuard），第二次 build 死锁（首跑实锤）；冷查询改由"同一
+/// 实例首个查询"实现（查询历史在 TextPostingIndex 实例内累积，首查即冷）。
+#[test]
+fn h4_text_search_hits_contain_expected_docs() {
+    let b = search_fixture();
+    let h = b.build();
+    let t = h.tables[0].clone();
+    s3b_seed(&h.db, &t);
+    // 冷索引首查（无查询历史 = 无 A46 扩展干扰）：brown 恰命中 {1,4}
+    let mut q = req(DsqpOperation::TextSearch, &t, json!({}));
+    q.query_text = Some("brown".into());
+    q.top_k = Some(10);
+    let resp = resp_ok(&h.db, q);
+    assert_eq!(s3b_ids(&resp.data), vec![1, 4], "冷索引首查 brown 应恰为含词文档集");
+    // 热索引（已有查询历史，A46 扩展可能捎带）：包含方向断言
+    for (word, expected) in [
+        ("quick", vec![1i64, 3]),
+        ("bear", vec![4]),
+    ] {
+        let mut q = req(DsqpOperation::TextSearch, &t, json!({}));
+        q.query_text = Some(word.into());
+        q.top_k = Some(10);
+        let resp = resp_ok(&h.db, q);
+        let ids = s3b_ids(&resp.data);
+        for id in &expected {
+            assert!(ids.contains(id), "查询 {word} 必须命中含词文档 {id}: {ids:?}");
+        }
+    }
+}
+
+/// H5 TextSearch 未含词 → 空集（不是全表、不是报错）。
+#[test]
+fn h5_text_search_unknown_word_empty() {
+    let b = search_fixture();
+    let h = b.build();
+    let t = h.tables[0].clone();
+    s3b_seed(&h.db, &t);
+    let mut q = req(DsqpOperation::TextSearch, &t, json!({}));
+    q.query_text = Some("zebra_missing_word".into());
+    q.top_k = Some(10);
+    let resp = resp_ok(&h.db, q);
+    assert!(resp.data.is_empty(), "未含词不得命中: {:?}", resp.data);
+}
+
+/// H6 HybridSearch：结果 ⊆ 全集、非空、RRF 融合 top-1 是某真实 id。
+#[test]
+fn h6_hybrid_search_fused_ids_are_real() {
+    let b = search_fixture();
+    let h = b.build();
+    let t = h.tables[0].clone();
+    s3b_seed(&h.db, &t);
+    let mut q = req(DsqpOperation::HybridSearch, &t, json!({}));
+    q.query_text = Some("quick".into());
+    q.vector = Some(s3b_query());
+    q.top_k = Some(3);
+    let resp = resp_ok(&h.db, q);
+    let ids = s3b_ids(&resp.data);
+    assert!(!ids.is_empty(), "Hybrid 双载荷查询应非空（quick 文本命中 1,3 与向量近邻有交集候选）");
+    let universe = [1i64, 2, 3, 4];
+    for id in &ids {
+        assert!(universe.contains(id), "融合结果 {id} 必须来自真实文档集");
+    }
+    assert!(ids.len() <= 3, "top_k=3 应限制结果数: {ids:?}");
+}

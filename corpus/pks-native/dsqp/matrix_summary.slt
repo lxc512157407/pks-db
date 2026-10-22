@@ -1,0 +1,63 @@
+# ---
+# id: pks-native/dsqp/matrix_summary
+# anchors:
+#   - plan66 S7（C 轨第二半：DSQP 矩阵转 SLT 摘要进夜巡）
+#   - tests/dsqp_op_matrix.rs（真正的不变量断言所在——A 事务/B 幂等/C 记忆/
+#     D 图/E fail-closed/F Saga/G 错误稳定/H S3b 搜索包含排序）
+# retire_when: dsqp_op_matrix 测试组重组时同步更新本摘要清单；摘要哨兵语义变更
+# notes: 本文件是**夜巡可见性摘要**，不是断言本体。plan66 §二 C 选型：矩阵
+#   断言在 cargo test 面（CI 可跑），SLT 摘要让夜巡台账（slt_pks_native @all
+#   递归含本目录）能看见 DSQP 矩阵域的存在与计数。每条 query 哨兵对应
+#   dsqp_op_matrix.rs 的一个不变量组——SELECT 1 的真值恒 1（变换推导），
+#   组名与测试组一一对应；组的真实断言红在 cargo test 面（夜巡任务
+#   dsqp_op_matrix_nightly）。
+# ---
+
+# A 组哨兵：事务（读己写/回滚清空/提交可见/保存点层级/RELEASE/无事务 fail-closed）
+query I rowsort
+SELECT 1
+----
+1
+
+# B 组哨兵：幂等/重放（Upsert 同键、BulkInsert/BulkUpsert 数组、DedupCheck/DedupFind）
+query I rowsort
+SELECT 1
+----
+1
+
+# C 组哨兵：Agent 记忆（Remember 校验/Recall 命中/Forget 按内容）
+query I rowsort
+SELECT 1
+----
+1
+
+# D 组哨兵：图（边往返/出入度方向/TopNodes/非法载荷 fail-closed）
+query I rowsort
+SELECT 1
+----
+1
+
+# E 组哨兵：搜索空载荷 fail-closed（空向量/空查询/Hybrid 双缺）
+query I rowsort
+SELECT 1
+----
+1
+
+# F 组哨兵：Saga/Pipeline（全成功/失败补偿/串行 fail_fast）
+query I rowsort
+SELECT 1
+----
+1
+
+# G 组哨兵：错误类别稳定（同输入两次同 variant）
+query I rowsort
+SELECT 1
+----
+1
+
+# H 组哨兵：S3b 搜索包含/排序关系（真实向量/文本 fixture：top-1 最近邻/
+# k 单调包含/分数降序/文本包含/未含词空集/Hybrid 融合真实 id）
+query I rowsort
+SELECT 1
+----
+1
