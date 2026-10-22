@@ -3464,6 +3464,58 @@ pub fn jsonb_build_object_text(args: &[(&str, Option<&str>)]) -> Result<String, 
     Ok(JVal::Obj(entries).render())
 }
 
+/// BATCH-121：`ScalarValue::List` → 紧凑 JSON 数组文本（`[9,8,7]`）。
+/// build_object 族值分支用：下游 `_text` 的 `from_str` 探测把合法 JSON
+/// 文本按各自口径（jsonb 空格 / json 插入序）重渲染，故此处出紧凑形态。
+/// 元素递归（嵌套 List）；标量按 JSON 字面量：数值/布尔原生、文本按
+/// `scalar_lit_to_json` 同款探测（合法 JSON 透传、普通串加引号）、NULL → null。
+#[cfg(feature = "datafusion-integration")]
+fn list_scalar_to_json_text(
+    arr: &datafusion::arrow::array::GenericListArray<i32>,
+) -> Result<String, datafusion::common::DataFusionError> {
+    use datafusion::arrow::array::Array;
+    use datafusion::scalar::ScalarValue;
+    let mut parts = Vec::with_capacity(arr.len());
+    // 遍历 List 的第 0 个逻辑行的子数组（build_object 值位是单行 List）。
+    // offsets 取行边界，values 是全部行共用的扁平元素池——按行切片取元素。
+    let values = arr.values();
+    let start = arr.value_offsets()[0] as usize;
+    let end = start + arr.value_length(0) as usize;
+    for i in start..end {
+        if values.is_null(i) {
+            parts.push("null".to_string());
+            continue;
+        }
+        let v = ScalarValue::try_from_array(values, i)
+            .unwrap_or(ScalarValue::Null);
+        let s = match &v {
+            ScalarValue::List(nested) => list_scalar_to_json_text(nested)?,
+            ScalarValue::Null => "null".to_string(),
+            ScalarValue::Boolean(Some(b)) => b.to_string(),
+            ScalarValue::Int64(Some(n)) => n.to_string(),
+            ScalarValue::Int32(Some(n)) => n.to_string(),
+            ScalarValue::Float64(Some(f)) => serde_json::Number::from_f64(*f)
+                .map(|n| n.to_string())
+                .unwrap_or_else(|| "null".to_string()),
+            ScalarValue::Utf8(Some(s)) | ScalarValue::LargeUtf8(Some(s)) => {
+                match serde_json::from_str::<serde_json::Value>(s) {
+                    // 合法 JSON 字面量透传（与 scalar_lit_to_json 同口径）
+                    Ok(j) => j.to_string(),
+                    Err(_) => serde_json::to_string(s)
+                        .unwrap_or_else(|_| format!("\"{s}\"")),
+                }
+            }
+            other => {
+                return Err(udf_impl::exec_error(format!(
+                    "json_build_object array element unsupported (got {other:?})"
+                )))
+            }
+        };
+        parts.push(s);
+    }
+    Ok(format!("[{}]", parts.join(",")))
+}
+
 #[cfg(feature = "datafusion-integration")]
 fn jsonb_build_object_impl(args: &[datafusion::scalar::ScalarValue]) -> Result<datafusion::scalar::ScalarValue, datafusion::common::DataFusionError> {
     use datafusion::scalar::ScalarValue;
@@ -3509,6 +3561,10 @@ fn jsonb_build_object_impl(args: &[datafusion::scalar::ScalarValue]) -> Result<d
             | ScalarValue::Int32(None)
             | ScalarValue::Float64(None)
             | ScalarValue::Boolean(None) => None,
+            // BATCH-121：数组值合法（PG `jsonb_build_object('e', array[9,8,7]::int[])`
+            // → `{"e": [9, 8, 7]}`，jsonb.slt:1092 锚）。List → 紧凑 JSON 数组文本，
+            // 下游 `jsonb_build_object_text` 的 from_str 探测按 jsonb 口径重渲染。
+            ScalarValue::List(arr) => Some(list_scalar_to_json_text(arr)?),
             other => {
                 return Err(udf_impl::exec_error(format!(
                     "jsonb_build_object value must be text/number/boolean (got {other:?})"
@@ -3620,6 +3676,9 @@ fn json_build_object_impl(args: &[datafusion::scalar::ScalarValue]) -> Result<da
             | ScalarValue::Int32(None)
             | ScalarValue::Float64(None)
             | ScalarValue::Boolean(None) => None,
+            // BATCH-121：数组值合法（PG `json_build_object('e', array[9,8,7]::int[])`
+            // → `{"e" : [9,8,7]}`，json.slt:1579 锚）。同 jsonb 侧，紧凑文本透传。
+            ScalarValue::List(arr) => Some(list_scalar_to_json_text(arr)?),
             other => {
                 return Err(udf_impl::exec_error(format!(
                     "json_build_object value must be text/number/boolean (got {other:?})"
@@ -4138,6 +4197,41 @@ pub fn jsonpath_udf() -> datafusion::logical_expr::ScalarUDF {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn build_object_array_value_jsonb_and_json() {
+        // BATCH-121：json.slt:1579 / jsonb.slt:1092 实锚——数组值不再拒收。
+        // List 承载 [9,8,7]（Int64）。
+        use datafusion::arrow::array::{Array, Int64Array, ListArray};
+        use datafusion::scalar::ScalarValue;
+        let values = Int64Array::from(vec![Some(9), Some(8), Some(7)]);
+        let list_arr = ListArray::from_iter_primitive::<
+            datafusion::arrow::array::types::Int64Type,
+            _,
+            _,
+        >(vec![Some(values.into_iter().collect::<Vec<_>>())]);
+        let sv = ScalarValue::List(std::sync::Arc::new(list_arr));
+        // jsonb 口径：键排序 + ": " + 数组空格（[9, 8, 7]）
+        let b = jsonb_build_object_impl(&[
+            ScalarValue::Utf8(Some("x".into())),
+            sv.clone(),
+        ])
+        .unwrap();
+        let ScalarValue::Utf8(Some(tb)) = &b else {
+            panic!("utf8 expected: {b:?}")
+        };
+        assert_eq!(tb, "{\"x\": [9, 8, 7]}");
+        // json 口径：插入序 + " : " + 紧凑数组（[9,8,7]）
+        let j = json_build_object_impl(&[
+            ScalarValue::Utf8(Some("x".into())),
+            sv,
+        ])
+        .unwrap();
+        let ScalarValue::Utf8(Some(tj)) = &j else {
+            panic!("utf8 expected: {j:?}")
+        };
+        assert_eq!(tj, "{\"x\" : [9,8,7]}");
+    }
 
     #[test]
     fn dt_cmp_probe() {
