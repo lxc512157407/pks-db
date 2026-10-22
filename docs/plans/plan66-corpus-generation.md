@@ -654,9 +654,16 @@ differential 复跑早于 S10 修复提交（03:27），独立撞出同一组缺
 ④ TIMESTAMP `'2300-01-01'` 触发 **Arrow Nanosecond 溢出**（2 条 exec_err）。
 两条独立路径得到同一结论 ⇒ 缺陷真实、定位可信。
 
-**⚠️ 当前阻断（诚实登记）**：S10 修复已提交（`15213cc49`），但**共享检出此刻编译
-不过**——`crates/pks-datafusion/src/router/route.rs:4853/4958` 引用
-`knn_postfilter_pool` / `MIN_CANDIDATES` / `n` 未定义（同事 KNN post-filter 活跃 WIP，
-最近改动 03:01）。因此 **decimal/timestamp 修复后的独立复跑（本窗口待办）尚未执行**，
-`782/782` 与 `diff_decimal 转绿` 目前仍属"他窗口自述"，本窗口未二次坐实。
-按"不碰同事 WIP"纪律，本窗口不修 route.rs；待其恢复编译后补跑并回填本节。
+**⚠️ 当前阻断（诚实登记）**：S10 修复已提交（`15213cc49`），但**修复后的独立复跑
+（本窗口待办）尚未做成**，两层原因：
+
+1. **编译一度断裂**（已恢复）：本窗口复跑期间，`route.rs:4853/4958` 引用
+   `knn_postfilter_pool` / `MIN_CANDIDATES` / `n` 未定义——同事 KNN post-filter
+   活跃 WIP（03:01 改动），03:51 其自行补齐，断裂消失；
+2. **cargo 构建锁竞争**（当前）：共享检出同时有 3–4 个 cargo 进程（同事 +
+   另一窗口），本窗口的复跑命令排队等锁（`Blocking waiting for file lock`），
+   单次 pks-executor lib 重编被反复拖长，1 小时内未跑完。
+
+因此 **`782/782`（六族差分）与 `diff_decimal 修复后转绿` 目前仍属"他窗口自述"，
+本窗口尚未二次坐实**。按"不碰同事 WIP"纪律不修 route.rs；待锁释放后补跑并回填
+本节（含 decimal/timestamp 的实际红数）。
