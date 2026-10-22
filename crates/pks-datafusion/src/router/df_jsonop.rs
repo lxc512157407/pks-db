@@ -379,10 +379,17 @@ const PG_TYPE_TEXT_MAX_DEPTH: usize = 4;
 fn pg_type_text_depth(dt: &sqlparser::ast::DataType, depth: usize) -> String {
     use sqlparser::ast::DataType as D;
     match dt {
-        D::Int(_) => "int4".into(),
-        D::BigInt(_) => "int8".into(),
-        D::SmallInt(_) => "int2".into(),
-        D::Float(_) | D::Double(_) | D::DoublePrecision | D::Real => "float8".into(),
+        // plan65 S22：sqlparser 0.62 对 PG int 别名有**独立变体**
+        // （Int2/Int4/Int8/Integer/Float4/Float8），不编则落 `_ => text`
+        // 兜底——`AS x(ia2 int4[][])` 声明列退 text[][]，二维数组按
+        // jsonb 口径渲染（json.slt:1819 / jsonb.slt:2139 实锚）。
+        D::Int(_) | D::Int4(_) | D::Integer(_) => "int4".into(),
+        D::BigInt(_) | D::Int8(_) => "int8".into(),
+        D::SmallInt(_) | D::Int2(_) => "int2".into(),
+        D::Float(_) | D::Double(_) | D::DoublePrecision | D::Real | D::Float8 | D::Float64 => {
+            "float8".into()
+        }
+        D::Float4 | D::Float32 => "float4".into(),
         D::Boolean | D::Bool => "bool".into(),
         D::Text => "text".into(),
         D::Varchar(_) => "varchar".into(),
@@ -399,12 +406,40 @@ fn pg_type_text_depth(dt: &sqlparser::ast::DataType, depth: usize) -> String {
                 "timestamp".into()
             }
         }
-        D::Array(elem) => match elem {
-            sqlparser::ast::ArrayElemTypeDef::SquareBracket(inner, _)
-            | sqlparser::ast::ArrayElemTypeDef::AngleBracket(inner) => {
-                format!("{}[]", pg_type_text_depth(inner, depth))
+        // plan65 S22：sqlparser 把 `int4[][]` 建模为嵌套
+        // `Array(SquareBracket(Array(SquareBracket(Int))))`——每层 `[...]`
+        // 一层 Array。此前只编一层 `[]`，声明维度被降维
+        // （`int4[][]` → `int4[]`），`{{{1},{2},{3}}}` 三维语料按二维渲染
+        // 且元素退 jsonb 口径（json.slt:1819 / jsonb.slt:2139 实锚）。
+        // 数 `LBracket` 层数（SquareBracket 层），元素型只编一次。
+        D::Array(elem) => {
+            fn bracket_layers(dt: &sqlparser::ast::DataType) -> (usize, &sqlparser::ast::DataType) {
+                let mut layers = 0usize;
+                let mut cur = dt;
+                while let sqlparser::ast::DataType::Array(elem) = cur {
+                    match elem {
+                        sqlparser::ast::ArrayElemTypeDef::SquareBracket(inner, _) => {
+                            layers += 1;
+                            cur = inner;
+                        }
+                        sqlparser::ast::ArrayElemTypeDef::AngleBracket(inner)
+                        | sqlparser::ast::ArrayElemTypeDef::Parenthesis(inner) => {
+                            layers += 1;
+                            cur = inner;
+                        }
+                        sqlparser::ast::ArrayElemTypeDef::None => {
+                            return (layers, cur);
+                        }
+                    }
+                }
+                (layers, cur)
             }
-            _ => "text[]".into(),
+            let (layers, base) = bracket_layers(dt);
+            if layers == 0 {
+                "text[]".into()
+            } else {
+                format!("{}{}", pg_type_text_depth(base, depth), "[]".repeat(layers))
+            }
         },
         // 域类型列（js_int_array_1d 等）：先查域基型镜像（CREATE DOMAIN
         // 落账，plan65 S16）；再查复合字段表镜像（CREATE TYPE … AS，
@@ -475,6 +510,19 @@ fn first_custom_cast_type(args: &[FunctionArg]) -> Option<String> {
                 return Some(name.to_string());
             }
         }
+    }
+    None
+}
+
+/// `Custom(复合名)` → 裸类型名（域基型链解析用：`create domain
+/// j_ordered_pair as j_unordered_pair` 的基型是 `Custom("j_unordered_pair")`，
+/// 字段表镜像按裸名建键）。非 Custom 型返回 None。
+fn custom_composite_bare(dt: &sqlparser::ast::DataType) -> Option<String> {
+    if let sqlparser::ast::DataType::Custom(name, _) = dt {
+        return name.0.last().map(|p| match p {
+            sqlparser::ast::ObjectNamePart::Identifier(i) => i.value.clone(),
+            _ => String::new(),
+        });
     }
     None
 }
@@ -682,6 +730,158 @@ fn rewrite_jsonpath_srf(stmt: &mut Statement) -> bool {
         joins: vec![],
     }];
     true
+}
+
+/// plan65 S22：populate/record 族**投影形态**的行输出改写。
+///
+/// `SELECT json_populate_record(base, doc)` PG 返回复合行 → 期望元组文本
+/// `(0,1)`；标量 passthrough UDF 只会吐文档文本（s22a 台账 14 条 mm）。
+/// 改写为 `SELECT row_output [AS alias] FROM f(<rowout 标记>, <cols2 提示>,
+/// …原实参)`：UDTF 走已有 typed 链建多列，再折成单列元组文本
+/// （`rowout_table`）。字段表来源按序：
+/// ① 首参 cast 的类型名 → 复合字段表镜像（`jsrec`/`jpop` 直接命中）；
+///   ② 域名 → 基型 `Custom(复合名)` → 字段表（`j_ordered_pair` →
+///   `j_unordered_pair` → `(x int, y int)`）；③ 无类型名（裸 `row(1,2)`）
+///   → 只注入 rowout 标记，UDTF 运行时按**基行 f1..fN**（型随基行值）
+///   推 specs，文档按键覆盖、缺键留基行值（PG 匿名 record 语义）。
+///   `null::record` 无基行亦无型名 → UDTF 诚实报错（PG 同报）。
+///
+/// 范围：投影恰为单个 populate/record 族调用（Unnamed/带别名）。FROM 形态
+/// 已由 `record_factor_impl` 承担，不进本函数。**原查询带 FROM 一律不
+/// 改写**——改写要把 UDTF 写进 `sel.from`，而表函数实参须常量、吃不
+/// 了关联基行，覆盖原 FROM 必丢行数语义（`SELECT f(...) FROM t` 在 PG
+/// 是每外层行一次调用）；留 passthrough 挂账（当前语料无此形态，
+/// 护栏防未来形态误伤）。
+/// 基行含非常量表达式（`row(i,50)` 引用外层列，json.slt:1447）不改写——
+/// 表函数实参必须常量（split_with_cols2 契约），留 passthrough 挂账。
+fn rewrite_record_projection(stmt: &mut Statement) -> bool {
+    let Statement::Query(q) = stmt else {
+        return false;
+    };
+    let SetExpr::Select(sel) = q.body.as_mut() else {
+        return false;
+    };
+    // 原查询带 FROM：不改写（行数语义保不住，见函数文档）。
+    if !sel.from.is_empty() {
+        return false;
+    }
+    // 提取（克隆）投影里的目标函数——后续要改写 projection，先拿走数据。
+    let target = match sel.projection.as_slice() {
+        [SelectItem::UnnamedExpr(Expr::Function(f))] => Some((f.clone(), None)),
+        [SelectItem::ExprWithAlias {
+            expr: Expr::Function(f),
+            alias,
+        }] => Some((f.clone(), Some(alias.clone()))),
+        _ => None,
+    };
+    let Some((f, proj_alias)) = target else {
+        return false;
+    };
+    let Some(ObjectNamePart::Identifier(id)) = f.name.0.first() else {
+        return false;
+    };
+    if !RECORD_FNS
+        .iter()
+        .any(|n| id.value.eq_ignore_ascii_case(n))
+    {
+        return false;
+    }
+    let FunctionArguments::List(list) = &f.args else {
+        return false;
+    };
+    // 基行含非常量表达式 → 表函数语义装不下（LATERAL 挂账），不动。
+    if list.args.iter().any(|a| {
+        matches!(a, FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) if expr_has_column_ref(e))
+    }) {
+        return false;
+    }
+    // 字段表三级解析：① 类型名直接命中复合字段表镜像（jsrec/jpop，
+    // CREATE TYPE … AS 落账）；② 域名 → 基型 `Custom(复合名)` → 字段表
+    // （`j_ordered_pair` → `j_unordered_pair` → `(x int, y int)`）；
+    // ③ 未命中 → 裸 rowout（UDTF 按文档键序 + 基行值推 specs）。
+    // 注意：域基型不能走 `pg_type_text` 解——它把复合型展开成
+    // `j_unordered_pair(x:int,y:int)` 文本，字段表按名查不到（首版实锤）。
+    let type_name = first_custom_cast_type(&list.args);
+    let cols2: Option<Vec<(String, String)>> = type_name
+        .as_deref()
+        .map(str::to_ascii_lowercase)
+        .and_then(|t| {
+            let attrs = if let Some(a) = super::domains::mirrored_composite_fields(&t) {
+                Some(a)
+            } else if let Some(base) = super::domains::mirrored_domain_base(&t) {
+                custom_composite_bare(&base)
+                    .and_then(|n| super::domains::mirrored_composite_fields(&n))
+            } else {
+                None
+            };
+            attrs.map(|attrs| {
+                attrs
+                    .into_iter()
+                    .map(|(n, dt)| (n, pg_type_text(&dt)))
+                    .collect::<Vec<_>>()
+            })
+        })
+        .filter(|c| !c.is_empty());
+    // 组新实参：[__pks_rowout:1, [__pks_cols2:…], …原实参（剥 cast 后）]。
+    let mut args: Vec<FunctionArg> = vec![FunctionArg::Unnamed(FunctionArgExpr::Expr(
+        Expr::Value(Value::SingleQuotedString("__pks_rowout:1".into()).into()),
+    ))];
+    if let Some(cols2) = &cols2 {
+        args.push(FunctionArg::Unnamed(FunctionArgExpr::Expr(
+            cols2_hint_literal(cols2),
+        )));
+    }
+    args.extend(list.args.iter().cloned());
+    // 剥自定义 cast（同 FROM 形态；UDTF 只认字面量/Struct）。
+    let mut args_mut = args;
+    strip_arg_list(&mut args_mut);
+    let fname = f.name.clone();
+    sel.projection = vec![match proj_alias {
+        Some(alias) => SelectItem::ExprWithAlias {
+            expr: Expr::Identifier(Ident::new("row_output")),
+            alias,
+        },
+        None => SelectItem::UnnamedExpr(Expr::Identifier(Ident::new("row_output"))),
+    }];
+    sel.from = vec![TableWithJoins {
+        relation: TableFactor::Function {
+            lateral: false,
+            name: fname,
+            args: args_mut,
+            with_ordinality: false,
+            alias: None,
+        },
+        joins: vec![],
+    }];
+    true
+}
+
+/// 表达式含列引用/子查询/通配（非常量）判定——record 族投影改写的护栏
+/// （表函数实参必须常量，含外层列的基行 `row(i,50)` 不改写）。
+fn expr_has_column_ref(e: &Expr) -> bool {
+    struct Probe(bool);
+    impl sqlparser::ast::Visitor for Probe {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
+            match expr {
+                Expr::Identifier(_)
+                | Expr::CompoundIdentifier(_)
+                | Expr::Wildcard(_)
+                | Expr::QualifiedWildcard(_, _)
+                | Expr::Subquery(_)
+                | Expr::Exists { .. }
+                | Expr::InSubquery { .. } => {
+                    self.0 = true;
+                    return ControlFlow::Break(());
+                }
+                _ => {}
+            }
+            ControlFlow::Continue(())
+        }
+    }
+    let mut p = Probe(false);
+    let _ = sqlparser::ast::Visit::visit(e, &mut p);
+    p.0
 }
 
 /// `jsonb_set` / `jsonb_set_lax` 改写（plan65 S15-3）：
@@ -1486,12 +1686,23 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
         }
     }
     let mut v = Rw { changed: false, array_depth: 0 };
+    // plan65 S22：populate/record 族投影形态 → FROM 表函数行输出（元组文本）。
+    // **必须置于表达式 visitor 之前**：visitor 的 record 分支
+    // （`strip_custom_casts_in_args`，见 pre_visit_expr）会把首参
+    // `::j_ordered_pair` 这类自定义 cast 剥掉——类型名丢了，域链三级
+    // 解析就无从编 cols2 字段表，域形态全落裸 rowout（s22a 台账
+    // 4 条 query_exec_error "record type cannot be resolved" + 8 条
+    // 域形态 mm 实锤：json 1381/1386/1487/1492 + jsonb 1966/1971/
+    // 2066/2071）。改写后的新 FROM 里 `row(1,2)` 基行仍会被 visitor
+    // 折成文本基行（UDTF 兼容，与 FROM 形态同链）；record 分支对新
+    // FROM 不重复注入提示（cast 已在改写内剥净、alias 为 None）。
+    let rec_proj = rewrite_record_projection(stmt);
     // VisitorMut 入口方法是 `VisitMut::visit`（区别于 Visitor 的 `visit`，见 df_compat.rs）。
     let _ = sqlparser::ast::VisitMut::visit(stmt, &mut v);
     // plan63 批 C：SELECT 投影单表达式 jsonb_path_query → FROM 表函数（SRF 多行展开）。
     // 置于表达式 visitor 之后——命名参数剥壳（silent => / vars =>）先行。
     let srf = rewrite_jsonpath_srf(stmt);
-    v.changed || srf
+    v.changed || srf || rec_proj
 }
 
 #[cfg(test)]
@@ -1819,6 +2030,108 @@ mod batch_k_tests {
         assert!(
             !out.contains(":: INT"),
             "cast 应剥除，got: {out}"
+        );
+    }
+
+    /// plan65 S22：populate 族投影形态 → FROM 表函数行输出。有类型名时
+    /// 字段表提示 + rowout 标记齐上（jsrec 复合镜像，无需 CREATE TYPE——
+    /// 测试进程无镜像，走 needs 门 + rowout 标记最小断言；字段表链路由
+    /// 语料对拍 json.slt:1369 验证）。
+    #[test]
+    fn record_projection_rewrites_to_rowout_table() {
+        let mut stmts = crate::sql_compat::parser::parse_sql(
+            "SELECT json_populate_record(row(1,2), '{\"f1\": 0, \"f2\": 1}')",
+        )
+        .expect("parse");
+        assert!(needs_jsonop_rewrite(&stmts[0]), "record 族应触发 needs 门");
+        assert!(
+            rewrite_jsonop(&mut stmts[0]),
+            "投影形态应改写"
+        );
+        let out = stmts[0].to_string();
+        assert!(
+            out.contains("__pks_rowout"),
+            "rowout 标记应注入，got: {out}"
+        );
+        assert!(
+            out.to_uppercase().contains("FROM"),
+            "应改写为 FROM 表函数，got: {out}"
+        );
+        assert!(
+            out.contains("row_output"),
+            "投影应折单列 row_output，got: {out}"
+        );
+        // 裸 row 基行（无类型名）：无 cols2 提示、UDTF 运行时推 specs。
+        assert!(
+            !out.contains("__pks_cols2"),
+            "无类型名不编字段表（UDTF 按文档键序），got: {out}"
+        );
+    }
+
+    /// plan65 S22：基行含外层列引用（`row(i,50)`，json.slt:1447）不改写
+    /// ——表函数实参须常量，改写会丢行数语义（每外层行一次调用）。
+    /// 注意：S21 行折叠（全字面量→文本、含标识符→make_array）先于本改写
+    /// 跑，`row(i,50)` 会变成 `make_array(i, 50)`——断言锚折叠后形态。
+    #[test]
+    fn record_projection_with_column_ref_base_kept() {
+        let mut stmts = crate::sql_compat::parser::parse_sql(
+            "SELECT i, json_populate_recordset(row(i,50), '[{\"f1\":\"42\"}]') FROM (VALUES (1),(2)) v(i)",
+        )
+        .expect("parse");
+        // needs 门命中（record 族在投影），但改写不动该函数。
+        assert!(needs_jsonop_rewrite(&stmts[0]));
+        let changed = rewrite_jsonop(&mut stmts[0]);
+        let out = stmts[0].to_string();
+        // 若有其他改写发生（这里没有），不误伤断言。
+        assert!(
+            !out.contains("__pks_rowout") || !changed,
+            "含列引用的基行不应注入 rowout，got: {out}"
+        );
+        // 函数仍在投影位（未改成 FROM 表函数），FROM 子句原样保留。
+        assert!(
+            out.contains("json_populate_recordset(make_array(i, 50)"),
+            "基行应保留在投影函数里（S21 折叠为 make_array），got: {out}"
+        );
+        assert!(
+            out.contains("FROM (VALUES"),
+            "原 FROM 子句应保留，got: {out}"
+        );
+    }
+
+    /// plan65 S22：原查询带 FROM 的投影形态不改写——UDTF 改写会覆盖
+    /// `sel.from` 丢行数语义（`SELECT f(...) FROM t` 每外层行一次调用）。
+    #[test]
+    fn record_projection_with_from_clause_kept() {
+        let mut stmts = crate::sql_compat::parser::parse_sql(
+            "SELECT json_populate_record(row(1,2), '{\"f1\": 0}') FROM (VALUES (1)) v(x)",
+        )
+        .expect("parse");
+        assert!(needs_jsonop_rewrite(&stmts[0]));
+        let changed = rewrite_jsonop(&mut stmts[0]);
+        let out = stmts[0].to_string();
+        assert!(
+            !out.contains("__pks_rowout") || !changed,
+            "带 FROM 的查询不应改写为表函数，got: {out}"
+        );
+        assert!(
+            out.contains("FROM (VALUES"),
+            "原 FROM 子句应保留，got: {out}"
+        );
+    }
+
+    /// plan65 S22：多维数组编型——sqlparser 嵌套 Array 建模的层数照实编
+    /// （`int4[][]` 两层，此前降维一层）。
+    #[test]
+    fn multi_dim_array_type_text_keeps_layers() {
+        let mut stmts = crate::sql_compat::parser::parse_sql(
+            "SELECT * FROM json_to_record('{\"ia2\": [[1,2],[3,4]]}') AS x(ia2 int4[][])",
+        )
+        .expect("parse");
+        assert!(rewrite_jsonop(&mut stmts[0]));
+        let out = stmts[0].to_string();
+        assert!(
+            out.contains("int4[][]"),
+            "二维列应编两层 []（此前降维 int4[]），got: {out}"
         );
     }
 }

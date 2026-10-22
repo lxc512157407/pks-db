@@ -7,6 +7,7 @@ use sqlparser::dialect::{Dialect, MySqlDialect, PostgreSqlDialect};
 use sqlparser::parser::Parser;
 
 pub mod rewrite_identity_options;
+pub mod rewrite_domain_not_null;
 pub mod rewrite_insert_overriding;
 pub mod rewrite_jsonb_subscript;
 pub mod rewrite_pg_fulltext;

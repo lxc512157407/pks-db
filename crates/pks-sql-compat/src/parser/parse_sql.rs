@@ -54,6 +54,11 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     // sqlparser 的 sequence 选项解析是单遍顺序匹配，`start with 7 increment
     // by 5` 因 START 在前报 "Expected: ), found: increment"——重排为解析器
     // 期望序（increment 最前），引号感知、非纯选项块零扰动。
+    // ④-h CREATE DOMAIN 的 NOT NULL 约束折叠（plan65 S22）：sqlparser 0.62 域
+    // 约束只收 CHECK（NOT NULL 是列选项无 AST 落点，json.slt:988 实锚
+    // ParserError）。depth-0 `NOT NULL` → `CHECK (VALUE IS NOT NULL)`
+    // （语义严格等价，走既有域 CHECK 管线；router 侧另回填 not_null）。
+    let sql = super::rewrite_domain_not_null::rewrite_domain_not_null(&sql);
     let sql = super::rewrite_identity_options::rewrite_identity_options_order(&sql);
     // ⑤ INSERT OVERRIDING SYSTEM|USER VALUE 前缀剥除（BATCH-101）：sqlparser
     // 不支持该 PG 前缀；PKS serial 列不拒绝显式值，两种前缀均无操作语义，

@@ -309,6 +309,13 @@ pub fn merge_composite_default(doc: &Value, pg_type: &str, base: &Value) -> Valu
     Value::Object(out)
 }
 
+/// 整行文档 → PG record 元组文本 `(f1,f2,…)`（plan65 S22：populate 族
+/// **投影形态**的单列出口——UDTF 建多列后由本入口把每行折成元组文本）。
+/// `src` 为该行在源数组中的原文切片（json 型 byte-span 口径，可 None）。
+pub fn row_tuple_text(v: &Value, fields: &[ColSpec], src: Option<&str>) -> Option<String> {
+    render_composite(v, fields, src, 0)
+}
+
 /// 复合列值 → PG record 元组文本 `(f1,f2,…)`（声明序，缺字段/null → 空位）。
 fn render_composite(v: &Value, fields: &[ColSpec], src: Option<&str>, depth: usize) -> Option<String> {
     let parts: Vec<String> = match v {
@@ -862,5 +869,31 @@ mod tests {
         // 非全空不收缩
         let mixed: Value = serde_json::from_str(r#"[[1, 2], [3, 4]]"#).unwrap();
         assert_eq!(render_typed(&mixed, "int4[][]").unwrap(), "{{1,2},{3,4}}");
+    }
+
+    /// plan65 S22：整行文档 → 元组文本（投影形态单列出口）。
+    /// json.slt:1358 锚 `row(1,2)` + `{"f1":0,"f2":1}` → `(0,1)`；
+    /// :1374 基行缺省链路在 jsonb_functions 侧单测，此处锚渲染件本体。
+    #[test]
+    fn row_tuple_text_from_object() {
+        let fields = vec![
+            ColSpec { name: "f1".into(), pg_type: "int8".into() },
+            ColSpec { name: "f2".into(), pg_type: "int8".into() },
+        ];
+        let v: Value = serde_json::from_str(r#"{"f1": 0, "f2": 1}"#).unwrap();
+        assert_eq!(row_tuple_text(&v, &fields, None).unwrap(), "(0,1)");
+        // 缺字段 → 空位（json.slt:1374 `(0,2)` 的基行缺省由 merge 补齐后到达）
+        let part: Value = serde_json::from_str(r#"{"f1": 0}"#).unwrap();
+        assert_eq!(row_tuple_text(&part, &fields, None).unwrap(), "(0,)");
+        // 文本值含特殊字符加引号
+        let fields2 = vec![
+            ColSpec { name: "a".into(), pg_type: "text".into() },
+            ColSpec { name: "b".into(), pg_type: "int8".into() },
+        ];
+        let txt: Value = serde_json::from_str(r#"{"a": "x,y", "b": 2}"#).unwrap();
+        assert_eq!(row_tuple_text(&txt, &fields2, None).unwrap(), "(\"x,y\",2)");
+        // 文档是数组（PG 报错形态）→ None 不造值
+        let arr: Value = serde_json::from_str(r#"[1,2]"#).unwrap();
+        assert!(row_tuple_text(&arr, &fields, None).is_none());
     }
 }

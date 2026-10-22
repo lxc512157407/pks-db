@@ -3731,7 +3731,7 @@ mod json_udtf_impl {
     /// 拆解实参：返回 (JSON 文本, 列名提示)。列名提示由 df_jsonop 的
     /// S6a 改写注入（`__pks_cols:a,b,c` 字面量，非用户可写语法）。
     fn split_with_cols(args: &TableFunctionArgs) -> Result<(String, Option<Vec<String>>)> {
-        let (json, cols, _typed, _defaults) = split_with_cols2(args)?;
+        let (json, cols, _typed, _defaults, _rowout) = split_with_cols2(args)?;
         Ok((json, cols))
     }
 
@@ -3739,6 +3739,9 @@ mod json_udtf_impl {
     /// （`__pks_cols2:` 提示；旧 `__pks_cols:` 时 typed=None）。
     /// plan65 S17：另回基行缺省（`row(…)::jpop` 剥 cast 后常量折叠为
     /// Struct——PG 语义 base 行供 JSON 缺键时的缺省值）。
+    /// plan65 S22：另回**行输出模式**（`__pks_rowout:1` 提示）——投影形态
+    /// `SELECT json_populate_record(…)` 的改写层注入，UDTF 把每行折成
+    /// PG record 元组文本单列 `row_output`（PG 复合行投影出口）。
     fn split_with_cols2(
         args: &TableFunctionArgs,
     ) -> Result<(
@@ -3746,10 +3749,12 @@ mod json_udtf_impl {
         Option<Vec<String>>,
         Option<Vec<ColSpec>>,
         Option<Vec<serde_json::Value>>,
+        bool,
     )> {
         let mut cols: Option<Vec<String>> = None;
         let mut typed: Option<Vec<ColSpec>> = None;
         let mut defaults: Option<Vec<serde_json::Value>> = None;
+        let mut rowout = false;
         // plan65 S19：PG 实参位次固定 `(base, json)`——基行只可能是**首参**，
         // 文档恒在其后。recordset 族文档本身是对象数组（`'[{"a":1}]'`）、
         // 数组展开族是单参数组，故「`[` 开头即基行」不成立，须按位次判。
@@ -3776,6 +3781,9 @@ mod json_udtf_impl {
                                 .map(|c| c.to_string())
                                 .collect(),
                         );
+                    } else if s.strip_prefix("__pks_rowout:").is_some() {
+                        // plan65 S22：行输出模式标记（不进 texts——不是 JSON）。
+                        rowout = true;
                     } else {
                         texts.push(s.clone());
                     }
@@ -3819,7 +3827,37 @@ mod json_udtf_impl {
                 "table function requires a json text argument".to_string(),
             ));
         }
-        Ok((out, cols, typed, defaults))
+        Ok((out, cols, typed, defaults, rowout))
+    }
+
+    /// plan65 S22：行输出表——每行文档折成 PG record 元组文本的单列表
+    /// （`SELECT json_populate_record(…)` 投影形态出口）。改写层只在有
+    /// 字段表提示时注入 `__pks_rowout:`，故 `fields` 空表在此是契约违反，
+    /// 诚实报错（不臆造元组形状）。
+    fn rowout_table(
+        fields: &[ColSpec],
+        vrows: &[Vec<(String, serde_json::Value)>],
+        srcs: &[Option<&str>],
+    ) -> Result<Arc<dyn TableProvider>> {
+        const COL: &str = "row_output";
+        if fields.is_empty() {
+            return Err(exec_error(
+                "__pks_rowout requires a cols2 field hint".to_string(),
+            ));
+        }
+        let schema = Arc::new(Schema::new(vec![Field::new(COL, DataType::Utf8, true)]));
+        let mut texts: Vec<Option<String>> = Vec::with_capacity(vrows.len());
+        for (ri, m) in vrows.iter().enumerate() {
+            let obj = serde_json::Value::Object(m.iter().cloned().collect());
+            let src = srcs.get(ri).copied().flatten();
+            texts.push(crate::json_populate_render::row_tuple_text(&obj, fields, src));
+        }
+        let vals: Vec<Option<&str>> = texts.iter().map(|t| t.as_deref()).collect();
+        let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(StringArray::from(vals))])
+            .map_err(|e| DataFusionError::Execution(format!("record batch: {e}")))?;
+        let table = MemTable::try_new(schema, vec![vec![batch]])
+            .map_err(|e| DataFusionError::Execution(format!("record table: {e}")))?;
+        Ok(Arc::new(table))
     }
 
     /// plan65 S19：基行数组文本 → 缺省值表（非数组/不可解 → None）。
@@ -3993,6 +4031,17 @@ mod json_udtf_impl {
 
     /// 对象文本 → 有序 (键, 原始 JSON 值) 对（plan65 S16：类型化渲染需要
     /// 原始值，非文本化结果）。
+    /// plan65 S22：裸 rowout 的类型推断（PG 匿名 record 无声明型，按值定：
+    /// 数字 → int8、布尔 → bool、其余 → text——标量足够；容器值按 text 走
+    /// 「源文本原文承载」出口，与 S16 的 text 列口径一致）。
+    fn infer_pg_type(v: &serde_json::Value) -> &'static str {
+        match v {
+            serde_json::Value::Number(_) => "int8",
+            serde_json::Value::Bool(_) => "bool",
+            _ => "text",
+        }
+    }
+
     fn object_value_pairs(json: &str) -> Vec<(String, serde_json::Value)> {
         match serde_json::from_str::<serde_json::Value>(json) {
             Ok(serde_json::Value::Object(m)) => m.into_iter().collect(),
@@ -4055,7 +4104,7 @@ mod json_udtf_impl {
                     &self,
                     args: TableFunctionArgs,
                 ) -> Result<Arc<dyn TableProvider>> {
-                    let (json, cols, typed, defaults) = split_with_cols2(&args)?;
+                    let (json, cols, typed, defaults, rowout) = split_with_cols2(&args)?;
                     if let Some(specs) = typed {
                         // plan65 S17/S19：基行缺省合并——JSON 缺键时用 base 行值
                         // （PG populate_record 语义；json.slt:1050 `'{}'` 基行
@@ -4066,7 +4115,44 @@ mod json_udtf_impl {
                         // jsonb 名维持归一渲染。
                         let srcs: Vec<Option<&str>> =
                             vec![if $raw { Some(json.as_str()) } else { None }];
+                        // plan65 S22：行输出模式（投影形态）——折成单列元组文本。
+                        if rowout {
+                            return rowout_table(&specs, &vrows, &srcs);
+                        }
                         return typed_cols_table(&specs, &vrows, &srcs);
+                    }
+                    // plan65 S22：裸 rowout（无 cols2 提示——基行无类型名，
+                    // `row(1,2)` / `null::record`）。PG 匿名 record 列定义：
+                    // 有基行时字段 = 基行 f1..fN（型随基行值），文档按键覆盖、
+                    // 多余键忽略、缺键留基行值（json.slt:1371 实锚 `(0,1)`；
+                    // 异构键 recordset `[{"f1":0},{"f2":3}]` → `(0,2)/(1,3)`
+                    // 同款规则）。基行缺失 → record 型不可推导，诚实报错。
+                    if rowout {
+                        let Some(defs) = defaults.as_ref() else {
+                            // PG：`null::record` 无型可推（json.slt:1368
+                            // statement error 实锚）——不按文档键序臆造元组。
+                            return Err(exec_error(
+                                "record type cannot be resolved".to_string(),
+                            ));
+                        };
+                        let specs: Vec<ColSpec> = defs
+                            .iter()
+                            .enumerate()
+                            .map(|(i, d)| ColSpec {
+                                name: format!("f{}", i + 1),
+                                pg_type: infer_pg_type(d).to_string(),
+                            })
+                            .collect();
+                        let pairs = object_value_pairs(&json);
+                        if pairs.is_empty() {
+                            return Err(exec_error(
+                                "row output mode requires a json object document".to_string(),
+                            ));
+                        }
+                        let vrows = vec![merge_defaults(pairs, &specs, &defaults)];
+                        let srcs: Vec<Option<&str>> =
+                            vec![if $raw { Some(json.as_str()) } else { None }];
+                        return rowout_table(&specs, &vrows, &srcs);
                     }
                     let pairs = object_pairs(&json);
                     if let Some(cols) = cols {
@@ -4088,7 +4174,7 @@ mod json_udtf_impl {
                     &self,
                     args: TableFunctionArgs,
                 ) -> Result<Arc<dyn TableProvider>> {
-                    let (json, cols, typed, defaults) = split_with_cols2(&args)?;
+                    let (json, cols, typed, defaults, rowout) = split_with_cols2(&args)?;
                     // plan65 S20：json 名取元素**原文跨度**当每行源文本（PG
                     // json_populate_recordset 的成员原文），jsonb 名维持归一文本。
                     let elems = crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(
@@ -4105,7 +4191,42 @@ mod json_udtf_impl {
                             .collect();
                         let srcs: Vec<Option<&str>> =
                             elems.iter().map(|e| if $raw { Some(e.as_str()) } else { None }).collect();
+                        // plan65 S22：行输出模式（投影形态）——每元素一行元组。
+                        if rowout {
+                            return rowout_table(&specs, &vrows, &srcs);
+                        }
                         return typed_cols_table(&specs, &vrows, &srcs);
+                    }
+                    // plan65 S22：裸 rowout（无 cols2 提示）——recordset 每元素
+                    // 一行；PG 匿名 record 字段 = 基行 f1..fN（型随基行值），
+                    // 每元素按键覆盖、缺键留基行值（异构键同款规则）。基行
+                    // 缺失 → record 型不可推导，诚实报错（json.slt:1452/1475
+                    // statement error 实锚；空数组 `'[]'` 有基行时返 0 行，
+                    // json.slt:1478 statement ok 实锚）。
+                    if rowout {
+                        let Some(defs) = defaults.as_ref() else {
+                            return Err(exec_error(
+                                "record type cannot be resolved".to_string(),
+                            ));
+                        };
+                        if elems.is_empty() {
+                            return one_col_table("row_output", vec![]);
+                        }
+                        let specs: Vec<ColSpec> = defs
+                            .iter()
+                            .enumerate()
+                            .map(|(i, d)| ColSpec {
+                                name: format!("f{}", i + 1),
+                                pg_type: infer_pg_type(d).to_string(),
+                            })
+                            .collect();
+                        let vrows: Vec<Vec<(String, serde_json::Value)>> = elems
+                            .iter()
+                            .map(|e| merge_defaults(object_value_pairs(e), &specs, &defaults))
+                            .collect();
+                        let srcs: Vec<Option<&str>> =
+                            elems.iter().map(|e| if $raw { Some(e.as_str()) } else { None }).collect();
+                        return rowout_table(&specs, &vrows, &srcs);
                     }
                     if let Some(cols) = cols {
                         let rows: Vec<Vec<(String, String)>> =

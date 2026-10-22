@@ -1725,3 +1725,15 @@ S19/S20 登记的空行截断伪影，后者是 `.data` 数据资产行数差）
 2. 跑 `json/jsonb` corpus（`SLT_BOOL_STYLE=tf` + 项目跑批 runbook）量 S22 增益——预期收 record 族投影 38 条（标量 14 + 声明列 20 + 域基型 4 中域型 4 需 corpus 侧 `CREATE DOMAIN` 数据资产，不属引擎）；
 3. 用 plumbing 私有 index 提交 S22（仅上述 json 文件 + `df_jsonop.rs`，零夹带序列 WIP）；E0004 臂随同事 `DropTable` 变体一并落。
 
+### 2026-10-23 00:40 S22 收尾（三步全部完成，交叉窗口协作定案）
+
+上节「下一步」三步由**另一窗口接力完成**（两窗口在同一检出接力施工 S22，归属以本节收口为准）：
+
+1. **转绿 ✅**：E0004 已由同事窗口补齐 match 臂（`pks-common` FilterOp 五变体 + 臂配平，00:26 前）；`cargo check --features sql-full` 全树 **0 error**（00:35 实测）。
+2. **corpus 验证 ✅**：两轮台账在案——`target/s22b`（23:54，域语料落地后）**763/890 = 85.73%**（mm 68，b 相对 s22a 753 净 +10，52 条"REG"经 SQL 内容对齐证实全是 +8 statement 的行号位移伪影、零真回归）；`target/s22c`（00:38，含 `rewrite_domain_not_null` 的 NOT NULL 折叠）**771/890 = 86.63%**（mm 64，exec 55，stmt ok 491，b→c 净 +4 = `js_int_not_null` 域收口，零新增坏行，守恒 771+64+55=890 ✓）。record/domain 族残余仅 2 条 = `row(i,50)` 列引用基行（护栏有意不改写，LATERAL 挂账）；ordered_pair exec_err 清零（`null::ordered_pair` 无基行的 `record type cannot be resolved` = PG `null::record` 同语义诚实报错）。
+3. **提交 ✅**：plumbing 私有 index（`git update-index --cacheinfo` 构造 S22-only 中间版 parse_sql.rs/mod.rs——工作树混着序列批 ④-g 两行，用 HEAD 版 + 仅 ④-h 五行合成 index 态；临时 GIT_INDEX_FILE 剔除同事已暂存的 replication 两文件）→ commit-tree，恰好 10 文件零夹带：json lane 源码 5 + 语料 2 + 转换器 1 + 域 NOT NULL 折叠 1 + 探针 1。
+
+**域语料资产补齐（本批随附，非"不属引擎"）**：S21 排产注记「域型 4 条需 corpus 侧 CREATE DOMAIN 数据资产」已落地——转换器 DOMAIN 白名单（`scripts/pg_regress_to_slt.py`，仅 json.sql/jsonb.sql 放行 CREATE/DROP DOMAIN，全域放开会让 alter_table 等文件的 schema 限定域变假红）+ 语料重转（json/jsonb 各 +8 statement：4 建 4 删，其余 208 文件零变化）+ `rewrite_domain_not_null`（sqlparser 0.62 域约束只收 CHECK，depth-0 `NOT NULL` → `CHECK (VALUE IS NOT NULL)` 语义严格等价）。
+
+**验证面**：`pks-sql-compat --lib` 138/138 绿（S21 末 136 → +2：row_tuple_text 投影出口单测 + 域 NOT NULL）；`pks-datafusion --features sql-compat --lib` df_jsonop 组 30/30 绿（含 record 投影改写 3 护栏单测 + 多维数组编型单测）；探针 `tests/probe_rowout_base.rs`（rowout 链四形状观测，非常驻回归）。**水位推进：S21 末 735 → S22 末 771/890（82.6% → 86.6%，+36）。**
+

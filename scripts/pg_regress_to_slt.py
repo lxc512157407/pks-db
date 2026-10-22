@@ -70,6 +70,21 @@ COMPOSITE_TYPE_START = re.compile(
     r"^CREATE\s+TYPE\s+\S+\s+AS\s*\(", re.IGNORECASE
 )
 
+# 域定义例外（plan65 S22）：`CREATE DOMAIN n AS base [constraints]` 保留为
+# 语句——引擎侧 CREATE DOMAIN 已落账（router/domains.rs 注册表 + 基型镜像），
+# record 族列值渲染按域名反查基型（js_int_array_1d → int4[]、
+# j_ordered_pair → 复合）。丢弃后列型无从编型，populate 列退 jsonb 原文
+# （json.slt ia1d/ia2d 族 + ordered_pair 8 条实锚）。CHECK 的
+# `array_length(VALUE, n)` 形态路由器当普通约束登记，不阻断建域。
+DOMAIN_START = re.compile(
+    r"^CREATE\s+DOMAIN\s+", re.IGNORECASE
+)
+# DROP DOMAIN 与 CREATE 同白名单（json/jsonb 尾部有配对 drop——共享 catalog
+# 模式下建/删对称，残留域会污染同 sweep 后续文件的语句账）。
+DROP_DOMAIN_START = re.compile(
+    r"^DROP\s+DOMAIN\s+(?:IF\s+EXISTS\s+)?\S+", re.IGNORECASE
+)
+
 # 文件级跳过（BATCH-43）：CREATE FUNCTION 残体文件——psql 源里函数体经
 # dollar-quote/semicolon 破碎后，转换产物含 RETURNS/AS 悬空 token 的
 # ParserError 源头（73+56 条）。语料值=函数测试，DF 无函数对象，整文件弃。
@@ -326,6 +341,11 @@ def convert_file(sql_path: Path, expected_map: dict[str, tuple[bool, list[str] |
     """返回 (slt 内容, statement 数, query 数, 跳过行数)。"""
     text = sql_path.read_text(encoding="utf-8", errors="replace")
     lines = text.splitlines()
+    # 域定义保留白名单（plan65 S22）：只对 json/jsonb 两文件生效——本次解锁
+    # 目标是 record 族的域列型（js_int_array_1d / j_ordered_pair 等 6 域）。
+    # 全域放开会让 alter_table 的 schema 限定域、insert 的复合基型域、
+    # domain.sql 整文件（SKIP_FILES）等不可注册面变成假红，作用域必须收窄。
+    keep_domains = sql_path.name in ("json.sql", "jsonb.sql")
     out: list[str] = [
         f"# Converted from PostgreSQL regress: {sql_path.name}",
         "# plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）",
@@ -393,9 +413,13 @@ def convert_file(sql_path: Path, expected_map: dict[str, tuple[bool, list[str] |
                 in_skipped_stmt = False
             continue
         if SKIP_LINE.match(stripped):
-            if COMPOSITE_TYPE_START.match(stripped):
-                # 复合类型定义保留（record 函数字段表来源）——多行体走正常
-                # 收集，分号所在行 flush。
+            keep_ddl = COMPOSITE_TYPE_START.match(stripped) or (
+                keep_domains
+                and (DOMAIN_START.match(stripped) or DROP_DOMAIN_START.match(stripped))
+            )
+            if keep_ddl:
+                # 复合类型/域定义保留（record 函数字段表与列型来源）——多行体
+                # 走正常收集，分号所在行 flush。
                 buf.append(line)
                 if _ends_semicolon(stripped):
                     flush()
