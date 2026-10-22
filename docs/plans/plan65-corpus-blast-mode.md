@@ -1,7 +1,7 @@
 # Plan 65 — 通用数据库语料「爆破模式」：时区渲染会话化与跨语料解锁
 
-> 状态：**in-progress**（2026-10-20 立项；2026-10-22 改——S1~S18 十八批已落地，段号跨
-> 本窗口与同事窗口。最新单项水位见文末「json/jsonb 水位快照」：505→**679/890**）
+> 状态：**in-progress**（2026-10-20 立项；2026-10-22 改——S1~S19 十九批已落地，段号跨
+> 本窗口与同事窗口。最新单项水位见文末「json/jsonb 水位快照」：505→**698/890**）
 > 立项依据：2026-10-20 语料定位复盘会——SQLite 域 99.91% 已到守成线、MySQL/TiDB 63-92%、
 > pg-regress 17.81%（v16 定基）。方法论从「逐文件扫楼」切换为「按一次根修解锁量排产」
 > （爆破模式）：优先做架构级单点（时区渲染/会话变量/函数族），不做低产出的逐文件磨。
@@ -1353,25 +1353,58 @@ pg_input_error_info 错误面不受影响；内部大数展开需
 arbitrary_precision，挂账）；基行缺省按 specs 列序对齐——别名 `AS x(a,b,c)`
 列序与 row(…) 字面量序不一致的罕见形态不覆盖（语料无此形态）。
 
-## 2026-10-22 json/jsonb 水位快照（S13–S18 六批累计，供下批排产）
+## 2026-10-22 json/jsonb 水位快照（S13–S21 累计，供下批排产）
 
-| 口径 | S12 末（10-21） | **S18 末（10-22 本窗口实测）** |
-|:--|--:|--:|
-| json.slt query | 117 / 251 | **155 / 251** |
-| jsonb.slt query | 388 / 639 | **524 / 639** |
-| 合计 pass | 505 / 890（56.7%） | **679 / 890（76.3%）** |
-| result_mismatch | 288 | **125** |
-| query_exec_error | 97 | **43** |
+| 口径 | S12 末（10-21） | S18 末（10-22 同事窗口实测） | S19 末（10-22 本窗口实测） | S20 末（10-22 本窗口实测） | **S21 末（10-22 本窗口实测）** |
+|:--|--:|--:|--:|--:|--:|
+| json.slt query | 117 / 251 | 155 / 251 | 162 / 251 | 179 / 251 | **188 / 251** |
+| jsonb.slt query | 388 / 639 | 524 / 639 | 536 / 639 | 536 / 639 | **547 / 639** |
+| 合计 pass | 505 / 890（56.7%） | 679 / 890（76.3%） | 698 / 890（78.4%） | 715 / 890（80.3%） | **735 / 890（82.6%）** |
+| result_mismatch | 288 | 125 | 137 | 120 | **100** |
+| query_exec_error | 97 | 86 | 55 | 55 | **55** |
 
-六批归因（先后序）：S13 object_agg UDAF +8 ｜ S14 裸别名折叠 +11 ｜
+> S20 列口径注（与环境有关，读数以本窗口同环境基线为准）：S20 测在**隔离
+> worktree**（`E:\pks-s20\wt` = HEAD `dce550735` + 同事在途工作区文件 + 本批
+> 补丁），非共享主树——主树此刻编不过（同事 `pks-engine/src/sequence.rs:279/:427`
+> 两处 E0308），HEAD 单独也编不过 sql-full（`route.rs` 用的 `session_lastval`
+> 字段与 `PksDb::sequence_setval` 只在同事未提交的工作区里）。同环境基线
+> （worktree HEAD 无本批补丁）与主树 s19 台账**逐行一致**（jsonb 536 同值、
+> mm/exec 指纹零漂移），故 S20 列与 S19 列可比。**S21 列同环境**（同一
+> worktree、同一 `.data` 语料资产、同一 runner 二进制口径），基线即上表
+> S20 列的 `target/s20b` 台账，逐行对拍见 S21 段。
+
+> 更正（2026-10-22 本窗口复核）：本表 S18 列初稿写 exec_err **43**，实为
+> **86**——43 是 `target/slt-ledger-s18` 的**每文件行**（json 43 + jsonb 43），
+> 全局值是 `global.queries_exec_error = 86`。自检式：679+125+43=847≠890，
+> 679+125+86=890 ✓。同批更正归因行「S18 +4」→ **+7**（672→679；4 是新增
+> 单测数，非 query 净增——S18 正文自己写的是 +7，快照抄错）。
+
+逐批归因（先后序）：S13 object_agg UDAF +8 ｜ S14 裸别名折叠 +11 ｜
 S15（同事）长尾清偿 +17（524→541 自报口径）｜ S16 populate 列型渲染 +100 ｜
-S17（同事）长尾再清偿 +语料数据资产（自报 675）｜ S18 基行缺省+大数 +4
-（672→679 本窗口口径）。跨窗口 runner 环境/数据差使自报与本窗口实测有
-±3 微差，逐批净增以各自台账为准，**总数以本窗口 s18 台账为准**。
+S17（同事）长尾再清偿 +语料数据资产（自报 675）｜ S18 基行缺省+大数 +7
+（672→679 本窗口口径）｜ S19 基行位次根修 +19（679→698 同语料同 runner
+对拍）｜ S20 json 原文 byte-span 出口 +17（698→715 隔离 worktree 对拍，
+同环境基线 698 复现一致）｜ S21 record 族复合元组 + 类型化数组元素 +20
+（715→735 同 worktree 同基线对拍，新增坏行 0）。跨窗口 runner 环境/数据差使
+自报与本窗口实测有 ±3 微差，逐批净增以各自台账为准，**总数以本窗口 s21d
+台账为准**。
 
-**下批候选**（mismatch 125 的构成）：`jpop[]`/复合元组渲染（`(abc,3,…)`
-形态 ~6 条）、jsonb 数组缺省空格口径分叉（~3 条）、json_each 标量形态
-（7 条，避让面）、全文检索族（他窗口）、json 原文渲染空格差残余。
+> 「本窗口」= S13/S14/S16/S18/S19 线（populate 渲染 + 基行族）；同事窗口 =
+> S15/S17 线（长尾清偿 + `.data` 数据资产）。文首「段号与窗口约定」段是
+> 同事窗口按自身视角写的，两处「本窗口」指代相反——读归属以**提交时序**
+> 为准（`git log --format=%h_%ad_%s` 已核对），不要按代词解。
+
+**下批候选**（本段是 S20 末写的，S21 已按其清单收口 record 族 FROM 形态 20 条；
+**当前排产依据看文末「S21 段末残余构成」**，那里逐条过台账。以下为 S20 末原始
+清单，保留供追溯）：record 族
+复合元组 + 域数组渲染（~38，最大单族，落点 `json_populate_render.rs`）、
+jsonb 写入侧归一不足（~30，`jsonb.slt` 裸列/`jsonb_set`/`jsonb_insert`）、
+alias 列外层 cast 的 boolean 出口 `1` vs `t`（4）、列级 json/jsonb 型区分
+（5，需 router 侧列型镜像且要避开同事在途的 `route.rs/mod.rs/apis.rs`）、
+`jpop[]`/复合元组渲染（S19 列出的旧候选，现并入 record 族）、json_each 标量形态
+（3 条，避让面）、全文检索族（7 条，见下方更正——非他窗口在途）、
+**语料空行截断族**（测量仪器侧，见 S19 段末与 S20 段末：同一条截断既吞期望行
+也吞语句，`json.slt` 缺 3 条 `CREATE DOMAIN` 即其实锤）。
 
 **error 面剩余挂账**见 `docs/audit/BATCH-118.md`（S15/S17 两轮清偿的逐项
 根因、证否记录与残余分类）：架构级（tsvector/FTS 族 48、json/jsonb 运行时
@@ -1384,3 +1417,295 @@ S17（同事）长尾再清偿 +语料数据资产（自报 675）｜ S18 基行
 `ts_lexize` / `ts_headline` / `tsvector_update_trigger` 全仓零实现；② SQL 面
 未接 `pks-fulltext` 的 BM25 倒排（`match_against` 是行级命中率打分，头注已按
 实现实况更正）；③ 无 PG 词典/词位，GIN 仅支持 JSON key 不支持 tsvector 词位。
+
+### 2026-10-22 序列批（交叉验证后落地，代码实测）
+
+| 项 | 修前 | 修后 | 证据 |
+|:--|:--|:--|:--|
+| `setval(s,n[,is_called])` | 未实现（整个函数族报错） | 落 `SequenceDef.is_called` 持久化 + engine API | `sequence_tests.rs::sequence_setval_sets_current_and_is_called` |
+| `lastval()` | 未实现（8 处 query exec_err） | router 会话级 `session_lastval`（setval 不改它，DROP 后保留） | `sequence_lastval_tracks_last_nextval_only` |
+| 实参 `::text` / `::regclass` | 名字解析成 `s'::text` → does not exist | `split_sequence_args` 剥 cast 后缀 | `sequence_function_args_accept_pg_casts` |
+| `MINVALUE`/`MAXVALUE`/`CYCLE`/`CACHE`/`AS type` | 静默丢弃（`_ => {}`） | 全量解析 + PG 缺省（升序 1..type_max，降序 type_min..-1）+ 类型域校验 | `sequence_cycle_wraps_and_exhaustion_errors` / `sequence_as_type_bounds_and_option_validation` |
+| `nextval` 越界 | 无边界，`i64` 回绕 | 无 CYCLE 报 reached maximum/minimum（PG 文案），CYCLE 回绕 | 同上 |
+| `setval` 越界 | 任意值接受 | 拒绝（`setval: value ... is out of bounds`） | 同上 |
+| `OWNED BY` | 静默忽略（DROP TABLE 不连带删序列却说谎） | 显式拒绝（`OWNED BY NONE` 放行） | 同上 |
+
+**seq3 段转换器缺陷（本轮实锤并修语料）**：raw `expected/sequence.out:630-797`
+的 seq3 段是序列权限测试（`BEGIN` + `SET LOCAL SESSION AUTHORIZATION` +
+`CREATE SEQUENCE seq3` + `REVOKE/GRANT` + `ROLLBACK` 循环）。转换器
+`SKIP_LINE`（`scripts/pg_regress_to_slt.py:48,53`）丢弃事务与授权语句，且
+重复语句冲突被降级为 `statement ok`，结果是 10 次同名 `CREATE SEQUENCE seq3`
+里 9 次报 `already exists`（纯语料伪影，无产品缺陷）。PKS 尚无序列级 ACL，
+故 `sequence.slt` 该段改为不依赖权限、期望值直接取自 raw expected 的
+nextval/currval/lastval/setval 断言；权限面待序列 ACL 落地后按 raw 恢复。
+同段 `OWNED BY sequence_test_table.b`（raw 是 ERROR: column b does not exist）
+被去重逻辑拍平成 `statement ok`，本轮一并改回 `statement error`。
+**仍存在的语料保真损失（记账，不装绿）**：raw:617-639 的 read-only 事务段
+（temp 序列 nextval/setval 允许、普通序列拒绝）因转换器丢
+`START TRANSACTION READ ONLY`，两条本应 ERROR 的语句被拍平成 `statement ok`；
+PKS 目前不区分只读事务，修它属于事务模式产品面，不在本批。
+**方法论记账**：`lastval` 上一轮被误判"零需求"系 `grep | head` 截断；实测
+ledger 有 8 处真实 `SELECT lastval();`。结论必须过台账，不能过截断样本。
+
+**实测（`target/slt-ledger-audit-seq6`，2026-10-22）**：`sequence.slt`
+query 27 块 / (pass 15 + 语料错误 1) = **59.3%**、mismatch **0**、
+exec_err 11；statement 149 块 ok 116 / err 33。口径注：分母比修前 20 块
+多 7，是本窗把 seq3 段从「零校验 statement ok」恢复成 raw 期望的
+nextval/currval/lastval/setval query 块（不是降难度凑数）；同 20 块口径
+pass 7→8（`sequence_test4` 降序 START 缺省修正后 -1 命中，mismatch 1→0）。
+
+**残余 33 stmt error / 11 query exec_err 归因（逐类，不混账）**：
+
+| 类 | 数 | 归因 | 归属 |
+|:--|--:|:--|:--|
+| `ALTER SEQUENCE …` ParserError | 18 | sqlparser 0.62 无 `AlterSequence` AST/parser（`CREATE UNLOGGED SEQUENCE` 同族） | 上游；fork/patch 才能解 |
+| serial/serial2/serial8 列 | 3+5+1+1 | `serial2/serial8` 类型未映射 → `CREATE TABLE serialTest2` 失败 → 后续 INSERT/nextval/pg_get_serial_sequence 级联 | 类型映射面（他窗口 type_map） |
+| 序列当关系 / catalog | 2+2+2+1+1 | `SELECT * FROM foo_seq_new`、`information_schema.sequences`、`pg_sequences`、`pg_sequence_parameters`、`ALTER TABLE seq RENAME` | 系统目录真表化（审计第 3 项） |
+| 序列依赖 | 1 | `DROP SEQUENCE myseq2`（首删 PG 因默认值依赖拒绝、次删成功）——PKS 无依赖检查，首删成功次删报错；`myseq3` 的 `::text` cast 形式 PG 不建依赖，需按同口径区分 | 序列依赖面，未开工 |
+| CREATE SEQUENCE 选项顺序 | 1 | `AS smallint MAXVALUE 32767 INCREMENT -1`（PG 任意序；sqlparser 单遍定序） | 与 identity 同款上下层解（`rewrite_identity_options.rs` 先例），未做 |
+| `ALTER TABLE serialtest1_f2_seq RENAME` | 1 | serial 序列不存在（同上 serial 面） | 同上 |
+
+## 2026-10-22 S19：基行位次根修——S18 形状判吞掉数组文档（36 条 exec_err 归零）
+
+**背景（回归定性，不是新功能）**：S18 的基行判定 `looks_like_base_row_text`
+只看形状（`[` 开头即基行），前提写的是「record 族 JSON 文档恒为对象」——
+**该前提对 recordset 族与数组展开族不成立**：`jsonb_populate_recordset(base,
+'[{…},{…}]')` 文档本就是对象数组，`json_array_elements('[1,2]')` 是单参数组。
+文档实参被当基行吞掉后 `out` 空 → 报 `table function requires a json text
+argument`。台账可证：同一指纹在 `slt-ledger-s16c`/`s17` **0 条**，在
+`s17b`/`s18` 35 条（17+14+4）——`json_array_elements`/`jsonb_array_elements`
+由 pass 转 exec_err 属真回退，被「净增 +7」掩盖（当时的回归只对了时间域）。
+
+**实现**（`jsonb_functions.rs` 的 `json_udtf_impl`，单文件）：
+1. **按位次分流**（`split_with_cols2`）：文本实参先收齐再判——首参数组文本
+   **且其后还有第二个文本实参**才算基行，文档取其后那个；单参一律当文档。
+   与 PG 固定签名 `(base, json)` 同构，不再依赖形状猜测。
+2. **recordset 族接基行缺省**（`json_recordset_udtf`）：基行合并此前只挂在
+   record 单行形态，recordset 的 `defaults` 被丢弃；现按「每行同规则」合并，
+   合并逻辑抽成 `merge_defaults` 供两族共用（消重复，非新增抽象）。
+
+**效果**（v19 语料同文件集同 runner，`target/slt-ledger-s18` → `s19`）：
+query pass 679 → **698**（json 155→162、jsonb 524→536），exec_err 86 → **55**，
+mismatch 125 → **137**，stmt ok 470 → **475**。指纹级对拍：**增加指纹 0 条**、
+该族指纹 −36（17/14/4/1 全清）。抽样 20 条该族 query 归宿：13 pass、
+7 mismatch（原为 error，属诚实显形——正是「json 原文保真族」，见下）、
+0 仍报错。合计守恒校验：698+137+55=890 ✓。
+
+**回归**：`rowtypes/jsonpath/jsonb_jsonpath/json_encoding` 四文件与
+`slt-ledger-s16-regr` **逐项完全一致**（pass 471/567、mm 7、exec 89、stmt 277，
+指纹零增加）；时间域五文件 pass 244→246（+2 系同事 to_json Int32 分支，
+非本批）、exec_err 344 不变。单测 +2（`plan65_s19_array_doc_tests`：单参数组
+文档不被吞、`jsonb_array_elements_text` 逐行产出）；`pks-sql-compat --lib`
+124/124 绿。**测得契约**：json 族嵌套元素渲染为 `[1, 2]`（jsonb 空格口径）
+而非 PG 的 `[1,2]`——单测按现状断言并注明属「原文保真族」已知残余，
+不在本批。
+
+**新暴露两件事（下批依据，本批不动）**：
+
+1. **json 原文保真缺口**（引擎面）：`json_*` 与 `jsonb_*` 运行时同为 Utf8
+   无类型标记（S15 已载），但 UDTF **注册名**可分流——现 `json_array_elements`
+   与 `jsonb_array_elements` 共用 `JsonbArrayElementsFn`，元素一律
+   `render_pg_jsonb`（键排序 + `": "`）。PG 对 json 列是**原文本切片保真**
+   （`json.out:1364-1370` 给 `[1,[2,3]]`/`{"f1":1,"f2":[7,8,9]}`，
+   `jsonb.out:2056-2062` 给 `[1, [2, 3]]`/`{"f1": 1, …}`）。正解 = 按注册名
+   分双渲染路径（json 走原文 slice/紧凑，jsonb 走归一），可连带 `->`/`->>`
+   同族（json.slt:463/:482/:487/:497/:502 现 mm）。
+2. **语料空行截断**（测量仪器面，影响所有族的水位可信度）：
+   `scripts/pg_regress_to_slt.py:275` 以「`!l.strip()` → 块结束」收 psql
+   结果表，而 psql 对**空值行**输出的正是一行空格 → 该行及其**之后的全部行**
+   被丢弃。实锚：`json.slt:971`（`json_array_elements_text`）期望只剩 3 行
+   （`1`/`[1,[2,3]]`/`true`），权威 `json.out:1364-1370` 是 7 行——我们输出 7 行
+   反被记成「行数不符」的引擎 mismatch。**暴露面**：`corpus/pg-regress/expected/`
+   247 个 `.out` 中 **72 个**含空格单值行、共 **628 行**（jsonb 92 / json 69 /
+   stats 49 / plpgsql 33…）。两向失准：既虚报引擎 mismatch，也可能反向放水
+   （引擎只要对上被截断的前几行即 pass）。修需先定空值的 SLT 表示法
+   （runner 现无 `<NULL>` 类哨兵，runner 也无空串哨兵）——**全量重生成 210
+   文件跨两窗口基线，未擅自开工**，按纪律先请用户定口径。
+
+## 2026-10-22 S20：json 原文 byte-span 出口——空格差一族根修（+17，零回退）
+
+**先更正 S19 段末的候选写法**：那里写「正解 = 按注册名分双渲染路径（json 走
+原文 slice/**紧凑**，jsonb 走归一）」——「紧凑」是错的。PG 的 json 型存的是
+**源文本本身**，取子值返回的是那段跨度的**原样字节**，既不是紧凑也不是归一：
+`json.out:1129` `'{"a": {"b":{"c": "foo"}}}'::json #> '{a}'` 给
+`{"b":{"c": "foo"}}`——外层 `": "` 空格在、内层 `{"c": "foo"}` 空格也在，
+serde 紧凑重渲染给 `{"b":{"c":"foo"}}`、jsonb 归一给 `{"b": {"c": "foo"}}`，
+**两种重渲染都不可能对上**。本批按跨度切片实现。
+
+**实现**（4 文件，全部本批 lanes；`jsonb_functions.rs` 为主件）：
+
+1. **跨度扫描器**（`jsonb_functions.rs`：`skip_ws` / `value_end` /
+   `obj_member_span` / `arr_element_spans` / `arr_element_span` / `raw_path_span`）。
+   口径三条，逐条对齐 PG：键匹配**只在当前层容器内**扫（不越 `}` 找外层同名键，
+   嵌套 `{"a":{"b":{"a":1}}}` 取内层）；重复键取**首个**匹配对；负下标从尾数。
+   文本与解析形态不一致（切不到跨度）时退回既有渲染，不假装切片成功。
+2. **四出口共用一套口径**（`sub_out(json, seg, v, raw, as_text)`）：
+   `raw` = json 型切跨度，`as_text` = `->>`/`#>>` 文本口径（字符串标量去引号，
+   容器留原文）。`json_get_common(raw, as_text)` 派生
+   `json_get` / `json_get_raw` / `json_get_text` / `json_get_text_raw` 四个 impl
+   （原先手写的 `json_get_text_impl` 重复体删掉）。
+3. **改写层分叉**（`router/df_jsonop.rs`）：`->`/`->>` 按 `left_is_json_typed`
+   （`::json` Cast 或 `json '…'` TypedString 两形态）选 `json_get_raw(_text)`，
+   与批 L 的 `#>`/`#>>` 分叉同一判据，jsonb 面行为零改动。
+4. **函数名册分家**（`context/external.rs`）：`json_extract_path(_text)` 从
+   jsonb 实现的 `with_aliases` 摘出、注册独立 UDF（`extract_path_impl(raw)`），
+   `jsonb_extract_path(_text)` 两名保持原实现——**本批第一次跑测把 jsonb 两名
+   注册整条删掉，jsonb.slt:1276 族 12 条转 `Invalid function`**，据台账补回。
+   array_elements 族同理：`json_array_elements(_text)` 不再复用
+   `JsonbArrayElementsFn`，改走 `jsonb_array_elements_rows(json, as_text, raw)`。
+5. **record 族按注册名分叉**：`json_record_udtf!` / `json_recordset_udtf!` 加
+   `$raw` 位参（`json_*` 名 true、`jsonb_*` 名 false），recordset 的每行文档
+   取**元素跨度**当源文本；`typed_cols_table(cols, rows, srcs)` 第三参传每行
+   源文本，`json_populate_render::render_typed_src(v, pg_type, src)` 的 `json`
+   列与 text 列容器口径吃跨度原文，`jsonb` 列仍走归一。
+6. **NULL 口径补齐**：`_text` 出口遇 JSON `null` 必须是 **SQL NULL** 而不是
+   文本 `null`（`json_extract_path_text(…,'f4','f5') is null` → t，
+   json.slt:735/:745 实锚）。跨度版第一次跑把这两条从 pass 改坏成 `f`，
+   据此把 `raw_span_to_text` 改成返回 `Option<String>`。
+
+**效果**（同环境逐行对拍，`target/s20b` vs worktree HEAD 基线；口径见上节表格注）：
+json.slt pass 162 → **179**（+17），jsonb.slt 536 → **536**，合计 698 → **715 / 890
+（80.3%）**，mismatch 137 → **120**，exec_err 55 → 55，stmt_err 22 → 22。
+守恒自检 715+120+55=890 ✓。17 条归宿：`#>`/`#>>` 空格族 9（789/814/825/871/876/894/
+694/714/774）、array_elements 2（949/960）、populate_record 基行+列 4（1037/1042/
+1406/1433）、js 列原文 2（1250/1255）。**新增坏行 0**。
+
+**回归面**：`pks-sql-compat --lib` **127/127** 绿（新增
+`plan65_s20_raw_span_tests` 5 条：内层空格存活、空路径=整篇去空白、正负缺失下标、
+文本口径才去引号、嵌套同名键只取内层）。相邻 10 文件
+（`jsonpath / jsonb_jsonpath / json_encoding / jsonpath_encoding / sqljson / rowtypes /
+create_type / aggregates / expressions / tstypes`）同环境基线
+**522 → 523**，mismatch 145 → 144，exec/stmt 计数逐类不变，newly-bad **0**；
+附带净增益 `json_encoding.slt:33`（`json '{ "a": "😀🐶" }' -> 'a'` 的 `\u` 转义
+原文保真，此前被重渲染成码点字符）。
+
+**测的什么环境（必读）**：主树此刻编不过（同事 `pks-engine/src/sequence.rs:279/:427`
+两处 E0308：`sequences.remove()` 给 `(String, SequenceDef)` 而 `insert` 收
+`SequenceDef`），HEAD 单独也编不过 `sql-full`（`route.rs` 引用的
+`session_lastval` 字段与 `PksDb::sequence_setval` 只存在于同事未提交的工作区）。
+故本批在 `E:\pks-s20\wt`（HEAD + 同事工作区文件覆盖 + 本批补丁）测，且**只在
+worktree 的 sequence.rs 副本里**补了 `seq.1` 两处解构（标 SCRATCH，不落主树、
+不提交）。基线与新测同环境同语料，逐行比对不受影响。
+
+**语料侧新增证据（仪器缺陷的第二种杀伤形态）**：`json.out:1387-1389` 的三条
+`CREATE DOMAIN js_int_not_null / js_int_array_1d / js_int_array_2d` **在
+`corpus/pg-regress-slt/json.slt` 里整段缺失**（全文 grep 无 CREATE DOMAIN），
+而它们正紧跟在被空行截断的 `json_array_elements_text` 期望块之后——即同一条
+`if not l.strip(): break` 不止丢期望行，还会把其后的语句一起吞掉。后果：
+`NULL::jsrec` 的 `ia1d`/`ia2d` 列在改写期解不到域基型（`pg_type_text` 拿到
+裸域名 → 落未知型兜底），≥6 条 mismatch（json.slt:1113/1116/1118/1145/1148…）
+**属语料数据资产缺口，不是引擎缺口**。修仪器前不动 `corpus/`（同事窗口正手改
+`sequence.slt`），本条只登记。
+
+**残余构成（S21 排产依据，按条数）**：record 族复合元组 + 域数组渲染 ≈ 38
+（json.slt 1118/1147/1216/1299/1304/1315/1320/1331…、jsonb.slt 1703/1732/1801/
+1835/1884/1889…）、jsonb 写入侧归一不足 ≈ 30（jsonb.slt 裸列 2967 族 9、
+jsonb_set 9、jsonb_insert 6、strip_nulls 3、pretty 3）、alias 列外层 cast 把
+boolean 打成 `1` 4 条（1759/1766/1773/1780——PG 出 `t`/`f`）、列级 json/jsonb
+型区分 5 条（`test_json ->`/`->>`，需 router 侧列型镜像：引擎 `FieldType` 只有
+`Json`、`crates/pks-common/src/entity/field.rs:13`，而建表期已有
+`resolve_column_type`（`domains.rs:375`，`route.rs:2886` 调用）可挂，但
+`route.rs/mod.rs/apis.rs` 此刻在同事工作区脏，落地需错峰）、tsvector 族 7
+（他窗口）、json_each 标量 3（避让面）。
+
+## 2026-10-22 S21：record 族复合元组 + 类型化数组元素—— populate 渲染层重建（+20，零回退）
+
+**排产依据核对**：S20 段末估「record 族复合元组 + 域数组渲染 ≈ 38」，本批
+收口后逐项对账 = 本批修掉 20 + 投影形态 14 + 域基型缺口 4 = **38 ✓**（估得准，
+拆分口径见下节残余）。落点全在 `json_populate_render.rs`（S16 建的类型化渲染层）
++ `jsonb_functions.rs` 的 record 族 UDTF + `router/df_jsonop.rs` 的字段表提示。
+
+**实现**（4 件，本批 lanes；`corpus/` 与 runner 零改动）：
+
+1. **数组元素按 pg_type 递归渲染**（`array_elem_type` 剥 `[]` 后缀与 `_` 前缀，
+   `pg_array_text` / `pg_elem_typed`）：元素出文本后再判引号——含 `,{}"\` 或空白
+   才加引号，**嵌套数组按结构出 `{…}` 不加引号**（第一版把子数组当字符串引起来
+   渲染成 `"{1,2}"`，3 条单测炸出来的口径错）；文本承载的 PG 数组字面量
+   （`'{"ia":"{1,2}"}'`）先 `parse_pg_array_text` 再按型出文本，解析器要认
+   `"a,b"` 引号位（json.slt:1341 实锚）。`char(10)[]` 元素补齐到 n。
+2. **复合值 → PG record 元组文本**（`render_composite` / `record_field` /
+   `parse_record_literal`）：声明序出位、缺字段与 NULL → 空位、字段值含
+   `,{}()"\` 或空白才加引号；输入侧除对象外还吃**文本承载的 record 字面量**
+   （`'{"rec": "(abc,42,01.02.2003)"}'`，json.slt:1320 实锚——PG 按 text→record
+   输入解析再按型出文本，`""` 是空串不是 NULL）。PG 在此形态下报 `statement error`
+   的形状（如文档给数组）**返回 None 不造值**，维持诚实。
+3. **json 列双口径**：有源文本跨度 → 原样字节（S20 的 `raw_path_span` 递归到
+   字段位与数组元素位）；**无跨度**（jsonb→json cast 之后）→ jsonb 归一口径。
+   两条分判各有单测（`json_column_keeps_source_span` /
+   `json_column_without_span_is_jsonb_cast`）。
+4. **字段表提示递归 + 基行嵌套复合**：`pg_type_text` → `pg_type_text_depth`
+   （限深 4），`Custom` 先查域基型镜像、再查 `mirrored_composite_fields` 出
+   `jpop(a:text,b:int4,c:timestamp)` 形态；`bool` 型名修正。改写层新增
+   `nested_row_json_text`（`df_jsonop.rs`）把**全字面量嵌套 `row(…)`** 折成 JSON
+   数组文本，外层 `row(…)` 才进得了文本直折叠分支——此前整行退化成
+   `make_array`，混合类型统一把嵌套元组丢成 NULL（探针实锚：基行
+   `row(NULL×15, row('x',3,'…')::jpop, NULL)::jsrec` 的 rec 字段解不到）；
+   渲染侧配 `normalize_composite_value`（基行位次数组/文本承载 → 具名对象，
+   **只归一基行、不碰文档值**）+ `merge_composite_default`（文档给了复合列仍按
+   字段补基行漏，PG populate_record 的复合属性递归语义）→ json.slt:1346 /
+   jsonb.slt:1931 对上 `(abc,3,"Thu Jan 02 00:00:00 2003")`。
+
+**效果**（同环境逐行对拍 `target/s20b` → `target/s21d`；口径见快照表注）：
+json.slt pass 179 → **188**（+9），jsonb.slt 536 → **547**（+11），合计 715 →
+**735 / 890（82.6%）**，mismatch 120 → **100**，exec_err 55 → 55，stmt ok 475 →
+475，stmt err 22 → 22。守恒自检 735+100+55=890 ✓。20 条归宿：`ca`/`jsa`/`js`
+类型化数组与原文跨度 6（json 1216/1299/1304、jsonb 1801/1835/1840）、`rec`
+复合元组 4（json 1315/1320、jsonb 1900/1905）、`reca` 复合数组 6（json
+1331/1336/1341、jsonb 1916/1921/1926）、基行嵌套复合缺省 2（json 1346、jsonb
+1931）、jsbrec 列 2（jsonb 1884/1889）。**新增坏行 0**；仍失败行的详情变化只有
+8 条 `Did you mean '…'?` 建议文案（DF 函数名册里新增了函数导致的检索建议漂移，
+非行为变化）。
+
+**测的口径里有个仪器真相（必读，影响后续所有宽度类断言）**：runner 比对前过
+`norm_line`/`norm_word`（`tests/slt_corpus_runner.rs:1305`/`:1384`）——按 token
+把**连续空白折成单空格**、数字 token 规范化（`"02"`→`"2"`、`"3.0"`→`"3"`），
+台账 `detail` 也走同一口径（所以打印 `Thu Jan 2` 而语料期望是 `Thu Jan 02`，
+`blurfl<9 空格>` 与 1 空格同判）。后果：**bpchar 补位宽度、日期补零宽度这两类
+口径在语料面上测不出来**（≥1 空格 / 任意数字形态即过），本批 `char(10)[]`
+补位与 asctime 补零的正确性只能由单测锚住
+（`bpchar_array_elements_blank_padded`、`mdy_date_asctime`），不能拿「语料绿」
+当证据；台账 detail 也不是语料原文，读它别当逐字节比对。
+
+**回归面**：`pks-sql-compat --lib --features datafusion-integration`
+**127 → 136/136** 绿（本批净增 9 条：复合元组文本、record 字面量输入、复合数组
+引号、PG 数组文本再解、bpchar 补位、json 数组元素原文、mdy asctime、基行缺省
+递归、双 json 口径分判）。`pks-datafusion --features sql-compat --lib` 对照跑
+**1014 过 / 4 败**，4 败为
+`domain_type_tests::unsupported_type_shapes_are_honestly_rejected`、
+`cost_routing_tests::probe_ctas_null_list_end_to_end`、
+`knn_bridge_probe_tests::probe_named_vector_column_indexed`、
+`pushdown_filters::range_hint_date_tests::date_wide_window_no_false_pruning`——
+**本批 df_jsonop 还原成 HEAD 版后同样 4 败**（对照实验，非本批因果；worktree 里
+带同事在途工作区文件，归属其窗口，本窗口不碰）。
+
+**残余构成（S22 排产依据，100 条 mismatch 逐项过 `target/s21d` 台账）**：
+
+record 族 38 条（本批同一套渲染件的续命，形态不同而已）：
+- **① 标量投影形态 14 条**（json 1358/1369/1374/1442/1447/1475/1480、jsonb
+  1943/1954/1959/2021/2026/2054/2059）：`SELECT json_populate_record(base, doc)`
+  单表达式面现由 `record_passthrough_udf`（`context/external.rs:323` 注册八个同名
+  UDF）直吞文档文本，出 `{"f1": 0, "f2": 1}` 而非 `(0,1)`。FROM 形态的件本批已齐，
+  缺的是给标量 UDF 也带上字段表提示（基行 `row(1,2)` 要给 f1/f2 名、
+  `null::j_ordered_pair` 的 cast 被 S5 剥掉后类型名得先取）。
+- **② `AS x(…)` 声明列形态 20 条**（json 1759/1766/1773/1780/1793/1798/1809/
+  1814/1819/1834/1849、jsonb 2086/2093/2113/2118/2129/2134/2139/2154/2169）：
+  列型来自别名列清单（`_int4`/`int[][]`/`json`/`bool`）而不是复合类型镜像，
+  `__pks_cols2` 需承载**声明型**再走本批渲染层；顺带解决两族口径——boolean 出
+  `1` 而 PG 出 `t`（1759/1766/2086）、文本承载 json 列要出
+  `"{\"key\": 1}"` 而非 `{"key": 1}`（1834/1849/2154/2169）。
+- **③ 域基型缺口 4 条**（json 1118/1147、jsonb 1703/1732 的 `ia1d`/`ia2d`）：
+  语料缺 `CREATE DOMAIN`（S20 段末已登记，属数据资产不是引擎），修仪器前不动
+  `corpus/`。
+
+非 record 族 62 条：jsonb 写入侧与操作符面 33（`jsonb_set` 9 + `jsonb_set_lax` 2
++ `jsonb_insert` 6 + `strip_nulls` 4 + `@>` 裸列 6 + `- '{b}'::text[]` 2 +
+`#> '{4,5}'` 1 + `pretty` 3）、列级 json/jsonb 型区分 5（`test_json ->`/`->>`，
+需 router 侧列型镜像，见 S20 段末的错峰注记）、`json[b]_each` 族 5（避让面）、
+`array_elements_text` 行数不符 4 与 `count` 894 vs 895 差 5（**语料侧**：前者是
+S19/S20 登记的空行截断伪影，后者是 `.data` 数据资产行数差）、tsvector 族 7、
+单点 3（`json_agg` 相关子查询 1、`json_build_array` 1、`jsonb_exists_all` 1）。
+
+## 2026-10-22 编译拦路虎 E0004（顺带修，本窗口跑批前置）
+
+`cargo check --features sql-compat` 全树唯一 error = `pks-distributed/stateless_compute/node_impl.rs` 处 `PaxWalOp::DropTable` 未覆盖（穷尽匹配告警）。根因：工作树 `pks-storage/.../wal_codec/mod.rs` 新增 `DropTable` 枚举变体却漏同步下游 match 臂——典型「枚举加变体 grep 计数漏 match 臂」。`node_impl.rs` 外层 `match entry.op_type` 早已把 `WalOpType::DropTable` 路由到 `_ => Some(lsn)` 跳过（计算节点不持久化 schema），同族空处理见 `ddl.rs`/`backend_persist.rs`；补 `PaxWalOp::DropTable => Ok(())`（insert/update 返回 `PksResult<()>`）→ 行为保持、仅编译穷尽。验证：`cargo check -p pks-distributed` 绿、全量 `cargo check --features sql-compat` 绿。**落库纪律**：本修（`node_impl.rs` 的 `DropTable` match 臂）依赖工作树里**尚未落库**的 `pax_storage::wal_codec::PaxWalOp::DropTable` 变体（`git log -S` 查无提交记录，疑为同事 drop-table WAL 在途工作，归因待定）——该变体不进 HEAD 则 match 臂对父提交编不过。故两者须随该变体一并落库，本窗口**不单独提交**，留工作树与同事在途件共存；不碰序列 WIP。
+
