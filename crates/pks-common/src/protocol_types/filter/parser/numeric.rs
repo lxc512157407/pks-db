@@ -43,15 +43,26 @@ pub(crate) fn parse_numeric_op(op: &Value, ctor: fn(f64) -> FilterOp, op_name: &
     match numeric {
         Some(v) => ctor(v),
         None => {
-            // 类型不匹配降级（BATCH-104 §一，2026-10-21 修正降级目标）：
-            // 字符串字面量非数字（典型：date 列 `f1 < '1997-01-01'`——
-            // FilterOp 范围算子 f64 单态，无法承载字符串字典序）。降级必须
+            // 字符串范围谓词（plan66 S9，BATCH-104 §一 retire_when 兑现）：
+            // 非数字字符串字面量（典型：date 列 `f1 < '1997-01-01'`）此前
+            // 降级 Between(NaN,NaN) 永假——FilterOp 范围算子 f64 单态无法
+            // 承载字符串字典序，DSQP 面 0 行 ≠ DF 字典序正确答案。现改产
+            // Str* 变体走字典序比较（ISO 8601 日期串字典序 = 时序）；行级
+            // eval 对非字符串行值恒 false（fail-closed 不放行 NULL/数值行）。
+            if let Value::String(s) = op {
+                return match op_name {
+                    "$gt" => FilterOp::StrGt(s.clone()),
+                    "$gte" => FilterOp::StrGte(s.clone()),
+                    "$lt" => FilterOp::StrLt(s.clone()),
+                    "$lte" => FilterOp::StrLte(s.clone()),
+                    _ => FilterOp::Between(f64::NAN, f64::NAN),
+                };
+            }
+            // 非字符串（bool/object/array 等真不可比较类型）降级必须
             // **永假**——原目标 `Eq(Value::Null)` 语义是"字段值 = NULL"，
-            // 字符串范围谓词因此错误放行**全部 NULL 行**（差分 diff_date
-            // 50 mm / diff_text 7 mm 实锤：SELECT 表名折叠修复后 DSQP 面
-            // 首次覆盖含 NULL 行夹具，`f1 < X` 返回且仅返回 NULL 行）。
-            // 改用 `Between(NaN, NaN)`：行级 eval `v >= lo && v <= hi` 与
-            // NaN 比较恒 false（有限值/NULL 值皆不匹配）；SIMD kernel 对
+            // 会错误放行全部 NULL 行（BATCH-104 §一 实锤）。保持
+            // Between(NaN, NaN)：行级 eval `v >= lo && v <= hi` 与 NaN
+            // 比较恒 false（有限值/NULL 值皆不匹配）；SIMD kernel 对
             // 非有限界值 return None 回退行级同永假。fail-closed：宁可
             // 0 行（显式零匹配）也不静默放行错误行集。
             tracing::error!(op = op_name, "operator value is not a valid number, degraded to always-false Between(NaN, NaN)");
@@ -135,6 +146,29 @@ pub(crate) fn numeric_to_between(numeric_ops: &[FilterOp]) -> Option<FilterOp> {
             })
             .unwrap_or(f64::INFINITY);
         return Some(FilterOp::Between(lo, hi));
+    }
+    // 字符串互补对（plan66 S9）：恰好 StrGte + StrLte → StrBetween 字典序
+    // 闭区间（同数值对语义，ISO 日期串 `$gte:'a' $lte:'b'` 可被 zone map
+    // 消费的形态）。
+    let has_str_gte = numeric_ops
+        .iter()
+        .any(|op| matches!(op, FilterOp::StrGte(_)));
+    let has_str_lte = numeric_ops
+        .iter()
+        .any(|op| matches!(op, FilterOp::StrLte(_)));
+    let exactly_str_pair = numeric_ops.len() == 2 && has_str_gte && has_str_lte;
+    if exactly_str_pair {
+        let lo = numeric_ops.iter().find_map(|op| match op {
+            FilterOp::StrGte(s) => Some(s.clone()),
+            _ => None,
+        });
+        let hi = numeric_ops.iter().find_map(|op| match op {
+            FilterOp::StrLte(s) => Some(s.clone()),
+            _ => None,
+        });
+        if let (Some(lo), Some(hi)) = (lo, hi) {
+            return Some(FilterOp::StrBetween(lo, hi));
+        }
     }
     None
 }

@@ -90,7 +90,7 @@ impl super::PaxTable {
                 }
                 (*n as i64, SimdCmp::Lte)
             }
-            _ => return None, // In/Nin/Like/Like/IsNull/Exists/Regex/Between 等不支持
+            _ => return None, // In/Nin/Like/IsNull/Exists/Regex/Between/Str* 范围等不支持（Str* 走字典序须行级 eval，不可进 i64 SIMD）
         };
 
         let matched = simd_filter_i64(&block.columns[col_idx], target, cmp);

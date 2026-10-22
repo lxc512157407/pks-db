@@ -104,6 +104,15 @@ pub fn eval_filter_op(v: &CompactValue, op: &FilterOp) -> bool {
         FilterOp::Gte(n) => v.as_f64().is_some_and(|f| f >= *n),
         FilterOp::Lt(n) => v.as_f64().is_some_and(|f| f < *n),
         FilterOp::Lte(n) => v.as_f64().is_some_and(|f| f <= *n),
+        // 字符串范围（plan66 S9）：字典序比较；非字符串行值（数值/NULL/容器）
+        // 恒 false（fail-closed，与 Between(NaN,NaN) 同保守方向）。
+        FilterOp::StrGt(b) => v.as_str().is_some_and(|s| s > b.as_str()),
+        FilterOp::StrGte(b) => v.as_str().is_some_and(|s| s >= b.as_str()),
+        FilterOp::StrLt(b) => v.as_str().is_some_and(|s| s < b.as_str()),
+        FilterOp::StrLte(b) => v.as_str().is_some_and(|s| s <= b.as_str()),
+        FilterOp::StrBetween(lo, hi) => v
+            .as_str()
+            .is_some_and(|s| s >= lo.as_str() && s <= hi.as_str()),
         FilterOp::In(arr) => arr.iter().any(|av| v.eq_json(av)),
         FilterOp::Nin(arr) => !arr.iter().any(|av| v.eq_json(av)),
         FilterOp::Like(pattern) => v.as_str().is_some_and(|s| wildcard_match(s, pattern)),
@@ -297,6 +306,22 @@ pub fn filter_rows(rows: Vec<Row>, filters: &HashMap<String, Value>) -> Vec<Row>
                         FilterOp::Gte(n) => row_val.as_f64().is_some_and(|f| f >= n),
                         FilterOp::Lt(n) => row_val.as_f64().is_some_and(|f| f < n),
                         FilterOp::Lte(n) => row_val.as_f64().is_some_and(|f| f <= n),
+                        // 字符串范围（plan66 S9）：字典序；非字符串行值恒 false。
+                        FilterOp::StrGt(ref b) => {
+                            row_val.as_str().is_some_and(|s| s > b.as_str())
+                        }
+                        FilterOp::StrGte(ref b) => {
+                            row_val.as_str().is_some_and(|s| s >= b.as_str())
+                        }
+                        FilterOp::StrLt(ref b) => {
+                            row_val.as_str().is_some_and(|s| s < b.as_str())
+                        }
+                        FilterOp::StrLte(ref b) => {
+                            row_val.as_str().is_some_and(|s| s <= b.as_str())
+                        }
+                        FilterOp::StrBetween(ref lo, ref hi) => row_val
+                            .as_str()
+                            .is_some_and(|s| s >= lo.as_str() && s <= hi.as_str()),
                         FilterOp::In(ref arr) => arr.iter().any(|v| row_val.eq_json(v)),
                         FilterOp::Nin(ref arr) => !arr.iter().any(|v| row_val.eq_json(v)),
                         FilterOp::Like(ref pattern) => {
