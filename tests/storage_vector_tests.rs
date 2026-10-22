@@ -845,7 +845,7 @@ fn test_v5_advantage_report() {
     for _i in 0..10 {
         let q = random_vector(dim, &mut rng);
         let results = index.search(&q, k);
-        cache.insert(&q, results);
+        cache.insert(&q, k, results);
     }
 
     // 然后查询（一些是重复/相似的）
@@ -857,12 +857,12 @@ fn test_v5_advantage_report() {
         } else {
             random_vector(dim, &mut rng)
         };
-        if cache.lookup(&q).is_some() {
+        if cache.lookup(&q, k).is_some() {
             cache_hits += 1;
         } else {
             cache_misses += 1;
             let results = index.search(&q, k);
-            cache.insert(&q, results);
+            cache.insert(&q, k, results);
         }
     }
     let cache_total_us = start.elapsed().as_micros();

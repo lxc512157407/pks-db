@@ -210,8 +210,8 @@ impl VectorStore {
     ///
     /// 记录查询到上下文窗口，用 vCache 动态阈值过滤低质量结果。
     pub fn search_cached(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
-        // A20: SemanticCacheOptimizer 先查缓存
-        if let Some(cached) = self.semantic_cache_optimizer.lookup(query) {
+        // A20: SemanticCacheOptimizer 先查缓存（BATCH-116：缓存键含 k，不同 top-k 不串味）
+        if let Some(cached) = self.semantic_cache_optimizer.lookup(query, k) {
             return cached
                 .into_iter()
                 .map(|(id, score)| SearchResult { id, score })
@@ -256,16 +256,30 @@ impl VectorStore {
             })
             .cloned()
             .collect();
-        let results = if filtered.is_empty() && !raw.is_empty() {
-            raw
-        } else {
-            filtered
-        };
+        // BATCH-116：vCache 只做**质量降权**，不允许削减召回量——KNN 的
+        // `ORDER BY dist LIMIT k` 必须返回 min(k, N) 行。原实现"部分存活即
+        // 只返回存活子集"：L2 距离 0/3/5/10 在相似度阈值 0.85 下只剩 1 行，
+        // k=2/3/4 全部少返回（SQL LIMIT 契约破坏）。存活集不足 k 时按 raw
+        // 序补齐（raw 已按距离升序；补齐项本就排在存活项之后，出口再按
+        // 相似度降序排序，序不变坏）。
+        let mut results = filtered;
+        if results.len() < k {
+            let mut seen: std::collections::HashSet<u64> =
+                results.iter().map(|r| r.id).collect();
+            for r in raw.iter() {
+                if results.len() >= k {
+                    break;
+                }
+                if seen.insert(r.id) {
+                    results.push(r.clone());
+                }
+            }
+        }
 
-        // A20: 将最终结果写入语义缓存供后续复用
+        // A20: 将最终结果写入语义缓存供后续复用（BATCH-116：写入时带 k）
         let cached_results: Vec<(VectorId, f32)> =
             results.iter().map(|r| (r.id, r.score)).collect();
-        self.semantic_cache_optimizer.insert(query, cached_results);
+        self.semantic_cache_optimizer.insert(query, k, cached_results);
 
         results
     }

@@ -26,6 +26,8 @@ pub fn effective_max_entries(configured: usize) -> usize {
 pub(crate) struct SemanticCacheEntry {
     /// 缓存的查询向量
     pub query_vector: Vec<f32>,
+    /// 该结果的 top-k（BATCH-116：缓存键 = (query_vector, k)，不同 k 不得串味）
+    pub k: usize,
     /// 缓存的检索结果 (id, score)
     pub results: Vec<(u64, f32)>,
     /// 创建时间（A-60: 用于 lookup 的 TTL 失效检查）
@@ -173,7 +175,9 @@ impl SemanticCacheOptimizer {
     /// similarity_threshold 内选取距离最近者命中；若均未命中，则在距离最近的 entry
     /// 上记录 vCache 拒绝信号（原先每桶只取单个 entry，距离远就直接返回 None）。
     /// A-60: 命中前先按 default_ttl_secs 淘汰桶内过期 entry，过期则视为未命中。
-    pub fn lookup(&mut self, query: &[f32]) -> Option<Vec<(u64, f32)>> {
+    /// BATCH-116: 缓存键 = (查询向量, k)——只命中间 k 相同的 entry。此前 k 不入键：
+    /// `LIMIT 1` 先执行后，`LIMIT 2/3/...` 直接拿到 1 行缓存结果（KNN 静默少返回）。
+    pub fn lookup(&mut self, query: &[f32], k: usize) -> Option<Vec<(u64, f32)>> {
         let bucket = self.hash_vector(query);
         let ttl = self.config.default_ttl_secs;
 
@@ -189,16 +193,19 @@ impl SemanticCacheOptimizer {
         }
 
         let entries = self.cache.get_mut(&bucket)?;
-        // A-52: 遍历桶内所有 entry
+        // A-52: 遍历桶内所有 entry（BATCH-116：k 必须一致才可命中）
         let mut hit_idx: Option<usize> = None;
         let mut hit_dist = f32::INFINITY;
-        let mut nearest_idx = 0usize;
+        let mut nearest_idx: Option<usize> = None;
         let mut nearest_dist = f32::INFINITY;
         for (i, entry) in entries.iter().enumerate() {
+            if entry.k != k {
+                continue;
+            }
             let dist = distance(query, &entry.query_vector, self.config.metric);
             if dist < nearest_dist {
                 nearest_dist = dist;
-                nearest_idx = i;
+                nearest_idx = Some(i);
             }
             if dist <= entry.similarity_threshold && dist < hit_dist {
                 hit_dist = dist;
@@ -213,7 +220,9 @@ impl SemanticCacheOptimizer {
             entry.similarity_threshold = (entry.similarity_threshold * 1.001).min(0.1);
             Some(entry.results.clone())
         } else {
-            entries[nearest_idx].vcache_rejects += 1;
+            if let Some(i) = nearest_idx {
+                entries[i].vcache_rejects += 1;
+            }
             None
         }
     }
@@ -222,7 +231,8 @@ impl SemanticCacheOptimizer {
     ///
     /// A-52: 追加到桶内 Vec 而非直接覆盖；桶内超过 MAX_BUCKET_SIZE 时按 LRU
     /// （last_accessed 最旧）淘汰一个，避免单桶无限膨胀。
-    pub fn insert(&mut self, query: &[f32], results: Vec<(u64, f32)>) {
+    /// BATCH-116: entry 记录 k——缓存键 = (查询向量, k)，不同 top-k 互不串味。
+    pub fn insert(&mut self, query: &[f32], k: usize, results: Vec<(u64, f32)>) {
         const MAX_BUCKET_SIZE: usize = 8;
         let bucket = self.hash_vector(query);
         if self.total_entries() >= effective_max_entries(self.config.max_entries) {
@@ -231,6 +241,7 @@ impl SemanticCacheOptimizer {
         let now = Instant::now();
         let new_entry = SemanticCacheEntry {
             query_vector: query.to_vec(),
+            k,
             results,
             created_at: now,
             last_accessed: now, // A11: LRU — 初始化最近访问时间
@@ -386,7 +397,7 @@ mod tests {
     #[test]
     fn empty_optimizer_lookup_miss() {
         let mut opt = SemanticCacheOptimizer::new(config());
-        assert!(opt.lookup(&vec_of(1.0)).is_none());
+        assert!(opt.lookup(&vec_of(1.0), 5).is_none());
         let stats = opt.stats();
         assert_eq!(stats.total_entries, 0);
         assert_eq!(stats.total_hits, 0);
@@ -396,20 +407,36 @@ mod tests {
     fn insert_then_lookup_exact_hit() {
         let mut opt = SemanticCacheOptimizer::new(config());
         let results = vec![(1u64, 0.9f32), (2, 0.8)];
-        opt.insert(&vec_of(1.0), results.clone());
-        let got = opt.lookup(&vec_of(1.0)).expect("同向量应命中");
+        opt.insert(&vec_of(1.0), 5, results.clone());
+        let got = opt.lookup(&vec_of(1.0), 5).expect("同向量应命中");
         assert_eq!(got, results, "命中返回缓存结果");
         let stats = opt.stats();
         assert_eq!(stats.total_entries, 1);
         assert_eq!(stats.total_hits, 1);
     }
 
+    /// BATCH-116：缓存键 = (向量, k)——同向量不同 k 不得命中（曾 LIMIT 1 污染
+    /// LIMIT 2，KNN 静默少返回）。
+    #[test]
+    fn lookup_different_k_misses() {
+        let mut opt = SemanticCacheOptimizer::new(config());
+        opt.insert(&vec_of(1.0), 1, vec![(1u64, 0.9f32)]);
+        assert!(
+            opt.lookup(&vec_of(1.0), 1).is_some(),
+            "同 k 必须命中"
+        );
+        assert!(
+            opt.lookup(&vec_of(1.0), 2).is_none(),
+            "不同 k 必须 miss（BATCH-116：缓存键含 k）"
+        );
+    }
+
     #[test]
     fn clear_empties_cache() {
         let mut opt = SemanticCacheOptimizer::new(config());
-        opt.insert(&vec_of(1.0), vec![(1, 0.9)]);
+        opt.insert(&vec_of(1.0), 5, vec![(1, 0.9)]);
         opt.clear();
-        assert!(opt.lookup(&vec_of(1.0)).is_none(), "清空后不命中");
+        assert!(opt.lookup(&vec_of(1.0), 5).is_none(), "清空后不命中");
         assert_eq!(opt.stats().total_entries, 0);
     }
 
@@ -425,10 +452,10 @@ mod tests {
     #[test]
     fn lookup_after_insert_other_vector_miss() {
         let mut opt = SemanticCacheOptimizer::new(config());
-        opt.insert(&vec_of(1.0), vec![(1, 0.9)]);
+        opt.insert(&vec_of(1.0), 5, vec![(1, 0.9)]);
         // 距离远（阈值 0.02 余弦距离）的向量不命中
         let far: Vec<f32> = vec![100.0, -50.0, 3.3];
-        assert!(opt.lookup(&far).is_none(), "远向量应 miss");
+        assert!(opt.lookup(&far, 5).is_none(), "远向量应 miss");
     }
 
     #[test]

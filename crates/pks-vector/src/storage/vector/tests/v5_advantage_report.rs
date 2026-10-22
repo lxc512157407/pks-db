@@ -58,7 +58,7 @@ fn sec1_semantic_cache(ctx: &mut V5Ctx) -> usize {
     });
     for _ in 0..10 {
         let q = random_vector(ctx.dim, &mut ctx.rng);
-        cache.insert(&q, ctx.index.search(&q, ctx.k));
+        cache.insert(&q, ctx.k, ctx.index.search(&q, ctx.k));
     }
     let mut hits = 0;
     for i in 0..100 {
@@ -67,10 +67,10 @@ fn sec1_semantic_cache(ctx: &mut V5Ctx) -> usize {
         } else {
             random_vector(ctx.dim, &mut ctx.rng)
         };
-        if cache.lookup(&q).is_some() {
+        if cache.lookup(&q, ctx.k).is_some() {
             hits += 1;
         } else {
-            cache.insert(&q, ctx.index.search(&q, ctx.k));
+            cache.insert(&q, ctx.k, ctx.index.search(&q, ctx.k));
         }
     }
     eprintln!("\n[v5 #1] 语义缓存: 命中率 {:.1}%", hits as f32);

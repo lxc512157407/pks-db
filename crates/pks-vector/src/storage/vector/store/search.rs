@@ -34,8 +34,8 @@ impl VectorStore {
             }
         }
 
-        // A20: 先查语义缓存，命中则直接返回
-        if let Some(cached) = self.semantic_cache_optimizer.lookup(query) {
+        // A20: 先查语义缓存，命中则直接返回（BATCH-116：缓存键含 k）
+        if let Some(cached) = self.semantic_cache_optimizer.lookup(query, k) {
             tracing::debug!(results = cached.len(), "A20: semantic cache hit");
             return cached
                 .into_iter()
@@ -65,9 +65,9 @@ impl VectorStore {
             }
         }
 
-        // A20: 将搜索结果写入语义缓存供后续复用
+        // A20: 将搜索结果写入语义缓存供后续复用（BATCH-116：写入时带 k）
         let cached_results: Vec<(u64, f32)> = raw_results.to_vec();
-        self.semantic_cache_optimizer.insert(query, cached_results);
+        self.semantic_cache_optimizer.insert(query, k, cached_results);
         raw_results
             .into_iter()
             .map(|(id, score)| SearchResult { id, score })
