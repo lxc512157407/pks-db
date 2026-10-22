@@ -1792,3 +1792,10 @@ per-file：json.slt 208/251（mismatch 18 / exec_err 25）、jsonb.slt 580/639�
 
 > **拆分注记（审计）**：工作树在 `jsonb_functions.rs` 上另累积了 B2 范畴的部分细化——`jsonb_each_rows` 加 `raw` 参数、`json_each_scalar_impl`→`_raw` 重命名+包装、`json_udtf_impl split_each` 等——与 S23 拆分提交为 **`ab0539163`**（plan65 json/jsonb 在途累积，B2 部分、未完成、corpus 无回归）。本 S23 提交 **`50f6807ed`** 仅含 set_path 修复+测试+本文档，便于有界审计；两提交皆 plumbing 私有 index、零同事 WIP 夹带。
 
+> **BATCH-120 交叉引用（长尾窗口，`6aac5d617`）**：上表「S22 基线 771」实测环境已含
+> 本窗口 BATCH-120（S15/S17 线回访：`?|` text[] cast / jsonb_agg ORDER BY /
+> regclass / array(subquery) 四根因，长尾 7 pass + 1 显示层 + 1 前移；自身 overlay
+> 快照口径 757/890，入主树后同事环境复跑即 771——差 14 系跨环境 runner/语料快照
+> 微差，两窗口各自台账内部自洽）。B2 桶中「`?|`/`?&` 解析」在 BATCH-120 后仅剩
+> `'{}'::text[]` 以外的残余形态（如有）。详见 `docs/audit/BATCH-120.md`。
+
