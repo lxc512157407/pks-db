@@ -50,6 +50,16 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     // 定义落 ParserError → 整句进不了 AST，列名提示注入也无从发生）。
     // 必须置于 rewrite_variadic **之后**：VARIADIC 展开会改变括号结构。
     let sql = super::rewrite_srf_alias::rewrite_srf_alias_columns(&sql);
+    // ④-f2 `?|/ ?& '…'::text[]` 数组字面量 cast（BATCH-120）：PksDialect 对
+    // text[] 的 `[` 报 No infix parser（探针实锚）→ 语句进不了 AST，
+    // df_jsonop 的 QuestionPipe 改写无从发生。转 make_array(…)（与
+    // rewrite_array_constructor 的 ARRAY[..] 形态同宿）。引号感知、未命中零扰动。
+    let sql = super::rewrite_pg_array_cast::rewrite_pg_array_cast(&sql);
+    // ④-f3 `array(<subquery>)` 构造器（BATCH-120）：sqlparser 解析成普通函数
+    // 调用 `array(..)`，DF 无同名函数 → Invalid function 'array'（json.slt:205
+    // 实锚）。窄化为纯投影 SELECT → `(select array_agg(__c) from (…) __pks_arrx(__c))`
+    // （派生表列别名免静态列名解析）；含 FROM/WHERE/… 或多列时原样放过。
+    let sql = super::rewrite_array_subquery::rewrite_array_subquery(&sql);
     // ④ GENERATED ... AS IDENTITY (opts) 括号内选项顺序归一（BATCH-99）：
     // sqlparser 的 sequence 选项解析是单遍顺序匹配，`start with 7 increment
     // by 5` 因 START 在前报 "Expected: ), found: increment"——重排为解析器

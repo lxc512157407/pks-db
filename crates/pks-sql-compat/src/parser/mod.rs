@@ -25,6 +25,8 @@ pub mod rewrite_numeric_special;
 pub mod rewrite_temporal_special;
 pub mod rewrite_variadic;
 pub mod rewrite_srf_alias;
+pub mod rewrite_pg_array_cast;
+pub mod rewrite_array_subquery;
 pub mod rewrite_mysql;
 pub mod rewrite_partition;
 pub mod rewrite_pgvector_ops;

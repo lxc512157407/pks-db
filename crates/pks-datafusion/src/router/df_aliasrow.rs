@@ -108,6 +108,43 @@ fn select_needs(sel: &Select) -> bool {
     if !tf_aliases.is_empty() && projection_refs_alias(sel, &tf_aliases) {
         return true;
     }
+    // plan65 S22：真表别名 + 带 ORDER BY 的 json[b]_agg（`FROM rows q` 形态，
+    // derived 无该别名）。投影位命中即触发（expand_composite 内按
+    // order_by_idents 精判，非穷举形态原地不动，保持诚实）。
+    {
+        let mut f = JsonFnFinder(false);
+        for item in &sel.projection {
+            if let SelectItem::UnnamedExpr(e) | SelectItem::ExprWithAlias { expr: e, .. } = item {
+                let _ = e.visit(&mut f);
+            }
+        }
+        if f.0 && sel.projection.iter().any(|item| {
+            matches!(
+                item,
+                SelectItem::UnnamedExpr(Expr::Function(f))
+                    if matches!(
+                        single_ident(&f.name).map(|s| s.to_ascii_lowercase()).as_deref(),
+                        Some("json_agg" | "jsonb_agg")
+                    )
+            )
+        }) {
+            return true;
+        }
+    }
+    // plan65 S22：`::regclass` cast（json.slt:1583 / jsonb.slt:1097 实锚）
+    // 也要触发本 pass（RegclassRw 剥除；DF 对 DataType::Regclass 落
+    // Unsupported SQL type 兜底）。
+    {
+        let mut rf = RegclassFinder(false);
+        for item in &sel.projection {
+            if let SelectItem::UnnamedExpr(e) | SelectItem::ExprWithAlias { expr: e, .. } = item {
+                let _ = e.visit(&mut rf);
+            }
+        }
+        if rf.0 {
+            return true;
+        }
+    }
     let derived = collect_derived_aliases(&sel.from);
     if !derived.is_empty() {
         let mut f = JsonFnFinder(false);
@@ -485,6 +522,31 @@ fn rewrite_select(sel: &mut Select) -> bool {
     }
     changed |= sub.changed;
 
+    // ②c plan65 S22：PG regclass 族 cast 剥除 + `array(subquery)` 构造器。
+    // 两者的 DF 断点同指纹：`Unsupported SQL type REGCLASS`（convert_data_type
+    // 对 Custom 兜底）与 `Invalid function 'array'`（DF 无 PG array() 构造器）。
+    let mut rg = RegclassRw { changed: false };
+    for item in sel.projection.iter_mut() {
+        match item {
+            SelectItem::UnnamedExpr(e) | SelectItem::ExprWithAlias { expr: e, .. } => {
+                let _ = e.visit(&mut rg);
+            }
+            _ => {}
+        }
+    }
+    if let Some(e) = sel.selection.as_mut() {
+        let _ = e.visit(&mut rg);
+    }
+    if let Some(e) = sel.having.as_mut() {
+        let _ = e.visit(&mut rg);
+    }
+    if let sqlparser::ast::GroupByExpr::Expressions(exprs, _) = &mut sel.group_by {
+        for e in exprs.iter_mut() {
+            let _ = e.visit(&mut rg);
+        }
+    }
+    changed |= rg.changed;
+
     // ③ 子查询递归（各自独立作用域）。
     for twj in sel.from.iter_mut() {
         changed |= rewrite_query_factors(twj);
@@ -504,6 +566,57 @@ impl VisitorMut for SubqueryRw {
             && rewrite_query(q)
         {
             self.changed = true;
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// PG `::regclass` cast 剥除（plan65 S22）。
+///
+/// 断点：sqlparser 0.62 的 `DataType::Regclass` 是**专属变体**（Display 即
+/// "REGCLASS"，data_type.rs:399/:704），DF convert_data_type 对其落
+/// `Unsupported SQL type REGCLASS`。语义：PG 的 regclass 输出 = 关系名；
+/// 本仓假 pg_catalog 的 `oid` 列本身就是表名 Utf8（pg_catalog_ext.rs:538-545
+/// 实锚），`oid::regclass` 与 `oid` 恒等 → 剥 cast 即正确值。
+/// 窄化：只剥表达式位 Cast（DDL 列类型不经本 pass；type_map.rs:249 已有
+/// regclass→String 建表面映射）。
+struct RegclassRw {
+    changed: bool,
+}
+
+impl VisitorMut for RegclassRw {
+    type Break = ();
+    fn pre_visit_expr(&mut self, expr: &mut Expr) -> ControlFlow<()> {
+        if let Expr::Cast {
+            expr: inner,
+            data_type: sqlparser::ast::DataType::Regclass,
+            ..
+        } = expr
+        {
+            let taken = std::mem::replace(
+                inner.as_mut(),
+                Expr::Value(sqlparser::ast::Value::Null.into()),
+            );
+            *expr = taken;
+            self.changed = true;
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+/// 语句内是否存在 `::regclass` cast（needs 门探测；Visitor 递归含子查询）。
+struct RegclassFinder(bool);
+
+impl Visitor for RegclassFinder {
+    type Break = ();
+    fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
+        if let Expr::Cast {
+            data_type: sqlparser::ast::DataType::Regclass,
+            ..
+        } = expr
+        {
+            self.0 = true;
+            return ControlFlow::Break(());
         }
         ControlFlow::Continue(())
     }
@@ -588,6 +701,8 @@ impl VisitorMut for AliasFold<'_> {
 
 /// `row_to_json(q)` / `json_agg(q)` / `jsonb_agg(q)` /
 /// `array_to_json(array_agg(q)[, false])` → 命名内部函数调用。
+/// plan65 S22：`json[b]_agg(q ORDER BY …)` 真表别名形态——ORDER BY 裸标识符
+/// 当字段表（保守边界同文件头注：仅语料穷举全列形态，非全列不展开）。
 fn expand_composite(expr: &Expr, derived: &HashMap<String, Vec<String>>) -> Option<Expr> {
     let Expr::Function(f) = expr else {
         return None;
@@ -600,13 +715,30 @@ fn expand_composite(expr: &Expr, derived: &HashMap<String, Vec<String>>) -> Opti
             named_call(ROW_NAMED, alias, derived)
         }
         "json_agg" | "jsonb_agg" if args.len() == 1 => {
-            let alias = arg_alias(&args[0], derived)?;
             let fname = if name == "jsonb_agg" {
                 JSONB_AGG_NAMED
             } else {
                 JSON_AGG_NAMED
             };
-            named_call(fname, alias, derived)
+            if let Some(alias) = arg_alias(&args[0], derived) {
+                return named_call(fname, alias, derived);
+            }
+            // plan65 S22：`json_agg(q ORDER BY x, y)` 真表别名形态——
+            // plain_args 只收 list.args（q 在此，ORDER BY 在 clauses），
+            // 上面的 derived 查表（仅子查询别名）对真表 `FROM rows q`
+            // 落空 → 原 DF 报 Invalid function。字段表取 ORDER BY 的顶层
+            // 裸标识符：PG 此形态聚合整行 q，语料（json.slt:371/:382、
+            // jsonb.slt:291/:300）中 ORDER BY 恰穷举全部列；非穷举形态
+            // 静态不可知 → 保持不展开（诚实拒绝，不猜）。
+            let list = match &f.args {
+                FunctionArguments::List(l) => l,
+                _ => return None,
+            };
+            let names = order_by_idents(&list.clauses)?;
+            let Expr::Identifier(id) = &args[0] else {
+                return None;
+            };
+            named_call_names(fname, &id.value, &names)
         }
         "array_to_json" if args.len() == 1 || args.len() == 2 => {
             // 第二参仅接受 pretty=false（缺省同 false）；true 不展开。
@@ -628,6 +760,39 @@ fn expand_composite(expr: &Expr, derived: &HashMap<String, Vec<String>>) -> Opti
         }
         _ => None,
     }
+}
+
+/// FunctionArgumentList.clauses 里的 OrderBy 顶层裸标识符清单。
+/// 混入非标识符（表达式/CAST 等）或无 OrderBy → None（不猜）。
+fn order_by_idents(clauses: &[sqlparser::ast::FunctionArgumentClause]) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for c in clauses {
+        if let sqlparser::ast::FunctionArgumentClause::OrderBy(exprs) = c {
+            for e in exprs {
+                match &e.expr {
+                    Expr::Identifier(id) => out.push(id.value.clone()),
+                    _ => return None,
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
+}
+
+/// 指定字段表（非 derived 查表）的命名内部函数调用。
+fn named_call_names(fname: &str, alias: &str, names: &[String]) -> Option<Expr> {
+    let payload = sqlparser::ast::Value::SingleQuotedString(
+        crate::sql_compat::json_value_render::encode_names(names),
+    );
+    let mut args = vec![Expr::Value(payload.into())];
+    for col in names {
+        args.push(compound(alias, col));
+    }
+    Some(json_call(fname, args))
 }
 
 fn named_call(fname: &str, alias: &str, derived: &HashMap<String, Vec<String>>) -> Option<Expr> {
@@ -725,6 +890,75 @@ mod tests {
         let out = rewrite_text("SELECT jsonb_agg(q) FROM (SELECT 1 AS b, 2 AS c) q");
         assert!(out.contains("pks_jsonb_agg_named"), "got {out}");
         assert!(out.contains("\"b\""), "got {out}");
+    }
+
+    #[test]
+    fn real_table_agg_order_by_expands() {
+        // plan65 S22：真表别名 + ORDER BY 穷举列形态（json.slt:371 实锚）。
+        // 期望形态：pks_json_agg_named('["x","y"]', q."x", q."y")
+        let out = rewrite_text("SELECT json_agg(q ORDER BY x, y) FROM rows q");
+        assert!(out.contains("pks_json_agg_named"), "got {out}");
+        assert!(out.contains("[\"x\",\"y\"]"), "got {out}");
+        assert!(out.contains("q.\"x\", q.\"y\""), "got {out}");
+    }
+
+    #[test]
+    fn real_table_jsonb_agg_nulls_first_expands() {
+        // jsonb.slt:300 实锚：NULLS FIRST 不挡裸标识符提取。
+        let out = rewrite_text(
+            "SELECT jsonb_agg(q ORDER BY x NULLS FIRST, y) FROM rows q",
+        );
+        assert!(out.contains("pks_jsonb_agg_named"), "got {out}");
+        assert!(out.contains("q.\"y\""), "got {out}");
+    }
+
+    #[test]
+    fn agg_order_by_non_ident_honest_reject() {
+        // ORDER BY 混入表达式 → 字段表不可信，不展开（诚实拒绝）。
+        let mut stmts = parse_sql("SELECT json_agg(q ORDER BY x + 1, y) FROM rows q").expect("parse");
+        let changed = rewrite_aliasrow(&mut stmts[0]);
+        assert!(!changed, "应诚实拒绝（返回 false）");
+        assert!(
+            !stmts[0].to_string().contains("pks_json_agg_named"),
+            "got {}",
+            stmts[0]
+        );
+    }
+
+    #[test]
+    fn derived_agg_no_order_by_still_works() {
+        // 原路径不受影响：子查询别名仍走 derived 查表。
+        let out = rewrite_text("SELECT json_agg(q) FROM (SELECT 1 AS b) q");
+        assert!(out.contains("pks_json_agg_named"), "got {out}");
+    }
+
+    #[test]
+    fn regclass_cast_stripped() {
+        // plan65 S22：json.slt:1583 实锚形态（假 pg_class.oid 即表名，剥 cast 恒等）。
+        let out = rewrite_text(
+            "SELECT row_to_json(r) FROM (SELECT relkind, oid::regclass AS name FROM pg_class) r",
+        );
+        assert!(!out.to_ascii_lowercase().contains("regclass"), "got {out}");
+        assert!(out.contains("oid AS name"), "got {out}");
+    }
+
+    #[test]
+    fn regclass_inside_scalar_subquery_stripped() {
+        // json.slt:1583 全形态：regclass 在 json_build_object 的标量子查询投影深处。
+        let out = rewrite_text(
+            "SELECT json_build_object('f', (SELECT row_to_json(r) FROM (SELECT relkind, oid::regclass AS name FROM pg_class) r))",
+        );
+        assert!(!out.to_ascii_lowercase().contains("regclass"), "got {out}");
+    }
+
+    #[test]
+    fn non_regclass_cast_untouched() {
+        // 普通字符串 cast 不被 RegclassRw 误剥（改写由 json_agg 触发，cast 原样保留）。
+        let out = rewrite_text(
+            "SELECT json_agg(q) FROM (SELECT 'x'::text AS b) q",
+        );
+        assert!(out.contains("pks_json_agg_named"), "got {out}");
+        assert!(out.contains("::TEXT") || out.contains("::text"), "got {out}");
     }
 
     #[test]

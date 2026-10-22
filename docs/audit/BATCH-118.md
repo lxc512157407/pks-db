@@ -104,6 +104,11 @@ sqlparser 的 `TableAlias` 只收列名标识符、不收类型 → `AS (` 落
 
 ### C. 长尾单项（合计 ~15 条）
 
+> **2026-10-23 回访（BATCH-120）**：本表 S17 挂账经 S18–S21 消费后剩余项已由
+> `docs/audit/BATCH-120.md` 清偿（`?|`/`?&` 2、jsonb_agg ORDER BY 4、REGCLASS 2、
+> array(subquery) 1 → 7 pass + 1 显示层 + 1 前移，水位 757/890）。下表为 S17
+> 时点原貌，保留供追溯；现行挂账以 BATCH-120 §三 为准。
+
 | 指纹 | 条数 |
 |---|---|
 | `?|`/`?&` 右参为 `'{}'::text[]`（SELECT-list 位置解析失败） | 2 |
