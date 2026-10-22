@@ -288,7 +288,27 @@ def parse_expected(out_path: Path) -> dict[str, tuple[bool, list[str] | None]]:
                 while j < n:
                     l = lines[j]
                     if not l.strip():
-                        break  # 空行 = 块结束
+                        # 空行：psql 对齐格式下，单列空值/NULL 渲染为整行空白。
+                        # sqllogictest 0.29 parser（parser.rs:1143 parse_multiple_result）
+                        # 把「单行空白」当作空值数据行、「双行空白」才是结果块终止。
+                        # 原 `break` 会把空值行及其后同结果块的数据行整段丢弃
+                        # （plan65 S22 复盘：json 家族 354 条语句期望结果被截断，
+                        # 净丢失 ~433 行）。修正：向前看下一个非空行判定——
+                        #  - 紧跟下条语句回显（分号结尾）或 ERROR: → 真终止（结果块与
+                        #    下条语句之间的间隔空行），break 不追加；
+                        #  - 否则（紧跟数据行或 (N rows) 页脚）→ 空行是单列空值数据行，
+                        #    保留为空值行继续解析，不再丢弃其后数据行。
+                        k = j + 1
+                        while k < n and not lines[k].strip():
+                            k += 1
+                        if k >= n:
+                            break
+                        nxt = lines[k]
+                        if nxt.startswith("ERROR:") or nxt.rstrip().endswith(";"):
+                            break
+                        rows.append("")  # 单列空值数据行（空字符串）
+                        j = k
+                        continue
                     if ROWCOUNT_RE.match(l.strip()):
                         j += 1
                         continue
