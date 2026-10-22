@@ -120,9 +120,51 @@ fn json_scalar_to_text(v: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// 命中子值的输出口径（plan65 S20）：`raw` = json 型切源文本原文（PG byte-span
+/// 语义），切不到（文本与解析形态不一致）退回既有渲染；`as_text` = `->>`/`#>>`
+/// 文本口径（字符串标量去引号）。
+#[cfg(feature = "datafusion-integration")]
+fn sub_out(
+    json: &str,
+    seg: PathSeg,
+    v: &serde_json::Value,
+    raw: bool,
+    as_text: bool,
+) -> Result<ScalarValue, DataFusionError> {
+    if raw {
+        if let Some(s) = raw_path_span(json, std::slice::from_ref(&seg)) {
+            return Ok(ScalarValue::Utf8(if as_text {
+                raw_span_to_text(s)
+            } else {
+                Some(s.to_string())
+            }));
+        }
+    }
+    Ok(ScalarValue::Utf8(if as_text {
+        json_scalar_to_text(v)
+    } else {
+        Some(render_value_pg(v))
+    }))
+}
+
 /// `json_get`（`->`）：对象取字段 / 数组按下标取元素，返回 JSON 文本（Utf8）。
 #[cfg(feature = "datafusion-integration")]
 pub fn json_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    json_get_common(args, false, false)
+}
+/// `json_get_raw`（plan65 S20：json 型 `->` 出口，源文本原文口径）。
+#[cfg(feature = "datafusion-integration")]
+pub fn json_get_raw_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    json_get_common(args, true, false)
+}
+
+/// `->` 主件：`raw` = json 型切源文本，`as_text` = `->>` 文本口径。
+#[cfg(feature = "datafusion-integration")]
+fn json_get_common(
+    args: &[ScalarValue],
+    raw: bool,
+    as_text: bool,
+) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 2 {
         return Err(exec_error(
             "json_get requires exactly 2 arguments".to_string(),
@@ -143,7 +185,7 @@ pub fn json_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErro
         ScalarValue::Utf8(Some(key)) => {
             if let serde_json::Value::Object(map) = &value {
                 match map.get(key) {
-                    Some(v) => Ok(ScalarValue::Utf8(Some(render_value_pg(v)))),
+                    Some(v) => sub_out(json, PathSeg::Key(key.clone()), v, raw, as_text),
                     None => Ok(ScalarValue::Utf8(None)),
                 }
             } else {
@@ -167,7 +209,7 @@ pub fn json_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErro
             if let serde_json::Value::Array(arr) = &value {
                 if idx < arr.len() {
                     let v = &arr[idx];
-                    Ok(ScalarValue::Utf8(Some(render_value_pg(v))))
+                    sub_out(json, PathSeg::Index(idx as i64), v, raw, as_text)
                 } else {
                     Ok(ScalarValue::Utf8(None))
                 }
@@ -188,67 +230,20 @@ pub fn json_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErro
 /// `json_get_text`（`->>`）：同 `json_get` 但标量转 text 口径。
 #[cfg(feature = "datafusion-integration")]
 pub fn json_get_text_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
-    if args.len() != 2 {
-        return Err(exec_error(
-            "json_get_text requires exactly 2 arguments".to_string(),
-        ));
-    }
-    let ScalarValue::Utf8(json) = &args[0] else {
-        return Err(exec_error(
-            "json_get_text first argument must be Utf8 (JSON text)".to_string(),
-        ));
-    };
-    let Some(json) = json else {
-        return Ok(ScalarValue::Utf8(None));
-    };
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
-        return Ok(ScalarValue::Utf8(None));
-    };
-    let sub: Option<&serde_json::Value> = match &args[1] {
-        ScalarValue::Utf8(Some(key)) => {
-            if let serde_json::Value::Object(map) = &value {
-                map.get(key)
-            } else {
-                None
-            }
-        }
-        ScalarValue::Int64(Some(idx)) => {
-            let idx = *idx;
-            // 批 G：负下标从尾数（与 json_get 同口径）。
-            let idx = if idx < 0 {
-                match arr_len_of(&value) {
-                    Some(len) if idx.unsigned_abs() as usize <= len => {
-                        len - idx.unsigned_abs() as usize
-                    }
-                    _ => None::<usize>.unwrap_or(usize::MAX),
-                }
-            } else {
-                idx as usize
-            };
-            if let serde_json::Value::Array(arr) = &value {
-                arr.get(idx)
-            } else {
-                None
-            }
-        }
-        // plan65 S9：NULL 下标 → SQL NULL（同 json_get）。
-        ScalarValue::Null | ScalarValue::Utf8(None) | ScalarValue::Int64(None) => None,
-        _ => {
-            return Err(exec_error(
-                "json_get_text second argument must be Utf8 key or Int64 index".to_string(),
-            ));
-        }
-    };
-    match sub {
-        Some(v) => Ok(ScalarValue::Utf8(json_scalar_to_text(v))),
-        None => Ok(ScalarValue::Utf8(None)),
-    }
+    json_get_common(args, false, true)
+}
+
+/// `json_get_text_raw`（plan65 S20：json 型 `->>` 出口，源文本原文口径；
+/// 字符串标量仍去引号——PG `->>` 恒去引号，json.slt:482 `[1,2,3]` 实锚）。
+#[cfg(feature = "datafusion-integration")]
+pub fn json_get_text_raw_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    json_get_common(args, true, true)
 }
 
 /// JSON 路径段：对象键或数组下标。
 #[cfg(feature = "datafusion-integration")]
 #[derive(Debug, Clone)]
-enum PathSeg {
+pub(crate) enum PathSeg {
     Key(String),
     Index(i64),
 }
@@ -305,6 +300,206 @@ fn navigate<'a>(mut cur: &'a serde_json::Value, segs: &[PathSeg]) -> Option<&'a 
     Some(cur)
 }
 
+// ═════════ plan65 S20：json 型 byte-span 原文切片 ═════════
+//
+// PG `json`（非 b）不解析成结构、只校验语法，值形态 = **源文本的字节跨度**；
+// 取子值返回的是那段原文（`'{"a": {"b":{"c": "foo"}}}'::json #> '{a}'` →
+// `{"b":{"c": "foo"}}`，json.slt:814 实锚——键间空格是源文本的一部分）。
+// serde `Value` 无 span，两条既有口径都会改空格：紧凑渲染丢空格（:789/:825
+// 残余）、jsonb 归一渲染加空格（:774/:871/:876/:894 残余）。故此处自己做
+// 一遍配平扫描，命中路径直接切源文本。
+
+/// 跳过 ASCII 空白，返回首个非空白字节下标。
+#[cfg(feature = "datafusion-integration")]
+fn skip_ws(src: &[u8], mut i: usize) -> Option<usize> {
+    while i < src.len() {
+        if !src[i].is_ascii_whitespace() {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 从 `start`（值首字节）扫描一个完整 JSON 值，返回结束下标（不含）。
+/// 字符串内 `\\` 吃掉后继字节；容器按深度配平；标量到 `,`/`]`/`}`/空白为止。
+/// 语法非法 → None（调用方退回既有渲染，不假装切片成功）。
+#[cfg(feature = "datafusion-integration")]
+fn value_end(src: &[u8], start: usize) -> Option<usize> {
+    match *src.get(start)? {
+        b'"' => {
+            let mut i = start + 1;
+            while i < src.len() {
+                match src[i] {
+                    b'\\' => i += 2,
+                    b'"' => return Some(i + 1),
+                    _ => i += 1,
+                }
+            }
+            None
+        }
+        open @ (b'{' | b'[') => {
+            let close = if open == b'{' { b'}' } else { b']' };
+            let (mut depth, mut i, mut in_str) = (0usize, start, false);
+            while i < src.len() {
+                let b = src[i];
+                if in_str {
+                    match b {
+                        b'\\' => i += 1,
+                        b'"' => in_str = false,
+                        _ => {}
+                    }
+                } else {
+                    match b {
+                        b'"' => in_str = true,
+                        x if x == open => depth += 1,
+                        x if x == close => {
+                            depth -= 1;
+                            if depth == 0 {
+                                return Some(i + 1);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                i += 1;
+            }
+            None
+        }
+        _ => {
+            let mut i = start;
+            while i < src.len() {
+                let b = src[i];
+                if b == b',' || b == b']' || b == b'}' || b.is_ascii_whitespace() {
+                    return Some(i);
+                }
+                i += 1;
+            }
+            Some(i)
+        }
+    }
+}
+
+/// 对象成员值跨度：从 `from`（`{` 之后）按键名逐个匹配。键比对用解码文本
+/// （`"a\"b"` 能匹配路径里的 `a"b`）——解码复用 serde，不手写转义表。
+#[cfg(feature = "datafusion-integration")]
+fn obj_member_span(src: &[u8], key: &str, from: usize) -> Option<(usize, usize)> {
+    let mut i = from;
+    loop {
+        let k0 = skip_ws(src, i)?;
+        if src.get(k0) == Some(&b'}') || src.get(k0) != Some(&b'"') {
+            return None;
+        }
+        let k1 = value_end(src, k0)?;
+        let colon = skip_ws(src, k1)?;
+        if src.get(colon) != Some(&b':') {
+            return None;
+        }
+        let v0 = skip_ws(src, colon + 1)?;
+        let v1 = value_end(src, v0)?;
+        if serde_json::from_slice::<String>(&src[k0..k1]).ok().as_deref() == Some(key) {
+            return Some((v0, v1));
+        }
+        let comma = skip_ws(src, v1)?;
+        if src.get(comma) != Some(&b',') {
+            return None;
+        }
+        i = comma + 1;
+    }
+}
+
+/// 数组全部元素跨度（`[` 之后起扫，`]` 收口）。
+#[cfg(feature = "datafusion-integration")]
+fn arr_element_spans(src: &[u8], from: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut i = from;
+    loop {
+        let Some(v0) = skip_ws(src, i) else { return out };
+        if src.get(v0) == Some(&b']') {
+            return out;
+        }
+        let Some(v1) = value_end(src, v0) else { return out };
+        out.push((v0, v1));
+        let Some(sep) = skip_ws(src, v1) else { return out };
+        if src.get(sep) != Some(&b',') {
+            return out;
+        }
+        i = sep + 1;
+    }
+}
+
+/// 数组按下标取元素跨度；负下标从尾数（与 `navigate` 同口径）。
+#[cfg(feature = "datafusion-integration")]
+fn arr_element_span(src: &[u8], from: usize, idx: i64) -> Option<(usize, usize)> {
+    let all = arr_element_spans(src, from);
+    let i = if idx < 0 { all.len() as i64 + idx } else { idx };
+    if i < 0 {
+        return None;
+    }
+    all.into_iter().nth(i as usize)
+}
+
+/// 数组源文本 → 逐元素**原文**切片（非数组 / 配平失败 → 空表）。
+/// plan65 S21：`json[]` / 复合数组列的元素级 byte-span 口径需要按下标取
+/// 每个元素的源文本，再交给渲染层按元素类型出文本。
+#[cfg(feature = "datafusion-integration")]
+pub(crate) fn arr_element_slices(src: &str) -> Vec<&str> {
+    let b = src.as_bytes();
+    let Some(open) = skip_ws(b, 0) else {
+        return Vec::new();
+    };
+    if b.get(open) != Some(&b'[') {
+        return Vec::new();
+    }
+    arr_element_spans(b, open + 1)
+        .into_iter()
+        .filter_map(|(a, e)| src.get(a..e))
+        .collect()
+}
+
+/// 按路径把源文本切成子值原文；`segs` 空 = 整份文档（trim 掉外围空白）。
+/// 定位失败 → None（调用方按 SQL NULL / 既有渲染兜底）。
+#[cfg(feature = "datafusion-integration")]
+pub(crate) fn raw_path_span<'a>(src: &'a str, segs: &[PathSeg]) -> Option<&'a str> {
+    let b = src.as_bytes();
+    let (mut start, mut end) = (skip_ws(b, 0)?, {
+        let mut e = b.len();
+        while e > skip_ws(b, 0)? && b[e - 1].is_ascii_whitespace() {
+            e -= 1;
+        }
+        e
+    });
+    for seg in segs {
+        let span = match (*b.get(start)?, seg) {
+            (b'{', PathSeg::Key(k)) => obj_member_span(b, k, start + 1),
+            (b'{', PathSeg::Index(i)) => obj_member_span(b, &i.to_string(), start + 1),
+            (b'[', PathSeg::Key(k)) => {
+                k.parse::<i64>().ok().and_then(|i| arr_element_span(b, start + 1, i))
+            }
+            (b'[', PathSeg::Index(i)) => arr_element_span(b, start + 1, *i),
+            _ => None,
+        }?;
+        start = span.0;
+        end = span.1;
+    }
+    src.get(start..end)
+}
+
+/// 子值原文 → PG `#>>`/`->>` 文本口径：字符串标量去引号还原，容器与其余
+/// 标量原样（json 型不重渲染）。去引号复用 serde。
+#[cfg(feature = "datafusion-integration")]
+fn raw_span_to_text(s: &str) -> Option<String> {
+    // PG 的 `->>`/`#>>` 对 JSON null 出口是 SQL NULL，不是文本 `null`
+    // （`json_extract_path_text(…, 'f4','f5')` is null → t，json.slt:735 实锚）。
+    if s.trim() == "null" {
+        return None;
+    }
+    if s.starts_with('"') {
+        return Some(serde_json::from_str::<String>(s).unwrap_or_else(|_| s.to_string()));
+    }
+    Some(s.to_string())
+}
+
 /// `json_path_get`（`#>`）：按路径取子对象，返回 JSON 文本（Utf8）。
 #[cfg(feature = "datafusion-integration")]
 pub fn json_path_get_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
@@ -343,17 +538,40 @@ pub fn json_path_get_raw_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataF
     };
     let segs = parse_path(path);
     match navigate(&value, &segs) {
+        // plan65 S20：命中即切源文本原文（PG json byte-span 口径）；切片失败
+        // （形态与解析不一致的极端文本）才退回紧凑 serde 渲染。
         Some(v) => Ok(ScalarValue::Utf8(Some(
-            serde_json::to_string(v).unwrap_or_default(),
+            raw_path_span(json, &segs)
+                .map(str::to_string)
+                .unwrap_or_else(|| serde_json::to_string(v).unwrap_or_default()),
         ))),
         None => Ok(ScalarValue::Utf8(None)),
     }
 }
 
-/// `json_path_get_text_raw`（批 L：json 型 `#>>` 出口，text 口径同主件）。
+/// `json_path_get_text_raw`（批 L：json 型 `#>>` 出口）。
+/// plan65 S20：text 口径 = 切片原文 + 字符串标量去引号（PG 对容器不做
+/// 重渲染，`'[1,2,3]'::json #>> '{}'` → `[1,2,3]`，json.slt:876 实锚）；
+/// 主件（jsonb 归一渲染）口径会加成 `[1, 2, 3]`，不再复用。
 #[cfg(feature = "datafusion-integration")]
 pub fn json_path_get_text_raw_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
-    json_path_get_text_impl(args)
+    let ScalarValue::Utf8(Some(json)) = &args[0] else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let ScalarValue::Utf8(Some(path)) = &args[1] else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Ok(ScalarValue::Utf8(None));
+    };
+    let segs = parse_path(path);
+    match navigate(&value, &segs) {
+        Some(v) => Ok(ScalarValue::Utf8(match raw_path_span(json, &segs) {
+            Some(s) => raw_span_to_text(s),
+            None => json_scalar_to_text(v),
+        })),
+        None => Ok(ScalarValue::Utf8(None)),
+    }
 }
 
 /// `json_path_get_text`（`#>>`）：同 `json_path_get` 但转 text 口径。
@@ -1054,6 +1272,38 @@ pub fn json_get_text_udf() -> ScalarUDF {
     ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
         "json_get_text",
         json_get_text_impl,
+        Signature::one_of(
+            vec![
+                TypeSignature::Exact(vec![DataType::Utf8, DataType::Utf8]),
+                TypeSignature::Exact(vec![DataType::Utf8, DataType::Int64]),
+            ],
+            Volatility::Immutable,
+        ),
+    ))
+}
+
+// plan65 S20：`->`/`->>` 的 json 型出口（df_jsonop 按 `left_is_json_typed`
+// 分叉，与 `#>`/`#>>` 的 json_path_get_raw 同族先例）。
+#[cfg(feature = "datafusion-integration")]
+pub fn json_get_raw_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+        "json_get_raw",
+        json_get_raw_impl,
+        Signature::one_of(
+            vec![
+                TypeSignature::Exact(vec![DataType::Utf8, DataType::Utf8]),
+                TypeSignature::Exact(vec![DataType::Utf8, DataType::Int64]),
+            ],
+            Volatility::Immutable,
+        ),
+    ))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn json_get_text_raw_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+        "json_get_text_raw",
+        json_get_text_raw_impl,
         Signature::one_of(
             vec![
                 TypeSignature::Exact(vec![DataType::Utf8, DataType::Utf8]),
@@ -2401,16 +2651,32 @@ fn delete_at_path(
 /// 段是裸键或 `0::text` 数字文本（负数从尾数，与 `->` 同口径）。
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_extract_path_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
-    extract_path_impl(args, false)
+    extract_path_impl(args, false, false)
 }
 
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_extract_path_text_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
-    extract_path_impl(args, true)
+    extract_path_impl(args, true, false)
+}
+
+// plan65 S20：json 名独立出口（此前由 `with_aliases` 挂同一实现，json 型
+// 也吃 jsonb 归一渲染）。
+#[cfg(feature = "datafusion-integration")]
+pub fn json_extract_path_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    extract_path_impl(args, false, true)
 }
 
 #[cfg(feature = "datafusion-integration")]
-fn extract_path_impl(args: &[ScalarValue], as_text: bool) -> Result<ScalarValue, DataFusionError> {
+pub fn json_extract_path_text_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    extract_path_impl(args, true, true)
+}
+
+#[cfg(feature = "datafusion-integration")]
+fn extract_path_impl(
+    args: &[ScalarValue],
+    as_text: bool,
+    raw: bool,
+) -> Result<ScalarValue, DataFusionError> {
     if args.is_empty() {
         return Err(exec_error(
             "extract_path requires at least 1 argument".to_string(),
@@ -2440,8 +2706,24 @@ fn extract_path_impl(args: &[ScalarValue], as_text: bool) -> Result<ScalarValue,
         })
         .collect();
     match navigate(&v, &segs) {
-        Some(x) if as_text => Ok(ScalarValue::Utf8(json_scalar_to_text(x))),
-        Some(x) => Ok(ScalarValue::Utf8(Some(render_value_pg(x)))),
+        Some(x) => {
+            // plan65 S20：json 名出口切源文本原文（`json_extract_path('{"f2":
+            // {"f3":1},…}','f2')` → `{"f3":1}`，json.slt:694 实锚）。
+            if raw {
+                if let Some(s) = raw_path_span(json, &segs) {
+                    return Ok(ScalarValue::Utf8(if as_text {
+                        raw_span_to_text(s)
+                    } else {
+                        Some(s.to_string())
+                    }));
+                }
+            }
+            if as_text {
+                Ok(ScalarValue::Utf8(json_scalar_to_text(x)))
+            } else {
+                Ok(ScalarValue::Utf8(Some(render_value_pg(x))))
+            }
+        }
         None => Ok(ScalarValue::Utf8(None)),
     }
 }
@@ -2561,6 +2843,26 @@ pub fn jsonb_extract_path_text_udf() -> ScalarUDF {
     ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
         "jsonb_extract_path_text",
         jsonb_extract_path_text_impl,
+        Signature::variadic_any(Volatility::Immutable),
+    ))
+}
+
+/// `json_extract_path` UDF（plan65 S20：json 型原文口径，独立注册）。
+#[cfg(feature = "datafusion-integration")]
+pub fn json_extract_path_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+        "json_extract_path",
+        json_extract_path_impl,
+        Signature::variadic_any(Volatility::Immutable),
+    ))
+}
+
+/// `json_extract_path_text` UDF（同上，text 口径）。
+#[cfg(feature = "datafusion-integration")]
+pub fn json_extract_path_text_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+        "json_extract_path_text",
+        json_extract_path_text_impl,
         Signature::variadic_any(Volatility::Immutable),
     ))
 }
@@ -3327,21 +3629,52 @@ fn csv_quote(s: &str) -> String {
     }
 }
 
-/// array_elements 族行产出：单列元素（_text 走 `->>` 口径）。
+/// array_elements 族行产出：单列元素（`as_text` 走 `->>` 口径，`raw` = json 型
+/// 元素取源文本原文跨度——PG byte-span，plan65 S20）。
 #[cfg(feature = "datafusion-integration")]
-pub fn jsonb_array_elements_rows(json: &str, as_text: bool) -> Result<Vec<String>, String> {
+pub fn jsonb_array_elements_rows(
+    json: &str,
+    as_text: bool,
+    raw: bool,
+) -> Result<Vec<String>, String> {
     let v: serde_json::Value = serde_json::from_str(json)
         .map_err(|e| format!("invalid input syntax for type json: {e}"))?;
-    let serde_json::Value::Array(items) = v else {
+    let serde_json::Value::Array(items) = &v else {
         return Err("cannot call jsonb_array_elements on a non-array".to_string());
     };
+    // 跨度表按解析元素序位对齐；跨度数与元素数不符（异常文本）时该元素退回
+    // 既有渲染，不假装切片成功。
+    let spans: Vec<Option<&str>> = match (raw, skip_ws(json.as_bytes(), 0)) {
+        (true, Some(open)) if json.as_bytes().get(open) == Some(&b'[') => {
+            let all = arr_element_spans(json.as_bytes(), open + 1);
+            items
+                .iter()
+                .enumerate()
+                .map(|(i, _)| all.get(i).and_then(|(a, e)| json.get(*a..*e)))
+                .collect()
+        }
+        _ => vec![None; items.len()],
+    };
     Ok(items
-        .into_iter()
-        .map(|x| {
-            if as_text {
-                json_scalar_to_text(&x).unwrap_or_default()
-            } else {
-                crate::jsonpath_functions::render_pg_jsonb(&x)
+        .iter()
+        .zip(spans)
+        .map(|(x, s)| match s {
+            Some(s) => {
+                if as_text {
+                    // JSON null 元素在 PG 侧是 SQL NULL；本函数产 Vec<String>
+                    // （recordset 族还要把元素当文档再解析），NULL 口径留给
+                    // 语料空行截断修复后再验（json.slt:971 期望块被截）。
+                    raw_span_to_text(s).unwrap_or_default()
+                } else {
+                    s.to_string()
+                }
+            }
+            None => {
+                if as_text {
+                    json_scalar_to_text(x).unwrap_or_default()
+                } else {
+                    crate::jsonpath_functions::render_pg_jsonb(x)
+                }
             }
         })
         .collect())
@@ -3414,10 +3747,13 @@ mod json_udtf_impl {
         Option<Vec<ColSpec>>,
         Option<Vec<serde_json::Value>>,
     )> {
-        let mut out = String::new();
         let mut cols: Option<Vec<String>> = None;
         let mut typed: Option<Vec<ColSpec>> = None;
         let mut defaults: Option<Vec<serde_json::Value>> = None;
+        // plan65 S19：PG 实参位次固定 `(base, json)`——基行只可能是**首参**，
+        // 文档恒在其后。recordset 族文档本身是对象数组（`'[{"a":1}]'`）、
+        // 数组展开族是单参数组，故「`[` 开头即基行」不成立，须按位次判。
+        let mut texts: Vec<String> = Vec::new();
         for e in args.exprs() {
             let Expr::Literal(sv, _) = e else {
                 return Err(exec_error(
@@ -3440,18 +3776,8 @@ mod json_udtf_impl {
                                 .map(|c| c.to_string())
                                 .collect(),
                         );
-                    } else if looks_like_base_row_text(s) {
-                        // plan65 S17：基行折成的 JSON 数组文本（`row('x',3,…)`
-                        // 全字面量常量折叠，批 K 口径）——PG 语义 base 行供
-                        // 缺省；真正的 JSON 文档取**后续**实参。
-                        defaults = serde_json::from_str::<serde_json::Value>(s).ok().and_then(
-                            |v| match v {
-                                serde_json::Value::Array(items) => Some(items),
-                                _ => None,
-                            },
-                        );
-                    } else if out.is_empty() {
-                        out = s.clone();
+                    } else {
+                        texts.push(s.clone());
                     }
                 }
                 datafusion::scalar::ScalarValue::Null => {}
@@ -3481,6 +3807,13 @@ mod json_udtf_impl {
                 _ => {}
             }
         }
+        // 位次分流：`(基行数组文本, 文档)` 才是基行；单参形态一律当文档。
+        let out = if texts.len() >= 2 && looks_like_base_row_text(&texts[0]) {
+            defaults = defaults.or_else(|| base_row_defaults(&texts[0]));
+            texts[1].clone()
+        } else {
+            texts.last().cloned().unwrap_or_default()
+        };
         if out.is_empty() {
             return Err(exec_error(
                 "table function requires a json text argument".to_string(),
@@ -3489,9 +3822,62 @@ mod json_udtf_impl {
         Ok((out, cols, typed, defaults))
     }
 
-    /// plan65 S17：基行文本判定——`row(…)` 常量折叠产物是 JSON **数组**
-    /// 文本（`["x",3,"2012-12-31 15:30:56"]`），而 record 族的 JSON 文档
-    /// 恒为对象（PG populate/to_record 只收对象）。以此区分二者。
+    /// plan65 S19：基行数组文本 → 缺省值表（非数组/不可解 → None）。
+    fn base_row_defaults(s: &str) -> Option<Vec<serde_json::Value>> {
+        serde_json::from_str::<serde_json::Value>(s)
+            .ok()
+            .and_then(|v| match v {
+                serde_json::Value::Array(items) => Some(items),
+                _ => None,
+            })
+    }
+
+    /// plan65 S19：JSON 缺键时按 specs 列序补基行缺省（PG populate_record
+    /// 语义；record 一行、recordset 每行同规则）。
+    ///
+    /// plan65 S21：键**给了**但列是复合类型时仍递归补漏——PG 的 populate_record
+    /// 对复合属性是带基行元组再入一层（json.slt:1348 实锚：文档 rec 只给 a/c，
+    /// `b = 3` 取自基行 `row('x',3,…)::jpop`）。
+    fn merge_defaults(
+        pairs: Vec<(String, serde_json::Value)>,
+        specs: &[ColSpec],
+        defaults: &Option<Vec<serde_json::Value>>,
+    ) -> Vec<(String, serde_json::Value)> {
+        match defaults {
+            None => pairs,
+            Some(defs) => {
+                let mut pairs = pairs;
+                for (i, spec) in specs.iter().enumerate() {
+                    let base = defs
+                        .get(i)
+                        .map(|d| crate::json_populate_render::normalize_composite_value(d, &spec.pg_type));
+                    match pairs.iter().position(|(k, _)| k == &spec.name) {
+                        Some(pos) => {
+                            if let Some(d) = &base {
+                                pairs[pos].1 = crate::json_populate_render::merge_composite_default(
+                                    &pairs[pos].1,
+                                    &spec.pg_type,
+                                    d,
+                                );
+                            }
+                        }
+                        None => {
+                            if let Some(d) = base {
+                                pairs.push((spec.name.clone(), d));
+                            }
+                        }
+                    }
+                }
+                pairs
+            }
+        }
+    }
+
+    /// plan65 S17/S19：基行文本判定——`row(…)` 常量折叠产物是 JSON **数组**
+    /// 文本（`["x",3,"2012-12-31 15:30:56"]`）。仅当它处在**首参**位次且其后
+    /// 还有文档实参时才算基行：recordset 族文档同为对象数组
+    /// （`'[{"a":1},…]'`）、数组展开族是单参数组文档，按形状判会误吞
+    /// （S19 回归根修）。
     fn looks_like_base_row_text(s: &str) -> bool {
         s.trim_start().starts_with('[')
     }
@@ -3566,9 +3952,12 @@ mod json_udtf_impl {
 
     /// plan65 S16：带类型的多列表——值按 PG 类型渲染（`render_typed`）。
     /// 输入是**原始 JSON 值**（对象对的内层 serde 值，非文本化结果）。
+    /// plan65 S20：`srcs[i]` = 第 i 行文档的源文本（json 型列按 byte-span 取
+    /// 成员原文；jsonb 面传 None，口径不变）。
     pub fn typed_cols_table(
         cols: &[ColSpec],
         rows: &[Vec<(String, serde_json::Value)>],
+        srcs: &[Option<&str>],
     ) -> Result<Arc<dyn TableProvider>> {
         let fields: Vec<Field> = cols
             .iter()
@@ -3580,10 +3969,16 @@ mod json_udtf_impl {
         for c in cols {
             let vals: Vec<Option<String>> = rows
                 .iter()
-                .map(|m| {
+                .enumerate()
+                .map(|(ri, m)| {
                     m.iter()
                         .find(|(k, _)| k == &c.name)
-                        .and_then(|(_, v)| crate::json_populate_render::render_typed(v, &c.pg_type))
+                        .and_then(|(_, v)| {
+                            let src = srcs.get(ri).copied().flatten();
+                            let raw = src
+                                .and_then(|s| super::raw_path_span(s, &[super::PathSeg::Key(c.name.clone())]));
+                            crate::json_populate_render::render_typed_src(v, &c.pg_type, raw)
+                        })
                 })
                 .collect();
             let vals: Vec<Option<&str>> = vals.iter().map(|v| v.as_deref()).collect();
@@ -3652,7 +4047,7 @@ mod json_udtf_impl {
     // S16 行为（`__pks_cols2:` 带类型提示）：值按 PG 类型渲染（int[] 族
     // JSON→PG 数组文本、json/jsonb/text 分型——json.slt:1072 实锚）。
     macro_rules! json_record_udtf {
-        ($name:ident, $col:literal) => {
+        ($name:ident, $col:literal, $raw:literal) => {
             #[derive(Debug)]
             pub struct $name;
             impl TableFunctionImpl for $name {
@@ -3662,21 +4057,16 @@ mod json_udtf_impl {
                 ) -> Result<Arc<dyn TableProvider>> {
                     let (json, cols, typed, defaults) = split_with_cols2(&args)?;
                     if let Some(specs) = typed {
-                        // plan65 S17：基行缺省合并——JSON 缺键时用 base 行值
+                        // plan65 S17/S19：基行缺省合并——JSON 缺键时用 base 行值
                         // （PG populate_record 语义；json.slt:1050 `'{}'` 基行
                         // 全缺省实锚）。defaults 按 specs 列序对齐。
-                        let mut vrows = vec![object_value_pairs(&json)];
-                        if let Some(defs) = &defaults {
-                            let row = &mut vrows[0];
-                            for (i, spec) in specs.iter().enumerate() {
-                                if !row.iter().any(|(k, _)| k == &spec.name)
-                                    && let Some(d) = defs.get(i)
-                                {
-                                    row.push((spec.name.clone(), d.clone()));
-                                }
-                            }
-                        }
-                        return typed_cols_table(&specs, &vrows);
+                        let pairs = object_value_pairs(&json);
+                        let vrows = vec![merge_defaults(pairs, &specs, &defaults)];
+                        // plan65 S20：json 名把源文本传给列渲染（成员原文切片），
+                        // jsonb 名维持归一渲染。
+                        let srcs: Vec<Option<&str>> =
+                            vec![if $raw { Some(json.as_str()) } else { None }];
+                        return typed_cols_table(&specs, &vrows, &srcs);
                     }
                     let pairs = object_pairs(&json);
                     if let Some(cols) = cols {
@@ -3690,7 +4080,7 @@ mod json_udtf_impl {
     // recordset 族：数组每元素一行。有列名/类型提示 → 每元素一行的多列表；
     // 无提示 → 沿用 S5（元素文本竖排单列）。
     macro_rules! json_recordset_udtf {
-        ($name:ident, $col:literal) => {
+        ($name:ident, $col:literal, $raw:literal) => {
             #[derive(Debug)]
             pub struct $name;
             impl TableFunctionImpl for $name {
@@ -3698,14 +4088,24 @@ mod json_udtf_impl {
                     &self,
                     args: TableFunctionArgs,
                 ) -> Result<Arc<dyn TableProvider>> {
-                    let (json, cols, typed, _defaults) = split_with_cols2(&args)?;
-                    let elems =
-                        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(&json, false)
-                            .map_err(exec_error)?;
+                    let (json, cols, typed, defaults) = split_with_cols2(&args)?;
+                    // plan65 S20：json 名取元素**原文跨度**当每行源文本（PG
+                    // json_populate_recordset 的成员原文），jsonb 名维持归一文本。
+                    let elems = crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(
+                        &json, false, $raw,
+                    )
+                    .map_err(exec_error)?;
                     if let Some(specs) = typed {
-                        let vrows: Vec<Vec<(String, serde_json::Value)>> =
-                            elems.iter().map(|e| object_value_pairs(e)).collect();
-                        return typed_cols_table(&specs, &vrows);
+                        // plan65 S19：recordset 每行同规则补基行缺省（PG
+                        // `jsonb_populate_recordset(row(…)::jbpop, '[{…}]')`
+                        // 基行对全部行生效）。
+                        let vrows: Vec<Vec<(String, serde_json::Value)>> = elems
+                            .iter()
+                            .map(|e| merge_defaults(object_value_pairs(e), &specs, &defaults))
+                            .collect();
+                        let srcs: Vec<Option<&str>> =
+                            elems.iter().map(|e| if $raw { Some(e.as_str()) } else { None }).collect();
+                        return typed_cols_table(&specs, &vrows, &srcs);
                     }
                     if let Some(cols) = cols {
                         let rows: Vec<Vec<(String, String)>> =
@@ -3718,25 +4118,41 @@ mod json_udtf_impl {
         };
     }
 
-    json_record_udtf!(JsonPopulateRecordFn, "json_populate_record");
-    json_record_udtf!(JsonbPopulateRecordFn, "jsonb_populate_record");
-    json_record_udtf!(JsonToRecordFn, "json_to_record");
-    json_record_udtf!(JsonbToRecordFn, "jsonb_to_record");
-    json_recordset_udtf!(JsonPopulateRecordsetFn, "json_populate_recordset");
-    json_recordset_udtf!(JsonbPopulateRecordsetFn, "jsonb_populate_recordset");
-    json_recordset_udtf!(JsonToRecordsetFn, "json_to_recordset");
-    json_recordset_udtf!(JsonbToRecordsetFn, "jsonb_to_recordset");
+    // 第三参 = json 型原文口径（plan65 S20）：`json_*` 名 true、`jsonb_*` 名 false。
+    json_record_udtf!(JsonPopulateRecordFn, "json_populate_record", true);
+    json_record_udtf!(JsonbPopulateRecordFn, "jsonb_populate_record", false);
+    json_record_udtf!(JsonToRecordFn, "json_to_record", true);
+    json_record_udtf!(JsonbToRecordFn, "jsonb_to_record", false);
+    json_recordset_udtf!(JsonPopulateRecordsetFn, "json_populate_recordset", true);
+    json_recordset_udtf!(
+        JsonbPopulateRecordsetFn,
+        "jsonb_populate_recordset",
+        false
+    );
+    json_recordset_udtf!(JsonToRecordsetFn, "json_to_recordset", true);
+    json_recordset_udtf!(JsonbToRecordsetFn, "jsonb_to_recordset", false);
     json_udtf!(JsonbObjectKeysFn, "jsonb_object_keys", |j: &str| {
         crate::sql_compat::jsonb_functions::jsonb_each_rows(j, true)
             .map(|r| r.into_iter().map(|(k, _)| k).collect())
     });
     json_udtf!(JsonbArrayElementsFn, "jsonb_array_elements", |j: &str| {
-        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, false)
+        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, false, false)
     });
     json_udtf!(
         JsonbArrayElementsTextFn,
         "jsonb_array_elements_text",
-        |j: &str| { crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, true) }
+        |j: &str| { crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, true, false) }
+    );
+    // plan65 S20：json 名不再复用 jsonb 构造器——PG json 元素 = 源文本原文
+    // 跨度（`json_array_elements('[1,true,[1,[2,3]],…]')` 第三元素
+    // `[1,[2,3]]`，json.slt:949 实锚；jsonb 归一渲染给 `[1, [2, 3]]`）。
+    json_udtf!(JsonArrayElementsFn, "json_array_elements", |j: &str| {
+        crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, false, true)
+    });
+    json_udtf!(
+        JsonArrayElementsTextFn,
+        "json_array_elements_text",
+        |j: &str| { crate::sql_compat::jsonb_functions::jsonb_array_elements_rows(j, true, true) }
     );
 
     /// 构造器集合（external.rs 一站式取用）。
@@ -3749,14 +4165,14 @@ mod json_udtf_impl {
             ("jsonb_object_keys", Arc::new(JsonbObjectKeysFn)),
             ("json_object_keys", Arc::new(JsonbObjectKeysFn)),
             ("jsonb_array_elements", Arc::new(JsonbArrayElementsFn)),
-            ("json_array_elements", Arc::new(JsonbArrayElementsFn)),
+            ("json_array_elements", Arc::new(JsonArrayElementsFn)),
             (
                 "jsonb_array_elements_text",
                 Arc::new(JsonbArrayElementsTextFn),
             ),
             (
                 "json_array_elements_text",
-                Arc::new(JsonbArrayElementsTextFn),
+                Arc::new(JsonArrayElementsTextFn),
             ),
             // plan65 S5：populate/to_record 族（json/jsonb 双名）
             ("json_populate_record", Arc::new(JsonPopulateRecordFn)),
@@ -3782,6 +4198,140 @@ pub fn json_each_family_udtfs() -> Vec<(
     std::sync::Arc<dyn datafusion::catalog::TableFunctionImpl>,
 )> {
     json_udtf_impl::udtfs()
+}
+
+/// plan65 S19 回归锚：数组**文档**不得被当基行吞掉。
+/// S17 的基行判定只看 `[` 形状，把 `json_array_elements('[1,2]')`（单参）与
+/// recordset 族（`'(base, [{…}])'`，文档本就是对象数组）的文档实参吃掉 →
+/// s17b 起 36 条 `table function requires a json text argument`
+/// （s16c/s17 同语料为 0）。正解 = 按 PG 实参位次判（基行只在首参且其后有文档）。
+/// 双参带类型提示的形态依赖 pks-datafusion 路由注入，以 json/jsonb.slt 台账对拍为锚。
+#[cfg(test)]
+#[cfg(feature = "datafusion-integration")]
+mod plan65_s19_array_doc_tests {
+    use super::*;
+
+    async fn first_col(sql: &str) -> Vec<Option<String>> {
+        use datafusion::arrow::array::Array as _;
+        let ctx = datafusion::prelude::SessionContext::new();
+        for (name, udtf) in json_udtf_impl::udtfs() {
+            ctx.register_udtf(name, udtf);
+        }
+        let batches = ctx.sql(sql).await.unwrap().collect().await.unwrap();
+        let mut out = Vec::new();
+        for b in &batches {
+            let c = b
+                .column(0)
+                .as_any()
+                .downcast_ref::<datafusion::arrow::array::StringArray>()
+                .expect("udtf 单列 Utf8");
+            for i in 0..b.num_rows() {
+                out.push((!c.is_null(i)).then(|| c.value(i).to_string()));
+            }
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn json_array_elements_takes_bare_array_as_document() {
+        let r = first_col("SELECT * FROM json_array_elements('[1,true,[1,2],null]')").await;
+        assert_eq!(r.len(), 4, "四元素须逐行产出: {r:?}");
+        assert_eq!(r[0].as_deref(), Some("1"));
+        // plan65 S20：json 元素 = 源文本原文跨度（`[1,2]` 非归一 `[1, 2]`）。
+        assert_eq!(r[2].as_deref(), Some("[1,2]"));
+    }
+
+    #[tokio::test]
+    async fn jsonb_array_elements_text_takes_bare_array_as_document() {
+        let r = first_col("SELECT * FROM jsonb_array_elements_text('[1,2,3]')").await;
+        assert_eq!(
+            r.iter()
+                .map(|v| v.as_deref().unwrap_or("<NULL>"))
+                .collect::<Vec<_>>(),
+            vec!["1", "2", "3"],
+            "文本化逐行产出"
+        );
+    }
+}
+
+/// plan65 S20：json 型 byte-span 原文切片（PG json 存源文本，取子值 = 那段
+/// 原文；serde 紧凑/归一两种重渲染都会改空格）。锚全部取自
+/// `corpus/pg-regress/expected/json.out` 实跑文本。
+#[cfg(feature = "datafusion-integration")]
+#[cfg(test)]
+mod plan65_s20_raw_span_tests {
+    use super::*;
+
+    fn segs(items: &[(&str, i64)]) -> Vec<PathSeg> {
+        items
+            .iter()
+            .map(|(k, i)| {
+                if k.is_empty() {
+                    PathSeg::Index(*i)
+                } else {
+                    PathSeg::Key(k.to_string())
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn inner_whitespace_survives_slice() {
+        // json.out:1129 `::json #> array['a']` → `{"b":{"c": "foo"}}`
+        let src = r#"{"a": {"b":{"c": "foo"}}}"#;
+        assert_eq!(
+            raw_path_span(src, &segs(&[("a", 0)])),
+            Some(r#"{"b":{"c": "foo"}}"#)
+        );
+        // :825 二级路径
+        assert_eq!(
+            raw_path_span(src, &segs(&[("a", 0), ("b", 0)])),
+            Some(r#"{"c": "foo"}"#)
+        );
+    }
+
+    #[test]
+    fn empty_path_is_trimmed_whole_doc() {
+        let src = r#"  {"a": {"b":{"c": "foo"}}}  "#;
+        assert_eq!(
+            raw_path_span(src, &segs(&[])),
+            Some(r#"{"a": {"b":{"c": "foo"}}}"#)
+        );
+    }
+
+    #[test]
+    fn array_indexes_positive_negative_and_missing() {
+        let src = r#"[10,20,{"k": "v"}, 40]"#;
+        assert_eq!(
+            raw_path_span(src, &segs(&[("", 2)])),
+            Some(r#"{"k": "v"}"#)
+        );
+        assert_eq!(raw_path_span(src, &segs(&[("", -1)])), Some("40"));
+        assert_eq!(raw_path_span(src, &segs(&[("", -5)])), None);
+        assert_eq!(raw_path_span(src, &segs(&[("", 9)])), None);
+    }
+
+    #[test]
+    fn string_element_dequotes_only_for_text() {
+        let src = r#"{"s": "a\"b", "n": 1}"#;
+        // `->` 保 json 文本（带引号）
+        assert_eq!(raw_path_span(src, &segs(&[("s", 0)])), Some(r#""a\"b""#));
+        // `->>`/`#>>` 文本口径去引号
+        assert_eq!(raw_span_to_text(r#""a\"b""#), Some("a\"b".to_string()));
+        assert_eq!(raw_span_to_text("1"), Some("1".to_string()));
+        // JSON null 的文本口径是 SQL NULL（json.slt:735 实锚）
+        assert_eq!(raw_span_to_text("null"), None);
+    }
+
+    #[test]
+    fn nested_same_key_takes_innermost_scope_only() {
+        // 键匹配只在当前层容器内扫描，不越过 `}` 去外层找同名键。
+        let src = r#"{"a": {"b": {"a": 1}}, "x": 2}"#;
+        assert_eq!(
+            raw_path_span(src, &segs(&[("a", 0), ("b", 0)])),
+            Some(r#"{"a": 1}"#)
+        );
+    }
 }
 
 /// `jsonb_each` 标量 UDF（SELECT 投影复合文本承载）。

@@ -234,6 +234,10 @@ impl PksSessionContext {
         ctx.register_udf(
             crate::sql_compat::jsonb_functions::json_path_get_text_raw_udf(),
         );
+        // plan65 S20：`->`/`->>` 的 json 型出口（同上双型分叉，扩展到 Arrow/
+        // LongArrow——PG json 输出 = 源文本 byte-span，非归一渲染）。
+        ctx.register_udf(crate::sql_compat::jsonb_functions::json_get_raw_udf());
+        ctx.register_udf(crate::sql_compat::jsonb_functions::json_get_text_raw_udf());
         ctx.register_udf(create_json_contains_udf().expect("json_contains_udf"));
         // plan63 批 H+：`?`/`?|`/`?&` 键存在族（`?` 操作符由 df_jsonop 改写
         // 到达；函数面 jsonb_exists/any/all 同名直收，jsonb.slt:1854-:2009）。
@@ -256,16 +260,17 @@ impl PksSessionContext {
         ctx.register_udf(
             crate::sql_compat::jsonb_functions::jsonb_contained_udf(),
         );
-        {
-            let aliased = crate::sql_compat::jsonb_functions::jsonb_extract_path_udf()
-                .with_aliases(["json_extract_path"]);
-            ctx.register_udf(aliased);
-        }
-        {
-            let aliased = crate::sql_compat::jsonb_functions::jsonb_extract_path_text_udf()
-                .with_aliases(["json_extract_path_text"]);
-            ctx.register_udf(aliased);
-        }
+        // plan65 S20：json 名不再 `with_aliases` 挂 jsonb 实现——PG json
+        // 出口是源文本 byte-span 原文，归一渲染改空格（json.slt:694/:714 锚）。
+        // jsonb 两个名字册保持原实现（jsonb.slt:1276 族 12 条）。
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_extract_path_udf(),
+        );
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_extract_path_text_udf(),
+        );
+        ctx.register_udf(crate::sql_compat::jsonb_functions::json_extract_path_udf());
+        ctx.register_udf(crate::sql_compat::jsonb_functions::json_extract_path_text_udf());
         ctx.register_udf(
             crate::sql_compat::jsonb_functions::jsonb_delete_udf(),
         );

@@ -318,6 +318,21 @@ fn record_factor_impl(alias: &Option<TableAlias>, args: &mut Vec<FunctionArg>) -
     if let Some(a) = alias {
         if !a.columns.is_empty() {
             cols = Some(a.columns.iter().map(|c| c.name.value.clone()).collect());
+            // plan65 S22：`AS x(ia _int4, out json)` 的**声明列型**也进提示——
+            // json[b]_to_record(set) 族没有复合类型名可查，列型只在别名清单里，
+            // 丢型即退回 Utf8 文本承载（json.slt:1793/1834、jsonb.slt:2113/2154
+            // 族 20 条实锚）。任一列缺型（`AS (a,b,c)` 纯名字清单）则整表不编型，
+            // 维持 S6a 的 `__pks_cols:` 名清单口径。
+            let declared: Option<Vec<(String, String)>> = a
+                .columns
+                .iter()
+                .map(|c| {
+                    c.data_type
+                        .as_ref()
+                        .map(|dt| (c.name.value.clone(), pg_type_text(dt)))
+                })
+                .collect();
+            typed = declared;
         }
     }
     if cols.is_none() {
@@ -350,14 +365,25 @@ fn record_factor_impl(alias: &Option<TableAlias>, args: &mut Vec<FunctionArg>) -
 /// plan65 S16：sqlparser DataType → PG 类型文本（复合字段表的形态域；
 /// 实现在 pks-datafusion 侧——pks-sql-compat 的 datafusion-integration
 /// feature 不含 sqlparser 依赖）。
+///
+/// plan65 S21：命中**复合类型**字段表镜像时编出 `jpop(a:text,b:int4,c:timestamp)`
+/// 形态（渲染层据此出 PG record 元组文本，见 json_populate_render
+/// `composite_fields`）；`D::Array` 的元素与 `D::Custom` 的字段都递归，
+/// 深度护栏防字段表自引用（PG 禁自引用类型，护栏针对镜像串名/异常定义）。
 fn pg_type_text(dt: &sqlparser::ast::DataType) -> String {
+    pg_type_text_depth(dt, 0)
+}
+
+const PG_TYPE_TEXT_MAX_DEPTH: usize = 4;
+
+fn pg_type_text_depth(dt: &sqlparser::ast::DataType, depth: usize) -> String {
     use sqlparser::ast::DataType as D;
     match dt {
         D::Int(_) => "int4".into(),
         D::BigInt(_) => "int8".into(),
         D::SmallInt(_) => "int2".into(),
         D::Float(_) | D::Double(_) | D::DoublePrecision | D::Real => "float8".into(),
-        D::Boolean => "bool".into(),
+        D::Boolean | D::Bool => "bool".into(),
         D::Text => "text".into(),
         D::Varchar(_) => "varchar".into(),
         D::Char(n) => match n {
@@ -376,12 +402,13 @@ fn pg_type_text(dt: &sqlparser::ast::DataType) -> String {
         D::Array(elem) => match elem {
             sqlparser::ast::ArrayElemTypeDef::SquareBracket(inner, _)
             | sqlparser::ast::ArrayElemTypeDef::AngleBracket(inner) => {
-                format!("{}[]", pg_type_text(inner))
+                format!("{}[]", pg_type_text_depth(inner, depth))
             }
             _ => "text[]".into(),
         },
         // 域类型列（js_int_array_1d 等）：先查域基型镜像（CREATE DOMAIN
-        // 落账，plan65 S16）；镜像未命中（其他库/未定义）按 Custom 名透传，
+        // 落账，plan65 S16）；再查复合字段表镜像（CREATE TYPE … AS，
+        // plan65 S21）；两者未命中（其他库/未定义）按 Custom 名透传，
         // UDTF 端按未知型兜底文本承载。
         D::Custom(name, _) => {
             let bare = name
@@ -392,10 +419,19 @@ fn pg_type_text(dt: &sqlparser::ast::DataType) -> String {
                     _ => String::new(),
                 })
                 .unwrap_or_default();
-            match super::domains::mirrored_domain_base(&bare) {
-                Some(base) => pg_type_text(&base),
-                None => bare,
+            if let Some(base) = super::domains::mirrored_domain_base(&bare) {
+                return pg_type_text_depth(&base, depth);
             }
+            if depth < PG_TYPE_TEXT_MAX_DEPTH {
+                if let Some(attrs) = super::domains::mirrored_composite_fields(&bare) {
+                    let fields: Vec<String> = attrs
+                        .into_iter()
+                        .map(|(n, dt)| format!("{}:{}", n, pg_type_text_depth(&dt, depth + 1)))
+                        .collect();
+                    return format!("{}({})", bare, fields.join(","));
+                }
+            }
+            bare
         }
         _ => "text".into(),
     }
@@ -864,6 +900,36 @@ fn json_literal_to_json_text(e: &Expr) -> String {
     }
 }
 
+/// plan65 S21：嵌套全字面量 `row(…)` 实参 → JSON 数组文本（None = 形态不吃，
+/// 外层照旧走 make_array）。基行里的复合字段靠这个折叠留住位次——否则
+/// `row(…, row('x',3,…)::jpop, …)` 整行退化成 make_array，嵌套元组在混合
+/// 类型统一中被丢成 NULL（json.slt:1346 实锚：基行 `rec.b = 3` 必须补得进
+/// 文档给的 rec 对象）。
+fn nested_row_json_text(e: &Expr) -> Option<String> {
+    let Expr::Function(f) = e else { return None };
+    if !matches!(
+        f.name.0.as_slice(),
+        [ObjectNamePart::Identifier(id)] if id.value.eq_ignore_ascii_case("row")
+    ) {
+        return None;
+    }
+    let FunctionArguments::List(list) = &f.args else {
+        return None;
+    };
+    let mut parts = Vec::with_capacity(list.args.len());
+    for a in &list.args {
+        let FunctionArg::Unnamed(FunctionArgExpr::Expr(x)) = a else {
+            return None;
+        };
+        match x {
+            Expr::Value(_) => parts.push(json_literal_to_json_text(x)),
+            Expr::Function(_) => parts.push(nested_row_json_text(x)?),
+            _ => return None,
+        }
+    }
+    Some(format!("[{}]", parts.join(",")))
+}
+
 /// 批 L：`#>` 左参是否 json 型（`'...'::json` TypedString/Cast 目标判定；
 /// jsonb 与裸列均 false → PG 渲染路径）。
 fn left_is_json_typed(e: &Expr) -> bool {
@@ -1092,8 +1158,27 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
             }
             if let Expr::BinaryOp { left, op, right } = replaced {
                 let new = match op {
-                    BinaryOperator::Arrow => json_call("json_get", vec![*left, *right]),
-                    BinaryOperator::LongArrow => json_call("json_get_text", vec![*left, *right]),
+                    // plan65 S20：`->`/`->>` 双型分叉（与下方 `#>`/`#>>` 同族
+                    // 先例）——左参 `::json` 走 raw 出口切源文本原文，jsonb/裸列
+                    // 维持归一渲染（json.slt:463/:482 `[1,2,3]` 锚）。
+                    BinaryOperator::Arrow => {
+                        let raw = left_is_json_typed(&left);
+                        json_call(
+                            if raw { "json_get_raw" } else { "json_get" },
+                            vec![*left, *right],
+                        )
+                    }
+                    BinaryOperator::LongArrow => {
+                        let raw = left_is_json_typed(&left);
+                        json_call(
+                            if raw {
+                                "json_get_text_raw"
+                            } else {
+                                "json_get_text"
+                            },
+                            vec![*left, *right],
+                        )
+                    }
                     // `#>`/`#>>`（plan63 批 G）：右侧 `array['f4','f6']` → 文本
                     // 路径字面量 `'{f4,f6}'`（json_path_get 的解析口径）；
                     // 混合 int 元素原样进段（`array['f2','1']` → `{f2,1}`）。
@@ -1315,7 +1400,7 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                         FunctionArguments::List(list) => list.args,
                         _ => vec![],
                     };
-                    let exprs: Vec<Expr> = fargs
+                    let mut exprs: Vec<Expr> = fargs
                         .into_iter()
                         .filter_map(|a| match a {
                             FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => Some(e),
@@ -1338,6 +1423,15 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                             _ => None,
                         })
                         .collect();
+                    // plan65 S21：全字面量嵌套 row 先折成文本字面量，外层才
+                    // 进得了下面的文本直折叠分支（基行复合字段的位次承载）。
+                    for e in exprs.iter_mut() {
+                        if let Some(text) = nested_row_json_text(e) {
+                            let v: sqlparser::ast::ValueWithSpan =
+                                sqlparser::ast::Value::SingleQuotedString(text).into();
+                            *e = Expr::Value(v);
+                        }
+                    }
                     if exprs.iter().all(|e| {
                         matches!(e, Expr::Value(_) | Expr::TypedString(_))
                     }) {
