@@ -209,10 +209,18 @@ async fn generate_series_ts_variant_disambiguation() {
     assert!(full_out.contains("row_count: 28"), "T 分隔符应 28 行: {full_out}");
     // timestamptz 形态同样实存
     assert_eq!(tz_st, "ok", "timestamptz 变体应通过: {tz_out}");
-    // infinity 字面量单独失败证据（T 形态起点，报错只能来自 infinity 终点）；
-    // plan64 极值字面量落地时此断言需翻转（连同边界注释）。
-    assert_eq!(inf_st, "err", "infinity 现状=失败，若翻转说明 plan64 已落地: {inf_out}");
-    assert!(inf_out.contains("infinity"), "报错应指向 infinity: {inf_out}");
+    // infinity 字面量（BATCH-115 复核翻转，2026-10-21）：plan65 S11b ±infinity
+    // 哨兵归一落地（pks-common resolve_pg_timestamptz_literal → Nanosecond 域
+    // 内侧端点 2262-04-11），起点/终点均可解析——不再 err。
+    // 形态契约：UDTF 返回 **单行 List**（row_count: 1），列表内按哨兵端点生成
+    // 2863 个元素后收束（物化上限内，无挂死）。SQL 层 LIMIT 3 只作用在行数
+    // （1 行 ≤ 3，无效果）——列表内截断属表函数物化上限的属地（挂账）。
+    assert_eq!(inf_st, "ok", "infinity 终点应可解析（哨兵归一后）: {inf_out}");
+    assert!(inf_out.contains("row_count: 1"), "UDTF 应单行 List 形态: {inf_out}");
+    assert!(
+        inf_out.contains("2863 elements"),
+        "列表内应按哨兵端点生成 2863 元素收束: {inf_out}"
+    );
 
     eprintln!(
         "PROBE2 interval_cast={iv_st} ts_cast={ts_st} ts_full={full_st}\n\

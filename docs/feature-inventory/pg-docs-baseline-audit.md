@@ -39,7 +39,7 @@ MySQL 26.10 GA。**PKS-DB 证据锚点**：源码符号/语料/`feature_matrix_p
 | # | 域 / 项 | PKS | YB | MySQL | 证据要点（PKS 侧为主） |
 |:--|:---|:--:|:--:|:--:|:---|
 | D1-1 | JOIN 全形态（含 FULL） | ✓ | ✓ | ◐ | 探针：FULL OUTER JOIN 15 行断言全过；MySQL 无 FULL JOIN（join 语法仅 LEFT/RIGHT） |
-| D1-2 | LATERAL 相关子查询 | ✗ | ✓ | ✓ | 探针：`OuterReferenceColumn ... Physical plan does not support`（DF 55 限制）；MySQL 8.0.14+ 支持 |
+| D1-2 | LATERAL 相关子查询 | ◐ | ✓ | ✓ | **2026-10-21 刷新**：`rewrite_lateral.rs`（parse_sql 接线，7/7 单测）剥 LATERAL 关键字——非相关派生表与 `LATERAL func()` SRF 形态即获解；**相关列仍 ✗**（DF 55 `OuterReferenceColumn` 物理计划限制，探针在）；MySQL 8.0.14+ 支持 |
 | D1-3 | GROUPING SETS / ROLLUP / CUBE | ○ | ✓ | ◐ | DF 原生；语料 groupingsets.slt 存在未高通过；MySQL 仅 ROLLUP（官方 GROUP BY Modifiers 页无 SETS/CUBE） |
 | D1-4 | 聚合 FILTER + 有序集聚合 | ✓ | ✓ | ✗ | ordered_set_udaf.rs + rewrite_mode_within_group.rs；MySQL 聚合页无 FILTER/percentile_cont/WITHIN GROUP |
 | D1-5 | DISTINCT ON | ✓ | ✓ | ✗ | 探针通过（DF 原生）；MySQL 无此语法 |
@@ -49,7 +49,7 @@ MySQL 26.10 GA。**PKS-DB 证据锚点**：源码符号/语料/`feature_matrix_p
 | D2-3 | JSONB（含路径查询） | ✓ | ✓ | ✓ | jsonb_functions.rs + jsonpath_functions.rs；MySQL JSON（二进制存储，无 JSONB 名） |
 | D2-4 | RANGE / MULTIRANGE | ✗ | ✓ | ✗ | 全仓无 range 类型实现（语料 rangetypes/multirangetypes.slt 存在但不通过）；MySQL 无 |
 | D2-5 | DOMAIN | ◐ | ✓ | ✗ | domains.rs + domain_type_tests.rs；domains.rs:170 自述"域级 UNIQUE/FK deferrable 等诚实忽略" |
-| D2-6 | 复合类型（CREATE TYPE AS） | ✗ | ○ | ✗ | **显式拒绝**：domains.rs:271 "CREATE TYPE ... AS (composite) is not supported" + domain_type_tests.rs `unsupported_type_shapes_are_honestly_rejected` 断言（错误须含 NOT SUPPORTED）；row 表达式/`ROW()` 比较可跑（探针 `row(1,2)=row(1,2)` 通过，语料 rowtypes.slt 在）但非复合类型 DDL；pg_input 的 composite_input 仅做字面量校验（pg_input_functions.rs:1626）；git log -S "CompositeType"/"composite type" 零命中 |
+| D2-6 | 复合类型（CREATE TYPE AS） | ◐ | ○ | ✗ | **2026-10-21 刷新**：plan65 S5/S6a 落地——`domains.rs:311 mirror_composite_type`（TypeDef::Composite 字段表镜像）+ record 族 UDTF 按列提示建多列 schema（json/jsonb 678→858 ok）；**列存储语义仍拒**（`CREATE TABLE t (c jpop)` 引擎类型映射处诚实拒绝）；row 表达式/`ROW()` 比较可跑（探针通过） |
 | D3-1 | CREATE TABLE 全选项 | ✓ | ✓ | ✓ | 临时表/LIKE/AS/IF NOT EXISTS 均有语料与实现 |
 | D3-2 | 声明式分区 | ✓ | ✓ | ✓ | rewrite_partition.rs；MySQL 原生分区 |
 | D3-3 | 表继承（INHERITS） | ✗ | ✓ | ✗ | **语法被静默接受但零语义**（探针：CREATE TABLE ... INHERITS 不报错，但子表只有自有列——`select a` 报 `column 'a' does not exist`；父表 count=1 不含子行）；建议改诚实拒绝或排期实现；YB 官方 linked |
@@ -60,7 +60,7 @@ MySQL 26.10 GA。**PKS-DB 证据锚点**：源码符号/语料/`feature_matrix_p
 | D4-2 | CHECK 约束 | ✓ | ✓ | ✓ | enforce_row_constraints 全接线；MySQL 8.0.16+ 强制 |
 | D4-3 | FK 五动作 + DEFERRABLE | ◐ | ◐ | ◐ | 五动作全 ✓（referential.rs）；DEFERRABLE 语法接受语义诚实忽略（domains.rs:170 同款）；MySQL 无 SET DEFAULT/DEFERRABLE；YB deferrable FK partial |
 | D4-4 | EXCLUSION 约束 | ✗ | ✗ | ✗ | 全仓无实现；YB 官方无文档；MySQL 无 |
-| D4-5 | 索引 AM：GIN/GiST/BRIN/SP-GiST | ✗ | ◐ | ✗ | 自研 BTreeMap 有序索引（sql_index.rs:265），无 PG 索引 AM；YB 有 GIN、无 GiST/BRIN |
+| D4-5 | 索引 AM：GIN/GiST/BRIN/SP-GiST | ◐ | ◐ | ✗ | **2026-10-21 刷新（C-1/C-2 批）**：`map_pg_index_method`（btree/hash/gin 透传、gist/spgist→fulltext 登记、brin→ZoneMap 自动、未知拒绝 4/4 单测）+ **JSON 键 GIN 倒排真实现**（`block_gin.rs:24 GinPosting` + `:56 candidate_set` 剪枝真命中，eager/lazy 双路径 + v5 块尾序列化 + `CREATE INDEX USING gin` 端到端）；GiST/SP-GiST 仅登记映射非真 AM、BRIN 走 ZoneMap 近似 |
 | D4-6 | 部分/表达式/INCLUDE/并发建索引 | ◐ | ✓ | ◐ | sql_index 的 concurrently 参数置 false（sql_index.rs:1922）；MySQL 表达式索引 ✓、部分/INCLUDE 无 |
 | D5-1 | 隔离级别 | ✓ | ✓ | ✓ | plan61 SET TRANSACTION ISOLATION LEVEL（state/mod.rs:147） |
 | D5-2 | SAVEPOINT 家族 | ✓ | ✓ | ✓ | txn_savepoint.rs 三函数 + savepoint_tests.rs（v4 实证） |
@@ -68,7 +68,7 @@ MySQL 26.10 GA。**PKS-DB 证据锚点**：源码符号/语料/`feature_matrix_p
 | D5-4 | 咨询锁 | ✓ | ○ | ✓ | external.rs pg_advisory + wire_compat_tests；MySQL GET_LOCK |
 | D5-5 | 游标（DECLARE/FETCH/CLOSE） | ✓ | ✓ | ◐ | procedural.rs 真执行（物化批次+位置推进）；MySQL 仅存储程序内游标 |
 | D5-6 | LISTEN / NOTIFY | ✓ | ○ | ✗ | plan64 收尾批 SQL LISTEN 通道注册表（router/mod.rs:107）；MySQL 无 |
-| D6-1 | PL/pgSQL | ✗ | ✓ | ✗ | 无 plpgsql 执行器（procedural.rs 是自研语句序列执行器）；**探针：CREATE FUNCTION ... LANGUAGE plpgsql 被接受登记，但 `SELECT f()` 报 `Invalid function` → 不可执行**；MySQL 存储程序非 plpgsql |
+| D6-1 | PL/pgSQL | ◐ | ✓ | ✗ | **2026-10-21 刷新（批次 D 落地）**：`procedural.rs:898 parse_plpgsql` 手写递归下降解释器（IF/LOOP/WHILE/FOR/RETURN/变量赋值），`route.rs:1086 try_dispatch_plpgsql_call` 真派发；探针断言 `neg_pl()` 返回 1（`feature_matrix_probes.rs:349`，8/8 绿）。**语义边界**：异常块/游标生命周期/动态 SQL/RAISE 部分形态未证（procedural.rs 语句级覆盖，控制流主干已通） |
 | D6-2 | CREATE FUNCTION | ✓ | ✓ | ✓ | procedural.rs：DF 透传优先，失败降级目录+SQL 体重写 |
 | D6-3 | CREATE PROCEDURE + CALL | ✓ | ✓ | ✓ | procedural.rs 逐条走完整 router 链路真执行；MySQL 存储过程 |
 | D6-4 | 触发器（行/语句/transition/INSTEAD OF） | ◐ | ◐ | ◐ | procedural.rs 行级真挂载 DML 钩子；语句级/transition/INSTEAD OF 未证；MySQL 仅行级 BEFORE/AFTER；YB 触发器变体无文档 |
@@ -103,34 +103,40 @@ MySQL 26.10 GA。**PKS-DB 证据锚点**：源码符号/语料/`feature_matrix_p
 
 | 域 | PKS | YB | MySQL |
 |:---|:--:|:--:|:--:|
-| D1 查询与 DML | 4.0 / 6 | 6.0 / 6 | 2.0 / 6 |
-| D2 数据类型 | 3.5 / 6 | 5.5 / 6 | 2.0 / 6 |
+| D1 查询与 DML | 4.5 / 6 | 6.0 / 6 | 2.0 / 6 |
+| D2 数据类型 | 4.0 / 6 | 5.5 / 6 | 2.0 / 6 |
 | D3 表与对象 DDL | 5.0 / 6 | 5.5 / 6 | 3.5 / 6 |
-| D4 约束与索引 | 3.0 / 6 | 4.0 / 6 | 3.0 / 6 |
+| D4 约束与索引 | 3.5 / 6 | 4.0 / 6 | 3.0 / 6 |
 | D5 事务与并发 | 5.5 / 6 | 4.0 / 6 | 4.5 / 6 |
-| D6 过程语言与触发器 | 2.5 / 6 | 4.5 / 6 | 2.5 / 6 |
+| D6 过程语言与触发器 | 3.0 / 6 | 4.5 / 6 | 2.5 / 6 |
 | D7 聚合/窗口/SRF | 4.5 / 6 | 6.0 / 6 | 2.5 / 6 |
 | D8 函数库 | 4.5 / 6 | 5.5 / 6 | 5.0 / 6 |
 | D9 权限与目录 | 4.0 / 6 | 5.0 / 6 | 4.0 / 6 |
 | D10 管理面 | 3.5 / 6 | 5.0 / 6 | 4.0 / 6 |
-| **总分** | **40.0 / 60 = 66.7%** | **51.0 / 60 = 85.0%** | **33.0 / 60 = 55.0%** |
+| **总分** | **42.0 / 60 = 70.0%** | **51.0 / 60 = 85.0%** | **33.0 / 60 = 55.0%** |
 
 ## 四、解读
 
 1. **16 项 vs 60 项的口径差是真实存在的**：16 项粗排 PKS 93.75%，同库
-   60 项审计 66.7%。差在抽样面——16 项是"本库刚补强的头部功能"（约束类
-   占 5/16），60 项把索引 AM、复合类型、继承、规则、事件触发器、全文检索、
-   SECURITY DEFINER、TABLESAMPLE、PL/pgSQL 等**从没进过 16 项视野的大类**
-   纳入了分母。**对外口径：以本文件 66.7% 为准；16 项 93.75% 只能作头部
-   功能粗排**（两数并读，见矩阵 §七 补注）。
-2. **PKS-DB 的真实短板（60 项里的 0 分项）**：LATERAL 相关子查询（DF 55
-   物理计划限制）、RANGE/MULTIRANGE、复合类型、表继承、EXCLUSION、PG
-   索引 AM（GIN/GiST/BRIN/SP-GiST）、PL/pgSQL、规则、事件触发器、全文检索
-   （tsvector）、SECURITY DEFINER、CREATE AGGREGATE、TABLESAMPLE。其中
-   **多数是"生态型缺口"而非"骨架型缺口"**：传统 CRUD/约束/事务/触发器/
-   存储过程/RLS/LISTEN 这些产品必用面已有真实现。补面优先级建议：
-   LATERAL（DF 限制，可改写兜底）> 全文检索 > 索引 AM（GIN 至少）>
-   PL/pgSQL（大工程，需明确战略取舍）。
+   60 项审计 70.0%（2026-10-21 刷新：A/B/C/D 四批生态落地后自 66.7% 上修，
+   LATERAL/全文检索/GIN/PL-pgSQL/复合类型五项 ✗→◐）。差在抽样面——16 项是
+   "本库刚补强的头部功能"（约束类占 5/16），60 项把索引 AM、复合类型、
+   继承、规则、事件触发器、全文检索、SECURITY DEFINER、TABLESAMPLE、
+   PL/pgSQL 等**从没进过 16 项视野的大类**纳入了分母。**对外口径：以本
+   文件 70.0% 为准；16 项 93.75% 只能作头部功能粗排**（两数并读，见矩阵
+   §七 补注）。
+2. **PKS-DB 的真实短板（60 项里的 0 分项，2026-10-21 刷新后余 9 项）**：
+   RANGE/MULTIRANGE、表继承、EXCLUSION、**真 GiST/SP-GiST/BRIN AM**（GIN
+   已落 ◐）、规则、事件触发器、SECURITY DEFINER、CREATE AGGREGATE、
+   TABLESAMPLE；另 LATERAL 的**相关列**与 PL-pgSQL 的**异常块/游标生命周期/
+   动态 SQL** 属 ◐ 深化面。多数是"生态型缺口"而非"骨架型缺口"：传统
+   CRUD/约束/事务/触发器/
+   存储过程/RLS/LISTEN 这些产品必用面已有真实现。补面优先级建议
+   （**2026-10-21 刷新**：原清单 LATERAL/全文检索/GIN/PL-pgSQL 四项已落地，
+   见 §二 行注）：
+   RANGE 类型（真空白且语料族大）> 静默三件改诚实拒绝（INHERITS/
+   TABLESAMPLE，小活高质）> 相关 LATERAL（等 DF 上游或自研改写）>
+   真 GiST/SP-GiST AM（大工程）> 规则/事件触发器（使用面窄）。
 3. **YB 85.0% 印证"PG 血统天花板"**：查询层直接 fork PG15，缺的几乎全是
    分布式代价相关（2PC/XA、索引 AM 部分、deferrable 部分）而非语法面。
 4. **MySQL 55.0%**：强在函数库/事务/权限/管理面，弱在 PG 方言面
@@ -139,11 +145,11 @@ MySQL 26.10 GA。**PKS-DB 证据锚点**：源码符号/语料/`feature_matrix_p
 5. **未证格（○）共 11 格（PKS 1 / YB 10 / MySQL 0）**：主要是 YB 特性矩阵
    页无 ✓/✗ 标记的条目（官方文档结构所致），以及 PKS 的 DF 透传项。
    这些格按 0.5 中性记分，复核时优先补直证。
-6. **静默忽略三件（质量风险，2026-10-21 二轮复核新增）**：INHERITS /
-   TABLESAMPLE / `CREATE FUNCTION ... LANGUAGE plpgsql` 三项都被语法层
-   **静默接受**但语义零实现（探针实锚：继承不继承列/行、采样 0/10/100
-   全返回 1000 行、plpgsql 函数 `Invalid function`）——不报错却给错结果/
-   不可调用，比诚实拒绝更危险。建议至少改为诚实拒绝（同 domains.rs 对
+6. **静默忽略（质量风险，2026-10-21 刷新）**：~~三件~~ **余两件**——
+   INHERITS / TABLESAMPLE 仍被语法层静默接受但零语义（探针实锚：继承不
+   继承列/行、采样 0/10/100 全返回 1000 行）；~~plpgsql 函数 Invalid
+   function~~ 已解（批次 D 解释器落地，`neg_pl()` 可执行返回 1）。不报错
+   却给错结果比诚实拒绝更危险。建议至少改为诚实拒绝（同 domains.rs 对
    复合类型/RANGE 的处理范式），排期实现另议。
 
 ## 五、复验与维护
@@ -217,10 +223,13 @@ MySQL 26.10 GA。**PKS-DB 证据锚点**：源码符号/语料/`feature_matrix_p
    四项全中的。
 3. **反向提醒（对外口径）**：60 项审计的 ✗ 只代表 PG 表面缺席，不代表能力
    缺席——BM25/ZoneMap/倒排/HNSW 在 60 项表里无法体现。对外既不能用
-   66.7% 贬低实际可用性，也不能用 16 项 93.75% 吹完备。
-4. **建议排期**：批次 A（LATERAL 改写器，含探针锚点已备）→ 批次 B（全文
-   检索 SQL 兼容层，复用 BM25）→ 批次 C（索引能力接线，按真实查询缺口排）
-   → 批次 D（PL/pgSQL 战略评估，不排期）。
+   70.0% 贬低实际可用性，也不能用 16 项 93.75% 吹完备。
+4. **批次状态（2026-10-21 刷新）**：~~批次 A（LATERAL）~~ ✅、~~批次 B（全文
+   检索 SQL 兼容层）~~ ✅、~~批次 C（索引能力接线：C-1 映射 + C-2 JSON GIN
+   倒排）~~ ✅、~~批次 D（PL/pgSQL 解释器）~~ ✅——四批全部落地（A `d737aab5c`
+   / C-2 `0aa76384d` / D procedural.rs），分数 66.7%→70.0% 即源于此。
+   深化项（相关 LATERAL / plpgsql 异常块）与剩余 ✗（RANGE/继承/EXCLUSION/
+   规则/事件触发器）按 §四.2 优先级另批。
 
 ## 八、生态型缺口落地记录（2026-10-21，批次 A/B/C/D 实施）
 

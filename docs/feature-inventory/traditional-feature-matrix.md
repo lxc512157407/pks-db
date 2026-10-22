@@ -1,4 +1,4 @@
-# 传统功能完备性矩阵（代码实证版，2026-10-20 v3）
+# 传统功能完备性矩阵（代码实证版，2026-10-21 v4）
 
 > **版本行**：v1（2026-10-19 初版）→ **v2（2026-10-19 同日勘误）**——v1 定罪的
 > 「CHECK/FK 写路径强制缺失」两项**均为误判**，写路径强制其实已于 2026-09-30
@@ -12,9 +12,22 @@
 > char-boundary panic，此前长期 skip 的文件恢复入分母）；BATCH-97 补
 > INSERT 尾部缺列 DEFAULT、DROP 标识符折叠、FK 引用名折叠与 `REFERENCES`
 > 缺省父表主键；BATCH-98 收口 `DEFAULT VALUES` 与显式 `DEFAULT` 关键字
-> （bit.slt pass 7→17）。**口径警告**：日期批全量重转后 queries
-> 6,996→5,027，v16/B94 全量数字与当前语料不可直接对拍，新口径基线待重建
-> （见 §四）。
+> （bit.slt pass 7→17）。
+> → **v4（2026-10-21）**：①**FULL OUTER JOIN 推断格转实证**（探针
+> `feature_matrix_probes.rs`：join.slt:1783 原形态 15 行硬断言全过，含
+> NULL 填充/双匹配/右单侧）；②**generate_series 行勘误**——v3 引用错位：
+> ctor.rs:220 挂账的"DuckDB 语料 226 条"是 read_* 文件系表函数的账，
+> generate_series 本体系 DF 55 内置 UDTF 且整数形态三层接线全通（parser
+> 别名改写/物化上限/短路判定）；探针实测 timestamp+interval 变体
+> **T 分隔符形态 28/28 全过**（与 PG 期望一致），真残 = 空格分隔时间戳
+> 字面量与 `infinity` 字面量的 cast 解析层（plan64 属地），非 UDTF 缺席；
+> ③**SAVEPOINT 行定性拆分**——功能本体 2026-09-30 已闭环
+> （txn_savepoint.rs 三函数 + savepoint_tests.rs），残的是语料 fixture 链，
+> v3 表述"分区表/SAVEPOINT fixture 链"易误读为功能缺失；④骨架完备度按
+> 16 项清单复算刷新（~90%→93.75% 宽口径，计分规则见 §四）；⑤新增 §七
+> 8 库开源横评（2026-10-20 官方文档核查，URL 全锚）。**口径警告**（v3
+> 遗留仍有效）：日期批全量重转后 queries 6,996→5,027，v16/B94 全量数字
+> 与当前语料不可直接对拍，新口径基线待重建（见 §四）。
 >
 > **验证方法**：每项均经**源码符号搜索（file:line）+ 提交记录 + 语料通过率**
 > 三方交叉验证，不采信旧文档描述（文档普遍滞后）。本文件即最新基准——
@@ -41,6 +54,8 @@
 | **外键参照完整性强制**（v2 勘误入表） | 子表侧：`enforce_foreign_keys`（select_core.rs:587，MATCH FULL/Simple 语义+NULL 豁免），接线 insert_main.rs:219 / insert_upsert.rs:204 / update_main.rs:170；父表侧：`referential.rs` ON DELETE/ON UPDATE 五动作（Restrict/NoAction/Cascade/SetNull/SetDefault，BFS 级联+自引用收敛），接线 delete.rs:135 / update_main.rs:174-198 | referential.rs 内嵌 8 测试（级联/SET NULL/SET DEFAULT/自引用 BFS 全覆盖）；sql_compat_integration_tests.rs:95（REFERENCES 建表+拒绝） | 2026-09-30（3e7ad0d3c）/2026-10-07（e314a9d2d）落地；**BATCH-97 补**：`REFERENCES parent` 省略列 = 引用父表主键（建表解析 + 执行期懒回退），引用表名/父键名同折叠 |
 | **PG 输入校验函数族**（v3 入表） | `math_functions/pg_input_functions.rs`：65 类型分派校验器 + `pg_input_is_valid`（标量 UDF）+ `pg_input_error_info`（4 列 SRF），注册于 context/external.rs | `corpus_pinned_tests` 199 条语料期望逐字钉住；独立探针 201 条 pass 199（99.0%）；aclitem role 存在性 2 条诚实降级（标量 UDF 无 catalog） | BATCH-95 |
 | **PG 缺省语义三件**（v3 入表） | translator/translate_dml.rs（无列清单 INSERT 尾部缺列 → 引擎 DEFAULT 层）；router_utils/folded_leaf_name（DROP TABLE 折叠）；router/route.rs + executor select_core.rs（FK 引用名折叠 + 缺省主键） | 单测 test_insert_no_columns_trailing_columns_take_defaults；探针 ins_default 1/1、comp_fk 1/1、case 6/6；foreign_key HEAD 探针 statement ok 408→527 | BATCH-97 |
+| **FULL OUTER JOIN**（v4 探针转实证） | DF 55 内核直通；pgwire handlers/skeleton.rs:211 显式处理 `JoinOperator::FullOuter` | `feature_matrix_probes.rs` full_outer_join_e2e_probe：join.slt:1783 原形态（J1 11 行+J2 9 行），15 行 = 7 匹配 + 4 左单侧 + 4 个 NULL-i 行，NULL 填充/i=2 双匹配/右单侧 (NULL,0) 全断言通过 | 2026-10-21 实测；此前 v3 横评记 1 分系推断，本行转直证 |
+| **generate_series 表函数（整数 + timestamp 变体）**（v4 勘误入表） | DF 55 内置 UDTF；整数形态三层接线：parser `__pks_tfn` 别名改写（pks-sql-compat parser/mod.rs:515）、物化行数上限（route.rs:2292）、短路判定顺序（db_api.rs:75） | `feature_matrix_probes.rs`：int8 越界带符号串 11/11（int8.slt:702 期望一致）、step=0 报错语义与 PG 一致（int8.slt:717）、timestamp+interval **T 分隔符形态 28/28**（timestamp.slt:1330 期望一致）、timestamptz 变体通；另有 nullcast 挂死根修回归（generate_series_nullcast_regression.rs） | 真残 = 字面量层两处（空格分隔时间戳 / `infinity`），见 §二 |
 
 ## 二、验证发现的真实缺口（v2 勘误：原两项"约束强制缺失"撤销，见 §五复盘）
 
@@ -50,10 +65,11 @@
 | ~~外键参照完整性强制~~ | **v2 撤销**——双侧已实现（子表 enforce_foreign_keys + 父表 referential.rs 五动作） | 无 | 已闭环 |
 | **MERGE 写路径绕过约束闸门**（v2 新登记，**当日已修**） | route.rs MERGE 四分支（Matched Update/Delete、NotMatched INSERT、NotMatchedBySource Update/Delete）原直写 storage，绕过 CHECK/FK/父表侧闸门；v2 修复：四分支接入同闸门（INSERT 走 enforce_insert_constraints 全套，Update/Delete 走 CHECK/FK/参照动作），先全批验证再写入 | 中（旁路已堵） | 已修复（merge_tests.rs 5 新测试钉死） |
 | **timestamp 时区/特殊字面量** | **部分落地（2026-10-20）**：INSERT 矫正层 + 查询侧 typed-string 改写（today/epoch/now/±infinity、月份名/Julian/紧凑、interval 渲染）；date.slt 18→60、timestamptz 0→2、time 2→4 | 中（残 asctime/时区渲染/DateStyle 会话变量） | plan64 时钟/日期批后续 |
-| **generate_series 表函数族** | ctor.rs:220 挂账（DuckDB 语料 226 条） | 中 | DuckDB 线批次 |
+| **generate_series timestamp 字面量层残项**（v4 勘误改写） | ~~v3 表述"ctor.rs:220 挂账（DuckDB 语料 226 条）"系**引用错位**：226 条是 read_* 文件系表函数的账，generate_series 本体 DF 55 内置（见 §一 v4 行）~~。真残两处均在**字面量 cast 解析层**：①空格分隔时间戳串 `'2020-01-01 00:00'`（Arrow Parser error，T 分隔符 `2020-01-01T00:00:00` 全通）；②`'infinity'`/`'-infinity'` 关键字（"timestamp must contain at least 10 characters"） | 中（timestamp.slt/timestamptz.slt 语料大量使用空格形态 + infinity 极值；T 分隔符改写器可短期兜底） | plan64 时间字面量线（同事进行中）；或独立小批做空格→T 归一化改写 |
+| **分区表 / SAVEPOINT 语料 fixture 链** | **v4 定性拆分**：SAVEPOINT **功能本体已闭环**（2026-09-30 缺口 #8：txn_savepoint.rs 三函数 execute_savepoint/rollback_to/release + savepoint_tests.rs 6 测试 + fastlane e2e，TxnWorkspace 快照/嵌套栈/ROLLBACK TO 保留检查点语义）——残的是 **foreign_key.slt 语料夹具**未搭 BEGIN 上下文（`SAVEPOINT requires BEGIN` statement err）；分区表父表缺失同属语料夹具层 | 低（statement 级，不解锁新功能） | 按 v18 基线排序 |
 | **date/time 函数族广度** | date_add/current_date 在；date_trunc 等族未扫到 | 中 | pg_catalog 批 B 连带 |
 | ~~INSERT 显式 DEFAULT 形态~~ | **v3 当日收口（BATCH-98）**：`DEFAULT VALUES` → 单元素空对象数组 `[{}]` 走引擎 DEFAULT 填充层；`VALUES (DEFAULT)` → `InsertValue::Default` 跳过该列（显式 NULL 仍落 NULL）。探针 4/4 statement + 1/1 query；bit.slt 夹具解锁 **pass 7→17** | 已闭环（残 = 表不存在的 fixture 层，见下行） | 已修复（BATCH-98） |
-| **分区表/SAVEPOINT fixture 链** | foreign_key.slt 剩余 statement err 主类：分区父表缺失、`SAVEPOINT requires BEGIN`、共享 catalog 冲突残留 | 低（statement 级，不解锁新功能） | 按 v18 基线排序 |
+| **分区表/SAVEPOINT fixture 链（合并行）** | 已拆分改写至上一行（v4） | | |
 
 ## 三、语料级语义磨平差距（功能在、边缘语义差）
 
@@ -73,27 +89,34 @@
 | int/select/strings/date | 24-36% | cast 规则 + 渲染格式 |
 | boolean/collate/float/union/json | 53-84% | 基本能打；collate.windows.win1252 挂死已由 BATCH-96 根修（不再 skip） |
 
-## 四、完备度结论（v3 基线，2026-10-20）
+## 四、完备度结论（v4 基线，2026-10-21）
 
-- **骨架完备度 ~90%**：v1 口径 ~85% 系约束强制误判拉低。通用传统功能项
-  （CRUD/JOIN/聚合/窗口/CTE/视图/序列/UPSERT/主键强制/正则/时钟基础）+
-  **约束强制全件套（CHECK/UNIQUE/FK 子表+父表/ENUM 值域）**全部有真实现；
-  剩余真缺口 = 时区深水区 + generate_series/date 函数族广度（功能面）。
+- **骨架完备度 93.75%（宽）/ 90.6%（严格）**：v4 按 16 项清单复算（清单与
+  计分规则见 §七——支持=1/部分=0.5/不支持=0）。宽口径 15/16：唯一整缺项
+  已清零——generate_series 变体实存（v4 勘误）、FULL OUTER JOIN 转直证、
+  SAVEPOINT 功能闭环（v4 拆分定性），16 项中 14 项满分 + 时区半分 +
+  generate_series 字面量残半分。严格口径差异仅在 SAVEPOINT 记半分
+  （内存工作集快照语义，无存储层子事务与行锁对拍）。v1 的 ~85% 系约束
+  强制误判拉低，v3 的 ~90% 系 generate_series 引用错位与 SAVEPOINT
+  误读拉低——两次上修全部来自"缺口被证伪"，非功能新增。
 - **语义磨平度 ~55%**（pg-regress 加权，v16 定基口径 17.81%；B94 旧语料
   实测 16.91%，提交态对拍以 v16 为准——BATCH-93 §九/§八）。B94 rowsort
   +101 pass/0 DOWN；B95 pg_input_* 探针 199/201、B97 fixture 缺省语义
   statement 级 +119——**但日期批重转后 queries 口径已变（6,996→5,027），
   三项收益的全量口径须在新基线上复测**，v16/B94 不作跨口径外推。
-- **与"传统+向量原生"目标的距离**：传统面**无功能面性硬缺口**（v1 结论作废），
-  差距收敛为**三类边缘语义磨平**（时区/渲染/cast 细节）。约束强制已闭环
-  （v2 连 MERGE/UPDATE-FROM 旁路一并修复，BATCH-92）；2026-10-20 又补三处
-  PG 缺省语义：INSERT 尾部缺列取列 DEFAULT、`REFERENCES parent` 省略列引用
-  父表主键、DROP TABLE 裸标识符折叠与 CREATE 对称（BATCH-97）。
-- **下一切片归属（2026-10-20 深夜按工作区 WIP 复核，防重复处理）**：
-  - **plan64 时钟/日期/interval 批**：**同事进行中**（时间字面量第三刀 +
-  interval 族；工作区 date_functions/rewrite_temporal_special/parser 改动
-  实锚）。本矩阵不列为建议项，避免撞车；BATCH-96 已在其文件内补非 ASCII
-  字符边界守卫（若对方整文件重写需保留）。
+- **与"传统+向量原生"目标的距离**：传统面**无功能面性硬缺口**（v1 结论
+  作废），差距收敛为**三类边缘语义磨平**（时区/渲染/cast 细节）。约束
+  强制已闭环（v2 连 MERGE/UPDATE-FROM 旁路一并修复，BATCH-92）；
+  2026-10-20 又补三处 PG 缺省语义：INSERT 尾部缺列取列 DEFAULT、
+  `REFERENCES parent` 省略列引用父表主键、DROP TABLE 裸标识符折叠与
+  CREATE 对称（BATCH-97）。
+- **下一切片归属（2026-10-21 按 §七横评复核）**：
+  - **plan64 时钟/日期/interval 批**：**同事进行中**（工作区实锚 2026-10-21
+    00:22：rewrite_temporal_special.rs 脏改 + 新文件 interval_unit_clause.rs
+    + rewrite_insert_overriding.rs，INSERT OVERRIDING 方向亦在推进）。
+    generate_series 的两处字面量残项（§二）属其属地，本矩阵不列为建议项，
+    避免撞车；BATCH-96 已在其文件内补非 ASCII 字符边界守卫（若对方整文件
+    重写需保留）。
   - **pg_catalog 批 B**：首刀 + 二刀已落地（BATCH-93）——information_schema
     三列 + pg_timezone 两表 + 8 张运行时目录 + 序列注册；sysviews 19/19。
     残留 = ctid 系统列 / 视图 DML 语义 / ALTER-DROP 解析族（均独立归属）。
@@ -103,8 +126,8 @@
   - **fixture 缺省语义已收口两层（BATCH-97/98）**：尾部缺列 DEFAULT +
     `DEFAULT VALUES` + 显式 `DEFAULT` 关键字（bit.slt pass 7→17，DEFAULT
     探针 4/4+1/1）；证据见 BATCH-97/98。下一层候选：分区表/SAVEPOINT
-    fixture 链、CREATE TABLE identity 族、DML-through-view 语义
-    （`df_view_dml` 骨架在）。
+    fixture 链（功能本体已闭环，纯语料夹具活）、CREATE TABLE identity 族、
+    DML-through-view 语义（`df_view_dml` 骨架在）。
   - **低优先挂账**：ctid（165 处集中在 tidscan/tidrangescan/brin 等 PG 内部
     测试，需物理行定位语义）、ALTER/DROP 解析族（多数为 ALTER CONVERSION/
     LANGUAGE/FDW、DROP ROLE 等 PG 内部 DDL，产品价值低）。
@@ -134,10 +157,18 @@
 全部约束闸门**（route.rs 原状）——这才是真实存在的旁路缺口，当日已修（见 §二）。
 印证方法论：**误判撤销不等于全绿，重新穷尽才能定罪**。
 
-## 六、锚点与复验方法（v2 口径）
+## 六、锚点与复验方法（v4 口径）
 
+- FULL OUTER JOIN / generate_series 变体复验（v4 新增）：
+  `cargo test -p pks-datafusion --test feature_matrix_probes --features
+  sql-compat -- --test-threads=2`（探针即常驻回归锚：15 行 join 断言 +
+  int8 11 行 + step=0 报错 + T 分隔符 28 行 + timestamptz + 字面量层
+  边界断言——后两处 plan64 落地时需翻转注释已标）。
+- SAVEPOINT 功能本体复验（v4 新增）：`git grep -n "execute_savepoint" --
+  crates/pks-executor/src/transaction/` + savepoint_tests.rs（router 层
+  6 测试，PksSqlRouter + scope_with_auth harness）。
 - 交叉验证时间：2026-10-19（v1 基线 commit 1d28f2f31；v2 勘误同日，MERGE 修复
-  基于当日工作区）
+  基于当日工作区）；v3 2026-10-20；v4 2026-10-21（探针实测）
 - CHECK 强制复验：`git grep -n "enforce_row_constraints" -- crates/`
   （3 处主路径接线）+ `cargo test -p pks-datafusion --lib --features sql-compat
   merge_tests -- --test-threads=2`
@@ -147,3 +178,70 @@
 - 否定性断言搜索面要求（v1 违反、v2 修正）：除类型名外必须扫**字段消费形态**
   （`entity.checks`/`entity.foreign_keys`）、**函数名形态**（`enforce_*`）、
   **独立模块文件名**（referential.rs 这类语义命名），及 `git log -S` 符号历史。
+  v4 再实证一次：generate_series"缺口"实为引用错位 + 字面量层残项，
+  SAVEPOINT"缺口"实为语料夹具层——**功能面否定性断言必须先过探针实测**
+  （读文档/读代码都不够，feature_matrix_probes.rs 模式可复用）。
+
+## 七、开源 8 库横评（2026-10-20 官方文档核查，v4 沉淀）
+
+> **口径**：16 项 PG 传统功能清单（窗口/CTE+递归/视图/UPSERT/PK 强制/
+> SEQUENCE/正则匹配结果/聚合扩展/CHECK 强制/FK 子侧/FK 父侧五动作/MERGE/
+> FULL JOIN/SAVEPOINT/generate_series/TIMESTAMPTZ），PG=100% 参照，
+> 支持=1、部分=0.5、不支持=0。**"骨架完备度"无行业标准定义，本节为
+> 2026-10-20 逐库官方文档核查实测**（每库 16 格证据 URL 已核，代表性格式
+> 见下；本文档外另有完整底稿）。注意：分数衡量"PG 传统功能覆盖面"，
+> 不是产品质量排名（ClickHouse 缺约束是 OLAP 设计取舍）。
+>
+> **⚠ 代表性边界（2026-10-21 v4 自审补注，回答"16 项够吗"）**：不够——
+> 16 项系从本矩阵自身"已验证/缺口"清单提炼的**差距指示器**，非 PG 传统
+> 功能面的完备性审计。已知采样偏差：约束类占 5/16（PK/CHECK/FK×2/
+> UPSERT 仲裁），偏向本库近期补强面；未覆盖的大类至少包括——触发器/
+> 规则/事件触发器、PL/pgSQL 过程语言与 DO/函数/过程、分区/继承/外部表/
+> 物化视图、类型族（ENUM/ARRAY/JSON/JSONB/RANGE/DOMAIN/XML/几何/网络/
+> 全文检索 tsvector）、表达式族（LATERAL/GROUPING SETS/ROLLUP/CUBE/
+> FILTER/DISTINCT ON/RETURNING/可写 CTE/IS DISTINCT FROM/数组运算）、
+> 索引族（GIN/GiST/BRIN/SP-GiST/部分/表达式/INCLUDE/exclusion 约束）、
+> 权限族（角色/GRANT/列权限/RLS/SECURITY DEFINER）、事务族（隔离级别/
+> 两阶段提交/咨询锁）、目录面广度（pg_catalog/information_schema 全量）、
+> 管理面（VACUUM/ANALYZE/COPY/游标/PREPARE/LISTEN-NOTIFY/EXPLAIN）。
+> **本表得分只能用于"头部传统功能谁领先"的粗排，不得外推为"传统面
+> 完备"或对外宣称**；完备性审计需按两层清单（域×项，建议 10 域×5-8 项
+> ≈60-80 项）或直接以 PG 官方文档章节为分母重做。本库语义深度佐证：
+> §三 语料通过率（join 3.7%/window 3.2%/aggregates 8.6%）与本节 93.75%
+> 不矛盾但**必须并读**——前者是打磨深度，后者只是功能有无。
+
+| 数据库 | 版本锚点 | 得分 | 主要缺口 |
+|:---|:---|:---|:---|
+| YugabyteDB | v2026.1（YSQL=PG15） | 91% | MERGE（官方 Coming soon 名单） |
+| DuckDB | current（1.4/1.5 线） | 91% | SAVEPOINT；FK 无 ON DELETE CASCADE |
+| CockroachDB | v26.4 | 84% | MERGE（issue #51373 open）；无 regexp_matches |
+| MariaDB | 12.3 LTS | 72% | MERGE（仅 ROADMAP）；FULL JOIN（13.3+/14.1 计划） |
+| TiDB | v8.5 | 72% | MERGE；FULL JOIN；generate_series；CHECK 默认关 |
+| MySQL | 26.10 GA | 66% | MERGE/FULL JOIN/SEQUENCE/generate_series 四缺 |
+| SQLite | 3.4x/3.5x | 63% | SEQUENCE/MERGE/TIMESTAMPTZ；FK 默认 OFF |
+| ClickHouse | 26.x | 53% | UPSERT/FK 双侧/UNIQUE/SEQUENCE/MERGE/SAVEPOINT（OLAP 取向） |
+| **PKS-DB** | **v4 复算** | **93.75%（宽）/90.6%（严格）** | 时区深水区（plan64 进行中）；generate_series 字面量两处 |
+
+横评代表性证据（完整 16×8 格底稿不入库，关键锚）：CRDB MERGE 缺席 =
+v26.4 sql-grammar 861 产生式无 merge_stmt + issue #51373 open；
+YB MERGE = pg15-features 页 "not yet implemented but are planned…Merge
+command"；MySQL 26.10 sql-statements 清单无 MERGE/CREATE SEQUENCE；
+SQLite FK 默认 OFF = foreignkeys.html 原文；TiDB CHECK = constraints 页
+"disabled by default"（`tidb_enable_check_constraint`，v7.2.0+）。
+
+> **深档（60 项审计，2026-10-21，回答"16 项够不够"；分数同日刷新）**：以
+> PG 18 官方文档为分母（183 条 SQL 命令 / 21 章类型 / 31 类函数）按 10 域
+> × 6 项抽样审计见 [`pg-docs-baseline-audit.md`](pg-docs-baseline-audit.md)——
+> **PKS 70.0%（42/60；LATERAL/全文检索/GIN/PL-pgSQL/复合类型五项落地后自
+> 66.7% 上修）、YugabyteDB 85.0%（51/60）、MySQL 55.0%（33/60）**。
+> 两者**不可混用**：本节 16 项看"头部传统功能有无"（PKS 排第一的意义仅在
+> 此），深档 60 项看"文档面覆盖"（PKS 落后 YB 约 15 个百分点，短板在
+> RANGE/继承/EXCLUSION/真 GiST/规则系统/事件触发器等生态型缺口 + LATERAL
+> 相关列/PL-pgSQL 深化面）。
+> 对外引用必须带口径名，禁止单指标宣称"传统面完备"。
+PKS-DB 位次解读：宽口径 16 项下已列 9 库第一（93.75%），严格口径与
+YB/DuckDB 并列第一梯队（90-91%）——**但这只是 16 项口径**；60 项深档
+（见上）PKS 70.0% vs YB 85.0%，位次与差距以深档为准。反超路径 = 时区
+深水区收口（plan65 进行中，AT TIME ZONE 已落地）+ RANGE 类型（真空白）+
+静默两件（INHERITS/TABLESAMPLE）改诚实拒绝（小活高质）；真 GiST AM/
+规则系统等大件另立批次评估。
