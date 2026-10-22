@@ -146,3 +146,29 @@ QQJdwCafORmXIdRtb6LyXh05N5qhRANCAATKvVT2EExkjD5uQoH84ZTo9b2BZHdE
 yyIkKVSWEX8GgjnAwSacUnLXkx6wwoNjjLlZFAtpUgMl50WYPxGZSimJ
 -----END PRIVATE KEY-----
 ";
+
+/// BATCH-121 交叉验证（DF 臂）：表达式投影强制落 DF 原路——列定义按
+/// Arrow 类型声明 LONGLONG，行值按声明类型定长编码。修复前此臂
+/// 声明 LONGLONG + lenenc 值区，真实驱动 "buf doesn't have enough data"
+/// （BATCH-111 测试只覆盖快路径 VAR_STRING 臂，测不出该错位）。
+#[tokio::test]
+async fn mysql_async_df_arm_prepared_binary_typing() {
+    let (host, port) = spawn_server(false).await;
+    let mut conn = Conn::new(opts(&host, port)).await.expect("connect");
+    conn.query_drop("CREATE TABLE mw_p (id INT, name VARCHAR(64))").await.expect("ddl");
+    conn.exec_drop("INSERT INTO mw_p (id, name) VALUES (?, ?)", (1, "alice")).await.expect("ins1");
+    conn.exec_drop("INSERT INTO mw_p (id, name) VALUES (?, ?)", (2, "bob")).await.expect("ins2");
+    // 表达式投影（id + 0）→ simple_projection_names 返 None → 落 DF 原路
+    let v: Option<i64> = conn
+        .exec_first("SELECT id + 0 FROM mw_p WHERE id = ?", (2,))
+        .await
+        .expect("df-arm prepared select");
+    assert_eq!(v, Some(2));
+    // 快路径臂回归（裸列投影）：同样走类型化二进制行
+    let v2: Option<i64> = conn
+        .exec_first("SELECT id FROM mw_p WHERE id = ?", (1,))
+        .await
+        .expect("fast-path prepared select");
+    assert_eq!(v2, Some(1));
+    conn.disconnect().await.ok();
+}

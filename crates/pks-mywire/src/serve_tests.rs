@@ -789,3 +789,73 @@ yyIkKVSWEX8GgjnAwSacUnLXkx6wwoNjjLlZFAtpUgMl50WYPxGZSimJ
         assert!(err.to_string().contains("cert"), "got {err}");
     }
 }
+
+/// BATCH-121 交叉验证：用**真实驱动同款解码逻辑**（mysql_common 0.37.3 的
+/// 字节级语义）重放修复前的行包——LONGLONG 声明 + lenenc 值区。
+/// 这闭合了静态推导的缺口：BATCH-111 驱动测试当时通过，若值区真是 lenenc
+/// 就应报错；本实验直接按 mysql_common RowDeserializer 的读法手工解码，
+/// 确定修复前包的真实命运。
+///
+/// mysql_common 关键语义（源码实证）：
+/// - RowDeserializer<_, Binary>：eat_u8（0x00 头）→ NullBitmap（i+2 偏移）
+///   → 逐列按 (column_type, flags) 分派；
+/// - MYSQL_TYPE_LONGLONG → checked_eat_i64_le（size_of::<i64>()=8 定长，
+///   不足返 None → unexpected_buf_eof → io::Error）。
+mod batch118_cross_check {
+    /// mysql_common NullBitmap 手工实现（offset 2 + i，bit/bitset 语义）。
+    fn is_null(bitmap: &[u8], col: usize) -> bool {
+        let bit = col + 2;
+        bitmap[bit / 8] & (1 << (bit % 8)) != 0
+    }
+
+    /// 修复前服务端编码（HEAD 8fbb9beb0 的 binary_resultset_row）：
+    /// id=2 的 LONGLONG 列，值区 = lenenc "2" = [0x01, 0x32]。
+    #[test]
+    fn old_encoding_llong_column_is_unreadable_or_wrong() {
+        let old_row = [0x00u8, 0x00, 0x01, 0x32];
+        let header = old_row[0];
+        let bitmap = &old_row[1..2];
+        assert_eq!(header, 0x00);
+        assert!(!is_null(bitmap, 0));
+        // 驱动在 offset 2 起按 LONGLONG 读：需 8 字节，只有 2 字节
+        let value_area = &old_row[2..];
+        assert_eq!(value_area.len(), 2);
+        let can_read_i64 = value_area.len() >= std::mem::size_of::<i64>();
+        assert!(!can_read_i64, "2 字节值区不足 8 字节 → checked_eat_i64_le 返 None → io::Error（驱动报错）");
+    }
+
+    /// 若值≥8 字节的 lenenc 串（如 "12345678"），驱动读出的是
+    /// ASCII 字节当 i64 —— 静默错值，比报错更糟。
+    #[test]
+    fn old_encoding_long_string_read_as_garbage_i64() {
+        // lenenc "12345678" = [0x08, b'1', b'2', ..., b'8']（9 字节）
+        let mut old_row = vec![0x00u8, 0x00];
+        old_row.push(8);
+        old_row.extend_from_slice(b"12345678");
+        // 驱动按 LONGLONG 定长 8B 从 offset 2 读——连 lenenc 的长度字节
+        // 0x08 一起吃进去，真实字符串最后一个字符都没轮到
+        let bytes: [u8; 8] = old_row[2..10].try_into().unwrap();
+        let garbage = i64::from_le_bytes(bytes);
+        assert_ne!(garbage, 12_345_678, "读出的不是真实值");
+        // 08 31..37 小端 = 长度字节 + ASCII 前 7 字符（实测 3978425819141910792）
+        assert_eq!(
+            garbage,
+            i64::from_le_bytes([0x08, b'1', b'2', b'3', b'4', b'5', b'6', b'7']),
+            "读出的是长度字节+ASCII 前缀的小端解释 = 垃圾值"
+        );
+    }
+
+    /// 修复后：值区 = 8B 小端，驱动按 LONGLONG 读回真值。
+    #[test]
+    fn new_encoding_roundtrip_via_mysql_common_semantics() {
+        let bin = crate::protocol::binary_encode_i64(12_345_678);
+        assert_eq!(bin.len(), 8);
+        let row = crate::protocol::binary_resultset_row(&[crate::exec::Cell::binary(
+            Some("12345678".into()),
+            bin,
+        )]);
+        // 驱动侧：头 1B + 位图 1B + 8B
+        assert_eq!(&row[2..10], &12_345_678i64.to_le_bytes());
+        assert_eq!(i64::from_le_bytes(row[2..10].try_into().unwrap()), 12_345_678);
+    }
+}

@@ -102,6 +102,62 @@ pub const MYSQL_TYPE_GEOMETRY: u8 = 0xff;
 pub const CHARSET_UTF8: u16 = 33;
 pub const CHARSET_BINARY: u16 = 63;
 
+/// 列 flags：无符号数值列（官方 Column Definition Flags）。
+pub const UNSIGNED_FLAG: u16 = 0x0020;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Binary Protocol Resultset Row 值编码原语（官方 "Binary Protocol Value"）
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// LONGLONG（0x08）/ LONG 系定长 8 字节小端。
+pub fn binary_encode_i64(v: i64) -> Vec<u8> {
+    v.to_le_bytes().to_vec()
+}
+
+/// DOUBLE（0x05）定长 8 字节小端（FLOAT 为 4 字节，由调用方 f32.to_le_bytes）。
+pub fn binary_encode_f64(v: f64) -> Vec<u8> {
+    v.to_le_bytes().to_vec()
+}
+
+/// DATE（0x0a）变长：2B 年 + 1B 月 + 1B 日。
+pub fn binary_encode_date((y, m, d): (u16, u8, u8)) -> Vec<u8> {
+    let mut p = vec![3u8];
+    p.extend_from_slice(&y.to_le_bytes());
+    p.push(m);
+    p.push(d);
+    p
+}
+
+/// DATETIME（0x0c）变长：长度字节 7（到秒）/ 11（到微秒），尾零截断。
+pub fn binary_encode_datetime(y: u16, mo: u8, d: u8, h: u8, mi: u8, s: u8, us: u32) -> Vec<u8> {
+    if us != 0 {
+        let mut p = vec![11u8];
+        p.extend_from_slice(&y.to_le_bytes());
+        p.extend_from_slice(&[mo, d, h, mi, s]);
+        p.extend_from_slice(&us.to_le_bytes());
+        p
+    } else {
+        let mut p = vec![7u8];
+        p.extend_from_slice(&y.to_le_bytes());
+        p.extend_from_slice(&[mo, d, h, mi, s]);
+        p
+    }
+}
+
+/// TIME（0x0b）变长：长度字节 8（到秒）/ 12（到微秒）+ 符号 + 4B 天 +
+/// 时分秒 [+ 微秒]。本引擎时间值无日期成分（Time32/Time64 < 1 天），恒
+/// 正号 0 天。
+pub fn binary_encode_time(h: u32, m: u8, s: u8, us: u32) -> Vec<u8> {
+    let mut p = if us != 0 { vec![12u8] } else { vec![8u8] };
+    p.push(0u8); // sign：正
+    p.extend_from_slice(&0u32.to_le_bytes()); // days
+    p.extend_from_slice(&[h as u8, m, s]);
+    if us != 0 {
+        p.extend_from_slice(&us.to_le_bytes());
+    }
+    p
+}
+
 /// COM 命令（一期文本协议子集 + 二期会话命令 + 二期 prepared statement）。
 #[derive(Debug, PartialEq, Eq)]
 pub enum Com {
@@ -693,31 +749,35 @@ pub fn resultset_row(cells: &[Option<String>]) -> Vec<u8> {
     p
 }
 
-/// COM_STMT_EXECUTE 的**二进制结果行**（BATCH-111）。
+/// COM_STMT_EXECUTE 的**二进制结果行**（BATCH-111 建，BATCH-121 类型保真）。
 ///
 /// 布局（MySQL 官方 Binary Protocol Resultset Row）：
 /// `0x00` 头 + NULL 位图（长度 `(ncols + 7 + 2) / 8`，第 i 列对应位 i+2）
-/// + 非 NULL 列的按类型编码值。本服务端列定义统一 `MYSQL_TYPE_VAR_STRING`，
-/// 故值编码 = lenenc 字符串。
+/// + 非 NULL 列的**按列声明类型**编码值。
 ///
-/// 真实驱动（mysql_async/Connector 系）按二进制协议解析 EXECUTE 结果；
-/// 此前误用文本行（`resultset_row`）——手写测试客户端按文本解析测不出来，
-/// 真实驱动直接 "buf doesn't have enough data"。
-pub fn binary_resultset_row(cells: &[Option<String>]) -> Vec<u8> {
+/// BATCH-121 前：值区一律 lenenc 字符串，而列定义自 BATCH-107 起已按 Arrow
+/// 类型声明 LONGLONG/DOUBLE/DATETIME 等具体类型码——真实驱动按声明类型
+/// 定长解码（LONGLONG=8B），对 lenenc 串直接错位读垃圾。现值区由 exec 层
+/// 预编码（`Cell.bin`，与列声明同源函数族产出）；`Cell::bin == None` 的列
+/// 声明为字符串族，按 lenenc 字符串编码文本——声明与编码不再可能错位。
+pub(crate) fn binary_resultset_row(cells: &[crate::exec::Cell]) -> Vec<u8> {
     let mut p = Vec::with_capacity(32);
     p.push(0x00); // binary row header
     let bitmap_len = (cells.len() + 7 + 2) / 8;
     let mut bitmap = vec![0u8; bitmap_len];
     for (i, cell) in cells.iter().enumerate() {
-        if cell.is_none() {
+        if cell.text.is_none() {
             let bit = i + 2;
             bitmap[bit / 8] |= 1 << (bit % 8);
         }
     }
     p.extend_from_slice(&bitmap);
     for cell in cells {
-        if let Some(v) = cell {
-            put_lenenc_str(v.as_bytes(), &mut p);
+        if let Some(v) = &cell.text {
+            match &cell.bin {
+                Some(bin) => p.extend_from_slice(bin),
+                None => put_lenenc_str(v.as_bytes(), &mut p),
+            }
         }
     }
     p
@@ -841,5 +901,64 @@ mod tests {
         assert_eq!(&cd[1..4], b"def");
         let row = resultset_row(&[Some("a".into()), None]);
         assert_eq!(row, vec![1, b'a', 0xfb]);
+    }
+
+    /// BATCH-121：二进制行按列声明类型编码——数值列定长小端、字符串列
+    /// lenenc、NULL 位图偏移 i+2。真实驱动按列定义解码，错位即读垃圾。
+    #[test]
+    fn binary_resultset_row_typed_values() {
+        use crate::exec::Cell;
+        let cells = vec![
+            Cell::binary(Some("42".into()), binary_encode_i64(42)), // LONGLONG
+            Cell::binary(Some("2.5".into()), binary_encode_f64(2.5)), // DOUBLE
+            Cell::text_cell(Some("hi".into())),                     // VAR_STRING → lenenc
+            Cell::text_cell(None),                                  // NULL
+            Cell::binary(
+                Some("2026-10-22".into()),
+                binary_encode_datetime(2026, 10, 22, 0, 0, 0, 0),
+            ), // DATETIME 零时刻 → 7B 截断
+        ];
+        let row = binary_resultset_row(&cells);
+        assert_eq!(row[0], 0x00); // binary row header
+        let bitmap_len = (cells.len() + 7 + 2) / 8;
+        let bitmap = &row[1..1 + bitmap_len];
+        assert_eq!(bitmap_len, 1);
+        assert_eq!(bitmap[0], 1 << (3 + 2)); // 仅第 3 列 NULL（位 i+2）
+        let mut p = 1 + bitmap_len;
+        // LONGLONG：定长 8B 小端
+        assert_eq!(&row[p..p + 8], &42i64.to_le_bytes());
+        p += 8;
+        // DOUBLE：定长 8B 小端
+        assert_eq!(&row[p..p + 8], &2.5f64.to_le_bytes());
+        p += 8;
+        // VAR_STRING：lenenc 串
+        assert_eq!(row[p], 2);
+        assert_eq!(&row[p + 1..p + 3], b"hi");
+        p += 3;
+        // NULL 列无值区；DATETIME 零时刻：7 = 2B 年 + 月 + 日 + 时分秒
+        assert_eq!(row[p], 7);
+        assert_eq!(&row[p + 1..p + 3], &2026u16.to_le_bytes());
+        assert_eq!(&row[p + 3..p + 8], &[10, 22, 0, 0, 0]);
+        assert_eq!(p + 8, row.len());
+    }
+
+    /// epoch days → civil 日期回环（civil_from_days 标准验证点）在
+    /// exec.rs 测试模块（`days_to_ymd_known_dates`）；此处只测 protocol 面。
+    #[test]
+    fn binary_temporal_encoders() {
+        let dt = binary_encode_datetime(2026, 10, 22, 8, 30, 5, 123_456);
+        assert_eq!(dt[0], 11);
+        assert_eq!(&dt[1..3], &2026u16.to_le_bytes());
+        assert_eq!(&dt[3..8], &[10, 22, 8, 30, 5]);
+        assert_eq!(&dt[8..12], &123_456u32.to_le_bytes());
+        let d = binary_encode_date((2026, 10, 22));
+        assert_eq!(d, vec![3, 0xEA, 0x07, 10, 22]);
+        // len(8) + sign(0) + days(4B LE) + h + m + s = 9 字节总量
+        let t = binary_encode_time(9, 15, 0, 0);
+        assert_eq!(t, vec![8, 0, 0, 0, 0, 0, 9, 15, 0]);
+        let tus = binary_encode_time(9, 15, 2, 500_000);
+        assert_eq!(tus.len(), 13); // len + sign + days(4) + h + m + s + µs(4)
+        assert_eq!(tus[0], 12);
+        assert_eq!(&tus[9..13], &500_000u32.to_le_bytes());
     }
 }

@@ -28,9 +28,11 @@ use pks_sql_compat::SqlCompatPlugin;
 use sqlparser::ast::Statement;
 
 use crate::protocol::{
-    ColMeta, CHARSET_BINARY, MYSQL_TYPE_BLOB, MYSQL_TYPE_DATETIME, MYSQL_TYPE_DATE,
-    MYSQL_TYPE_DOUBLE, MYSQL_TYPE_FLOAT, MYSQL_TYPE_LONGLONG, MYSQL_TYPE_LONG, MYSQL_TYPE_NEWDECIMAL,
-    MYSQL_TYPE_NULL, MYSQL_TYPE_SHORT, MYSQL_TYPE_TIME, MYSQL_TYPE_TINY, MYSQL_TYPE_VAR_STRING,
+    binary_encode_date, binary_encode_datetime, binary_encode_f64, binary_encode_i64,
+    binary_encode_time, ColMeta, CHARSET_BINARY, MYSQL_TYPE_BLOB, MYSQL_TYPE_DATETIME,
+    MYSQL_TYPE_DATE, MYSQL_TYPE_DOUBLE, MYSQL_TYPE_FLOAT, MYSQL_TYPE_LONGLONG, MYSQL_TYPE_LONG,
+    MYSQL_TYPE_NEWDECIMAL, MYSQL_TYPE_NULL, MYSQL_TYPE_SHORT, MYSQL_TYPE_TIME, MYSQL_TYPE_TINY,
+    MYSQL_TYPE_VAR_STRING, UNSIGNED_FLAG,
 };
 
 /// 连接序号（进程内单调）：per-connection router 的会话 id 来源（G-15 临时表
@@ -116,9 +118,33 @@ impl MyErr {
     }
 }
 
+/// 结果集单元格：文本/二进制两协议面的同源双形态。
+///
+/// `text` 恒存在（COM_QUERY 文本行用）；`bin` 为按列声明类型预编码的
+/// 二进制协议值（COM_STMT_EXECUTE 行用）——`None` 表示该列声明为字符串族
+/// 类型，二进制面按 lenenc 字符串编码 `text` 字节即可。
+#[derive(Debug, Clone)]
+pub(crate) struct Cell {
+    /// 文本协议面值（COM_QUERY 文本行 / NULL 判定）。
+    pub(crate) text: Option<String>,
+    /// 二进制面预编码值（官方 Binary Protocol Resultset Row 编码，已含
+    /// 类型自描述；`None` = 按 lenenc 字符串编码 text）。
+    pub(crate) bin: Option<Vec<u8>>,
+}
+
+impl Cell {
+    pub(crate) fn text_cell(v: Option<String>) -> Self {
+        Self { text: v, bin: None }
+    }
+
+    pub(crate) fn binary(text: Option<String>, bin: Vec<u8>) -> Self {
+        Self { text, bin: Some(bin) }
+    }
+}
+
 /// 单条语句的执行结果（MySQL 协议形态二分：结果集 / OK）。
 pub(crate) enum ExecOutcome {
-    ResultSet { columns: Vec<ColMeta>, rows: Vec<Vec<Option<String>>> },
+    ResultSet { columns: Vec<ColMeta>, rows: Vec<Vec<Cell>> },
     Ok { affected: u64, insert_id: u64 },
 }
 
@@ -362,9 +388,9 @@ async fn try_router_fast_path(
             let columns: Vec<ColMeta> = names.iter().map(|n| ColMeta::text(n.clone())).collect();
             let mut rows = Vec::with_capacity(resp.data.len());
             for row_map in &resp.data {
-                let cells: Vec<Option<String>> = names
+                let cells: Vec<Cell> = names
                     .iter()
-                    .map(|n| row_map.get(n).and_then(json_to_text))
+                    .map(|n| Cell::text_cell(row_map.get(n).and_then(json_to_text)))
                     .collect();
                 rows.push(cells);
             }
@@ -557,7 +583,7 @@ fn show_gateway(exec: &mut ConnExec, lower: &str, sql: &str) -> Result<ExecOutco
         let dbname = if exec.current_db.is_empty() { "default" } else { exec.current_db.as_str() };
         return Ok(text_resultset(
             &["Database".to_string()],
-            vec![vec![Some(dbname.to_string())]],
+            vec![vec![Cell::text_cell(Some(dbname.to_string()))]],
         ));
     }
     // SHOW TABLES [FROM db] / SHOW FULL TABLES
@@ -571,17 +597,17 @@ fn show_gateway(exec: &mut ConnExec, lower: &str, sql: &str) -> Result<ExecOutco
         names.sort();
         let dbpart = if exec.current_db.is_empty() { "default" } else { exec.current_db.as_str() };
         let columns = vec![ColMeta::text(format!("Tables_in_{dbpart}"))];
-        let rows = names.into_iter().map(|n| vec![Some(n)]).collect();
+        let rows = names.into_iter().map(|n| vec![Cell::text_cell(Some(n))]).collect();
         return Ok(ExecOutcome::ResultSet { columns, rows });
     }
     // SHOW VARIABLES [LIKE 'pat' | WHERE ...] / SHOW GLOBAL|SESSION VARIABLES
     if lower.contains("variables") {
         let pattern = like_pattern_after(lower, "variables");
         let columns = vec![ColMeta::text("Variable_name"), ColMeta::text("Value")];
-        let rows: Vec<Vec<Option<String>>> = SESSION_VARS
+        let rows: Vec<Vec<Cell>> = SESSION_VARS
             .iter()
             .filter(|(k, _)| pattern.as_deref().map_or(true, |p| like_match(p, k)))
-            .map(|(k, v)| vec![Some(k.to_string()), Some(v.to_string())])
+            .map(|(k, v)| vec![Cell::text_cell(Some(k.to_string())), Cell::text_cell(Some(v.to_string()))])
             .collect();
         return Ok(ExecOutcome::ResultSet { columns, rows });
     }
@@ -600,9 +626,9 @@ fn show_gateway(exec: &mut ConnExec, lower: &str, sql: &str) -> Result<ExecOutco
                 "Transactions".into(), "XA".into(), "Savepoints".into(),
             ],
             vec![vec![
-                Some("PKS".into()), Some("DEFAULT".into()),
-                Some("PAX columnar engine".into()), Some("YES".into()),
-                Some("NO".into()), Some("NO".into()),
+                Cell::text_cell(Some("PKS".into())), Cell::text_cell(Some("DEFAULT".into())),
+                Cell::text_cell(Some("PAX columnar engine".into())), Cell::text_cell(Some("YES".into())),
+                Cell::text_cell(Some("NO".into())), Cell::text_cell(Some("NO".into())),
             ]],
         ));
     }
@@ -618,8 +644,8 @@ fn show_gateway(exec: &mut ConnExec, lower: &str, sql: &str) -> Result<ExecOutco
         return Ok(text_resultset(
             &["Charset".into(), "Description".into(), "Default collation".into(), "Maxlen".into()],
             vec![vec![
-                Some("utf8mb4".into()), Some("UTF-8 Unicode".into()),
-                Some("utf8mb4_general_ci".into()), Some("4".into()),
+                Cell::text_cell(Some("utf8mb4".into())), Cell::text_cell(Some("UTF-8 Unicode".into())),
+                Cell::text_cell(Some("utf8mb4_general_ci".into())), Cell::text_cell(Some("4".into())),
             ]],
         ));
     }
@@ -646,13 +672,13 @@ fn probe_select_gateway(
         return None;
     }
     let mut columns = Vec::with_capacity(items.len());
-    let mut cells: Vec<Option<String>> = Vec::with_capacity(items.len());
+    let mut cells: Vec<Cell> = Vec::with_capacity(items.len());
     for item in &items {
         let item_l = item.to_ascii_lowercase();
         if let Some(tok) = extract_var_token(item) {
             let colname = alias_of(item).unwrap_or_else(|| tok.clone());
             columns.push(ColMeta::text(colname));
-            cells.push(session_var(&tok).map(str::to_string));
+            cells.push(Cell::text_cell(session_var(&tok).map(str::to_string)));
             continue;
         }
         // 探测函数：DATABASE() / USER() / CURRENT_USER() / CONNECTION_ID() / VERSION()
@@ -682,7 +708,7 @@ fn probe_select_gateway(
                 _ => None,
             };
             columns.push(ColMeta::text(colname));
-            cells.push(value);
+            cells.push(Cell::text_cell(value));
             continue;
         }
         // 含未知表达式 → 非纯探测查询，交引擎
@@ -795,7 +821,7 @@ fn like_match_naive(pattern: &str, name: &str) -> bool {
     go(&p, &n)
 }
 
-fn text_resultset(names: &[String], rows: Vec<Vec<Option<String>>>) -> ExecOutcome {
+fn text_resultset(names: &[String], rows: Vec<Vec<Cell>>) -> ExecOutcome {
     ExecOutcome::ResultSet {
         columns: names.iter().map(|n| ColMeta::text(n.clone())).collect(),
         rows,
@@ -806,7 +832,10 @@ fn text_resultset(names: &[String], rows: Vec<Vec<Option<String>>>) -> ExecOutco
 // Arrow → MySQL 文本编码（pgwire encode.rs 同源逻辑的 MySQL 形态）
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Arrow DataType → MySQL 列类型码 + 列元数据。
+/// Arrow DataType → MySQL 列类型码 + 列元数据。数值列带 UNSIGNED_FLAG
+/// （无符号 Arrow 类型）；语义须与 [`binary_value`] 的二进制编码同源——
+/// 声明 LONGLONG/DOUBLE 的列，二进制行值按定长 8 字节编码（BATCH-121：
+/// 此前值区一律 lenenc 字符串，真实驱动按声明类型解码直接错位）。
 fn arrow_type_to_colmeta(name: &str, dt: &DataType) -> ColMeta {
     use DataType::*;
     let (col_type, charset, col_len, decimals) = match dt {
@@ -825,12 +854,16 @@ fn arrow_type_to_colmeta(name: &str, dt: &DataType) -> ColMeta {
         Null => (MYSQL_TYPE_NULL, CHARSET_BINARY, 0, 0),
         _ => (MYSQL_TYPE_VAR_STRING, 33, 1024, 0),
     };
+    let unsigned = matches!(
+        dt,
+        UInt8 | UInt16 | UInt32 | UInt64
+    );
     ColMeta {
         name: name.to_string(),
         col_type,
         charset,
         col_len,
-        flags: 0,
+        flags: if unsigned { UNSIGNED_FLAG } else { 0 },
         decimals,
     }
 }
@@ -909,8 +942,9 @@ fn format_decimal(v: i128, scale: i32) -> String {
     format!("{sign}{int_part}.{frac}")
 }
 
-/// 单行编码（pgwire encode_row 同款：NULL → None，非空 → 文本）。
-fn encode_row(batch: &RecordBatch, row_idx: usize) -> Vec<Option<String>> {
+/// 单行编码：文本形态（`value_to_text`）+ 数值/时间列的二进制形态
+/// （`binary_value`，与 `arrow_type_to_colmeta` 的声明同源）一次产出。
+fn encode_row(batch: &RecordBatch, row_idx: usize) -> Vec<Cell> {
     batch
         .schema()
         .fields()
@@ -919,12 +953,147 @@ fn encode_row(batch: &RecordBatch, row_idx: usize) -> Vec<Option<String>> {
         .map(|(col, field)| {
             let column = batch.column(col);
             if column.is_null(row_idx) {
-                None
-            } else {
-                Some(value_to_text(column, field.data_type(), row_idx))
+                return Cell::text_cell(None);
+            }
+            let text = value_to_text(column, field.data_type(), row_idx);
+            match binary_value(column, field.data_type(), row_idx) {
+                Some(bin) => Cell::binary(Some(text), bin),
+                None => Cell::text_cell(Some(text)),
             }
         })
         .collect()
+}
+
+/// Arrow 值 → 官方 Binary Protocol Resultset Row 编码（按列声明类型）。
+/// 返回 `None` = 该列类型走 lenenc 字符串（字符串族/兜底面），与列声明的
+/// VAR_STRING 同源。数值/时间面编码错 = 声明与值区不一致 = 真实驱动按
+/// 定长解码直接读垃圾（BATCH-121 修的正是这个错位）。
+fn binary_value(array: &dyn Array, dt: &DataType, row: usize) -> Option<Vec<u8>> {
+    use arrow::datatypes::{
+        Date32Type, Date64Type, Float32Type, Float64Type, Int16Type, Int32Type, Int64Type,
+        Int8Type, Time32MillisecondType, Time32SecondType, Time64MicrosecondType,
+        Time64NanosecondType, TimestampMicrosecondType, TimestampMillisecondType,
+        TimestampNanosecondType, TimestampSecondType, UInt16Type, UInt32Type, UInt64Type,
+        UInt8Type,
+    };
+    macro_rules! prim_bin {
+        ($ty:ty, $enc:expr) => {
+            array
+                .as_any()
+                .downcast_ref::<PrimitiveArray<$ty>>()
+                .map(|a| $enc(a.value(row)))
+        };
+    }
+    match dt {
+        DataType::Boolean => array
+            .as_any()
+            .downcast_ref::<BooleanArray>()
+            .map(|a| vec![u8::from(a.value(row))]),
+        DataType::Int8 => prim_bin!(Int8Type, |v: i8| vec![v as u8]),
+        DataType::UInt8 => prim_bin!(UInt8Type, |v: u8| vec![v]),
+        DataType::Int16 => prim_bin!(Int16Type, |v: i16| v.to_le_bytes().to_vec()),
+        DataType::UInt16 => prim_bin!(UInt16Type, |v: u16| v.to_le_bytes().to_vec()),
+        DataType::Int32 => prim_bin!(Int32Type, |v: i32| v.to_le_bytes().to_vec()),
+        DataType::UInt32 => prim_bin!(UInt32Type, |v: u32| v.to_le_bytes().to_vec()),
+        DataType::Int64 => prim_bin!(Int64Type, binary_encode_i64),
+        DataType::UInt64 => prim_bin!(UInt64Type, |v: u64| v.to_le_bytes().to_vec()),
+        DataType::Float32 => prim_bin!(Float32Type, |v: f32| v.to_le_bytes().to_vec()),
+        DataType::Float64 => prim_bin!(Float64Type, binary_encode_f64),
+        DataType::Date32 => prim_bin!(Date32Type, |v: i32| binary_encode_date(days_to_ymd(v))),
+        DataType::Date64 => prim_bin!(Date64Type, |v: i64| {
+            binary_encode_date(days_to_ymd((v / 86_400_000) as i32))
+        }),
+        DataType::Time32(arrow::datatypes::TimeUnit::Second) => {
+            prim_bin!(Time32SecondType, |v: i32| binary_encode_time(v as u32, 0, 0, 0))
+        }
+        DataType::Time32(arrow::datatypes::TimeUnit::Millisecond) => {
+            prim_bin!(Time32MillisecondType, |v: i32| binary_encode_time(
+                (v / 1000) as u32,
+                0,
+                0,
+                ((v % 1000) * 1_000_000) as u32
+            ))
+        }
+        DataType::Time64(arrow::datatypes::TimeUnit::Microsecond) => {
+            prim_bin!(Time64MicrosecondType, |v: i64| binary_encode_time(
+                (v / 3_600_000_000) as u32,
+                ((v / 60_000_000) % 60) as u8,
+                ((v / 1_000_000) % 60) as u8,
+                (v % 1_000_000) as u32 * 1000
+            ))
+        }
+        DataType::Time64(arrow::datatypes::TimeUnit::Nanosecond) => {
+            prim_bin!(Time64NanosecondType, |v: i64| binary_encode_time(
+                (v / 3_600_000_000_000) as u32,
+                ((v / 60_000_000_000) % 60) as u8,
+                ((v / 1_000_000_000) % 60) as u8,
+                (v % 1_000_000_000) as u32
+            ))
+        }
+        DataType::Timestamp(unit, _) => {
+            // epoch → (Y, M, D, h, m, s, µs)；DATETIME 二进制面不携带时区，
+            // 与文本面 value_to_text 的 arrow 显示口径同源（UTC 基准）。
+            fn civil_from_epoch_secs(secs: i64) -> (u16, u8, u8, u8, u8, u8) {
+                let days = secs.div_euclid(86_400);
+                let rem = secs.rem_euclid(86_400);
+                let (y, m, d) = days_to_ymd(days as i32);
+                (
+                    y,
+                    m,
+                    d,
+                    (rem / 3600) as u8,
+                    ((rem / 60) % 60) as u8,
+                    (rem % 60) as u8,
+                )
+            }
+            let enc = |y: u16, mo: u8, d: u8, h: u8, mi: u8, s: u8, us: u32| {
+                binary_encode_datetime(y, mo, d, h, mi, s, us)
+            };
+            match unit {
+                arrow::datatypes::TimeUnit::Second => {
+                    prim_bin!(TimestampSecondType, |v: i64| {
+                        let (y, mo, d, h, mi, s) = civil_from_epoch_secs(v);
+                        enc(y, mo, d, h, mi, s, 0)
+                    })
+                }
+                arrow::datatypes::TimeUnit::Millisecond => {
+                    prim_bin!(TimestampMillisecondType, |v: i64| {
+                        let (y, mo, d, h, mi, s) = civil_from_epoch_secs(v.div_euclid(1000));
+                        enc(y, mo, d, h, mi, s, (v.rem_euclid(1000) * 1000) as u32)
+                    })
+                }
+                arrow::datatypes::TimeUnit::Microsecond => {
+                    prim_bin!(TimestampMicrosecondType, |v: i64| {
+                        let (y, mo, d, h, mi, s) = civil_from_epoch_secs(v.div_euclid(1_000_000));
+                        enc(y, mo, d, h, mi, s, v.rem_euclid(1_000_000) as u32)
+                    })
+                }
+                arrow::datatypes::TimeUnit::Nanosecond => {
+                    prim_bin!(TimestampNanosecondType, |v: i64| {
+                        let (y, mo, d, h, mi, s) =
+                            civil_from_epoch_secs(v.div_euclid(1_000_000_000));
+                        enc(y, mo, d, h, mi, s, (v.rem_euclid(1_000_000_000) / 1000) as u32)
+                    })
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
+/// epoch days → (year, month, day)。Howard Hinnant civil_from_days 算法
+/// （公历无 0 年 / 闰年 400 周期，域覆盖 MySQL DATE 全量）。
+fn days_to_ymd(days: i32) -> (u16, u8, u8) {
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097); // [0, 146096]
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365; // [0, 399]
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); // [0, 365]
+    let mp = (5 * doy + 2) / 153; // [0, 11]
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u8; // [1, 31]
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u8; // [1, 12]
+    (if m <= 2 { y + 1 } else { y } as u16, m, d)
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1579,5 +1748,57 @@ mod stmt_placeholder_tests {
         )
         .unwrap_err();
         assert!(err.contains("expected 2"), "err: {err}");
+    }
+
+    /// BATCH-121：epoch days → civil 日期（civil_from_days 标准验证点，
+    /// 含闰年/负域；binary_value 的 DATE/DATETIME 臂依赖它）。
+    #[test]
+    fn days_to_ymd_known_dates() {
+        assert_eq!(days_to_ymd(20_748), (2026, 10, 22));
+        assert_eq!(days_to_ymd(20_383), (2025, 10, 22));
+        assert_eq!(days_to_ymd(0), (1970, 1, 1));
+        assert_eq!(days_to_ymd(-1), (1969, 12, 31));
+        assert_eq!(days_to_ymd(11_016), (2000, 2, 29)); // 闰年
+        assert_eq!(days_to_ymd(11_017), (2000, 3, 1));
+    }
+
+    /// BATCH-121：binary_value 按列声明类型产出定长小端（真实驱动按
+    /// arrow_type_to_colmeta 的声明解码，两者同源才不错位）。
+    #[test]
+    fn binary_value_typed_encoding() {
+        use arrow::array::{Float64Array, Int64Array, StringArray, TimestampMicrosecondArray};
+        use arrow::datatypes::{DataType, Field, Schema};
+        use std::sync::Arc;
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("n", DataType::Int64, false),
+            Field::new("f", DataType::Float64, false),
+            Field::new("s", DataType::Utf8, true),
+            Field::new("ts", DataType::Timestamp(arrow::datatypes::TimeUnit::Microsecond, None), true),
+        ]));
+        let batch = RecordBatch::try_new(
+            schema,
+            vec![
+                Arc::new(Int64Array::from(vec![42])),
+                Arc::new(Float64Array::from(vec![2.5])),
+                Arc::new(StringArray::from(vec![Option::<String>::None])),
+                Arc::new(TimestampMicrosecondArray::from(vec![
+                    Some(1_798_200_000_123_456), // 2026-10-22 08:00:00.123456 UTC（估算，仅验编码形态）
+                ])),
+            ],
+        )
+        .unwrap();
+        let cells = encode_row(&batch, 0);
+        assert_eq!(cells.len(), 4);
+        // Int64 → LONGLONG 8B 小端
+        assert_eq!(cells[0].bin.as_deref(), Some(&42i64.to_le_bytes()[..]));
+        assert_eq!(cells[0].text.as_deref(), Some("42"));
+        // Float64 → DOUBLE 8B 小端
+        assert_eq!(cells[1].bin.as_deref(), Some(&2.5f64.to_le_bytes()[..]));
+        // Utf8 NULL → 文本面 None（位图置位），bin 亦 None
+        assert!(cells[2].text.is_none() && cells[2].bin.is_none());
+        // Timestamp(µs) → DATETIME 11B（含微秒）；首字节=长度 11
+        let bin = cells[3].bin.as_ref().unwrap();
+        assert_eq!(bin[0], 11);
+        assert_eq!(bin.len(), 1 + 11);
     }
 }

@@ -749,11 +749,13 @@ async fn handle_stmt_prepare<S: MyWireStream>(
 static QUESTION_COL: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| "?".to_string());
 
-/// 结果集：列数 → N 列定义 → 终结包 → 行包 → 终结包。
+/// 结果集：列数 → N 列定义 → 终结包 → 行包 → 终结包。文本行取 `Cell.text`
+/// （lenenc 字符串），二进制行整行交 [`crate::protocol::binary_resultset_row`]
+/// （数值/时间列按声明类型定长编码，BATCH-121 类型保真）。
 fn encode_resultset(
     pb: &mut PacketBuf,
     columns: &[ColMeta],
-    rows: &[Vec<Option<String>>],
+    rows: &[Vec<crate::exec::Cell>],
     status: u16,
     deprecate_eof: bool,
     binary_rows: bool,
@@ -769,7 +771,9 @@ fn encode_resultset(
         if binary_rows {
             pb.push(&crate::protocol::binary_resultset_row(r));
         } else {
-            pb.push(&resultset_row(r));
+            pb.push(&resultset_row(
+                &r.iter().map(|c| c.text.clone()).collect::<Vec<_>>(),
+            ));
         }
     }
     pb.push(&resultset_terminator(deprecate_eof, status));
