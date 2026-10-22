@@ -171,6 +171,56 @@ fn map_ref_action(a: &sqlparser::ast::ReferentialAction) -> crate::entity::Refer
     }
 }
 
+/// BATCH-115：TABLESAMPLE 改诚实拒绝（pg-docs-baseline-audit §四.6 质量风险项）。
+///
+/// 此前被语法层**静默接受**但零采样（探针实锚
+/// `feature_matrix_probes.rs::tablesample_bernoulli_probe`：0/10/100 全返回
+/// 全量 1000 行）：不报错却给错结果，比诚实拒绝更危险。真采样需要存储层
+/// 随机行/块抽取接口，列存形态未暴露。语料对齐：tablesample.slt 11 query
+/// 此前全 exec_err（拒绝后仍是 err 面，零回归）。
+///
+/// **INHERITS 不在本批**（决策留档）：create_misc/alter_table/cluster/
+/// rowsecurity 四文件 19 条 `statement ok` 是 PG 真值（PG 支持继承），拒绝会
+   /// 级联破 `b_star*` 表族查询与 cluster/rowsecurity 夹具链——要么真实现
+/// （行存储表族扫描，大工程），要么语料同步改 error 并登记能力边界（须与
+/// plan65/66 语料线协调，避免撞车）。当前保持静默（错误结果风险由审计
+/// §四.6 持续挂账）。
+fn reject_tablesample(stmt: &sqlparser::ast::Statement) -> Result<(), RouterError> {
+    use std::ops::ControlFlow;
+    use sqlparser::ast::{SetExpr, Statement as S, TableFactor, Visit, Visitor};
+    if !matches!(stmt, S::Query(_)) {
+        return Ok(());
+    }
+    struct Probe;
+    impl Visitor for Probe {
+        type Break = ();
+        fn pre_visit_table_factor(&mut self, tf: &TableFactor) -> ControlFlow<()> {
+            let sampled = match tf {
+                TableFactor::Table { sample: Some(_), .. }
+                | TableFactor::Derived { sample: Some(_), .. } => true,
+                _ => false,
+            };
+            if sampled {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        }
+    }
+    if let S::Query(q) = stmt {
+        if let SetExpr::Select(_) = &*q.body {
+            let mut p = Probe;
+            if Visit::visit(q, &mut p).is_break() {
+                return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                    "TABLESAMPLE is not supported (true row/block sampling requires a storage-level random access interface that the columnar storage does not expose); the clause was previously silently ignored and returned the full table"
+                        .into(),
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// G-14：把 sqlparser 的 FK MATCH 类型映射到引擎枚举。
 /// `MATCH PARTIAL` 本引擎不支持（业界无实现，PG 同样拒绝）——此处**不**拒绝，
 /// 由调用方在建表/ALTER 执行点转 ValidationError（诚实报错优于静默降级）。
@@ -747,6 +797,27 @@ fn map_grant_objects(o: &Option<GrantObjects>) -> Result<Vec<RbacResource>, Rout
     }
 }
 
+/// KNN 查询形状（探测与执行分离：`route_knn_stmt` 与 EXPLAIN 标示
+/// `try_knn_explain` 共用同一判据，杜绝"EXPLAIN 说的与实际走的两样"）。
+struct KnnShape {
+    table: String,
+    vector_col: String,
+    /// store 度量名（"l2" | "cosine"），已断言与距离操作符一致。
+    metric: String,
+    k: usize,
+    query: Vec<f32>,
+    has_where: bool,
+    /// WHERE 表达式克隆（post-filter 在候选集内精确复算用）。
+    selection: Option<sqlparser::ast::Expr>,
+    /// 原始投影 SQL（post-filter 内层 SELECT 用）。
+    proj_sql: String,
+    /// 原始 ORDER BY 距离表达式 SQL（post-filter 精确重排用）。
+    order_sql: String,
+    pk_col: Option<String>,
+    has_wildcard: bool,
+    projection_pairs: Vec<(String, String)>,
+}
+
 impl PksSqlRouter {
 
     /// P0-X2：CTAS 物化前需丢弃的【输出列】集合。
@@ -907,7 +978,6 @@ impl PksSqlRouter {
         stmt: Option<&sqlparser::ast::Statement>,
     ) -> Result<RouteResult, RouterError> {
         use sqlparser::ast::Statement;
-
         // 会话启动一次性重注册持久化视图（CREATE VIEW 持久化 #19）：首次 route 调用
         // 触发，据 PksDb.views 把磁盘上的视图定义重注册进当前 DF catalog（跨重启可见可查）。
         // 内部 AtomicBool 守卫，整个会话生命周期只跑一次。
@@ -923,16 +993,29 @@ impl PksSqlRouter {
             self.reregister_persisted_triggers().await;
         }
 
+        // ===== BATCH-115：TABLESAMPLE 改诚实拒绝（INHERITS 决策留档，见
+        // reject_tablesample 注）===== 此前语法层静默接受零采样——不报错却
+        // 给错结果比诚实拒绝更危险（pg-docs-baseline-audit §四.6）。
+        if let Some(stmt) = stmt {
+            reject_tablesample(stmt)?;
+        }
+
         // ===== plan66 S5 / BATCH-116：KNN 桥接前置拦截（**原始 AST**，改写前）=====
         // 必须在 df_vectorop 改写（<-> / <=> → l2_distance/cosine_distance +
         // IdxFilt 注入 `col IS NOT NULL`）**之前**识别：改写后 WHERE 无法区分
         // 用户过滤与注入式索引语义过滤，且度量操作符已被函数名覆盖。
         // 严格形态（无 WHERE、裸列投影、store 度量与操作符一致）才拦截；
         // 其余一律交原路（DF 精确扫，语义正确性优先于索引加速）。
-        if let Some(stmt) = stmt
-            && let Some(knn) = self.route_knn_stmt(stmt).await?
-        {
-            return Ok(knn);
+        // P3 EXPLAIN 标示：`EXPLAIN <KNN 查询>` 先渲染 ANN 桥接计划文本
+        // （判据与下方 route_knn_stmt 共用 knn_shape——展示路径即执行路径，
+        // 含 PKS_SQL_KNN_POSTFILTER 回落态如实呈现）。
+        if let Some(stmt) = stmt {
+            if let Some(batch) = self.try_knn_explain(stmt)? {
+                return Ok(RouteResult::DataFusion(vec![batch]));
+            }
+            if let Some(knn) = self.route_knn_stmt(stmt).await? {
+                return Ok(knn);
+            }
         }
 
         // ===== G-19：PIVOT / UNPIVOT 翻译 =====
@@ -2560,11 +2643,11 @@ impl PksSqlRouter {
                             continue;
                         }
                         let field_type = arrow_type_to_field_type(f.data_type())?;
-                        // PG 语义：CTAS 不传播源列的 NOT NULL（PG 只有
-                        // CREATE TABLE ... LIKE 才复制约束）。此前按 Arrow
-                        // schema 的 nullable 照搬，CREATE TEMP TABLE rows AS
-                        // SELECT x ... FROM generate_series(...) 的 x 列被判
-                        // NOT NULL -> 后续 UPDATE rows SET x = NULL 被约束
+                        // PG 语义：CTAS **不传播源列的 NOT NULL**（PG 只有
+                        // CREATE TABLE … LIKE 才复制约束）。此前按 Arrow
+                        // schema 的 nullable 照搬，`CREATE TEMP TABLE rows AS
+                        // SELECT x …FROM generate_series(…)` 的 x 列被判
+                        // NOT NULL → 后续 `UPDATE rows SET x = NULL` 被约束
                         // 拒绝（json.slt:379 / jsonb.slt:297 实锚，PG 里该
                         // 语句是 statement ok）。
                         fields.push(FieldDef {
@@ -4175,46 +4258,47 @@ impl PksSqlRouter {
         Ok(RouteResult::Dsqp(resp))
     }
 
-    /// plan66 S5 / BATCH-116：KNN SQL↔VectorSearch 桥接（严格形态，原始 AST）。
+    /// KNN 查询形状探测（plan66 S5 / BATCH-116 桥接的判据核心，纯 AST +
+    /// 实体目录，无 IO、无执行）。
     ///
-    /// 可证等价形态才拦截：
-    /// `SELECT <裸列|*|列别名> FROM t ORDER BY <col> <-> '<vec>' LIMIT k`
-    /// （`<->` = L2）/ `<col> <=> '<vec>'`（`<=>` = Cosine），单表、无 JOIN/CTE/
-    /// GROUP BY/HAVING/DISTINCT/QUALIFY、**无 WHERE**、LIMIT 且无 OFFSET、
-    /// 升序（默认）。
+    /// 判据（任一不满足 → `None`，交 DataFusion 全量精确扫，语义永远正确）：
+    /// - 形态：单表、无 JOIN/GROUP BY/HAVING/DISTINCT/QUALIFY；`*` 或裸列/别名
+    ///   投影（表达式投影交 DF）；LIMIT 常量、无 OFFSET；ORDER BY 恰一项升序
+    ///   距离操作符（`<->` L2 / `<=>` cosine）。
+    /// - 表是 DSQP 表且排序列是 VECTOR 类型（防御：普通列同名操作符不劫持）。
+    /// - store 存在且度量与操作符一致（无索引 = 无 store；度量不符 = 错序）。
+    /// - WHERE **不拒绝**（2026-10-22 post-filter）：执行层走 ANN 过采样
+    ///   候选 + 候选内精确复算；不可用才回落 DF 全量精确扫。
     ///
-    /// 历史实现（plan64 4A）在改写后拦截并接受任意 WHERE → 三个静默语义缺口
-    /// （本轮探针实锤）：
-    /// 1. WHERE 被转成 VectorSearch 的**元数据**过滤，而 SQL 行的元数据只有
+    /// 历史教训（plan64 4A，改写后拦截并接受任意 WHERE → 三个静默语义缺口）：
+    /// ① WHERE 被转成 VectorSearch 的**元数据**过滤，而 SQL 行元数据只有
     ///    `$vector_meta`/owner——`WHERE cat='b'` 恒不匹配 → 静默 0 行；
-    /// 2. 投影被忽略 → 返回 `_id/_score/_metadata` 而非 SQL 列；
-    /// 3. 度量由 store 决定而与操作符无关（默认 Cosine 的 store 上跑 `<->`
+    /// ② 投影被忽略 → 返回 `_id/_score/_metadata` 而非 SQL 列；
+    /// ③ 度量由 store 决定而与操作符无关（默认 Cosine 的 store 上跑 `<->`
     ///    即错序/空集）。
-    /// 现仅拦截无 WHERE 且 store 度量与操作符一致的形态；其余交 DataFusion
-    /// 精确扫（索引是加速器，不是语义仲裁者）。命中后按主键回读行并投影，
-    /// 行序 = VectorSearch top-k 序 = SQL ORDER BY 距离升序。
-    async fn route_knn_stmt(
-        &self,
-        stmt: &sqlparser::ast::Statement,
-    ) -> Result<Option<RouteResult>, RouterError> {
+    /// 现由 post-filter 两阶段（候选内**精确**复算谓词与距离）闭合①，按主键
+    /// 回读行投影闭合②，store 度量一致性前置断言闭合③。索引是加速器，不是
+    /// 语义仲裁者——判据不过一律交 DataFusion 精确扫。
+    fn knn_shape(&self, stmt: &sqlparser::ast::Statement) -> Option<KnnShape> {
         use sqlparser::ast::{BinaryOperator, OrderByKind, SelectItem, Statement};
 
         // 前置快筛：非 Query 直接出（零开销主路径）
         let Statement::Query(query) = stmt else {
-            return Ok(None);
+            return None;
         };
         if query.with.is_some() {
-            return Ok(None);
+            return None;
         }
         let sqlparser::ast::SetExpr::Select(sel) = &*query.body else {
-            return Ok(None);
+            return None;
         };
         // 单表、无 JOIN、无 GROUP BY/HAVING/DISTINCT/QUALIFY。
-        // WHERE **不再无条件拒绝**（2026-10-22 post-filter 改造）：改为在下方
-        // 走「ANN 取过采样候选 → 候选集内精确复算」两阶段；不可用时才回落 DF
-        // 全量精确扫。禁止把 WHERE 塞进 VectorSearch 的 `filters`——那是向量
-        // **元数据**匹配（只有 `$vector_meta`/owner 两个来源），业务列恒不匹配
-        // → 静默 0 行（plan64 4A 实锤事故，见 `extract_vector_with_meta`）。
+        // WHERE **不再无条件拒绝**（2026-10-22 post-filter 改造）：执行层
+        // （`route_knn_stmt`）走「ANN 取过采样候选 → 候选集内精确复算」两阶段，
+        // 不可用时才回落 DF 全量精确扫。禁止把 WHERE 塞进 VectorSearch 的
+        // `filters`——那是向量**元数据**匹配（只有 `$vector_meta`/owner 两个
+        // 来源），业务列恒不匹配 → 静默 0 行（plan64 4A 实锤事故，见
+        // `extract_vector_with_meta`）。
         if sel.from.len() != 1
             || !sel.from[0].joins.is_empty()
             || sel.having.is_some()
@@ -4226,7 +4310,7 @@ impl PksSqlRouter {
             )
             || matches!(&sel.group_by, sqlparser::ast::GroupByExpr::All(_))
         {
-            return Ok(None);
+            return None;
         }
         // 投影：`*` 或裸列 / 列别名（表达式投影交 DF）。混合 `*` 与列名拒绝。
         let mut projection_pairs: Vec<(String, String)> = Vec::new();
@@ -4253,7 +4337,7 @@ impl PksSqlRouter {
                             .unwrap_or_default(),
                         &mut projection_pairs,
                     ) {
-                        return Ok(None);
+                        return None;
                     }
                 }
                 SelectItem::ExprWithAlias {
@@ -4265,69 +4349,69 @@ impl PksSqlRouter {
                     alias,
                 } => {
                     if !push_ident(parts.as_slice(), alias.value.clone(), &mut projection_pairs) {
-                        return Ok(None);
+                        return None;
                     }
                 }
-                _ => return Ok(None),
+                _ => return None,
             }
         }
         if has_wildcard && !projection_pairs.is_empty() {
-            return Ok(None);
+            return None;
         }
         if !has_wildcard && projection_pairs.is_empty() {
-            return Ok(None);
+            return None;
         }
 
         // LIMIT 必须在位（KNN 无界无意义）；形态 = LimitClause::LimitOffset，无 OFFSET
         let Some(sqlparser::ast::LimitClause::LimitOffset { limit, offset, .. }) =
             query.limit_clause.as_ref()
         else {
-            return Ok(None);
+            return None;
         };
         if offset.is_some() {
-            return Ok(None);
+            return None;
         }
         let Some(limit_expr) = limit else {
-            return Ok(None);
+            return None;
         };
 
         // ORDER BY 恰一项、升序、距离操作符（<-> L2 / <=> cosine）
         let Some(ob) = &query.order_by else {
-            return Ok(None);
+            return None;
         };
         let OrderByKind::Expressions(ob_items) = &ob.kind else {
-            return Ok(None);
+            return None;
         };
         if ob_items.len() != 1 || ob_items[0].options.asc == Some(false) {
-            return Ok(None);
+            return None;
         }
         let sqlparser::ast::Expr::BinaryOp { left, op, right } = &ob_items[0].expr else {
-            return Ok(None);
+            return None;
         };
         let expected_metric = match op {
             BinaryOperator::LtDashGt => "l2",
             BinaryOperator::Spaceship => "cosine",
-            _ => return Ok(None),
+            _ => return None,
         };
         // 操作数：一侧裸列、另一侧字面向量（支持 `col <-> '[...]'` 与反向书写）
         let (col_id, lit_expr) = match (&**left, &**right) {
             (sqlparser::ast::Expr::Identifier(id), lit) => (id, lit),
             (lit, sqlparser::ast::Expr::Identifier(id)) => (id, lit),
-            _ => return Ok(None),
+            _ => return None,
         };
         let Some(vector) = Self::parse_vector_literal(lit_expr) else {
-            return Ok(None);
+            return None;
         };
 
         // 表名（裸名；限定名取尾段与 schema 解析面同口径）
         let sqlparser::ast::TableFactor::Table { name, .. } = &sel.from[0].relation else {
-            return Ok(None);
+            return None;
         };
         let table = super::super::router_utils::leaf_name(name);
         // 表必须是 DSQP 表且该列是 VECTOR 类型（防御：普通列上的同名操作符
         // 不应被劫持到向量路径）
         let Some(entity) = self.db.get_entity(&table) else {
-            return Ok(None);
+            return None;
         };
         let is_vector_col = entity.fields.iter().any(|f| {
             f.name == col_id.value
@@ -4337,14 +4421,14 @@ impl PksSqlRouter {
                 )
         });
         if !is_vector_col {
-            return Ok(None);
+            return None;
         }
         // 投影列必须是 schema 列（大小写不敏感对齐）——否则交 DF 报真实错误
         if !has_wildcard {
             let schema: Vec<&str> = entity.fields.iter().map(|f| f.name.as_str()).collect();
             for (src, _) in &projection_pairs {
                 if !schema.iter().any(|c| c.eq_ignore_ascii_case(src)) {
-                    return Ok(None);
+                    return None;
                 }
             }
         }
@@ -4352,7 +4436,7 @@ impl PksSqlRouter {
         // 错序）——两者都交 DF 精确扫。
         match self.db.executor.vector_store_metric_name(&table, &col_id.value) {
             Some(m) if m == expected_metric => {}
-            _ => return Ok(None),
+            _ => return None,
         }
 
         let k = match limit_expr {
@@ -4370,34 +4454,62 @@ impl PksSqlRouter {
             _ => None,
         };
         let Some(k) = k else {
+            return None;
+        };
+
+        // 形状齐备——探测结束（执行见 `route_knn_stmt`）。
+        Some(KnnShape {
+            table,
+            vector_col: col_id.value.clone(),
+            metric: expected_metric.to_string(),
+            k,
+            query: vector,
+            has_where: sel.selection.is_some(),
+            selection: sel.selection.clone(),
+            proj_sql: sel
+                .projection
+                .iter()
+                .map(|p| p.to_string())
+                .collect::<Vec<_>>()
+                .join(", "),
+            order_sql: ob_items[0].expr.to_string(),
+            pk_col: entity.primary_key().map(|pk| pk.name.clone()),
+            has_wildcard,
+            projection_pairs,
+        })
+    }
+
+    /// KNN 桥接执行（形状探测见 `knn_shape`——两者共用判据，EXPLAIN 标示
+    /// 与实际执行不会漂移）。
+    async fn route_knn_stmt(
+        &self,
+        stmt: &sqlparser::ast::Statement,
+    ) -> Result<Option<RouteResult>, RouterError> {
+        let Some(shape) = self.knn_shape(stmt) else {
             return Ok(None);
         };
 
         // ===== 带 WHERE 的 KNN：post-filter 两阶段（2026-10-22）=====
-        // WHERE **绝不**塞进 VectorSearch 的 `filters`（见本函数上方的 why）。
+        // WHERE **绝不**塞进 VectorSearch 的 `filters`（见 `knn_shape` 内的 why：
+        // 那是向量元数据匹配，业务列恒不匹配 → 静默 0 行，plan64 4A 实锤）。
         // 正确形态：ANN 先出过采样候选集，再在候选集内做**精确**谓词求值 +
         // 精确距离排序——语义正确，代价从 O(N) 全表精确扫降到 ANN 对数级 +
         // 候选线性过滤。
-        if let Some(sel_expr) = sel.selection.as_ref() {
+        if shape.has_where {
             if Self::knn_postfilter_enabled() {
-                let proj_sql = sel
-                    .projection
-                    .iter()
-                    .map(|p| p.to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let order_sql = ob_items[0].expr.to_string();
-                if let Some(pk) = entity.primary_key() {
+                if let (Some(pk), Some(sel_expr)) =
+                    (shape.pk_col.as_deref(), shape.selection.as_ref())
+                {
                     let res = self
                         .knn_postfilter(
-                            &table,
-                            &pk.name,
+                            &shape.table,
+                            pk,
                             sel_expr,
-                            &proj_sql,
-                            &order_sql,
-                            k,
-                            &col_id.value,
-                            vector.clone(),
+                            &shape.proj_sql,
+                            &shape.order_sql,
+                            shape.k,
+                            &shape.vector_col,
+                            shape.query.clone(),
                         )
                         .await?;
                     if let Some(r) = res {
@@ -4411,10 +4523,10 @@ impl PksSqlRouter {
 
         let req = DsqpRequest {
             operation: DsqpOperation::VectorSearch,
-            table: table.clone(),
-            vector: Some(vector),
-            vector_field: Some(col_id.value.clone()),
-            top_k: Some(k),
+            table: shape.table.clone(),
+            vector: Some(shape.query),
+            vector_field: Some(shape.vector_col.clone()),
+            top_k: Some(shape.k),
             ..Default::default()
         };
         let mut resp = self.db.execute_async(req).await?;
@@ -4428,17 +4540,165 @@ impl PksSqlRouter {
             .filter_map(|r| r.get("_id").and_then(|v| v.as_i64()))
             .collect();
         let rows = self.db.executor.knn_fetch_rows(
-            &table,
+            &shape.table,
             &ids,
-            if has_wildcard {
+            if shape.has_wildcard {
                 None
             } else {
-                Some(projection_pairs.as_slice())
+                Some(shape.projection_pairs.as_slice())
             },
         )?;
         resp.data = rows;
         resp.total = Some(resp.data.len() as u64);
         Ok(Some(RouteResult::Dsqp(resp)))
+    }
+
+    /// EXPLAIN 标示（P3）的 pgwire 面入口：`EXPLAIN <KNN 查询>` → ANN 桥接
+    /// 计划批次；非 KNN / `EXPLAIN ANALYZE` / 解析失败 → `None`（调用方交
+    /// DataFusion 原路）。
+    ///
+    /// 与 `route()` 内的前置拦截同一判据（`try_knn_explain`）——SDK/HTTP 面
+    /// 与 pgwire 面展示同一份计划文本，不存在两面漂移。
+    pub async fn try_explain_knn(&self, sql: &str) -> Result<Option<RecordBatch>, RouterError> {
+        let parsed = crate::sql_compat::parser::parse_sql(sql).ok();
+        let Some(stmts) = parsed else {
+            return Ok(None);
+        };
+        if stmts.len() != 1 {
+            return Ok(None);
+        }
+        self.try_knn_explain(&stmts[0])
+    }
+
+    /// EXPLAIN 标示（P3）：`EXPLAIN <KNN 查询>` → 渲染 ANN 桥接计划文本。
+    ///
+    /// - 不拦截 `EXPLAIN ANALYZE`（真执行+实测统计，交 DataFusion 原路）；
+    /// - 不拦截非 KNN 查询（交 DataFusion 原计划）；
+    /// - 判据与 `knn_shape` 完全一致——**EXPLAIN 展示的路径就是实际执行的
+    ///   路径**（探测函数共用，无漂移）；这也包括环境开关
+    ///   `PKS_SQL_KNN_POSTFILTER=0` 的回落态如实呈现。
+    fn try_knn_explain(
+        &self,
+        stmt: &sqlparser::ast::Statement,
+    ) -> Result<Option<RecordBatch>, RouterError> {
+        use datafusion::arrow::array::StringArray;
+        use datafusion::arrow::datatypes::{DataType, Field, Schema};
+
+        let sqlparser::ast::Statement::Explain {
+            statement,
+            analyze,
+            ..
+        } = stmt
+        else {
+            return Ok(None);
+        };
+        if *analyze {
+            return Ok(None);
+        }
+        let Some(shape) = self.knn_shape(statement) else {
+            return Ok(None);
+        };
+        // store 行数：post-filter 是否真会走，取决于候选池与表大量级
+        // （ann_k >= n 时执行层回落 DF 精确扫——EXPLAIN 必须如实呈现，
+        // 不能展示一条不会执行的路径）。
+        let n = self
+            .db
+            .executor
+            .vector_store_len(&shape.table, &shape.vector_col);
+        let plan = Self::render_knn_explain(&shape, n);
+        let schema = Arc::new(Schema::new(vec![Field::new(
+            "QUERY PLAN",
+            DataType::Utf8,
+            false,
+        )]));
+        // 单 Utf8 列 + 单值批次，构造不可能失败（schema 与列类型精确匹配）；
+        // 仍按纪律转错误而非 unwrap。
+        let batch = RecordBatch::try_new(schema, vec![Arc::new(StringArray::from(vec![plan]))])
+            .map_err(|e| {
+                RouterError::Dsqp(crate::error::PksError::Internal(format!(
+                    "knn explain batch build failed: {e}"
+                )))
+            })?;
+        Ok(Some(batch))
+    }
+
+    /// 渲染 KNN 桥接计划文本——与 `route_knn_stmt` / `knn_postfilter` 的
+    /// 实际行为逐条对齐（含回落条件、量级判定与开关态）。
+    ///
+    /// `store_len` = vector store 当前行数 n：`ann_k = min(n, max(k*20, 200))`，
+    /// 与 `knn_postfilter` 同式；`ann_k >= n`（候选覆盖全表）或 `ann_k <= k`
+    /// （候选无增益）时执行层实际回落 DataFusion 全量精确扫，此处如实渲染
+    /// 回落计划而非展示一条不会执行的路径。
+    fn render_knn_explain(shape: &KnnShape, store_len: usize) -> String {
+        const OVERSAMPLE: usize = 20;
+        const MIN_CANDIDATES: usize = 200;
+        let op = if shape.metric == "cosine" {
+            "<=>"
+        } else {
+            "<->"
+        };
+        let dist_udf = if shape.metric == "cosine" {
+            "cosine_distance"
+        } else {
+            "l2_distance"
+        };
+        let mut lines = vec![
+            "Vector KNN Plan (ANN bridge)".to_string(),
+            format!(
+                "  Scan: VectorSearch ANN on {}.{} (metric={}, operator={op}, store_rows={store_len})",
+                shape.table, shape.vector_col, shape.metric
+            ),
+        ];
+        if shape.has_where {
+            let where_sql = shape
+                .selection
+                .as_ref()
+                .map(|e| e.to_string())
+                .unwrap_or_default();
+            let enabled = Self::knn_postfilter_enabled();
+            // 与 knn_postfilter 同式判定执行层是否真走两阶段
+            let ann_k = std::cmp::min(
+                store_len,
+                std::cmp::max(shape.k.saturating_mul(OVERSAMPLE), MIN_CANDIDATES),
+            );
+            let postfilter_active = enabled && ann_k < store_len && ann_k > shape.k;
+            if postfilter_active {
+                lines.push(format!(
+                    "  Stage 1 [ANN]: oversampled candidates ann_k = {ann_k} = min(n={store_len}, max(k*{OVERSAMPLE}, {MIN_CANDIDATES}))"
+                ));
+                lines.push(format!(
+                    "  Stage 2 [exact]: WHERE ({where_sql}) evaluated exactly within candidates"
+                ));
+                lines.push(format!(
+                    "  Stage 3 [exact]: {dist_udf} recomputed on candidates + ORDER BY {} + LIMIT {}",
+                    shape.order_sql, shape.k
+                ));
+                lines.push(
+                    "  Approx boundary: candidates are ANN-produced; true top-k outside candidates => fewer than k rows"
+                        .to_string(),
+                );
+            } else {
+                let reason = if !enabled {
+                    "PKS_SQL_KNN_POSTFILTER=0|off (post-filter disabled by switch)".to_string()
+                } else if ann_k >= store_len {
+                    format!("candidates would cover all rows (ann_k={ann_k} >= n={store_len}) — ANN+IN list is a net loss")
+                } else {
+                    format!("candidate pool too small (ann_k={ann_k} <= k={})", shape.k)
+                };
+                lines.push(format!("  Fallback: DataFusion full-table exact scan (O(N)) — {reason}"));
+                lines.push(format!(
+                    "  Scan: {dist_udf} UDF over full table, WHERE ({where_sql}) exact, ORDER BY {} LIMIT {}",
+                    shape.order_sql, shape.k
+                ));
+            }
+        } else {
+            lines.push(format!("  Stage 1 [ANN]: top_k = {}", shape.k));
+            lines.push(
+                "  Stage 2 [exact]: fetch rows by PK order -> projection (DSQP contract)"
+                    .to_string(),
+            );
+        }
+        lines.join("\n")
     }
 
 
@@ -6064,10 +6324,14 @@ impl PksSqlRouter {
             })
     }
 
-    /// `SELECT nextval('s')` / `SELECT currval('s')` 求值。
+    /// `SELECT nextval('s')` / `currval('s')` / `setval('s', n[, is_called])` 求值。
     ///
     /// 仅识别「整句就是该函数调用」的形态；其他形态返回 None，交回通用路径处理，
     /// 避免误吞普通查询（例如列名恰好叫 nextval 的表）。
+    ///
+    /// 实参按 PG 语料形态 `<name>::text` / `<name>::regclass` 剥后缀——
+    /// `sequence.slt` 的 nextval/currval/setval 全部带 cast，此前整族因
+    /// 名字解析成 `s'::text` 而落 "sequence does not exist"。
     fn eval_sequence_function(&self, sql: &str) -> Option<Result<(String, i64), RouterError>> {
         // 用 to_ascii_lowercase（保字节长度）以便按同一偏移回切原串、保留序列名大小写。
         let s = sql.trim().trim_end_matches(';').trim();
@@ -6076,28 +6340,87 @@ impl PksSqlRouter {
             ("nextval", "select nextval(".len())
         } else if lower.starts_with("select currval(") {
             ("currval", "select currval(".len())
+        } else if lower.starts_with("select setval(") {
+            ("setval", "select setval(".len())
         } else {
             return None;
         };
         let rest = s.get(offset..)?.trim();
-        let arg = rest
-            .strip_suffix(')')?
-            .trim()
-            .trim_matches('\'')
-            .trim_matches('"')
-            .trim();
-        if arg.is_empty() {
-            return None;
-        }
-        let res = if fname == "nextval" {
-            self.db.sequence_nextval(arg)
-        } else {
-            self.db.sequence_currval(arg)
+        let args = Self::split_sequence_args(rest.strip_suffix(')')?.trim())?;
+        let name = Self::sequence_name_arg(args.first()?)?;
+        let res = match fname {
+            "nextval" => self.db.sequence_nextval(&name),
+            "currval" => self.db.sequence_currval(&name),
+            _ => {
+                let value: i64 = args.get(1)?.trim().parse().ok()?;
+                let is_called = match args.get(2) {
+                    None => true,
+                    Some(a) => Self::parse_sequence_bool(a)?,
+                };
+                self.db.sequence_setval(&name, value, is_called)
+            }
         };
         Some(res.map(|v| (fname.to_string(), v)).map_err(RouterError::Dsqp))
     }
 
-    /// 构造单行单列 Int64 结果集（nextval / currval 的返回形态）。
+    /// 序列函数实参切分（顶层逗号；跳过引号与括号内逗号）。
+    fn split_sequence_args(s: &str) -> Option<Vec<&str>> {
+        let mut out = Vec::new();
+        let mut depth = 0i32;
+        let mut quote: Option<char> = None;
+        let mut start = 0usize;
+        for (i, ch) in s.char_indices() {
+            if let Some(q) = quote {
+                if ch == q {
+                    quote = None;
+                }
+                continue;
+            }
+            match ch {
+                '\'' | '"' => quote = Some(ch),
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                ',' if depth == 0 => {
+                    out.push(&s[start..i]);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        if quote.is_some() || depth != 0 {
+            return None;
+        }
+        out.push(&s[start..]);
+        Some(out)
+    }
+
+    /// 序列名实参归一：剥引号与 `::text` / `::regclass` 等 cast 后缀。
+    fn sequence_name_arg(arg: &str) -> Option<String> {
+        let a = arg.trim();
+        let name = match a.rfind("::") {
+            Some(i) => a[..i].trim(),
+            None => a,
+        }
+        .trim_matches('\'')
+        .trim_matches('"')
+        .trim();
+        (!name.is_empty()).then(|| name.to_string())
+    }
+
+    /// `setval(..., is_called)` 布尔实参（PG 收 true/false，也收 t/f、1/0）。
+    fn parse_sequence_bool(arg: &str) -> Option<bool> {
+        let a = arg.trim().to_ascii_lowercase();
+        match a.rfind("::") {
+            Some(i) => Self::parse_sequence_bool(&a[..i]),
+            None => match a.as_str() {
+                "true" | "t" | "1" => Some(true),
+                "false" | "f" | "0" => Some(false),
+                _ => None,
+            },
+        }
+    }
+
+    /// 构造单行单列 Int64 结果集（nextval / currval / setval 的返回形态）。
     fn int64_batch(col: &str, v: i64) -> RecordBatch {
         use datafusion::arrow::array::Int64Array;
         use datafusion::arrow::datatypes::{DataType, Field, Schema};

@@ -310,15 +310,22 @@ async fn pg_docs_audit_negative_semantics_probe() {
     let db = Arc::new(PksDb::open_memory().expect("open_memory"));
     let router = PksSqlRouter::new(Arc::clone(&db));
 
-    // —— INHERITS 语义：父表 SELECT 是否含子表行、子表是否继承列 ——
-    for sql in [
-        "CREATE TABLE sem_p (a int)",
+    // —— INHERITS：BATCH-115 决策留档（**不改**）——继承需要行存储的表族
+    // 扫描；拒绝会级联破语料 4 文件 19 条 statement-ok（PG 真值）+ `b_star*`
+    // 表族查询 + cluster/rowsecurity 夹具链——须与 plan65/66 语料线协调后
+    // 真实现或语料改 error。本探针钉住**现状**（静默：语法接受、子表无父
+    // 列、父表不含子行），实现落地时翻转。
+    run(&router, "CREATE TABLE sem_p (a int)")
+        .await
+        .expect("普通建表应成功");
+    let (inh_ddl_st, inh_ddl_out) = probe(
+        &router,
         "CREATE TABLE sem_c (b int) INHERITS (sem_p)",
-        "INSERT INTO sem_p VALUES (1)",
-        "INSERT INTO sem_c VALUES (3)",
-    ] {
-        run(&router, sql).await.unwrap_or_else(|e| panic!("setup 失败 [{sql}]: {e}"));
-    }
+    )
+    .await;
+    run(&router, "INSERT INTO sem_p VALUES (1)").await.expect("insert parent");
+    // sem_c 是静默 INHERITS 的产物 = 无父列的普通表——b 列可写（现状语义）
+    run(&router, "INSERT INTO sem_c VALUES (3)").await.expect("insert child");
     let (pc_st, pc_out) = probe(&router, "select count(*) from sem_p").await;
     let (cc_st, cc_out) = probe(&router, "select count(*) from sem_c").await;
     let (ac_st, ac_out) = probe(&router, "select a, b from sem_c").await;
@@ -333,12 +340,12 @@ async fn pg_docs_audit_negative_semantics_probe() {
     let call_rows = rows(&router, "select neg_pl()").await;
     let (call_st, call_out) = ("ok".to_string(), format!("{call_rows:?}"));
 
-    // —— TABLESAMPLE 真伪：1000 行表 SYSTEM(10) 的计数 ——
+    // —— TABLESAMPLE：BATCH-115 诚实拒绝（此前静默零采样 0/10/100 全返回
+    // 全量；真采样需要存储层随机行抽取接口）——
     run(&router, "CREATE TABLE sem_ts (x int)").await.expect("create sem_ts");
     run(&router, "INSERT INTO sem_ts SELECT * FROM generate_series(1,1000)")
         .await
         .expect("insert 1000");
-    let (base_st, base_out) = probe(&router, "select count(*) from sem_ts").await;
     let (smp_st, smp_out) = probe(&router, "select count(*) from sem_ts tablesample system (10)").await;
 
     // —— EVENT TRIGGER 直探（PG DDL 事件触发器）——
@@ -349,13 +356,16 @@ async fn pg_docs_audit_negative_semantics_probe() {
     .await;
 
     eprintln!(
-        "SEM parent={pc_st} child={cc_st} child_cols={ac_st} plpgsql_call={call_st} base={base_st} sample={smp_st} event_trigger={ev_st}\n\
-         pc_out={pc_out}\ncc_out={cc_out}\nac_out={ac_out}\ncall_out={call_out}\n\
-         base_out={base_out}\nsmp_out={smp_out}\nev_out={ev_out}"
+        "SEM inh_ddl={inh_ddl_st} plpgsql_call={call_st} sample={smp_st} event_trigger={ev_st}\n\
+         inh_out={inh_ddl_out}\npc_out={pc_out}\ncc_out={cc_out}\nac_out={ac_out}\ncall_out={call_out}\n\
+         smp_out={smp_out}\nev_out={ev_out}"
     );
 
-    // —— 已验项硬断言（2026-10-21 固化；实现落地时按下述注释翻转）——
-    // INHERITS：语法接受但零语义——子表无父列、父表不含子行
+    // —— 已验项硬断言 ——
+    // INHERITS：现状钉住（静默零语义——语法接受、子表无父列、父表不含子行）。
+    // 决策留档见 route.rs reject_tablesample 注（拒绝会破语料 4 文件 19 条
+    // PG 真值 statement-ok + 表族查询级联，须与语料线协调）。
+    assert_eq!(inh_ddl_st, "ok", "INHERITS 现状=语法接受（静默），实测: {inh_ddl_out}");
     assert!(ac_out.contains("does not exist"), "子表应无继承列，实测: {ac_out}");
     assert!(pc_out.contains("1,") && cc_out.contains("1,"), "父子各 1 行且互不继承，实测: {pc_out} | {cc_out}");
     // PL/pgSQL：D 项已落地——函数登记且可被 SELECT 解释执行返回 1（不再 Invalid function）
@@ -384,11 +394,17 @@ async fn tablesample_bernoulli_probe() {
     let (b0, o0) = probe(&router, "select count(*) from bern tablesample bernoulli (0)").await;
     eprintln!("BERN b10={b10} b100={b100} b0={b0}\no10={o10}\no100={o100}\no0={o0}");
 
-    // —— 已验项硬断言（2026-10-21 固化；采样实现落地时翻转）——
-    // 现状：BERNOULLI 0/10/100 全返回 1000 行 = 语法接受、零采样（静默忽略）。
+    // —— BATCH-115 翻转：TABLESAMPLE 应诚实拒绝（此前静默零采样 0/10/100
+    // 全返回 1000 行；真采样需要存储层随机行抽取接口，列存形态未暴露）——
     for (st, out, pct) in [(&b0, &o0, 0), (&b10, &o10, 10), (&b100, &o100, 100)] {
-        assert_eq!(st, "ok", "BERNOULLI({pct}) 语法应接受: {out}");
-        assert!(out.contains("1000"), "BERNOULLI({pct}) 现状=零采样返回全量，实测: {out}");
+        assert_eq!(
+            st, "err",
+            "TABLESAMPLE({pct}) 应诚实拒绝（BATCH-115）: {out}"
+        );
+        assert!(
+            out.contains("TABLESAMPLE is not supported"),
+            "拒绝消息应指向 TABLESAMPLE({pct}): {out}"
+        );
     }
 }
 
