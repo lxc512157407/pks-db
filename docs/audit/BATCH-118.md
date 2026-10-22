@@ -108,6 +108,15 @@ sqlparser 的 `TableAlias` 只收列名标识符、不收类型 → `AS (` 落
 > `docs/audit/BATCH-120.md` 清偿（`?|`/`?&` 2、jsonb_agg ORDER BY 4、REGCLASS 2、
 > array(subquery) 1 → 7 pass + 1 显示层 + 1 前移，水位 757/890）。下表为 S17
 > 时点原貌，保留供追溯；现行挂账以 BATCH-120 §三 为准。
+>
+> **2026-10-23 回访二（BATCH-122）**：BATCH-120 前移的 2 条
+> （json[b]_build_object 数组值拒收）已由 `40da468c6` 收口（值分支承接
+> `ScalarValue::List`，stmt ok +2 零回归）。至此本表 C 类**全部处置完毕**：
+> 7 pass（120）+ 2 pass（122）+ 1 显示层（harness 口径，挂账）+ 1 前移后
+> 同批收口 + 余 3 条（`No field named q` 整行引用、`array_element` 下标、
+> `(f(x)).*`）归同事 S24/S25 排产桶。语料重生成尝试已撤回（`65eaf16ae`，
+> 本地 `.out` 漂移禁重生），回退后全量复测 **796/890（89.4%）**
+> （`target/slt-ledger-docsync`，含同事 S23/S24a）。
 
 | 指纹 | 条数 |
 |---|---|

@@ -108,16 +108,20 @@ populate 渲染线（同事窗口）与需用户定口径的仪器面。本批�
 
 ## 三、本批不动（逐类归因）
 
+> **回访（BATCH-122 已收口）**：§一表中 json.slt:1579 / jsonb.slt:1092 两条
+> "前移一层"（json[b]_build_object 数组值拒收）已由 `40da468c6`（BATCH-122）
+> 收口——值分支承接 `ScalarValue::List`，双批次对拍 stmt ok +2、零回归。
+
 | 项 | 条数 | 判据 |
 |---|---|---|
 | record 族标量投影 / `AS x(…)` 声明列 / 域基型 | ~38 | 同事窗口 S22 排产（populate 渲染层续命），本批不碰 |
 | `(jsonb_each(j)).key` Dot access / `No field named q` 整行引用 | ~7 | 复合行展开族，同上 |
-| jsonb 写入侧归一 / `json_each` 标量 | ~38 | 同事窗口 S22 排产 / 避让面 |
+| jsonb 写入侧归一 / `json_each` 标量 | ~38 | 同事窗口 S22 排产 / 避让面（S23 jsonb_set 已落、S24a each 族已落） |
 | SRF 裸调用当标量（`json_object_keys`/`json[b]_each_text`） | ~7 | BATCH-118 §B 已证否：S15-2 试过归一，净通过 0 且产出错形状数据，保持诚实报错 |
 | `pg_stats` / `pg_my_temp_schema` | 2 | 系统目录真表化挂账（审计第 3 项），非 json 面 |
 | tsvector/FTS 族 | 48 | BATCH-118 §A 架构级；plan65 S20 更正已记录真缺口（无词典/词位/headline），需立项 |
 | json/jsonb 运行时无类型标记 | ~16 | 架构级（列型镜像，route.rs/mod.rs/apis.rs 同事在途，错峰） |
-| 语料空行截断 / `.data` 行数差 | ~9 | 测量仪器面，改 corpus 需用户定空值 SLT 表示法（S19/S20 段末已报） |
+| 语料空行截断 / `.data` 行数差 | ~9 | 测量仪器面：转换器修复已落（`dcb811c48`），但语料重生成被撤回（`65eaf16ae`——本地 `expected/*.out` 漂移，禁重生直至源对齐） |
 
 ## 四、验证
 
