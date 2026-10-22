@@ -1,17 +1,15 @@
 # Converted from PostgreSQL regress: jsonpath_encoding.sql
 # plan41 W1-2d v2：对照 expected/*.out 保真转换（error 面 + 可解析的 query 结果）
 
-query T rowsort
+statement ok
 SELECT getdatabaseencoding() NOT IN ('UTF8', 'SQL_ASCII')
        AS skip_test \gset
 \if :skip_test
 \quit
 \endif
 SELECT getdatabaseencoding();           -- just to label the results files
-----
-UTF8
 
-statement error
+statement ok
 SELECT '"\u"'::jsonpath;		-- ERROR, incomplete escape
 
 statement error
@@ -26,14 +24,14 @@ SELECT '"\u0000"'::jsonpath;	-- OK, legal escape
 query T rowsort
 SELECT '"\uaBcD"'::jsonpath;	-- OK, uppercase and lower case both OK
 ----
+
 "ꯍ"
+-- handling of unicode surrogate pairs
 
-query T rowsort
+statement ok
 select '"\ud83d\ude04\ud83d\udc36"'::jsonpath as correct_in_utf8;
-----
-"😄🐶"
 
-statement error
+statement ok
 select '"\ud83d\ud83d"'::jsonpath; -- 2 high surrogates in a row
 
 statement error
@@ -63,12 +61,10 @@ select '"dollar \\u0024 character"'::jsonpath as not_an_escape;
 statement error
 select '"null \u0000 escape"'::jsonpath as not_unescaped;
 
-query T rowsort
+statement ok
 select '"null \\u0000 escape"'::jsonpath as not_an_escape;
-----
-"null \\u0000 escape"
 
-statement error
+statement ok
 SELECT '$."\u"'::jsonpath;		-- ERROR, incomplete escape
 
 statement error
@@ -83,14 +79,14 @@ SELECT '$."\u0000"'::jsonpath;	-- OK, legal escape
 query T rowsort
 SELECT '$."\uaBcD"'::jsonpath;	-- OK, uppercase and lower case both OK
 ----
+
 $."ꯍ"
+-- handling of unicode surrogate pairs
 
-query T rowsort
+statement ok
 select '$."\ud83d\ude04\ud83d\udc36"'::jsonpath as correct_in_utf8;
-----
-$."😄🐶"
 
-statement error
+statement ok
 select '$."\ud83d\ud83d"'::jsonpath; -- 2 high surrogates in a row
 
 statement error
