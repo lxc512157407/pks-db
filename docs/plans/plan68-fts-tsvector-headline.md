@@ -1,6 +1,9 @@
 # plan68 — PG 全文检索 SQL 面：tsvector 求值族 + ts_headline
 
-> 状态：**进行中**。第一批已落地（tsvector 族全清零），第二批（ts_headline 15 条）实施中。
+> 状态：**两批全部完成**。水位 806 → **853/890（95.8%）**（锚 `target/slt-ledger-plan68-b2v3/`）。
+> v2（2026-10-23 晚）：第二批 ts_headline 落地收口——839→849→853 三轮台账迭代；
+> jsonop 检测器实测 hit（首轮 `Unsupported SQL type` 根因 = 改名改写产物残缺致 AST
+> 畸形，非检测器漏判）；3 参二义按 options 键词表动态判；null 文档输出字面 "null"。
 > 水位锚：`target/slt-ledger-plan68-final/slt-ledger-latest.md`（2026-10-23）。
 > 前史：FTS 诚实边界见 `crates/pks-sql-compat/src/parser/rewrite_pg_fulltext.rs` 模块头
 > （2026-10-22 更正版）；`pks-fulltext` BM25 倒排只在生产写路径/检索 API，SQL 面不接线
@@ -29,32 +32,46 @@
   - 跟批抓虫：json.slt:1916 一参 `to_tsvector('{"a":...}'::json)` 曾误走纯文本
     tokenize（键名混入词位）——UDF 一参分支补 {/[ 起手 JSON 探测后转绿。
 
-## 2. 第二批（进行中）：ts_headline
+## 2. 第二批（已完成）：ts_headline
 
-范围：json.slt 7 + jsonb.slt 8 = 15 条 exec_err（`Invalid function 'ts_headline'`）。
+范围：json.slt 7 + jsonb.slt 8 = 15 条 exec_err（`Invalid function 'ts_headline'`）→ **全清零**
+（`9754023c6`，另消 4 条 headline mismatch；839→849→853 三轮台账迭代）。
 
 语料锚（json.slt:2036+ / jsonb.slt:4443+，两文件同构）：
 - 形态一（默认标记）：`ts_headline(doc, tsquery(...))` → 命中词包 `<b>..</b>`；
 - 形态二（自定义标记）：第 3 参 `'StartSel = <, StopSel = >'`；
 - 形态三（english 变体）：与无 config 版期望一致 → **simple 语义足够**；
-- 边界：`null` 文档 → `null`；`{}` → `{}`；`[]` → `[]`；
-- **双口径渲染**：json 版输出**紧凑**（`{"a":"aaa <b>bbb</b>",...}`）、jsonb 版输出
-  **归一带空格**（`{"a": "aaa <b>bbb</b>", ...}`）——json 源文本保真 / jsonb 归一渲染
-  既有两轨（plan65 S20）在 headline 的复刻；
-- 键名不参与包裹（只字符串值内命中词加标记）；
-- 第二参 `tsquery('bbb & ddd & hhh')`：`tsquery` 需进 `TS_WRAPPERS` 剥除名单
-  （查询文本 `'bbb & ddd & hhh'` 透传给 headline UDF 自解析 `&` 词项）。
+- 边界：`null` 文档 → 字面 `"null"`（SLT 期望锚，非 SQL NULL——runner 期望块按
+  文本比对）；`{}` → `{}`；`[]` → `[]`；
+- **双口径渲染**：json 版输出**紧凑**、jsonb 版输出**归一带空格**——UDF 双名
+  `ts_headline`/`ts_headline_jsonb`，改写层 `rewrite_ts_headline_name` 按**任一实参**
+  含 `::jsonb` 改名（english 变体的 `::jsonb` 在第二参，首参判定不够）；
+- 第二参 `tsquery(...)`：`tsquery` 已入 `TS_WRAPPERS`（查询文本透传，词项解析在
+  求值器侧按 `&`/`|`/`!` 切）。
+
+**3 参二义**：`(config, doc, query)` vs `(doc, query, options)`——按第 3 参是否以
+PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
+
+**过程教训**（翻车实录）：
+- 改名改写首版产物残缺（丢 `(`、`i` 指针错位），AST 畸形 → jsonop 检测器看似
+  "没 hit" 实为改写产物坏——**先验产物再怀疑检测器**；探针直连 router 五形态
+  逐条验是本次最快定位路径；
+- `ts_headline('english', doc::jsonb, ...)` 的渲染口径在**文档实参**不在 config——
+  首参 `::jsonb` 判定漏掉该形态（台账第三轮才抓出，前两轮探针没覆盖 english×jsonb
+  组合——探针形态要贴语料全变体，不是"能跑就行"）。
 
 ## 3. 残量归属（本 plan 外）
 
-终版台账 890 = pass 839 + mismatch 32 + exec_err 19：
-- exec_err 19 = ts_headline 15（第二批清偿）+ `No field named q` 2（json.slt:971/978
-  SRF 别名面，历史遗留独立簇）+ `Invalid plan after Analyzer` 1（json.slt:1459
-  populate_recordset 独立簇）+ jsonb_each 聚合 1；
-- mismatch 32 = 列型镜像 11（plan67 等解锁）+ jsonb_pretty 3 + jsonb_set 4 +
-  array_elements_text 4 + build_array/object 3 + populate_recordset 2 + count(*) 语料 3 +
-  其它 2——各自独立归档，均有台账锚可查。
+终版台账 890 = pass 853 + mismatch 29 + exec_err 5：
+- exec_err 5 = `No field named q` 2（json.slt:971/978 SRF 别名面，历史遗留独立簇）+
+  `Invalid plan after Analyzer` 1（json.slt:1459 populate_recordset 独立簇）+
+  jsonb_each 聚合 1 + array_to_json/row_to_json 面 1；
+- mismatch 29 = 列型镜像 11（plan67 等解锁）+ jsonb_pretty 3 + jsonb_set 4 +
+  array_elements_text 4 + build_array/object 3 + populate_recordset 2 + count(*) 语料 3
+  ——各自独立归档，均有台账锚可查。
 
 ## 4. 版本行
 
 v1（2026-10-23）：立项复核定性修正（36 条纯函数面）+ 第一批落地（806→839）+ 第二批设计钉版。
+v2（2026-10-23 晚）：第二批收口（853/890=95.8%）+ 三轮迭代翻车实录（产物残缺假象、
+english×jsonb 二参形态漏判）+ 残量 5+29 逐簇归属。
