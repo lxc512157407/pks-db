@@ -1845,9 +1845,26 @@ pub fn to_json_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError
 }
 
 /// `json_strip_nulls`/`jsonb_strip_nulls`：对象 null 键递归删、**数组 null
-/// 保留**（jsonb.slt:3397 锚）。
+/// 保留**（jsonb.slt:3397 锚）。两型共用删除语义、**渲染分叉**（BATCH-125）：
+/// json 型 = serde 紧凑（PG json 型输出无空格，json.slt:1897 锚）、
+/// jsonb 型 = PG 归一空格（`", "`/`": "` + null 小写，jsonb.slt:3229/:3234
+/// 实锚——原共用 to_string 紧凑出口让 jsonb 面 4 条差空格）。
 #[cfg(feature = "datafusion-integration")]
 pub fn strip_nulls_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    strip_nulls_impl_render(args, false)
+}
+
+/// jsonb 型出口（BATCH-125 拆分）：归一空格渲染。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_strip_nulls_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
+    strip_nulls_impl_render(args, true)
+}
+
+#[cfg(feature = "datafusion-integration")]
+fn strip_nulls_impl_render(
+    args: &[ScalarValue],
+    pg_normalized: bool,
+) -> Result<ScalarValue, DataFusionError> {
     if args.len() != 1 {
         return Err(exec_error(
             "strip_nulls requires exactly 1 argument".to_string(),
@@ -1859,9 +1876,11 @@ pub fn strip_nulls_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionE
     let v: serde_json::Value = serde_json::from_str(json)
         .map_err(|e| exec_error(format!("invalid input syntax for type json: {e}")))?;
     let out = strip_nulls_value(&v);
-    Ok(ScalarValue::Utf8(Some(
-        serde_json::to_string(&out).unwrap_or_default(),
-    )))
+    Ok(ScalarValue::Utf8(Some(if pg_normalized {
+        render_value_pg(&out)
+    } else {
+        serde_json::to_string(&out).unwrap_or_default()
+    })))
 }
 
 #[cfg(feature = "datafusion-integration")]
@@ -2197,12 +2216,12 @@ pub fn json_strip_nulls_udf() -> ScalarUDF {
     ))
 }
 
-/// `jsonb_strip_nulls` UDF。
+/// `jsonb_strip_nulls` UDF（BATCH-125：绑定 jsonb 专用 impl——归一空格出口）。
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_strip_nulls_udf() -> ScalarUDF {
     ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
         "jsonb_strip_nulls",
-        strip_nulls_impl,
+        jsonb_strip_nulls_impl,
         Signature::uniform(1, vec![DataType::Utf8], Volatility::Immutable),
     ))
 }
@@ -5245,5 +5264,47 @@ mod s17_tests {
         assert_eq!(expand_numeric_literal("0").unwrap(), "0");
         assert_eq!(expand_numeric_literal("0e100").unwrap(), "0");
         assert_eq!(expand_numeric_literal("0.000").unwrap(), "0");
+    }
+}
+
+#[cfg(test)]
+mod batch_125_tests {
+    use super::*;
+    use datafusion::scalar::ScalarValue;
+
+    fn strip(s: &str) -> String {
+        let out = jsonb_strip_nulls_impl(&[ScalarValue::Utf8(Some(s.into()))]).unwrap();
+        let ScalarValue::Utf8(Some(t)) = out else {
+            panic!("utf8 expected")
+        };
+        t
+    }
+
+    fn strip_json(s: &str) -> String {
+        let out = strip_nulls_impl(&[ScalarValue::Utf8(Some(s.into()))]).unwrap();
+        let ScalarValue::Utf8(Some(t)) = out else {
+            panic!("utf8 expected")
+        };
+        t
+    }
+
+    #[test]
+    fn strip_nulls_pg_space_rendering() {
+        // BATCH-125：jsonb.slt:3229/:3234 实锚——jsonb 型归一口径（空格 + null 小写）。
+        assert_eq!(strip("[1,2,null,3,4]"), "[1, 2, null, 3, 4]");
+        assert_eq!(
+            strip("{\"a\":1,\"b\":null,\"c\":[2,null,3],\"d\":{\"e\":4,\"f\":null}}"),
+            "{\"a\": 1, \"c\": [2, null, 3], \"d\": {\"e\": 4}}"
+        );
+        assert_eq!(strip("[1,{\"a\":1,\"b\":null,\"c\":2},3]"), "[1, {\"a\": 1, \"c\": 2}, 3]");
+        assert_eq!(strip("{\"a\": {\"b\": null, \"c\": null}, \"d\": {} }"), "{\"a\": {}, \"d\": {}}");
+    }
+
+    #[test]
+    fn strip_nulls_json_type_stays_compact() {
+        // json 型保持 serde 紧凑（json.slt:1897 期望 `[1,2,null,3,4]`，双型分叉防误伤）。
+        assert_eq!(strip_json("[1,2,null,3,4]"), "[1,2,null,3,4]");
+        assert_eq!(strip_json("null"), "null");
+        assert_eq!(strip_json("123"), "123");
     }
 }
