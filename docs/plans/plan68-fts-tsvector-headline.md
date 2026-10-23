@@ -1,7 +1,15 @@
 # plan68 — PG 全文检索 SQL 面：tsvector 求值族 + ts_headline
 
-> 状态：**两批完成 + 七簇跟清**。水位 806 → **860 pass + 8 认可 = 97.5%**
-> （锚 `target/slt-ledger-plan68-b10/`）。
+> 状态：**两批完成 + 八簇跟清**。水位 806 → **862 pass + 8 认可 = 97.8%**
+> （锚 `target/slt-ledger-plan68-b14/`）。
+> v9（2026-10-24）：系统目录三件落地（`a95d6ee3a`+`5e3116a7d`）——pg_class
+> 补 CATALOG_SELF 8 张自身行、pg_stats 入名单+诚实空表 arm、regnamespace
+> cast 白名单、pg_my_temp_schema 恒 NULL UDF（exact 0 参）。1092/1603 转绿、
+> 297 statement 转绿。⚠️ a95d6ee3a 误吞同事未提交的 type_map 修复
+> （serial2/4/8 + range/multirange = plan65 S18 散落件，完成品判定保留，
+> `5e3116a7d` 审计注记可回退）。⚠️ 协作窗口实录：同事 knn_predicate E0382
+> 半成品 4 分钟内自愈，阻塞自然解除后接续——**"该解锁解锁、没动就接过"**
+> 前先验阻塞是否仍存在。
 > v8（2026-10-24）：pretty 变体（`3517ccd6c`）——array_to_json(,true) 元素间
 > `,\n`（PG json.out 铁证真换行，json.slt:215 顶格 + 续行同构）；row_to_json
 > 两参放行；261 认可（psql 列宽折行被转换器切进期望块，4 值边界丢失）。
@@ -80,7 +88,7 @@ PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
 
 ## 3. 残量归属（本 plan 外，全部定性完毕）
 
-终版台账 890 = pass 860 + 认可 8 + mismatch 19 + exec_err 3：
+终版台账 890 = pass 862 + 认可 8 + mismatch 18 + exec_err 2：
 - 认可 8 = jsonb_pretty 3（转换器字典序重排值内行 + 顶格行漏 +）+
   json[b]_array_elements_text 4（转换器把 NULL 空行当块结束截断）+
   json.slt:261（psql 列宽折行被切进期望块，4 值边界丢失）；
@@ -90,16 +98,18 @@ PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
   数值等值类分组键 UDF（AST 手术面大）；
 - **json 型 byte-span 缺口 1**（json.slt:1555 build_array）：json 型 TypedString
   剥壳后与 text 在 UDF 标量接口不可区分，需改写层常量折叠手术，挂账；
-- **系统目录缺失 2**（json.slt:1603 / jsonb.slt:1092）：pg_class 空结果→
-  f=null（pg_stats exec_err 同族；plan69 正在铺视图骨架，衔接点）；
-- **whole-row/真表别名 2**：json.slt:288 `row_to_json(q,true) FROM rows q`
-  （真表别名不在 derived 查表，需 schema 感知改写）+ Dot access 1；
+- **系统目录残量 1**：json.slt:1603 已转绿（pg_class 自身行），pg_stats
+  statement 转绿（regnamespace cast + pg_my_temp_schema 恒 NULL UDF）；
+  剩 pg_stats 邻近锚若需真实统计行等 ANALYZE 域；
+- **whole-row/真表别名 1**：json.slt:288 `row_to_json(q,true) FROM rows q`
+  （真表别名不在 derived 查表，需 schema 感知改写）；
 - **populate_recordset 关联展开 2**（json.slt:1459 / jsonb.slt:2038）：带 FROM +
   基行含外层列引用（`row(i,50)`）被改写层双重拒绝（s22d 挂账实锚）；真修=
   LATERAL 化，但 DF 55 物理计划不支持相关列（`rewrite_lateral.rs` 头注释
   上游实证）——**上游依赖挂账**，等 DF 升级；
-- exec_err 3 = pg_stats 1 + populate_recordset Analyzer 1 + Dot access 1；
-- 其余 mismatch：列型镜像 11（plan67 等解锁）+ test_json 负下标 1 + 其它——独立锚定。
+- exec_err 2 = populate_recordset Analyzer 1 + Dot access 1；
+- 其余 mismatch：列型镜像 11（plan67 等解锁）+ test_json 负下标 1 +
+  build_object 1（pg_class 同族已解，残余为键序簇）+ 其它——独立锚定。
 
 ## 4. 版本行
 
@@ -119,3 +129,6 @@ compact 拆分承载 array_to_json；行尾翻转吞提交二次发生，预防�
 v7/v8（2026-10-24）：pretty 变体三件套（`3517ccd6c`）——array_to_json(,true)
 `,\n`、row_to_json 两参放行、261 认可 → **860+8=97.5%**；50 列折行假设被
 PG 原文推翻的翻案实录 + cargo 竞态教训（跑批与编译必须串行）。
+v9（2026-10-24）：系统目录三件落地（`a95d6ee3a`+`5e3116a7d`）→ **862+8=97.8%**
+——pg_class 自身行/pg_stats/regnamespace/pg_my_temp_schema 恒 NULL 四件；
+b11→b14 四轮迭代（含同事 WIP 自愈窗口实录、误吞 type_map 修复的审注回退方案）。
