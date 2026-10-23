@@ -878,8 +878,8 @@ fn multi_nested_and_empty() {
     h.dispatch(&cmd(&["MULTI"]));
     // 嵌套 MULTI 报错
     assert!(strc(&h.dispatch(&cmd(&["MULTI"])).encode(), "nested"));
-    // 控制命令不拦截（WATCH 显式报错但不入队）
-    assert!(strc(&h.dispatch(&cmd(&["WATCH", "k"])).encode(), "not supported"));
+    // 控制命令不拦截（BATCH-132 起 WATCH 支持乐观 CAS；MULTI 内仍拒绝且不入队）
+    assert!(strc(&h.dispatch(&cmd(&["WATCH", "k"])).encode(), "WATCH inside MULTI"));
     // 空事务 EXEC 返空数组
     assert_eq!(h.dispatch(&cmd(&["EXEC"])).encode(), b"*0\r\n");
 }
@@ -2280,5 +2280,295 @@ fn a26_dispatch_records_key_access() {
     assert!(
         h.mem.access_get(0, b"queued").1 >= 1,
         "EXEC 执行时应收账"
+    );
+}
+
+// ==================== BATCH-129：BITMAP 族 ====================
+
+/// SETBIT/GETBIT 语义：MSB-first、返回旧位、越界读 0、按需扩展。
+#[test]
+fn a29_bitmap_setbit_getbit_and_mixed_with_string() {
+    let h = handler();
+    // 逐位设置：offset 0（字节 0 的 MSB）与 offset 7（LSB）
+    assert_eq!(h.dispatch(&cmd(&["SETBIT", "bm", "0", "1"])).encode(), b":0\r\n");
+    assert_eq!(h.dispatch(&cmd(&["SETBIT", "bm", "7", "1"])).encode(), b":0\r\n");
+    assert_eq!(h.dispatch(&cmd(&["GETBIT", "bm", "0"])).encode(), b":1\r\n");
+    assert_eq!(h.dispatch(&cmd(&["GETBIT", "bm", "1"])).encode(), b":0\r\n");
+    assert_eq!(h.dispatch(&cmd(&["GETBIT", "bm", "7"])).encode(), b":1\r\n");
+    // 重复置 1 返回旧位 1；置 0 同理
+    assert_eq!(h.dispatch(&cmd(&["SETBIT", "bm", "7", "1"])).encode(), b":1\r\n");
+    assert_eq!(h.dispatch(&cmd(&["SETBIT", "bm", "7", "0"])).encode(), b":1\r\n");
+    assert_eq!(h.dispatch(&cmd(&["GETBIT", "bm", "7"])).encode(), b":0\r\n");
+    // 越界读 = 0；按需扩展后字节长可见（STRLEN 同域）
+    assert_eq!(h.dispatch(&cmd(&["GETBIT", "bm", "100"])).encode(), b":0\r\n");
+    assert_eq!(h.dispatch(&cmd(&["SETBIT", "bm", "16", "1"])).encode(), b":0\r\n");
+    assert_eq!(h.dispatch(&cmd(&["STRLEN", "bm"])).encode(), b":3\r\n");
+    // 非法 bit 值
+    let r = h.dispatch(&cmd(&["SETBIT", "bm", "1", "2"])).encode();
+    assert!(String::from_utf8_lossy(&r).contains("must be 1 or 0"), "{r:?}");
+}
+
+/// BITCOUNT：全量 / BYTE 区间 / BIT 单位 / 负索引 / 空 key。
+#[test]
+fn a29_bitcount_ranges() {
+    let h = handler();
+    // 值 = [0b1000_0001, 0b0000_0001] = bit0/7/15 置位
+    h.dispatch(&cmd(&["SETBIT", "bc", "0", "1"]));
+    h.dispatch(&cmd(&["SETBIT", "bc", "7", "1"]));
+    h.dispatch(&cmd(&["SETBIT", "bc", "15", "1"]));
+    assert_eq!(h.dispatch(&cmd(&["BITCOUNT", "bc"])).encode(), b":3\r\n");
+    // 只有第 2 字节
+    assert_eq!(h.dispatch(&cmd(&["BITCOUNT", "bc", "1", "1"])).encode(), b":1\r\n");
+    // 第 1 字节（bit 0-7 → 2 位）
+    assert_eq!(h.dispatch(&cmd(&["BITCOUNT", "bc", "0", "0", "BYTE"])).encode(), b":2\r\n");
+    // BIT 单位：bit 0..=7
+    assert_eq!(h.dispatch(&cmd(&["BITCOUNT", "bc", "0", "7", "BIT"])).encode(), b":2\r\n");
+    // 负索引：最后一字节
+    assert_eq!(h.dispatch(&cmd(&["BITCOUNT", "bc", "-1", "-1"])).encode(), b":1\r\n");
+    // 越界区间 = 0；空 key = 0
+    assert_eq!(h.dispatch(&cmd(&["BITCOUNT", "bc", "100", "200"])).encode(), b":0\r\n");
+    assert_eq!(h.dispatch(&cmd(&["BITCOUNT", "nokey"])).encode(), b":0\r\n");
+}
+
+/// BITPOS：首个 0/1 的位置、限定区间、空 key 契约。
+#[test]
+fn a29_bitpos_semantics() {
+    let h = handler();
+    // 0xFF 0x00：首个 0 在 bit 8；首个 1 在 bit 0
+    h.dispatch(&cmd(&["SETBIT", "bp", "0", "1"]));
+    for i in 1..8 {
+        h.dispatch(&cmd(&["SETBIT", "bp", &i.to_string(), "1"]));
+    }
+    assert_eq!(h.dispatch(&cmd(&["BITPOS", "bp", "1"])).encode(), b":0\r\n");
+    assert_eq!(h.dispatch(&cmd(&["BITPOS", "bp", "0"])).encode(), b":8\r\n");
+    // 空 key：求 0 → 0；求 1 → -1（Redis 契约）
+    assert_eq!(h.dispatch(&cmd(&["BITPOS", "nokey", "0"])).encode(), b":0\r\n");
+    assert_eq!(h.dispatch(&cmd(&["BITPOS", "nokey", "1"])).encode(), b":-1\r\n");
+}
+
+/// BITOP：AND/OR/XOR/NOT + 空结果删目标。
+#[test]
+fn a29_bitop_matrix() {
+    let h = handler();
+    // a = 0b1111_0000（前 4 位 1）；b = 0b1010_1010
+    h.dispatch(&cmd(&["SETBIT", "a", "0", "1"]));
+    h.dispatch(&cmd(&["SETBIT", "a", "1", "1"]));
+    h.dispatch(&cmd(&["SETBIT", "a", "2", "1"]));
+    h.dispatch(&cmd(&["SETBIT", "a", "3", "1"]));
+    h.dispatch(&cmd(&["SETBIT", "b", "0", "1"]));
+    h.dispatch(&cmd(&["SETBIT", "b", "2", "1"]));
+    h.dispatch(&cmd(&["SETBIT", "b", "4", "1"]));
+    h.dispatch(&cmd(&["SETBIT", "b", "6", "1"]));
+    // AND → bit0/bit2 置位 ⇒ 2 个 1
+    assert_eq!(h.dispatch(&cmd(&["BITOP", "AND", "dst", "a", "b"])).encode(), b":1\r\n");
+    assert_eq!(h.dispatch(&cmd(&["BITCOUNT", "dst"])).encode(), b":2\r\n");
+    // OR → bit0/1/2/3/4/6 ⇒ 6 个 1
+    assert_eq!(h.dispatch(&cmd(&["BITOP", "OR", "dst2", "a", "b"])).encode(), b":1\r\n");
+    assert_eq!(h.dispatch(&cmd(&["BITCOUNT", "dst2"])).encode(), b":6\r\n");
+    // XOR → bit1/3/4/6 ⇒ 4 个 1
+    assert_eq!(h.dispatch(&cmd(&["BITOP", "XOR", "dst3", "a", "b"])).encode(), b":1\r\n");
+    assert_eq!(h.dispatch(&cmd(&["BITCOUNT", "dst3"])).encode(), b":4\r\n");
+    // NOT a ⇒ 字节内剩余 4 位为 1
+    assert_eq!(h.dispatch(&cmd(&["BITOP", "NOT", "dst4", "a"])).encode(), b":1\r\n");
+    assert_eq!(h.dispatch(&cmd(&["BITCOUNT", "dst4"])).encode(), b":4\r\n");
+    // 空源 → 结果空串 ⇒ 删除目标
+    assert_eq!(h.dispatch(&cmd(&["BITOP", "OR", "dst5", "nokey"])).encode(), b":0\r\n");
+    assert_eq!(h.dispatch(&cmd(&["EXISTS", "dst5"])).encode(), b":0\r\n");
+    // NOT 多源 = 错误
+    let r = h.dispatch(&cmd(&["BITOP", "NOT", "x", "a", "b"])).encode();
+    assert!(String::from_utf8_lossy(&r).contains("single source"), "{r:?}");
+}
+
+// ==================== BATCH-130：HyperLogLog 族 ====================
+
+/// PFADD/PFCOUNT/PFMERGE 语义 + WRONGTYPE + 增量幂等。
+#[test]
+fn a30_hll_pfadd_pfcount_pfmerge() {
+    let h = handler();
+    // 3 个元素：首次全新增（1）；重复加同元素（0）
+    assert_eq!(
+        h.dispatch(&cmd(&["PFADD", "h1", "a", "b", "c"])).encode(),
+        b":1\r\n"
+    );
+    assert_eq!(
+        h.dispatch(&cmd(&["PFADD", "h1", "a", "b", "c"])).encode(),
+        b":0\r\n"
+    );
+    assert_eq!(h.dispatch(&cmd(&["PFCOUNT", "h1"])).encode(), b":3\r\n");
+    // 空 PFADD 建 key 返回 0（Redis 语义：无元素恒 0）
+    assert_eq!(h.dispatch(&cmd(&["PFADD", "empty"])).encode(), b":0\r\n");
+    assert_eq!(h.dispatch(&cmd(&["PFCOUNT", "empty"])).encode(), b":0\r\n");
+    // 并集计数：h1 ∪ h2（h2 = c,d,e）⇒ 5
+    h.dispatch(&cmd(&["PFADD", "h2", "c", "d", "e"]));
+    assert_eq!(
+        h.dispatch(&cmd(&["PFCOUNT", "h1", "h2"])).encode(),
+        b":5\r\n"
+    );
+    // PFMERGE 落盘：dest ∪ h2 ⇒ 5；dest 自身也是输入（再次 merge 不变）
+    assert_eq!(
+        h.dispatch(&cmd(&["PFMERGE", "dst", "h1", "h2"])).encode(),
+        b"+OK\r\n"
+    );
+    assert_eq!(h.dispatch(&cmd(&["PFCOUNT", "dst"])).encode(), b":5\r\n");
+    h.dispatch(&cmd(&["PFMERGE", "dst", "h2"]));
+    assert_eq!(h.dispatch(&cmd(&["PFCOUNT", "dst"])).encode(), b":5\r\n");
+    // 不存在 key 计 0；普通字符串 → WRONGTYPE
+    assert_eq!(h.dispatch(&cmd(&["PFCOUNT", "nokey"])).encode(), b":0\r\n");
+    h.dispatch(&cmd(&["SET", "plain", "not-a-hll"]));
+    let r = h.dispatch(&cmd(&["PFCOUNT", "plain"])).encode();
+    assert!(
+        String::from_utf8_lossy(&r).contains("WRONGTYPE"),
+        "{r:?}"
+    );
+    let r = h.dispatch(&cmd(&["PFADD", "plain", "x"])).encode();
+    assert!(String::from_utf8_lossy(&r).contains("WRONGTYPE"), "{r:?}");
+}
+
+// ==================== BATCH-131：BLPOP/BRPOP ====================
+
+/// dispatch 侧非阻塞语义（MULTI/EXEC 内等同）：空列表回 null array；
+/// 有值按 keys 顺序弹第一个非空；超时参数校验。
+#[test]
+fn a31_blpop_brpop_nonblocking_dispatch() {
+    let h = handler();
+    // 空列表 → null array（RESP2 `*-1`）
+    assert_eq!(
+        h.dispatch(&cmd(&["BLPOP", "lq", "1"])).encode(),
+        b"*-1\r\n"
+    );
+    // RPUSH 后 BLPOP 立即返回 [key, value]
+    h.dispatch(&cmd(&["RPUSH", "lq", "a", "b"]));
+    assert_eq!(
+        h.dispatch(&cmd(&["BLPOP", "lq", "1"])).encode(),
+        b"*2\r\n$2\r\nlq\r\n$1\r\na\r\n"
+    );
+    // BRPOP 从尾部弹
+    assert_eq!(
+        h.dispatch(&cmd(&["BRPOP", "lq", "1"])).encode(),
+        b"*2\r\n$2\r\nlq\r\n$1\r\nb\r\n"
+    );
+    // 多 key：按顺序选第一个非空
+    h.dispatch(&cmd(&["RPUSH", "q2", "v2"]));
+    assert_eq!(
+        h.dispatch(&cmd(&["BLPOP", "emptyq", "q2", "1"])).encode(),
+        b"*2\r\n$2\r\nq2\r\n$2\r\nv2\r\n"
+    );
+    // 参数错误面
+    let r = h.dispatch(&cmd(&["BLPOP", "k"])).encode();
+    assert!(String::from_utf8_lossy(&r).contains("wrong number"), "{r:?}");
+    let r = h.dispatch(&cmd(&["BLPOP", "k", "-1"])).encode();
+    assert!(String::from_utf8_lossy(&r).contains("negative"), "{r:?}");
+    let r = h.dispatch(&cmd(&["BLPOP", "k", "abc"])).encode();
+    assert!(String::from_utf8_lossy(&r).contains("not a float"), "{r:?}");
+}
+
+/// MULTI/EXEC 内 BLPOP 不阻塞（Redis 语义）：入队 → EXEC 立即得 null array。
+#[test]
+fn a31_blpop_inside_multi_is_nonblocking() {
+    let h = handler();
+    h.dispatch(&cmd(&["MULTI"]));
+    assert_eq!(
+        h.dispatch(&cmd(&["BLPOP", "mq", "5"])).encode(),
+        b"+QUEUED\r\n"
+    );
+    let r = h.dispatch(&cmd(&["EXEC"])).encode();
+    assert_eq!(r, b"*1\r\n*-1\r\n", "事务内 BLPOP 应即时 null array: {r:?}");
+}
+
+// ==================== BATCH-132：WATCH CAS ====================
+
+/// 跨连接 WATCH：B 连接改被监视 key ⇒ A 的 EXEC 放弃（回 null array）；
+/// 未被改动的 watch 不影响执行；UNWATCH/DISCARD/EXEC 后 watch 集清空。
+#[test]
+fn a32_watch_cas_cross_connection_and_lifecycle() {
+    let engine = std::sync::Arc::new(pks_bitcask::bitcask::engine::PksEngine::open_ephemeral().unwrap());
+    let watcher = RespHandler::new(engine.clone());
+    let writer = RespHandler::new(engine.clone());
+
+    // 基线：watch 未变 ⇒ EXEC 正常执行
+    assert_eq!(watcher.dispatch(&cmd(&["WATCH", "wk"])).encode(), b"+OK\r\n");
+    assert_eq!(watcher.dispatch(&cmd(&["MULTI"])).encode(), b"+OK\r\n");
+    assert_eq!(
+        watcher.dispatch(&cmd(&["SET", "wk", "v1"])).encode(),
+        b"+QUEUED\r\n"
+    );
+    assert_eq!(
+        watcher.dispatch(&cmd(&["EXEC"])).encode(),
+        b"*1\r\n+OK\r\n",
+        "watch 未变，EXEC 应执行"
+    );
+
+    // 跨连接写 ⇒ abort（watch 集在 EXEC 后已清，重新 WATCH）
+    assert_eq!(watcher.dispatch(&cmd(&["WATCH", "wk"])).encode(), b"+OK\r\n");
+    writer.dispatch(&cmd(&["SET", "wk", "from-b"]));
+    watcher.dispatch(&cmd(&["MULTI"]));
+    watcher.dispatch(&cmd(&["SET", "wk", "v2"]));
+    assert_eq!(
+        watcher.dispatch(&cmd(&["EXEC"])).encode(),
+        b"*-1\r\n",
+        "被监视 key 跨连接变更 ⇒ EXEC 放弃"
+    );
+    // abort 后队列已弃：wk 仍是 B 的值
+    let r = watcher.dispatch(&cmd(&["GET", "wk"])).encode();
+    assert_eq!(r, b"$6\r\nfrom-b\r\n");
+
+    // 自写也失效（Redis 语义）
+    watcher.dispatch(&cmd(&["WATCH", "wk"]));
+    watcher.dispatch(&cmd(&["SET", "wk", "self"]));
+    watcher.dispatch(&cmd(&["MULTI"]));
+    watcher.dispatch(&cmd(&["SET", "wk", "v3"]));
+    assert_eq!(watcher.dispatch(&cmd(&["EXEC"])).encode(), b"*-1\r\n");
+
+    // UNWATCH 后 EXEC 正常
+    watcher.dispatch(&cmd(&["WATCH", "wk"]));
+    watcher.dispatch(&cmd(&["UNWATCH"]));
+    writer.dispatch(&cmd(&["SET", "wk", "again"]));
+    watcher.dispatch(&cmd(&["MULTI"]));
+    watcher.dispatch(&cmd(&["SET", "other", "x"]));
+    assert_eq!(
+        watcher.dispatch(&cmd(&["EXEC"])).encode(),
+        b"*1\r\n+OK\r\n",
+        "UNWATCH 后不再受变更影响"
+    );
+
+    // DISCARD 也清 watch
+    watcher.dispatch(&cmd(&["WATCH", "wk"]));
+    watcher.dispatch(&cmd(&["MULTI"]));
+    assert_eq!(watcher.dispatch(&cmd(&["DISCARD"])).encode(), b"+OK\r\n");
+    writer.dispatch(&cmd(&["SET", "wk", "post-discard"]));
+    watcher.dispatch(&cmd(&["MULTI"]));
+    watcher.dispatch(&cmd(&["SET", "other2", "y"]));
+    assert_eq!(
+        watcher.dispatch(&cmd(&["EXEC"])).encode(),
+        b"*1\r\n+OK\r\n",
+        "DISCARD 应清 watch 集"
+    );
+}
+
+/// WATCH 语义边界：MULTI 内拒绝；无参报错；FLUSHDB 使所有 WATCH 失效。
+#[test]
+fn a32_watch_edges_and_flush_invalidation() {
+    let h = handler();
+    let r = h.dispatch(&cmd(&["WATCH"])).encode();
+    assert!(String::from_utf8_lossy(&r).contains("wrong number"), "{r:?}");
+
+    h.dispatch(&cmd(&["WATCH", "fk"]));
+    h.dispatch(&cmd(&["MULTI"]));
+    let r = h.dispatch(&cmd(&["WATCH", "fk2"])).encode();
+    assert!(
+        String::from_utf8_lossy(&r).contains("WATCH inside MULTI is not allowed"),
+        "{r:?}"
+    );
+    h.dispatch(&cmd(&["DISCARD"]));
+
+    // FLUSHDB 递增 flush 代数 ⇒ 任何 WATCH 失效
+    h.dispatch(&cmd(&["WATCH", "fk"]));
+    h.dispatch(&cmd(&["FLUSHDB"]));
+    h.dispatch(&cmd(&["MULTI"]));
+    h.dispatch(&cmd(&["SET", "fk", "v"])).encode();
+    assert_eq!(
+        h.dispatch(&cmd(&["EXEC"])).encode(),
+        b"*-1\r\n",
+        "FLUSHDB 后 EXEC 应放弃"
     );
 }

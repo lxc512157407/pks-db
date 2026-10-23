@@ -6,9 +6,9 @@ pub fn dispatch(h: &crate::handlers::RespHandler, name: &str, rest: &[Vec<u8>]) 
         "multi" => Some(cmd_multi(h)),
         "exec" => Some(cmd_exec(h)),
         "discard" => Some(cmd_discard(h)),
-        "watch" | "unwatch" => Some(Reply::err(
-            "WATCH/UNWATCH is not supported by this server (CAS semantics unavailable)",
-        )),
+        // BATCH-132：WATCH/UNWATCH（乐观 CAS；MULTI 内 WATCH 由 cmd_watch 拒绝）
+        "watch" => Some(cmd_watch(h, rest)),
+        "unwatch" => Some(cmd_unwatch(h)),
         // Pub/Sub 桥接（A.17）：订阅类命令由 pubsub_intercept 做事务态守卫后
         // 落到这里执行；PUBLISH 可入 MULTI 队列（Redis 语义）
         "subscribe" => Some(cmd_subscribe(h, rest)),
@@ -32,6 +32,20 @@ pub fn dispatch(h: &crate::handlers::RespHandler, name: &str, rest: &[Vec<u8>]) 
         "setnx" => Some(cmd_setnx(h, rest)),
         "getrange" => Some(cmd_getrange(h, rest)),
         "setrange" => Some(cmd_setrange(h, rest)),
+        // BATCH-129：BITMAP 族（string 的位视图）
+        "setbit" => Some(cmd_setbit(h, rest)),
+        "getbit" => Some(cmd_getbit(h, rest)),
+        "bitcount" => Some(cmd_bitcount(h, rest)),
+        "bitpos" => Some(cmd_bitpos(h, rest)),
+        "bitop" => Some(cmd_bitop(h, rest)),
+        // BATCH-130：HyperLogLog 族（稠密 16384×6bit，MurmurHash64A 同 Redis）
+        "pfadd" => Some(cmd_pfadd(h, rest)),
+        "pfcount" => Some(cmd_pfcount(h, rest)),
+        "pfmerge" => Some(cmd_pfmerge(h, rest)),
+        // BATCH-131：阻塞弹出（dispatch 侧非阻塞 fallback——MULTI/EXEC 内与
+        // 未经 serve 异步拦截的路径；空列表回 NullArray）
+        "blpop" => Some(cmd_blpop_nb(h, "blpop", rest)),
+        "brpop" => Some(cmd_blpop_nb(h, "brpop", rest)),
         "rename" => Some(cmd_rename(h, rest)),
         "renamenx" => Some(cmd_renamenx(h, rest)),
         "type" => Some(cmd_type(h, rest)),

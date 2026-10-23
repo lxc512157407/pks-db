@@ -73,6 +73,7 @@
 | plan64-sql-gate-ecosystem.md | SQL 门生态补齐：COPY 子协议/读己写/SQL↔VectorSearch 桥/列级统计 | in-progress | - | 2026-10-20 | 切片 1-6 + 附加批（$1 绑参/NOTIFY 挂提交点/advisory 跨主体/A 帧）+ 时钟批（INSERT 矫正层/表名折叠/查询侧特殊字面量改写）+ 日期批（years/Julian/紧凑/infinity+isfinite）+ horology 批（time/timestamp 紧凑+TZ 门+Julian 时间戳+allballs）+ interval 批（PG traditional 渲染双通道+@/HH:MM 改写）全落地；验证见 §五 2026-10-20 各条；残余：asctime+时区渲染（须渲染时区可配）/DateStyle 会话变量/INTERVAL unit-clause 类型（DF 深水）/justify_* UDF |
 | plan53-super-mvcc-txn-roadmap.md §2.3（plan64 文件级快照 AS OF） | 文件级快照 AS OF（基线+代际文件+行级 commit_ts） | in-progress | 0ae97a965/0e5326f8b/b34e7abd2 | 2026-10-13 | plan53 §2.3 全链实施（用户拍板 Iceberg 全款+一步到位，无独立设计文档直接实现）：五提交 0ae97a965/0e5326f8b/0a1af2126/7d3b23376/b34e7abd2；设计决策与锚点全量记 plan53 v1.6（本行挂靠 plan53——中途拍板变更，防 REG-PLAN-GHOST 误报真实工程状态） |
 | plan67-json-typed-column-render.md | json/jsonb 列型镜像：列型保真 + 读出口双渲染分叉 | planned | 25cdf108b | 2026-10-23 | 设计稿 v2（未实施，不动代码）：11 台账条目（8 唯一 SQL），天花板 817/890=91.8%；解锁依赖同事 typed-column 列型管道重构（1528 行 json diff 在建）落地——代登记（同事 25cdf108b 提交被注册簿门拦，信息照抄文件头状态行，无增删） |
+| plan68-fts-tsvector-headline.md | PG 全文检索 SQL 面：tsvector 求值族 + ts_headline | in-progress | 4618bf8c5 | 2026-10-23 | 第一批 tsvector 族落地（739→839/890，提交 72829e4f7 + 4618bf8c5），第二批 ts_headline 15 条实施中；纯函数求值面补全，不动索引架构——代登记（同事文件头「进行中」原样照抄，无增删） |
 
 ## 状态分布速记（2026-10-08 首建时点）
 

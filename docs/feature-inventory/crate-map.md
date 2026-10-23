@@ -293,7 +293,7 @@
 | crate | 位置 | 职责 |
 |:---|:---|:---|
 | pks-pgwire | `crates/pks-pgwire/src/` | PostgreSQL wire：`encode.rs`（protocol 编码）/ `handlers/`（认证 + 简单/扩展查询）/ `pg_catalog.rs`（SQL 系统表）/ `serve.rs`（快路径点查） |
-| pks-resp | `crates/pks-resp/src/` | Redis RESP：`codec.rs`（RESP2/3 编解码）/ `structures/`（Hash/List/Set/ZSet 编码与底层读写）/ `handlers.rs`（命令分发）/ `commands_ext/`（Hash/List/Set/ZSet/TTL/字符串扩展，126 命令面）/ `serve.rs` |
+| pks-resp | `crates/pks-resp/src/` | Redis RESP：`codec.rs`（RESP2/3 编解码）/ `structures/`（Hash/List/Set/ZSet 编码与底层读写）/ `handlers.rs`（命令分发）/ `commands_ext/`（Hash/List/Set/ZSet/TTL/字符串/Bitmap/HLL 扩展，138 命令面）/ `blocking.rs`（BATCH-131 BLPOP/BRPOP 等待注册表）/ `watch.rs`（BATCH-132 WATCH CAS 全局 key 版本表）/ `serve.rs` |
 | pks-mywire | `crates/pks-mywire/src/` | MySQL wire：`protocol.rs`（文本协议）/ `auth.rs`（mysql_native_password）/ `exec.rs`（SELECT 双路快路径）/ `serve.rs` |
 
 ### 并发/仿真测试基建

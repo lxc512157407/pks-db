@@ -15,7 +15,10 @@ pub(crate) fn cmd_lpush(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> R
     let old = io(h).list_load(key);
     items.extend(old);
     match io(h).list_store(key, &items) {
-        Ok(()) => Reply::Integer(items.len() as i64),
+        Ok(()) => {
+            notify_list_write(h, key);
+            Reply::Integer(items.len() as i64)
+        }
         Err(e) => Reply::err(format!("lpush failed: {e}")),
     }
 }
@@ -34,7 +37,10 @@ pub(crate) fn cmd_rpush(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> R
     let mut items = io(h).list_load(key);
     items.extend(rest[1..].iter().map(|v| v.clone()));
     match io(h).list_store(key, &items) {
-        Ok(()) => Reply::Integer(items.len() as i64),
+        Ok(()) => {
+            notify_list_write(h, key);
+            Reply::Integer(items.len() as i64)
+        }
         Err(e) => Reply::err(format!("rpush failed: {e}")),
     }
 }
@@ -195,7 +201,10 @@ pub(crate) fn cmd_linsert(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) ->
     let insert_at = if pos < 0 { i } else { i + 1 };
     items.insert(insert_at, value);
     match io(h).list_store(key, &items) {
-        Ok(()) => Reply::Integer(items.len() as i64),
+        Ok(()) => {
+            notify_list_write(h, key);
+            Reply::Integer(items.len() as i64)
+        }
         Err(e) => Reply::err(format!("linsert failed: {e}")),
     }
 }
@@ -295,7 +304,10 @@ pub(crate) fn cmd_lpushx(h: &crate::handlers::RespHandler, rest: &[Vec<u8>], lef
         items.extend(rest[1..].iter().cloned());
     }
     match io(h).list_store(key, &items) {
-        Ok(()) => Reply::Integer(items.len() as i64),
+        Ok(()) => {
+            notify_list_write(h, key);
+            Reply::Integer(items.len() as i64)
+        }
         Err(e) => Reply::err(format!("lpushx failed: {e}")),
     }
 }
@@ -340,5 +352,141 @@ pub(crate) fn cmd_lmove(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> R
         ditems.push(elem.clone());
     }
     let _ = io(h).list_store(dst, &ditems);
+    notify_list_write(h, dst);
     Reply::Bulk(Some(elem))
+}
+
+// ==================== BATCH-131：阻塞弹出（BLPOP/BRPOP）====================
+
+/// BATCH-131：列表写入后唤醒该 key 上的阻塞等待者（db = 连接当前库）。
+fn notify_list_write(h: &crate::handlers::RespHandler, key: &[u8]) {
+    let db = h.db.load(std::sync::atomic::Ordering::Acquire);
+    crate::blocking::list_notify_one(db, key);
+}
+
+
+
+/// 尝试从 `key` 弹出一个元素（left=头部/right=尾部）；空/不存在 → None。
+/// 惰性过期先行（与 LPOP 同口径）。BLPOP 的轮询与 dispatch 非阻塞 fallback 共用。
+pub(crate) fn try_pop_one(
+    h: &crate::handlers::RespHandler,
+    key: &[u8],
+    left: bool,
+) -> Option<Vec<u8>> {
+    expire_if_due_indexed(h, key);
+    let mut items = io(h).list_load(key);
+    if items.is_empty() {
+        return None;
+    }
+    let popped = if left { items.remove(0) } else { items.pop().unwrap() };
+    let _ = io(h).list_store(key, &items);
+    Some(popped)
+}
+
+/// 按 keys 顺序弹第一个非空列表 → `[key, value]`；全空 → None。
+fn pop_first_nonempty(
+    h: &crate::handlers::RespHandler,
+    keys: &[Vec<u8>],
+    left: bool,
+) -> Option<Reply> {
+    for key in keys {
+        if let Some(v) = try_pop_one(h, key, left) {
+            return Some(Reply::Array(vec![
+                Reply::Bulk(Some(key.clone())),
+                Reply::Bulk(Some(v)),
+            ]));
+        }
+    }
+    None
+}
+
+/// 解析阻塞弹出参数：`key [key...] timeout`（timeout 秒，允许小数；0 = 永久）。
+/// 返回 (keys, timeout_ms)。
+pub(crate) fn parse_blpop_args(
+    name: &str,
+    rest: &[Vec<u8>],
+) -> Result<(Vec<Vec<u8>>, Option<u64>), Reply> {
+    if rest.len() < 2 {
+        return Err(Reply::err(format!(
+            "wrong number of arguments for '{name}'"
+        )));
+    }
+    let timeout_str = String::from_utf8_lossy(rest.last().unwrap()).into_owned();
+    let secs: f64 = timeout_str
+        .parse()
+        .map_err(|_| Reply::err("timeout is not a float or out of range"))?;
+    if !secs.is_finite() || secs < 0.0 {
+        return Err(Reply::err("timeout is negative"));
+    }
+    let ms = if secs == 0.0 {
+        None // 永久阻塞
+    } else {
+        Some((secs * 1000.0).ceil() as u64)
+    };
+    Ok((rest[..rest.len() - 1].to_vec(), ms))
+}
+
+/// dispatch 侧非阻塞形态（`MULTI`/`EXEC` 内与未经 serve 异步拦截的路径）：
+/// 立即尝试，全空回 `NullArray`（Redis：事务内 BLPOP 不阻塞，超时即 nil）。
+pub(crate) fn cmd_blpop_nb(
+    h: &crate::handlers::RespHandler,
+    name: &str,
+    rest: &[Vec<u8>],
+) -> Reply {
+    let (keys, _) = match parse_blpop_args(name, rest) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if let Err(e) = ensure_ns(h) {
+        return e;
+    }
+    pop_first_nonempty(h, &keys, name == "blpop").unwrap_or(Reply::NullArray)
+}
+
+/// 阻塞弹出体（serve 层异步路径调用）：立即尝试 → 空则等待 key 通知/超时 → 重试。
+///
+/// 通知机制：`crate::blocking::list_notify` 每 key 一个 `tokio::sync::Notify`；
+/// 写侧（push 族）`notify_one()`（无等待者时留 permit，避免「先写后等」丢唤醒）；
+/// 本函数弹中一个后**再补一次** `notify_one()`——链式唤醒其余等待者（同 key
+/// 多条排队时第二条不必等新 push）。
+pub(crate) async fn blpop_wait(
+    h: &crate::handlers::RespHandler,
+    name: &str,
+    rest: &[Vec<u8>],
+) -> Reply {
+    let (keys, timeout_ms) = match parse_blpop_args(name, rest) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if let Err(e) = ensure_ns(h) {
+        return e;
+    }
+    let left = name == "blpop";
+    let db = h.db.load(std::sync::atomic::Ordering::Acquire);
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(reply) = pop_first_nonempty(h, &keys, left) {
+            // 链式唤醒：本 key 可能还有元素 / 还有等待者
+            for key in &keys {
+                crate::blocking::list_notify_one(db, key);
+            }
+            return reply;
+        }
+        let Some(ms) = timeout_ms else {
+            // 永久阻塞：等任一 key 的通知
+            crate::blocking::wait_any(db, &keys).await;
+            continue;
+        };
+        let elapsed = start.elapsed().as_millis() as u64;
+        if elapsed >= ms {
+            return Reply::NullArray;
+        }
+        let remain = std::time::Duration::from_millis(ms - elapsed);
+        if tokio::time::timeout(remain, crate::blocking::wait_any(db, &keys))
+            .await
+            .is_err()
+        {
+            return Reply::NullArray;
+        }
+    }
 }

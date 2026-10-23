@@ -26,7 +26,8 @@
 //! - ✅ TTL：EXPIRE/PEXPIRE/TTL/PTTL/PERSIST/SETEX/PSETEX/EXPIRETIME 族
 //! - ✅ 键管理：RENAME/RENAMENX/COPY(DB+REPLACE)/MOVE/RANDOMKEY/
 //!   UNLINK/TOUCH/FLUSHDB/FLUSHALL
-//! - ✅ 事务桥接：MULTI/EXEC/DISCARD（WATCH/UNWATCH 无 CAS，显式报错）
+//! - ✅ 事务桥接：MULTI/EXEC/DISCARD + WATCH/UNWATCH 乐观 CAS（BATCH-132：
+//!   key 版本戳 + EXEC 前校验，变化 ⇒ null array；check-then-act 窗口见 watch.rs）
 //! - ✅ Pub/Sub 桥接：SUBSCRIBE/UNSUBSCRIBE/PSUBSCRIBE/PUNSUBSCRIBE/
 //!   PUBLISH/PUBSUB(NUMSUB/CHANNELS/PATTERNS)
 //! - ✅ 认证桥接：AUTH（PKS_RESP_AUTH 装配，requirepass 语义）
@@ -35,11 +36,15 @@
 //!   未知选项)/TIME/CLIENT SETNAME·GETNAME·ID/SHUTDOWN
 //! - ✅ 协议协商：HELLO 2/3（RESP3 专属帧 + RESP2 官方降级）
 //! - ✅ 内存上限：maxmemory + maxmemory-policy 八种取值；写命令超限按策略
-//!   整 key 淘汰，noeviction/无可淘汰 → `-OOM`（BATCH-108；LRU/LFU 为近似，
-//!   无 per-key 访问统计，详见 commands_ext/memory.rs）
+//!   整 key 淘汰，noeviction/无可淘汰 → `-OOM`（BATCH-108；LRU/LFU 为真实
+//!   per-key 访问统计，BATCH-126，详见 commands_ext/memory.rs）
+//! - ✅ BITMAP：SETBIT/GETBIT/BITCOUNT/BITPOS/BITOP（BATCH-129，string 位视图）
+//! - ✅ HyperLogLog：PFADD/PFCOUNT/PFMERGE（BATCH-130，稠密 16384×6bit，
+//!   MurmurHash64A 同 Redis；无稀疏编码）
+//! - ✅ 阻塞弹出：BLPOP/BRPOP（BATCH-131，Notify 等待注册表 + serve 异步拦截；
+//!   多等待者唤醒顺序不保证 FIFO）
 //!
-//! - ❌ 明确不做：cluster / WATCH CAS / BLPOP·BRPOP 阻塞 /
-//!   Lua / Streams / Bitmap / HyperLogLog（桥接定位，见 plan43 A.16 映射表）
+//! - ❌ 明确不做：cluster / Lua / Streams（桥接定位，见 plan43 A.16 映射表）
 //!
 //! # 挂载形态
 //!
@@ -54,6 +59,10 @@
 pub mod codec;
 pub mod handlers;
 pub mod serve;
+// BATCH-131：LIST 阻塞弹出（BLPOP/BRPOP）等待/唤醒注册表
+pub(crate) mod blocking;
+// BATCH-132：WATCH/MULTI-EXEC 乐观 CAS 的全局 key 版本表
+pub(crate) mod watch;
 // plan47 W3：example（bigobj_flat_bench）消费 StructureIo 做大对象验证。
 // doc(hidden) 非稳定 API——内部键构造仍 crate 私有。
 #[doc(hidden)]

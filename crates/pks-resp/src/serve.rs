@@ -236,7 +236,38 @@ async fn connection_loop(
         // BATCH-111：replies 的清空必须在本段之前（HELLO 拦截之前）完成——
         // 早期实现把 clear() 放在这里，HELLO 应答 push 后立刻被清掉，
         // 真实客户端（redis-rs）发 HELLO 3 永远等不到回复（挂死）。
-        handler.dispatch_chunk(std::mem::take(&mut cmds), &mut replies);
+        //
+        // BATCH-131：BLPOP/BRPOP 异步拦截——阻塞命令不能进同步 dispatch
+        //（会占死 tokio worker）。MULTI 态（事务内不阻塞）/订阅态（命令白名单
+        // 拒绝）/未认证（先 NOAUTH）回退 dispatch 的非阻塞 fallback。批内
+        // 其余命令仍走 dispatch_chunk 保序（阻塞前先冲刷 pending）。
+        {
+            let multi_active = handler.multi.queue.lock().is_some();
+            let authed = handler.auth_token.is_none()
+                || handler
+                    .authenticated
+                    .load(std::sync::atomic::Ordering::Acquire);
+            if !multi_active && authed && !handler.pubsub.is_subscribed() {
+                let mut pending: Vec<crate::codec::Command> = Vec::new();
+                for c in std::mem::take(&mut cmds) {
+                    let name = c.name();
+                    if name == "blpop" || name == "brpop" {
+                        if !pending.is_empty() {
+                            handler.dispatch_chunk(std::mem::take(&mut pending), &mut replies);
+                        }
+                        let rest: Vec<Vec<u8>> = c.args.iter().skip(1).cloned().collect();
+                        replies.push(
+                            crate::commands_ext::blpop_wait(handler, &name, &rest).await,
+                        );
+                    } else {
+                        pending.push(c);
+                    }
+                }
+                handler.dispatch_chunk(pending, &mut replies);
+            } else {
+                handler.dispatch_chunk(std::mem::take(&mut cmds), &mut replies);
+            }
+        }
         while let Ok(m) = pubsub_rx.try_recv() {
             replies.push(m);
         }
@@ -644,5 +675,125 @@ mod hello_tests {
             HelloOutcome::Error(msg) => assert!(msg.contains("AUTH"), "{msg}"),
             _ => panic!("expect error"),
         }
+    }
+}
+
+/// BATCH-131：BLPOP 阻塞语义端到端（真实 TCP 双连接）。
+/// 覆盖：阻塞等待被跨连接 RPUSH 唤醒（通知注册表）；超时回 `*-1`；BRPOP 尾弹。
+#[cfg(test)]
+mod blocking_e2e_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    fn frame(args: &[&str]) -> Vec<u8> {
+        let mut f = format!("*{}\r\n", args.len()).into_bytes();
+        for a in args {
+            f.extend_from_slice(format!("${}\r\n{}\r\n", a.len(), a).as_bytes());
+        }
+        f
+    }
+
+    async fn read_reply(sock: &mut tokio::net::TcpStream, budget_ms: u64) -> Vec<u8> {
+        let mut buf = vec![0u8; 1024];
+        match tokio::time::timeout(
+            std::time::Duration::from_millis(budget_ms),
+            sock.read(&mut buf),
+        )
+        .await
+        {
+            Ok(Ok(n)) => buf[..n].to_vec(),
+            Ok(Err(e)) => panic!("read failed: {e}"),
+            Err(_) => panic!("read timeout after {budget_ms}ms（阻塞命令未按预期返回）"),
+        }
+    }
+
+    /// 连接 A BLPOP 阻塞 → 连接 B RPUSH 写入 → A 立即收到 [key, value]。
+    #[tokio::test]
+    async fn blpop_wakes_on_cross_connection_push() {
+        let engine = Arc::new(PksEngine::open_ephemeral().unwrap());
+        let handler = RespHandler::new(engine);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(RespServer::serve_listener(handler, listener));
+
+        let mut blocked = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let mut pusher = tokio::net::TcpStream::connect(addr).await.unwrap();
+
+        // A：BLPOP blq 3（3s 超时充足）
+        blocked
+            .write_all(&frame(&["BLPOP", "blq", "3"]))
+            .await
+            .unwrap();
+        // 给 A 进入阻塞态一点时间（非必需——permit 语义保证先写后等也不丢）
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // B：RPUSH 唤醒
+        pusher
+            .write_all(&frame(&["RPUSH", "blq", "hello"]))
+            .await
+            .unwrap();
+        let r = read_reply(&mut blocked, 2000).await;
+        assert_eq!(
+            r,
+            b"*2\r\n$3\r\nblq\r\n$5\r\nhello\r\n",
+            "BLPOP 应被跨连接 RPUSH 唤醒，got {r:?}"
+        );
+        // B 自身的 RPUSH 回复正常（1 元素）
+        let push_reply = read_reply(&mut pusher, 1000).await;
+        assert_eq!(push_reply, b":1\r\n");
+
+        // 反向时序：先 RPUSH 后 BLPOP（permit 已存）→ 立即返回不阻塞
+        pusher
+            .write_all(&frame(&["RPUSH", "blq2", "early"]))
+            .await
+            .unwrap();
+        let _ = read_reply(&mut pusher, 1000).await;
+        blocked
+            .write_all(&frame(&["BLPOP", "blq2", "1"]))
+            .await
+            .unwrap();
+        let r = read_reply(&mut blocked, 500).await;
+        assert_eq!(r, b"*2\r\n$4\r\nblq2\r\n$5\r\nearly\r\n", "got {r:?}");
+    }
+
+    /// 超时：空列表 BLPOP 0.15 → 约 150ms 后回 null array `*-1`。
+    #[tokio::test]
+    async fn blpop_timeout_returns_null_array() {
+        let engine = Arc::new(PksEngine::open_ephemeral().unwrap());
+        let handler = RespHandler::new(engine);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(RespServer::serve_listener(handler, listener));
+
+        let mut sock = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let t = std::time::Instant::now();
+        sock.write_all(&frame(&["BLPOP", "nobody", "0.15"]))
+            .await
+            .unwrap();
+        let r = read_reply(&mut sock, 2000).await;
+        assert_eq!(r, b"*-1\r\n", "超时应回 null array，got {r:?}");
+        assert!(
+            t.elapsed() >= std::time::Duration::from_millis(120),
+            "应真实阻塞到超时附近（elapsed={:?}）",
+            t.elapsed()
+        );
+    }
+
+    /// BRPOP：尾弹（与 BLPOP 头弹方向相反）。
+    #[tokio::test]
+    async fn brpop_pops_from_tail() {
+        let engine = Arc::new(PksEngine::open_ephemeral().unwrap());
+        let handler = RespHandler::new(engine);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(RespServer::serve_listener(handler, listener));
+
+        let mut sock = tokio::net::TcpStream::connect(addr).await.unwrap();
+        sock.write_all(&frame(&["RPUSH", "tq", "a", "b", "c"]))
+            .await
+            .unwrap();
+        let _ = read_reply(&mut sock, 1000).await;
+        sock.write_all(&frame(&["BRPOP", "tq", "1"])).await.unwrap();
+        let r = read_reply(&mut sock, 1000).await;
+        assert_eq!(r, b"*2\r\n$2\r\ntq\r\n$1\r\nc\r\n", "got {r:?}");
     }
 }

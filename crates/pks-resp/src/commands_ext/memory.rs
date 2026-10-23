@@ -312,6 +312,11 @@ pub(crate) fn is_memory_growth_cmd(name: &str) -> bool {
             | "msetnx"
             | "append"
             | "setrange"
+            // BATCH-129/130：bitmap 与 HLL 都是 string 写面（会增长值体积）
+            | "setbit"
+            | "bitop"
+            | "pfadd"
+            | "pfmerge"
             | "getset"
             | "incr"
             | "decr"
@@ -345,6 +350,41 @@ pub(crate) fn is_memory_growth_cmd(name: &str) -> bool {
     )
 }
 
+/// 会改动 user key 的命令面（BATCH-132 WATCH CAS 版本戳用）——比
+/// `is_memory_growth_cmd` 宽：删除/弹出/TTL 变更/位图/HLL 写也算写。
+pub(crate) fn is_key_write_cmd(name: &str) -> bool {
+    is_memory_growth_cmd(name)
+        || matches!(
+            name,
+            "del"
+                | "unlink"
+                | "expire"
+                | "pexpire"
+                | "persist"
+                | "lpop"
+                | "rpop"
+                | "blpop"
+                | "brpop"
+                | "spop"
+                | "srem"
+                | "zrem"
+                | "zremrangebyrank"
+                | "zremrangebyscore"
+                | "zpopmin"
+                | "zpopmax"
+                | "hdel"
+                | "lrem"
+                | "ltrim"
+                | "lset"
+                | "linsert"
+                | "setbit"
+                | "bitop"
+                | "pfadd"
+                | "pfmerge"
+                | "getdel"
+        )
+}
+
 /// 命令访问的 user key（BATCH-126 访问统计埋点）。
 ///
 /// 只覆盖**按 key 寻址的命令**；扫描类（KEYS/SCAN/RANDOMKEY）、连接/服务器类
@@ -371,9 +411,15 @@ pub(crate) fn touched_keys<'a>(name: &str, rest: &'a [Vec<u8>]) -> Vec<&'a [u8]>
     const TWO_KEYS: &[&str] = &["rename", "renamenx", "copy", "lmove", "rpoplpush", "smove"];
     // 键值交替：偶数下标是 key（MSET/MSETNX）。
     const KEY_VALUE_PAIRS: &[&str] = &["mset", "msetnx"];
+    // 末参是 timeout 而非 key（BATCH-131：BLPOP/BRPOP key [key...] timeout）。
+    const LAST_ARG_TIMEOUT: &[&str] = &["blpop", "brpop"];
 
     if NO_KEY.contains(&name) {
         Vec::new()
+    } else if LAST_ARG_TIMEOUT.contains(&name) {
+        rest.get(..rest.len().saturating_sub(1))
+            .map(|ks| ks.iter().map(|k| k.as_slice()).collect())
+            .unwrap_or_default()
     } else if ALL_ARGS.contains(&name) {
         rest.iter().map(|k| k.as_slice()).collect()
     } else if TWO_KEYS.contains(&name) {

@@ -109,6 +109,9 @@ pub enum Reply {
     Boolean(bool),
     /// RESP3 nil 专帧 `_`（RESP2 降级为 Bulk nil `$-1`）
     Nil,
+    /// 空/超时的**数组** nil（RESP2 `*-1`，RESP3 `_`）——BLPOP/BRPOP 超时契约
+    /// （BATCH-131）。与 `Nil`（bulk nil）区分：Redis 对超时回 null array。
+    NullArray,
     /// RESP3 verbatim string（RESP2 降级为 Bulk）
     Verbatim(Vec<u8>),
     /// RESP3 big number（RESP2 降级为 Bulk 文本）
@@ -243,6 +246,13 @@ impl Reply {
                     out.extend_from_slice(b"_\r\n");
                 } else {
                     out.extend_from_slice(b"$-1\r\n");
+                }
+            }
+            Reply::NullArray => {
+                if proto == Protocol::Resp3 {
+                    out.extend_from_slice(b"_\r\n");
+                } else {
+                    out.extend_from_slice(b"*-1\r\n");
                 }
             }
             Reply::Verbatim(b) => {

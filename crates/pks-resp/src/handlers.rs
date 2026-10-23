@@ -188,7 +188,10 @@ impl RespHandler {
             }
         }
 
-        match name.as_str() {
+        // BATCH-132：WATCH CAS 的版本戳记账——写命令执行后对本次触及的 key
+        // 递增全局版本（`crate::watch`）。放在命令执行之后：失败（参数错误等）
+        // 不应让 WATCH 误判被改动；写入面判定由 `is_key_write_cmd` 承担。
+        let reply = match name.as_str() {
             "" => Reply::err("empty command"),
             "ping" => self.cmd_ping(rest),
             "echo" => match rest.first() {
@@ -209,13 +212,15 @@ impl RespHandler {
             // QUIT 回 +OK（连接关闭由 serve 层处理——它看命令名）
             "quit" => Reply::ok(),
             // 扩展命令（Hash/List/Set/ZSet/TTL/字符串扩展 + TTL 感知核心命令）：转发到 commands_ext
-            _ => {
-                if let Some(reply) = crate::commands_ext::dispatch(self, &name, rest) {
-                    return reply;
-                }
-                Reply::err(format!("unknown command '{name}'"))
-            }
+            _ => match crate::commands_ext::dispatch(self, &name, rest) {
+                Some(reply) => reply,
+                None => Reply::err(format!("unknown command '{name}'")),
+            },
+        };
+        if !matches!(reply, Reply::Error(_)) {
+            crate::watch::bump_for_write(self, &name, rest);
         }
+        reply
     }
 
     fn cmd_ping(&self, rest: &[Vec<u8>]) -> Reply {

@@ -29,6 +29,9 @@ pub(crate) struct MultiState {
     /// 真 Redis 实测（2026-09-21，8.10.2）：MULTI,SUBSCRIBE,PUBLISH,EXEC
     /// 中 PUBLISH 照常执行（EXEC 中途进入订阅态不影响同批排队命令）
     pub executing: std::sync::atomic::AtomicBool,
+    /// BATCH-132：WATCH 快照（连接私有）——key → (版本, flush 代数)。
+    /// `EXEC` 前逐个比对，任一变化 ⇒ 放弃事务并回 null array。
+    pub watched: parking_lot::Mutex<std::collections::HashMap<(u8, Vec<u8>), (u64, u64)>>,
 }
 
 /// MULTI 态下仍直接执行的控制命令（Redis 协议规定）
@@ -227,10 +230,16 @@ mod expire_cmds;
 mod memory;
 // SCAN 通用 + INFO/CONFIG/CLIENT 服务器族
 mod scan_info;
+// BATCH-129：BITMAP 命令族（SETBIT/GETBIT/BITCOUNT/BITPOS/BITOP）
+mod bitmap_cmds;
+// BATCH-130：HyperLogLog 命令族（PFADD/PFCOUNT/PFMERGE，稠密 16384×6bit）
+mod hll_cmds;
 
+pub(crate) use bitmap_cmds::*;
 pub(crate) use dispatch::*;
 pub(crate) use expire_cmds::*;
 pub(crate) use hash_cmds::*;
+pub(crate) use hll_cmds::*;
 pub(crate) use key_cmds::*;
 pub(crate) use list_cmds::*;
 pub(crate) use memory::*;
