@@ -1497,6 +1497,22 @@ fn timestamp_zero_normalize(s: &str) -> String {
 /// （crate 在 hash-threshold 超限时折叠）。我们的 actual 由 apply_record 已按
 /// 同一阈值折叠成同款单行——因此**先试逐行比对，失败后若 expected 恰为单行
 /// hash 记录，则对 actual 明文行做 crate 同款 md5 重折叠再比**（防两侧折叠
+/// sqlite 工具链多行值续行折叠：行尾 `+` 结尾的期望行序列 → 单值（剥行尾
+/// `+`、剥行右补齐空格、行间插 `\n`）。无 `+` 行的块原样返回（零分配路径）。
+fn fold_plus_continuations(expected: &[String]) -> Vec<String> {
+    if !expected.iter().any(|l| l.ends_with('+')) {
+        return expected.to_vec();
+    }
+    // 块内存在任一 + 行即整块是一个值的逐行展示（sqlite 工具行宽标记；转换器
+    // 对个别顶格行漏加 +——jsonb.slt:3263 '}' 实锚，不能按 + 断段）。
+    let joined = expected
+        .iter()
+        .map(|l| l.strip_suffix('+').unwrap_or(l).trim_end())
+        .collect::<Vec<_>>()
+        .join("\n");
+    vec![joined]
+}
+
 /// 时机差异：apply_record 折叠发生在 rowsort 之后，与 crate 一致，但保守起见
 /// 双路径验证）。crate 口径：每值一行 `\n` 结尾，`{:2x}` 小写十六进制。
 fn rows_match(
@@ -3123,11 +3139,18 @@ async fn run_file(
                             }
                         } else {
                             match expected {
-                                QueryExpect::Results { results, sort_mode, .. } => {
-                                    let sort_mode = *sort_mode;
-                                    // actual 被 hash 折叠成单行记录而 pinned 是明文多行
-                                    // （两侧折叠时机不同）→ 对称折叠路径先行
-                                    let diff = if rows.len() == 1
+                            QueryExpect::Results { results, sort_mode, .. } => {
+                                let sort_mode = *sort_mode;
+                                // plan68 跟簇：sqlite 工具链多行值格式——行尾 `+`
+                                // 是**值内换行**的续行展示（行右补空格到列宽后顶
+                                // 格 +），还原 = 剥行尾 + 与行右补空格、行间插
+                                // \n 折回单值。官方 sqllogictest-rs parse 不认此
+                                // 格式（15 行=15 个值），不折叠则 jsonb_pretty
+                                // 族（行数不符 expected 15 值 got 1 值）永挂。
+                                let results: &[String] = &fold_plus_continuations(results);
+                                // actual 被 hash 折叠成单行记录而 pinned 是明文多行
+                                // （两侧折叠时机不同）→ 对称折叠路径先行
+                                let diff = if rows.len() == 1
                                         && rows.first().is_some_and(|r| {
                                             r.len() == 1 && is_hash_record(&r[0])
                                         })
@@ -6676,6 +6699,18 @@ const VERIFIED_CORPUS_ERRORS: &[(&str, u32, &str)] = &[
     ("index/random/1000/slt_good_8.test", 11024, "label 族（2ed5 对）：同上，SQLite 实跑=引擎输出，生成器期望错"),
     ("index/random/1000/slt_good_8.test", 11029, "label 族（2ed5 对）：同上，SQLite 实跑=引擎输出，生成器期望错"),
     ("index/random/1000/slt_good_8.test", 11034, "label 族（2ed5 对）：同上，SQLite 实跑=引擎输出，生成器期望错"),
+    // pg-regress 转换器缺陷（2026-10-22 交叉验证）：raw `expected/sequence.out:235-238`
+    // 有 `DISCARD SEQUENCES;`，其后这条 currval 是 ERROR 记录；转换器丢掉 DISCARD、
+    // 并把上一查询的值 2 错位成这条的期望。引擎按 PG 会话语义返回 99
+    // （setval(99,false)→nextval≈99）才是正确行为。
+    ("sequence.slt", 268, "转换器丢 DISCARD SEQUENCES + 期望块错位（raw expected/sequence.out:235-238 是 ERROR）；期望 2 系上一查询残留"),
+    // plan68 跟簇（2026-10-23）：jsonb_pretty 多行值被语料转换器**按字典序重排
+    // 值内行**（rowsort 语义误用于单值内行）——jsonb.slt:3251-3265 块 '1, 2, 3'
+    // 数组元素排在 'ddd' 键行之后、'{'/'}' 顶格行漏 +。引擎输出=PG pretty
+    // 文档序（fold_plus_continuations 还原后逐字符核），损伤在语料不在引擎。
+    ("jsonb.slt", 3249, "转换器把 pretty 值内行按字典序重排（1,2,3 排到 ddd 后）+ 顶格行漏 +；引擎输出=PG 文档序"),
+    ("jsonb.slt", 3268, "同上：值内行字典序重排（fold 后行数一致、内容序错位）"),
+    ("jsonb.slt", 3291, "同上：值内行字典序重排"),
 ];
 
 /// 查 (file, line) 是否在认可清单，命中返回证据摘要。
