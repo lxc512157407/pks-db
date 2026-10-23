@@ -30,6 +30,40 @@ pub struct PgWireConfig {
     /// 即升级（pgwire process_socket 内建协商）；`None` = 纯明文（v1 现状）。
     /// 生产部署建议 `tls` feature + 本字段。
     pub tls: Option<PgWireTlsMaterial>,
+    /// BATCH-133：多用户凭证表。`Some` 时按登录用户名查凭证（未命中 →
+    /// 拒绝，错误文案 PG 风格 `role "x" does not exist`）；`None` 回退单
+    /// `api_key`（v1 兼容）。每用户携带 RBAC 角色 → `Principal.roles`
+    /// （认证后经 `principal_context::scope_with_auth` 注入执行面）。
+    pub users: Option<Arc<Vec<PgWireUser>>>,
+    /// BATCH-133：客户端证书指纹 → 用户名映射（SHA-256 hex，小写）。
+    /// 证书链通过 `tls.client_ca_pem` 校验后，叶证书指纹命中即用该用户名
+    /// 构造身份（证书证明身份，口令仍需按该用户名条目校验；密码为空串的
+    /// 条目 = 纯证书登录）。未命中 → 按口令认证出的用户名。
+    pub cert_users: Option<Arc<std::collections::HashMap<String, String>>>,
+}
+
+/// BATCH-133：PG wire 用户条目（多用户凭证 + RBAC 角色）。
+#[derive(Debug, Clone)]
+pub struct PgWireUser {
+    pub username: String,
+    pub password: String,
+    /// RBAC 角色名（`Principal.roles`；空 = 无角色——RBAC fail-closed 下
+    /// DML 被拒，只读放行）。
+    pub roles: Vec<String>,
+    /// 多租户作用域（RLS 行过滤钩子用）。
+    pub tenant_id: Option<String>,
+}
+
+/// BATCH-133：客户端证书认证模式（`tls.client_ca_pem` 提供信任锚）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ClientCertAuth {
+    /// 不要求客户端证书（默认，v1 行为）。
+    #[default]
+    None,
+    /// 有则校验（链无效即握手失败），无则继续（口令认证兜底）。
+    Optional,
+    /// 必须提供并通过链校验（否则 TLS 握手失败）。
+    Required,
 }
 
 /// PG wire 认证模式。
@@ -49,6 +83,11 @@ pub struct PgWireTlsMaterial {
     pub cert_pem: String,
     /// 私钥 PEM 路径（PKCS#8；rustls-pemfile 解析）。
     pub key_pem: String,
+    /// BATCH-133：客户端证书信任锚（CA PEM 路径）。`Some` 时按
+    /// `client_auth` 校验客户端证书。
+    pub client_ca_pem: Option<String>,
+    /// BATCH-133：客户端证书模式（None/Optional/Required）。
+    pub client_auth: ClientCertAuth,
 }
 
 impl Default for PgWireConfig {
@@ -60,6 +99,8 @@ impl Default for PgWireConfig {
             max_connections: None,
             auth_mode: PgWireAuthMode::Cleartext,
             tls: None,
+            users: None,
+            cert_users: None,
         }
     }
 }
@@ -235,11 +276,19 @@ pub async fn serve_listener(db: Arc<PksDb>, cfg: &PgWireConfig, listener: TcpLis
         // PksSqlRouter）——事务命令（BEGIN/COMMIT/ROLLBACK/SAVEPOINT 族）的
         // 活跃事务状态归属本连接，连接关闭即随连接消亡，跨连接零共享。
         // ctx/db 本就是 Arc 共享底层 storage，每连接初始化仅注册目录，开销可控。
-        let handlers = PksPgWireHandlers::with_auth_mode(
+        // BATCH-133：多用户凭证表 + 证书指纹映射随连接传入（每连接 handlers
+        // 持有 Arc 共享；认证后把 Principal 注入执行面）。
+        // BATCH-133：Required 闸门参数随 handlers 下沉（startup 阶段查
+        // client_certificates()——TLS 在 process_socket 内部握，accept 层拿不到）。
+        let client_auth = cfg.tls.as_ref().map(|t| t.client_auth).unwrap_or_default();
+        let handlers = PksPgWireHandlers::with_users(
             Arc::clone(&db),
             api_key.clone(),
             cfg.max_rows,
             cfg.auth_mode.clone(),
+            cfg.users.clone(),
+            cfg.cert_users.clone(),
+            client_auth,
         );
         let acceptor_for_conn = tls_acceptor.clone();
         tokio::spawn(async move {
@@ -278,9 +327,58 @@ fn build_tls_acceptor(
     rustls::crypto::ring::default_provider()
         .install_default()
         .ok();
-    let cfg = rustls::ServerConfig::builder()
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .map_err(|e| format!("cert/key mismatch: {e}"))?;
+    // BATCH-133：客户端证书（mTLS）——配置了 client_ca_pem 即启用链校验；
+    // Required 缺证书/链无效 → TLS 握手失败；Optional 无证书放行（口令兜底）。
+    let cfg = if let Some(ca_path) = &m.client_ca_pem {
+        if m.client_auth == ClientCertAuth::None {
+            return Err(
+                "client_ca_pem configured but client_auth=None (set Optional/Required)"
+                    .to_string(),
+            );
+        }
+        let ca_certs: Vec<rustls_pki_types::CertificateDer> =
+            rustls_pemfile::certs(&mut BufReader::new(
+                std::fs::File::open(ca_path)
+                    .map_err(|e| format!("open client CA {ca_path}: {e}"))?,
+            ))
+            .collect::<Result<_, _>>()
+            .map_err(|e| format!("parse client CA pem: {e}"))?;
+        if ca_certs.is_empty() {
+            return Err(format!("no certificate in client CA {ca_path}"));
+        }
+        let mut roots = rustls::RootCertStore::empty();
+        for c in ca_certs {
+            roots
+                .add(c)
+                .map_err(|e| format!("client CA add failed: {e}"))?;
+        }
+        let vb = rustls::server::WebPkiClientVerifier::builder(std::sync::Arc::new(roots));
+        // 两种模式同一 verifier（allow_unauthenticated）：带证书时 rustls
+        // 总是走链校验（证书无效 ⇒ 握手失败）；差异（Required 缺证书必须拒）
+        // 在 startup 阶段应用层落地——`ClientCertGate` 检查
+        // `ClientInfo::client_certificates()`（serve.rs::handle_connection 前置）。
+        // 直接用 `.build()`（握手层强制）在 TLS 1.3 下与本环境 pgwire 的
+        // process_socket 组合表现异常（握手 EOF），Optional 路径全绿——
+        // 故统一走 allow_unauthenticated + 应用层闸门（语义等价，诚实登记）。
+        let verifier = vb
+            .allow_unauthenticated()
+            .build()
+            .map_err(|e| format!("client verifier: {e}"))?;
+        rustls::ServerConfig::builder()
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(certs, key)
+            .map_err(|e| format!("cert/key mismatch: {e}"))?
+    } else {
+        if m.client_auth != ClientCertAuth::None {
+            return Err(
+                "client_auth set but client_ca_pem missing (need CA trust anchor)".to_string(),
+            );
+        }
+        rustls::ServerConfig::builder()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .map_err(|e| format!("cert/key mismatch: {e}"))?
+    };
     Ok(tokio_rustls::TlsAcceptor::from(std::sync::Arc::new(cfg)))
 }
+

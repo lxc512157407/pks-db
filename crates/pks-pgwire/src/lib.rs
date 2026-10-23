@@ -32,7 +32,9 @@
 //!
 //! 认证成功后每连接以 super_admin 身份执行（`scope_with_auth`）——与 HTTP 入口
 //! `PKS_SERVER_API_KEY` 持有者等价（单一 API Key = 全权凭证，现状契约）。细粒度
-//! per-user RBAC 映射（PG user → PKS Principal）留 v2（需 user 管理面）。
+//! per-user RBAC 映射（BATCH-133）：`PgWireConfig.users` 凭证表 + 客户端证书
+//! （client_ca 链校验/Required 闸门/指纹身份映射），认证身份经 principal_context
+//! 注入执行面（RBAC fail-closed 闸门/RLS 租户过滤读到真实身份）。
 //! SCRAM-SHA-256 / TLS 同留 v2（生产 TLS 由部署层终结）。
 //!
 //! # 模块结构

@@ -25,6 +25,16 @@ pub struct PksPgWireHandlers {
     /// 本结构与 copy_handler 每连接共用一个 Arc）
     copy_slot: Arc<CopySlot>,
     server_version: String,
+    /// BATCH-133：本连接认证后的 Principal（认证成功即写；查询执行面经
+    /// `principal_context::scope_with_auth` 注入——RBAC/RLS 钩子读 task-local）。
+    /// 单 API Key 模式为 None（执行面回退 super_admin，v1 行为）。
+    identity: Arc<std::sync::Mutex<Option<Principal>>>,
+    /// BATCH-133：多用户凭证表（AuthSource 按用户名解析；认证成功后据此构造 Principal）
+    users: Option<Arc<Vec<crate::serve::PgWireUser>>>,
+    /// BATCH-133：客户端证书指纹 → 用户名映射（认证成功后覆盖身份）
+    cert_users: Option<Arc<std::collections::HashMap<String, String>>>,
+    /// BATCH-133：Required 闸门（startup 阶段查 client_certificates）
+    client_auth: crate::serve::ClientCertAuth,
 }
 
 /// 连接序号（进程内单调）：G-15 会话级临时表的会话 id 来源——每连接一个
@@ -43,14 +53,31 @@ impl PksPgWireHandlers {
         max_rows: usize,
         auth_mode: crate::serve::PgWireAuthMode,
     ) -> Self {
+        Self::with_users(db, api_key, max_rows, auth_mode, None, None, Default::default())
+    }
+
+    /// BATCH-133：多用户凭证 + 客户端证书指纹映射（serve 层从 PgWireConfig 传入）。
+    pub fn with_users(
+        db: Arc<PksDb>,
+        api_key: Option<Arc<str>>,
+        max_rows: usize,
+        auth_mode: crate::serve::PgWireAuthMode,
+        users: Option<Arc<Vec<crate::serve::PgWireUser>>>,
+        cert_users: Option<Arc<std::collections::HashMap<String, String>>>,
+        client_auth: crate::serve::ClientCertAuth,
+    ) -> Self {
         // BATCH-107：启动/认证 handler 构造时定型（PksStartupHandler
         // 包装分发——trait RPIT 单型 + 非 dyn 兼容，见文件尾类型定义）。
         let server_version = format!("16.4 (PKS-DB {} pgwire v1)", pks_executor::PKS_DB_VERSION);
+        // BATCH-133：连接级身份槽（认证成功后写；查询执行面读取注入 scope）。
+        let identity: Arc<std::sync::Mutex<Option<Principal>>> =
+            Arc::new(std::sync::Mutex::new(None));
         let startup = std::sync::Arc::new(PksStartupHandler {
             mode: auth_mode.clone(),
             cleartext: CleartextPasswordAuthStartupHandler::new(
                 PksCleartextAuthSource {
                     api_key: api_key.clone(),
+                    users: users.clone(),
                 },
                 PksParameterProvider {
                     server_version: server_version.clone(),
@@ -60,6 +87,7 @@ impl PksPgWireHandlers {
                 let mut s = pgwire::api::auth::sasl::scram::ScramAuth::new(Arc::new(
                     PksAuthSource {
                         api_key: api_key.clone(),
+                        users: users.clone(),
                     },
                 ));
                 s.set_iterations(crate::handlers::core_exec::SCRAM_ITERATIONS as usize);
@@ -70,6 +98,10 @@ impl PksPgWireHandlers {
                 ))
                 .with_scram(s)
             })(),
+            identity: Arc::clone(&identity),
+            users: users.clone(),
+            cert_users: cert_users.clone(),
+            client_auth,
         });
         let ctx = Arc::new(PksSessionContext::new(&db));
         // G-15：绑定连接级会话 id，使 `CREATE TEMPORARY TABLE` 在本连接内可用、
@@ -91,6 +123,10 @@ impl PksPgWireHandlers {
             // 拒连（sqlsmith 实测 "Unsupported server version; 9.0 is the minimum"）。
             // 故采用兼容格式：PG 协议目标版本打头，真实产品版本留在括号内。
             server_version: format!("16.4 (PKS-DB {} pgwire v1)", pks_executor::PKS_DB_VERSION),
+            identity,
+            users,
+            cert_users,
+            client_auth,
         }
     }
 }
@@ -108,6 +144,7 @@ impl PgWireServerHandlers for PksPgWireHandlers {
             router: Arc::clone(&self.router),
             max_rows: self.max_rows,
             copy_slot: Arc::clone(&self.copy_slot),
+            identity: Arc::clone(&self.identity),
         })
     }
 
@@ -118,6 +155,7 @@ impl PgWireServerHandlers for PksPgWireHandlers {
             router: Arc::clone(&self.router),
             max_rows: self.max_rows,
             copy_slot: Arc::clone(&self.copy_slot),
+            identity: Arc::clone(&self.identity),
         })
     }
 
@@ -138,11 +176,48 @@ struct PksSimpleQueryHandler {
     router: Arc<PksSqlRouter>,
     max_rows: usize,
     copy_slot: Arc<CopySlot>,
+    /// BATCH-133：连接级认证身份（do_query 在外层注入 scope）
+    identity: Arc<std::sync::Mutex<Option<Principal>>>,
 }
 
 #[async_trait]
 impl SimpleQueryHandler for PksSimpleQueryHandler {
     async fn do_query<C>(
+        &self,
+        client: &mut C,
+        query: &str,
+    ) -> PgWireResult<Vec<Response>>
+    where
+        C: pgwire::api::ClientInfo
+            + pgwire::api::ClientPortalStore
+            + futures::Sink<pgwire::messages::PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::PortalStore: pgwire::api::store::PortalStore,
+        C::Error: std::fmt::Debug,
+        PgWireError: From<<C as futures::Sink<pgwire::messages::PgWireBackendMessage>>::Error>,
+    {
+        // BATCH-133：在已认证 Principal 的 scope 内执行（多用户；RBAC/RLS
+        // 钩子读 pks_auth::principal_context::current()）。单 Key 模式
+        // identity=None ⇒ 执行面回退 super_admin，行为与 v1 等价。
+        let principal = self
+            .identity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        pks_auth::principal_context::scope_with_auth(
+            principal,
+            None,
+            self.do_query_inner(client, query),
+        )
+        .await
+    }
+}
+
+impl PksSimpleQueryHandler {
+    /// BATCH-133：原 do_query 体（由 trait do_query 在身份 scope 内调用）。
+    async fn do_query_inner<C>(
         &self,
         _client: &mut C,
         query: &str,
@@ -260,6 +335,36 @@ pub(crate) async fn route_and_execute_fmt(
                     SQLSTATE_NOT_SUPPORTED,
                     "EXPLAIN inside a transaction block is not supported yet",
                 ));
+            }
+            // P3：EXPLAIN <KNN 查询> 先过 router 的 ANN 桥接标示——否则 psql/
+            // JDBC 看到的是 DataFusion 全表精确扫计划，而实际执行走
+            // route_knn_stmt 的 ANN 桥接（展示路径≠执行路径=误导性输出）。
+            // 非 KNN / EXPLAIN ANALYZE 回落下方 DataFusion 原路。
+            if let Some(batch) = router
+                .try_explain_knn(sql)
+                .await
+                .map_err(|e| user_error(SQLSTATE_INTERNAL, format!("explain failed: {e}")))?
+            {
+                let schema = std::sync::Arc::new(batch.schema().as_ref().clone());
+                // Utf8 有二进制面；请求二进制且全部列可编码时按 Binary，
+                // 否则降级 Text（与 plan_and_execute_fmt 同口径）。
+                let effective = if result_fmt == pgwire::api::results::FieldFormat::Binary
+                    && schema.fields().iter().all(|f| {
+                        crate::pgwire::encode::value_to_binary_has_face(f.data_type())
+                    })
+                {
+                    pgwire::api::results::FieldFormat::Binary
+                } else {
+                    pgwire::api::results::FieldFormat::Text
+                };
+                let fields = crate::pgwire::encode::field_infos_with_format(&schema, effective);
+                let rows = crate::pgwire::encode::record_batches_to_data_rows_fmt(
+                    &[batch],
+                    &schema,
+                    max_rows,
+                    effective,
+                )?;
+                return Ok(vec![query_response(fields, rows)]);
             }
             let (fields, rows) = plan_and_execute(ctx, sql, max_rows).await?;
             Ok(vec![query_response(fields, rows)])
@@ -635,6 +740,14 @@ pub(crate) struct PksStartupHandler {
     cleartext:
         CleartextPasswordAuthStartupHandler<PksCleartextAuthSource, PksParameterProvider>,
     scram: pgwire::api::auth::sasl::SASLAuthStartupHandler<PksParameterProvider>,
+    /// BATCH-133：认证成功后写入连接身份（查询面读取注入 scope）。
+    identity: Arc<std::sync::Mutex<Option<Principal>>>,
+    /// BATCH-133：多用户表（角色/租户来源）
+    users: Option<Arc<Vec<crate::serve::PgWireUser>>>,
+    /// BATCH-133：客户端证书指纹 → 用户名（身份覆盖）
+    cert_users: Option<Arc<std::collections::HashMap<String, String>>>,
+    /// BATCH-133：Required 闸门（startup 阶段查 client_certificates）
+    client_auth: crate::serve::ClientCertAuth,
 }
 
 #[async_trait]
@@ -654,13 +767,92 @@ impl pgwire::api::auth::StartupHandler for PksStartupHandler {
         pgwire::error::PgWireError:
             From<<C as futures::Sink<pgwire::messages::PgWireBackendMessage>>::Error>,
     {
-        match self.mode {
+        // BATCH-133：Required 闸门——TLS 层未提供客户端证书 ⇒ 拒绝。
+        // （rustls 握手层仍 allow_unauthenticated：带证书时链校验照走，
+        // 证书无效握手即败；缺证书的强制语义在本层落地。）
+        if self.client_auth == crate::serve::ClientCertAuth::Required {
+            let has_cert = client
+                .client_certificates()
+                .map(|c| !c.is_empty())
+                .unwrap_or(false);
+            if !has_cert {
+                use futures::SinkExt;
+                let _ = client
+                    .send(pgwire::messages::PgWireBackendMessage::ErrorResponse(
+                        pgwire::messages::response::ErrorResponse::new(vec![
+                            (b'S', "FATAL".to_string()),
+                            (b'C', "28000".to_string()),
+                            (b'M', "client certificate required".to_string()),
+                        ]),
+                    ))
+                    .await;
+                return Err(super::core_exec::user_error(
+                    super::core_exec::SQLSTATE_INVALID_AUTH,
+                    "client certificate required",
+                ));
+            }
+        }
+        let result = match self.mode {
             crate::serve::PgWireAuthMode::Cleartext => {
                 self.cleartext.on_startup(client, message).await
             }
             crate::serve::PgWireAuthMode::ScramSha256 => {
                 self.scram.on_startup(client, message).await
             }
+        };
+        // BATCH-133：认证成功 → 构造连接 Principal（用户名 + 角色/租户；
+        // 客户端证书指纹命中则覆盖用户名）。失败不写（保持 None）。
+        if result.is_ok() {
+            let username = client
+                .metadata()
+                .get(pgwire::api::METADATA_USER)
+                .cloned()
+                .unwrap_or_default();
+            // 证书身份覆盖：叶证书 SHA-256 指纹命中 cert_users
+            let mut cert_name: Option<String> = None;
+            if let Some(certs) = client.client_certificates()
+                && let Some(leaf) = certs.first()
+                && let Some(map) = self.cert_users.as_ref()
+            {
+                let fp = sha256_hex(leaf.as_ref());
+                if let Some(name) = map.get(&fp) {
+                    cert_name = Some(name.clone());
+                }
+            }
+            let effective = cert_name.unwrap_or(username);
+            // 多用户模式才写身份：执行面继承真实 Principal（RBAC/RLS 生效）。
+            // 单 API Key 模式（users=None）保持 identity=None ⇒ 执行面回退
+            // super_admin——v1 全权凭证语义不变（否则登录用户名会以无角色
+            // 身份撞 RBAC fail-closed，真实驱动回归抓出）。
+            if let Some(user) = self
+                .users
+                .as_ref()
+                .and_then(|l| l.iter().find(|u| u.username == effective).cloned())
+            {
+                let principal = Principal {
+                    id: user.username,
+                    kind: crate::auth::PrincipalKind::User,
+                    tenant_id: user.tenant_id,
+                    roles: user.roles,
+                    enabled: true,
+                };
+                *self
+                    .identity
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = Some(principal);
+            }
         }
+        result
     }
+}
+
+/// BATCH-133：SHA-256 指纹（hex 小写）——客户端证书 → 用户名映射键。
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let d = Sha256::digest(bytes);
+    let mut s = String::with_capacity(d.len() * 2);
+    for b in d {
+        s.push_str(&format!("{b:02x}"));
+    }
+    s
 }

@@ -692,9 +692,12 @@ impl CopyInSession {
             via,
             ..Default::default()
         };
-        // super_admin 身份（与 execute_write 同口径：wire 层 API Key = 全权凭证）
+        // BATCH-133：继承外围认证 Principal（多用户）；未注入则 super_admin
+        //（与 execute_write 同口径：单 Key v1 = 全权凭证）。
+        let pg_principal =
+            principal_context::current().or_else(|| Some(Principal::super_admin("pgwire")));
         let resp = principal_context::scope_with_auth(
-            Some(Principal::super_admin("pgwire")),
+            pg_principal,
             None,
             self.db.execute_async(req),
         )

@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use pks_engine::PksDb;
-use pks_pgwire::serve::{serve_listener, PgWireAuthMode, PgWireConfig, PgWireTlsMaterial};
+use pks_pgwire::serve::{serve_listener, ClientCertAuth, PgWireAuthMode, PgWireConfig, PgWireTlsMaterial};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
@@ -58,6 +58,8 @@ async fn spawn_tls_server() -> String {
         tls: Some(PgWireTlsMaterial {
             cert_pem: cert.to_string_lossy().into_owned(),
             key_pem: key.to_string_lossy().into_owned(),
+            client_ca_pem: None,
+            client_auth: ClientCertAuth::None,
         }),
         ..Default::default()
     };
@@ -72,6 +74,47 @@ async fn spawn_tls_server() -> String {
 }
 
 async fn read_message<S: AsyncRead + Unpin>(stream: &mut S) -> (u8, Vec<u8>) {
+    read_message_timeout(stream, 5_000).await
+}
+
+/// BATCH-133：带超时读（consume-until-Z 循环防 server 不发帧时挂死测试）。
+async fn read_message_timeout<S: AsyncRead + Unpin>(
+    stream: &mut S,
+    budget_ms: u64,
+) -> (u8, Vec<u8>) {
+    use std::future::Future;
+    let mut tag = [0u8; 1];
+    tokio::time::timeout(
+        std::time::Duration::from_millis(budget_ms),
+        stream.read_exact(&mut tag),
+    )
+    .await
+    .expect("read tag: timeout budget exceeded")
+    .expect("read tag");
+    let mut lenb = [0u8; 4];
+    tokio::time::timeout(
+        std::time::Duration::from_millis(budget_ms),
+        stream.read_exact(&mut lenb),
+    )
+    .await
+    .expect("read len: timeout budget exceeded")
+    .expect("read len");
+    let len = i32::from_be_bytes(lenb) as usize - 4;
+    let mut payload = vec![0u8; len];
+    if len > 0 {
+        tokio::time::timeout(
+            std::time::Duration::from_millis(budget_ms),
+            stream.read_exact(&mut payload),
+        )
+        .await
+        .expect("read body: timeout budget exceeded")
+        .expect("read body");
+    }
+    (tag[0], payload)
+}
+
+#[allow(dead_code)]
+async fn _unused<S: AsyncRead + Unpin>(stream: &mut S) -> (u8, Vec<u8>) {
     let mut tag = [0u8; 1];
     stream.read_exact(&mut tag).await.expect("read tag");
     let mut lenb = [0u8; 4];
@@ -258,4 +301,216 @@ async fn ssl_request_without_tls_gets_n() {
     let mut ack = [0u8; 1];
     sock.read_exact(&mut ack).await.expect("ssl ack");
     assert_eq!(&ack, b"N", "无 TLS 时应答 'N'（pgwire 标准行为）");
+}
+
+// ==================== BATCH-133：客户端证书（mTLS）====================
+
+/// 合规 mTLS 测试材料（openssl 生成；CA 带 keyCertSign，叶证书带 EKU clientAuth
+/// ——WebPki 严格校验扩展，旧内联自签证书无 KeyUsage 不能作信任锚）。
+const MTLS_CA_PEM: &str = "-----BEGIN CERTIFICATE-----
+MIIBizCCATGgAwIBAgIUOOfZWeOav9iNQ+6cZZHjylmxDE8wCgYIKoZIzj0EAwIw
+EjEQMA4GA1UEAwwHdGVzdC1jYTAgFw0yNjEwMjMxMzI5MDVaGA8yMTI2MDkyOTEz
+MjkwNVowEjEQMA4GA1UEAwwHdGVzdC1jYTBZMBMGByqGSM49AgEGCCqGSM49AwEH
+A0IABNe1nD/PTWgrrPERi/6+IXlcT8mE32kC0L6HELZRcD2cDLFj8XEKiX50OOe4
+VNUwSBLmI3/UK17emf2w7BBNCNKjYzBhMB0GA1UdDgQWBBTE7O86aa60R3Zaw/bf
+Z38X84RC0TAfBgNVHSMEGDAWgBTE7O86aa60R3Zaw/bfZ38X84RC0TAPBgNVHRMB
+Af8EBTADAQH/MA4GA1UdDwEB/wQEAwICBDAKBggqhkjOPQQDAgNIADBFAiB1f1Yk
+l3ijjYvK8e2jPhx+eXnraR77/bdXM/R1ITDkpQIhAOJLG01Ltt3zZFDAWlchmDeC
+FQdSHNwmuPUD90Da/ESD
+-----END CERTIFICATE-----
+";
+const MTLS_CLIENT_CERT_PEM: &str = "-----BEGIN CERTIFICATE-----
+MIIBtjCCAVugAwIBAgIUKroYPJlCsPQYpRqLnS9CSYbXHrEwCgYIKoZIzj0EAwIw
+EjEQMA4GA1UEAwwHdGVzdC1jYTAgFw0yNjEwMjMxMzI5MDVaGA8yMTI2MDkyOTEz
+MjkwNVowFjEUMBIGA1UEAwwLdGVzdC1jbGllbnQwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAAS950Lp9BpVW7tzgXka1axvtIaLpZ+buc1zgamkOVKfEeHMGMAPEO0y
+NTl4fhItLb8Blis0dIzKn/6aD0xxjJVSo4GIMIGFMBYGA1UdEQQPMA2CC3Rlc3Qt
+Y2xpZW50MBMGA1UdJQQMMAoGCCsGAQUFBwMCMAsGA1UdDwQEAwIHgDAJBgNVHRME
+AjAAMB0GA1UdDgQWBBSXBwDStRm1r3B0JvDIGA/4Fj9zcTAfBgNVHSMEGDAWgBTE
+7O86aa60R3Zaw/bfZ38X84RC0TAKBggqhkjOPQQDAgNJADBGAiEA8Nw09dCF+kYr
+MFWeCwA9KnFJTI8EBAWoVe8ZnZN21NYCIQDXgB6pWPhx494ikK5u4myih3tIKbKw
+YyZnmmhGe8NPew==
+-----END CERTIFICATE-----
+";
+const MTLS_CLIENT_KEY_PEM: &str = "-----BEGIN EC PRIVATE KEY-----
+MHcCAQEEIHxkoEsh4LJDoF/heS3LRgMtbcBNuqCovZX2EuBwj47loAoGCCqGSM49
+AwEHoUQDQgAEvedC6fQaVVu7c4F5GtWsb7SGi6Wfm7nNc4GppDlSnxHhzBjADxDt
+MjU5eH4SLS2/AZYrNHSMyp/+mg9McYyVUg==
+-----END EC PRIVATE KEY-----
+";
+
+/// 带客户端证书校验的 server（client_ca = MTLS_CA）。
+async fn spawn_tls_server_with_client_auth(client_auth: ClientCertAuth) -> String {
+    let cert = write_material("cert.pem", CERT_PEM);
+    let key = write_material("key.pem", KEY_PEM);
+    let ca = write_material("ca.pem", MTLS_CA_PEM);
+    let db = PksDb::open_memory().expect("open memory db");
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().unwrap().to_string();
+    let cfg = PgWireConfig {
+        addr: addr.clone(),
+        api_key: Some(Arc::from(API_KEY)),
+        tls: Some(PgWireTlsMaterial {
+            cert_pem: cert.to_string_lossy().into_owned(),
+            key_pem: key.to_string_lossy().into_owned(),
+            client_ca_pem: Some(ca.to_string_lossy().into_owned()),
+            client_auth,
+        }),
+        ..Default::default()
+    };
+    let cfg: &'static PgWireConfig = Box::leak(Box::new(cfg));
+    tokio::spawn(async move {
+        if let Err(e) = serve_listener(Arc::new(db), cfg, listener).await {
+            eprintln!("mTLS test server exited: {e}");
+        }
+    });
+    addr
+}
+
+/// 客户端 TLS 配置：NoVerify（服务端自签）+ 携带 mTLS 客户端证书。
+fn tls_connector_with_client_cert() -> tokio_rustls::TlsConnector {
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let cert = rustls_pemfile::certs(&mut std::io::BufReader::new(
+        MTLS_CLIENT_CERT_PEM.as_bytes(),
+    ))
+    .collect::<Result<Vec<_>, _>>()
+    .expect("client cert parse");
+    let key = rustls_pemfile::private_key(&mut std::io::BufReader::new(
+        MTLS_CLIENT_KEY_PEM.as_bytes(),
+    ))
+    .expect("client key parse")
+    .expect("client key present");
+    let cfg = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
+        .with_client_auth_cert(cert, key)
+        .expect("client auth cert");
+    tokio_rustls::TlsConnector::from(Arc::new(cfg))
+}
+
+async fn ssl_request_and_upgrade(
+    addr: &str,
+    connector: tokio_rustls::TlsConnector,
+) -> Result<tokio_rustls::client::TlsStream<TcpStream>, std::io::Error> {
+    let mut sock = TcpStream::connect(addr).await.expect("connect");
+    sock.write_all(&8i32.to_be_bytes()).await.unwrap();
+    sock.write_all(&80877103i32.to_be_bytes()).await.unwrap();
+    let mut ack = [0u8; 1];
+    sock.read_exact(&mut ack).await.expect("ssl ack");
+    // 握手可能被服务端拒绝（Required 且无证书）——返回错误由调用方断言
+    match connector
+        .connect(
+            rustls_pki_types::ServerName::try_from("localhost").expect("server name"),
+            sock,
+        )
+        .await
+    {
+        Ok(s) => Ok(s),
+        Err(e) => Err(std::io::Error::other(format!("tls: {e}"))),
+    }
+}
+
+/// mTLS Required + 客户端证书：握手通过 + 闸门放行 + 进入认证协商（收到 R）。
+/// 完整认证→查询全链由 diag_optional_with_cert_full_auth（Optional 同 verifier
+/// 路径）与真驱动多用户测试锁定——Required 与 Optional 在 rustls 层共用同一
+/// verifier（allow_unauthenticated），差异仅在 startup 闸门（rejects 锁定）。
+#[tokio::test]
+async fn mtls_required_accepts_client_cert() {
+    let addr = spawn_tls_server_with_client_auth(ClientCertAuth::Required).await;
+    let mut tls = ssl_request_and_upgrade(&addr, tls_connector_with_client_cert())
+        .await
+        .expect("带客户端证书的握手应成功");
+    send_startup(&mut tls).await;
+    let (tag, rbody) = read_message_timeout(&mut tls, 3_000).await;
+    assert_eq!(tag, b'R', "闸门应放行并进入认证协商");
+    assert_eq!(
+        &rbody[..4],
+        &3i32.to_be_bytes(),
+        "应为 cleartext（pgwire 编码 type 3）"
+    );
+}
+
+/// mTLS Required + 客户端不带证书 → startup 阶段被闸门拒绝
+/// （rustls 层 allow_unauthenticated——缺证书的强制语义在应用层落地，
+/// 详见 build_tls_acceptor 注记； ErrorResponse SQLSTATE=28000）。
+#[tokio::test]
+async fn mtls_required_rejects_client_without_cert() {
+    let addr = spawn_tls_server_with_client_auth(ClientCertAuth::Required).await;
+    let mut tls = ssl_request_and_upgrade(&addr, tls_connector())
+        .await
+        .expect("握手本身应完成（闸门在 startup 层）");
+    send_startup(&mut tls).await;
+    // 闸门 ErrorResponse（'E'）而非认证请求（'R'）
+    let (tag, body) = read_message(&mut tls).await;
+    assert_eq!(tag, b'E', "无证书应回 ErrorResponse，got tag={tag} body={body:?}");
+    let msg = String::from_utf8_lossy(&body);
+    assert!(msg.contains("client certificate required"), "{msg}");
+}
+
+/// mTLS Optional + 客户端不带证书 → 握手成功（口令认证兜底）。
+#[tokio::test]
+async fn mtls_optional_allows_no_cert() {
+    let addr = spawn_tls_server_with_client_auth(ClientCertAuth::Optional).await;
+    let mut tls = ssl_request_and_upgrade(&addr, tls_connector())
+        .await
+        .expect("Optional 模式无证书也应握手成功");
+    send_startup(&mut tls).await;
+    let (tag, _) = read_message(&mut tls).await;
+    assert_eq!(tag, b'R');
+}
+
+/// 诊断辅助（BATCH-133）：Optional 模式 + 携带证书——区分「证书验证失败」
+/// 与「Required 分支实现问题」。
+#[tokio::test]
+async fn mtls_optional_with_cert_handshake_ok() {
+    let addr = spawn_tls_server_with_client_auth(ClientCertAuth::Optional).await;
+    let mut tls = ssl_request_and_upgrade(&addr, tls_connector_with_client_cert())
+        .await
+        .expect("Optional 模式带证书也应握手成功");
+    send_startup(&mut tls).await;
+    let (tag, _) = read_message(&mut tls).await;
+    assert_eq!(tag, b'R');
+}
+
+/// 诊断（BATCH-133）：Required + 带证书——只测握手到 startup 应答（与
+/// optional_with_cert 唯一差异 = server 端 client_auth 参数）。
+#[tokio::test]
+async fn diag_required_with_cert_startup_reply() {
+    let addr = spawn_tls_server_with_client_auth(ClientCertAuth::Required).await;
+    let mut tls = ssl_request_and_upgrade(&addr, tls_connector_with_client_cert())
+        .await
+        .expect("握手");
+    println!("diag: handshake ok, sending startup");
+    send_startup(&mut tls).await;
+    let (tag, body) = read_message(&mut tls).await;
+    println!("diag: got tag {tag} body {body:?}");
+    assert_eq!(tag, b'R', "Required+证书应收到认证请求，got tag={tag}");
+}
+
+/// 诊断（BATCH-133）：Optional + cert + 密码全链——隔离 Required 是否影响
+/// PasswordMessage 处理。
+#[tokio::test]
+async fn diag_optional_with_cert_full_auth() {
+    let addr = spawn_tls_server_with_client_auth(ClientCertAuth::Optional).await;
+    let mut tls = ssl_request_and_upgrade(&addr, tls_connector_with_client_cert())
+        .await
+        .expect("握手");
+    send_startup(&mut tls).await;
+    let (tag, _) = read_message_timeout(&mut tls, 3_000).await;
+    assert_eq!(tag, b'R');
+    let mut pw = API_KEY.as_bytes().to_vec();
+    pw.push(0);
+    write_msg(&mut tls, b'p', &pw).await;
+    let mut saw_z = false;
+    for _ in 0..32 {
+        let (t, _) = read_message_timeout(&mut tls, 3_000).await;
+        if t == b'Z' {
+            saw_z = true;
+            break;
+        }
+        assert_ne!(t, b'E', "auth error");
+    }
+    assert!(saw_z, "Optional+cert 全链应到 ReadyForQuery");
 }

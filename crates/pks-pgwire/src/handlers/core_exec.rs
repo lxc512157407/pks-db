@@ -82,25 +82,48 @@ pub(crate) const SCRAM_ITERATIONS: u32 = 4096;
 #[derive(Debug)]
 pub struct PksAuthSource {
     pub(crate) api_key: Option<Arc<str>>,
+    /// BATCH-133：多用户凭证表（Some 时按登录用户名查密码；None 回退 api_key）
+    pub(crate) users: Option<Arc<Vec<crate::serve::PgWireUser>>>,
 }
 
-#[async_trait]
-impl AuthSource for PksAuthSource {
-    async fn get_password(&self, _login: &LoginInfo) -> PgWireResult<Password> {
-        match &self.api_key {
-            // pgwire 约定：password() = salted password（Hi 派生），salt 字段
-            // 进 server-first。cleartext 模式不适用本实现（明文比对会失败），
-            // cleartext 分支用 PksCleartextAuthSource。
-            Some(key) => {
-                let salt = scram_salt_for(key);
-                let salted = hi_sha256(key.as_bytes(), &salt, SCRAM_ITERATIONS);
-                Ok(Password::new(Some(salt), salted.to_vec()))
+/// BATCH-133：按登录用户名解析口令——多用户表命中取其密码；表存在但用户
+/// 不存在 → PG 风格拒绝；未配置用户表 → 回退单 API Key（v1 兼容）。
+fn resolve_login_password<'a>(
+    users: &'a Option<Arc<Vec<crate::serve::PgWireUser>>>,
+    api_key: &'a Option<Arc<str>>,
+    login: &LoginInfo,
+) -> PgWireResult<std::borrow::Cow<'a, str>> {
+    match users {
+        Some(list) => {
+            let name = login.user().unwrap_or("");
+            match list.iter().find(|u| u.username == name) {
+                Some(u) => Ok(std::borrow::Cow::Borrowed(u.password.as_str())),
+                None => Err(user_error(
+                    SQLSTATE_INVALID_AUTH,
+                    format!("role \"{name}\" does not exist"),
+                )),
             }
+        }
+        None => match api_key {
+            Some(key) => Ok(std::borrow::Cow::Borrowed(key.as_ref())),
             None => Err(user_error(
                 SQLSTATE_INVALID_AUTH,
                 "no API key configured: set PKS_SERVER_API_KEY to enable PG wire login",
             )),
-        }
+        },
+    }
+}
+
+#[async_trait]
+impl AuthSource for PksAuthSource {
+    async fn get_password(&self, login: &LoginInfo) -> PgWireResult<Password> {
+        let password = resolve_login_password(&self.users, &self.api_key, login)?;
+        // pgwire 约定：password() = salted password（Hi 派生），salt 字段
+        // 进 server-first。cleartext 模式不适用本实现（明文比对会失败），
+        // cleartext 分支用 PksCleartextAuthSource。
+        let salt = scram_salt_for(&password);
+        let salted = hi_sha256(password.as_bytes(), &salt, SCRAM_ITERATIONS);
+        Ok(Password::new(Some(salt), salted.to_vec()))
     }
 }
 
@@ -108,18 +131,15 @@ impl AuthSource for PksAuthSource {
 #[derive(Debug)]
 pub(crate) struct PksCleartextAuthSource {
     pub(crate) api_key: Option<Arc<str>>,
+    /// BATCH-133：多用户凭证表（同 PksAuthSource 语义）。
+    pub(crate) users: Option<Arc<Vec<crate::serve::PgWireUser>>>,
 }
 
 #[async_trait]
 impl AuthSource for PksCleartextAuthSource {
-    async fn get_password(&self, _login: &LoginInfo) -> PgWireResult<Password> {
-        match &self.api_key {
-            Some(key) => Ok(Password::new(None, key.as_bytes().to_vec())),
-            None => Err(user_error(
-                SQLSTATE_INVALID_AUTH,
-                "no API key configured: set PKS_SERVER_API_KEY to enable PG wire login",
-            )),
-        }
+    async fn get_password(&self, login: &LoginInfo) -> PgWireResult<Password> {
+        let password = resolve_login_password(&self.users, &self.api_key, login)?;
+        Ok(Password::new(None, password.as_bytes().to_vec()))
     }
 }
 
@@ -295,8 +315,12 @@ async fn execute_write_inner(
             }
             // super_admin 身份执行（与读面一致）：execute_async 内部捕获 task-local
             // principal——不设 scope 时是 anonymous，写权限会被授权层拒绝
+            // BATCH-133：外围已注入认证 Principal（多用户）时继承，不覆盖；
+            // 未注入（单 Key v1 路径）时保持 super_admin 全权凭证。
+            let pg_principal = principal_context::current()
+                .or_else(|| Some(Principal::super_admin("pgwire")));
             let resp = principal_context::scope_with_auth(
-                Some(Principal::super_admin("pgwire")),
+                pg_principal,
                 None,
                 db.execute_async(request),
             )
@@ -360,8 +384,11 @@ pub(crate) async fn plan_and_execute_fmt(
     max_rows: usize,
     format: pgwire::api::results::FieldFormat,
 ) -> PgWireResult<(Arc<Vec<FieldInfo>>, Vec<pgwire::messages::data::DataRow>)> {
+    // BATCH-133：继承外围认证 Principal（多用户），无外围则 super_admin（v1）。
+    let pg_principal =
+        principal_context::current().or_else(|| Some(Principal::super_admin("pgwire")));
     let df = principal_context::scope_with_auth(
-        Some(Principal::super_admin("pgwire")),
+        pg_principal,
         None,
         ctx.sql_dataframe(sql),
     )
@@ -514,8 +541,11 @@ async fn try_router_fast_path(
 ) -> Option<PgWireResult<(Arc<Vec<FieldInfo>>, Vec<pgwire::messages::data::DataRow>)>> {
     // 预筛：拿不到投影名（*/表达式/子查询投影）不进快路径
     let names = simple_projection_names(sql)?;
+    // BATCH-133：继承外围认证 Principal（多用户），无外围则 super_admin（v1）。
+    let pg_principal =
+        principal_context::current().or_else(|| Some(Principal::super_admin("pgwire")));
     let result = principal_context::scope_with_auth(
-        Some(Principal::super_admin("pgwire")),
+        pg_principal,
         None,
         router.execute(sql),
     )
@@ -597,3 +627,51 @@ pub(crate) fn query_response(
 // Handlers 聚合
 // ─────────────────────────────────────────────────────────────────────────────
 
+
+#[cfg(test)]
+mod batch133_auth_tests {
+    use super::*;
+
+    fn login(user: &str) -> LoginInfo<'_> {
+        LoginInfo::new(Some(user), Some("test"), "127.0.0.1".to_string())
+    }
+
+    /// 多用户表命中 → 取该用户口令；未命中 → role does not exist。
+    #[test]
+    fn resolve_user_password_by_username() {
+        let users = Some(Arc::new(vec![
+            crate::serve::PgWireUser {
+                username: "alice".into(),
+                password: "a-pw".into(),
+                roles: vec!["reader".into()],
+                tenant_id: Some("t1".into()),
+            },
+            crate::serve::PgWireUser {
+                username: "bob".into(),
+                password: "b-pw".into(),
+                roles: vec![],
+                tenant_id: None,
+            },
+        ]));
+        let api_key = Some(Arc::from("shared-key"));
+        // 表存在时按用户名取密码（API Key 不参与）
+        let pw = resolve_login_password(&users, &api_key, &login("alice")).expect("alice");
+        assert_eq!(pw.as_ref(), "a-pw");
+        let pw = resolve_login_password(&users, &api_key, &login("bob")).expect("bob");
+        assert_eq!(pw.as_ref(), "b-pw");
+        // 未知用户 → 拒绝（PG 风格文案）
+        let err = resolve_login_password(&users, &api_key, &login("carol")).unwrap_err();
+        let msg = format!("{err:?}");
+        assert!(msg.contains("does not exist"), "{msg}");
+    }
+
+    /// 无用户表 → 回退单 API Key（v1 兼容）；两者都缺 → fail-closed。
+    #[test]
+    fn resolve_falls_back_to_api_key() {
+        let api_key = Some(Arc::from("shared-key"));
+        let pw = resolve_login_password(&None, &api_key, &login("anyone")).expect("fallback");
+        assert_eq!(pw.as_ref(), "shared-key");
+        let err = resolve_login_password(&None, &None, &login("anyone")).unwrap_err();
+        assert!(format!("{err:?}").contains("no API key configured"));
+    }
+}

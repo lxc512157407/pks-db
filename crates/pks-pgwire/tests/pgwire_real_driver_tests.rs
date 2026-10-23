@@ -142,3 +142,66 @@ async fn tokio_postgres_scram_interop() {
     drop(client);
     let _ = conn.await;
 }
+
+// ==================== BATCH-133：多用户凭证（多 PG user → 各自口令）====================
+
+/// 多用户服务端：alice/bob 各有独立口令，角色绑定（空角色 → RBAC 只读面）。
+async fn spawn_server_with_users() -> String {
+    use pks_pgwire::serve::PgWireUser;
+    let db = Arc::new(PksDb::open_memory().unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let cfg = PgWireConfig {
+        api_key: None,
+        auth_mode: PgWireAuthMode::Cleartext,
+        users: Some(Arc::new(vec![
+            PgWireUser {
+                username: "alice".to_string(),
+                password: "alice-secret".to_string(),
+                roles: vec![],
+                tenant_id: None,
+            },
+            PgWireUser {
+                username: "bob".to_string(),
+                password: "bob-secret".to_string(),
+                roles: vec![],
+                tenant_id: None,
+            },
+        ])),
+        ..Default::default()
+    };
+    let cfg: &'static PgWireConfig = Box::leak(Box::new(cfg));
+    tokio::spawn(async move {
+        if let Err(e) = serve_listener(db, cfg, listener).await {
+            eprintln!("multi-user test server exited: {e}");
+        }
+    });
+    addr
+}
+
+/// 多用户：各自口令独立生效；错口令/未知用户被拒（真实驱动）。
+#[tokio::test]
+async fn multi_user_credentials_are_isolated() {
+    let addr = spawn_server_with_users().await;
+
+    // alice 正确口令
+    let uri = format!("postgres://alice:alice-secret@{addr}/test");
+    let (client, connection) = tokio_postgres::connect(&uri, tokio_postgres::NoTls)
+        .await
+        .expect("alice 应能登录");
+    let conn = tokio::spawn(connection);
+    let row = client.query_one("SELECT 1::int8 AS v", &[]).await.expect("query");
+    assert_eq!(row.get::<_, i64>(0), 1);
+    drop(client);
+    let _ = conn.await;
+
+    // bob 用 alice 的口令 → 拒绝（凭证按用户名隔离）
+    let uri = format!("postgres://bob:alice-secret@{addr}/test");
+    let r = tokio_postgres::connect(&uri, tokio_postgres::NoTls).await;
+    assert!(r.is_err(), "bob 不得用 alice 的口令登录");
+
+    // 未知用户 → 拒绝
+    let uri = format!("postgres://carol:alice-secret@{addr}/test");
+    let r = tokio_postgres::connect(&uri, tokio_postgres::NoTls).await;
+    assert!(r.is_err(), "未知用户必须被拒");
+}

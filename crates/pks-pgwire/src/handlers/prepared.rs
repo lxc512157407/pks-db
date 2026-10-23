@@ -132,6 +132,8 @@ pub(crate) struct PksExtendedQueryHandler {
     pub(crate) max_rows: usize,
     /// plan64 切片1：COPY IN 会话槽（与 simple handler / CopyHandler 共用）
     pub(crate) copy_slot: Arc<CopySlot>,
+    /// BATCH-133：连接级认证身份（do_query 在外层注入 scope）
+    pub(crate) identity: Arc<std::sync::Mutex<Option<Principal>>>,
 }
 
 #[async_trait]
@@ -147,6 +149,40 @@ impl ExtendedQueryHandler for PksExtendedQueryHandler {
     }
 
     async fn do_query<C>(
+        &self,
+        client: &mut C,
+        portal: &Portal<PksPrepared>,
+        _max_rows: usize,
+    ) -> PgWireResult<Response>
+    where
+        C: pgwire::api::ClientInfo
+            + pgwire::api::ClientPortalStore
+            + futures::Sink<pgwire::messages::PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::PortalStore: pgwire::api::store::PortalStore<Statement = PksPrepared>,
+        C::Error: std::fmt::Debug,
+        PgWireError: From<<C as futures::Sink<pgwire::messages::PgWireBackendMessage>>::Error>,
+    {
+        // BATCH-133：在已认证 Principal 的 scope 内执行（多用户）。
+        let principal = self
+            .identity
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        pks_auth::principal_context::scope_with_auth(
+            principal,
+            None,
+            self.do_query_inner(client, portal, _max_rows),
+        )
+        .await
+    }
+}
+
+impl PksExtendedQueryHandler {
+    /// BATCH-133：原 do_query 体（由 trait do_query 在身份 scope 内调用）。
+    async fn do_query_inner<C>(
         &self,
         _client: &mut C,
         portal: &Portal<PksPrepared>,
