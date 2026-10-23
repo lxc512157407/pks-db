@@ -22,7 +22,7 @@ impl PksSessionContext {
         // pg_catalog 目录表（plan63 批 B，2026-10-12）：裸名注册、每 SQL 前
         // 从 entity_graph 现算重建（register_table 替换语义强制新鲜；共享
         // catalog 下 DDL 后目录自动对齐）。用户表注册路径零变化。
-        super::pg_catalog_ext::register_pg_catalog(&self.ctx, &self.entity_graph);
+        super::pg_catalog_ext::register_pg_catalog(&self.ctx, &self.entity_graph, &self.sequences);
         for entry in self.entity_graph.iter() {
             if self.ctx.table_exist(entry.key())? {
                 continue;
@@ -57,38 +57,50 @@ impl PksSessionContext {
         // 每 SQL 前重建（nextval 后 last_value 新鲜）；与实体表同名时让位
         // （PG 同 schema 不允许表/序列重名）。
         for entry in self.sequences.iter() {
-            let name = entry.key();
-            if self.entity_graph.contains_key(name.as_str()) {
-                continue;
-            }
-            use datafusion::arrow::array::{BooleanArray, Int64Array};
-            use datafusion::arrow::datatypes::{DataType, Field, Schema};
-            use datafusion::arrow::record_batch::RecordBatch;
-            use datafusion::catalog::MemTable;
-            let def = entry.value();
-            // PG 语义：last_value = 最近返回的值（未取过则为 START）；
-            // is_called = 是否已返回过 last_value；log_cnt 为 WAL 预写计数
-            // （PKS 无对应内核，诚实零值）。
-            let last_value = def.last.unwrap_or(def.start);
-            let is_called = def.last.is_some();
-            let schema = Arc::new(Schema::new(vec![
-                Field::new("last_value", DataType::Int64, false),
-                Field::new("log_cnt", DataType::Int64, false),
-                Field::new("is_called", DataType::Boolean, false),
-            ]));
-            let batch = RecordBatch::try_new(
-                Arc::clone(&schema),
-                vec![
-                    Arc::new(Int64Array::from(vec![last_value])),
-                    Arc::new(Int64Array::from(vec![0i64])),
-                    Arc::new(BooleanArray::from(vec![is_called])),
-                ],
-            )?;
-            let table = MemTable::try_new(schema, vec![vec![batch]])?;
-            let _ = self.ctx.deregister_table(name.as_str());
-            self.ctx
-                .register_table(name.as_str(), Arc::new(table) as Arc<dyn TableProvider>)?;
+            self.register_sequence_relation(entry.key())?;
         }
+        Ok(())
+    }
+
+    /// 把单个序列注册进 DF catalog（可查询关系：last_value/log_cnt/is_called）。
+    /// 与实体表同名时让位。`register_all` 全量重建与 ALTER SEQUENCE 改名后
+    /// 单点重注册共用此方法（同一注册形态，避免两处漂移）。
+    pub(crate) fn register_sequence_relation(
+        &self,
+        name: &str,
+    ) -> datafusion::common::Result<()> {
+        if self.entity_graph.contains_key(name) {
+            return Ok(());
+        }
+        let Some(def) = self.sequences.get(name).map(|e| e.value().clone()) else {
+            return Ok(());
+        };
+        use datafusion::arrow::array::{BooleanArray, Int64Array};
+        use datafusion::arrow::datatypes::{DataType, Field, Schema};
+        use datafusion::arrow::record_batch::RecordBatch;
+        use datafusion::catalog::MemTable;
+        // PG 语义：last_value = 最近返回的值（未取过则为 START）；
+        // is_called = 是否已返回过 last_value；log_cnt 为 WAL 预写计数
+        // （PKS 无对应内核，诚实零值）。
+        let last_value = def.last.unwrap_or(def.start);
+        let is_called = def.last.is_some();
+        let schema = Arc::new(Schema::new(vec![
+            Field::new("last_value", DataType::Int64, false),
+            Field::new("log_cnt", DataType::Int64, false),
+            Field::new("is_called", DataType::Boolean, false),
+        ]));
+        let batch = RecordBatch::try_new(
+            Arc::clone(&schema),
+            vec![
+                Arc::new(Int64Array::from(vec![last_value])),
+                Arc::new(Int64Array::from(vec![0i64])),
+                Arc::new(BooleanArray::from(vec![is_called])),
+            ],
+        )?;
+        let table = MemTable::try_new(schema, vec![vec![batch]])?;
+        let _ = self.ctx.deregister_table(name);
+        self.ctx
+            .register_table(name, Arc::new(table) as Arc<dyn TableProvider>)?;
         Ok(())
     }
 
@@ -229,6 +241,10 @@ impl PksSessionContext {
             // （pg-regress 580+）。语义论证：特殊值无数字精度可言，降级
             // Float64 不丢有效数字且 inf/NaN 算术与 PG numeric 特殊值一致。
             let s = crate::sql_compat::parser::rewrite_numeric_special_literals(&s);
+            // BATCH-136：DECIMAL(38) 超域整数字面量显式 cast 化（plan54 §4.2④
+            // 纠正候选）——防 DF coercion 静默提升 Float64 丢尾数；域外值在
+            // 常量折叠期响亮报错（PG「超精度报错」语义）。
+            let s = crate::sql_compat::parser::rewrite_decimal_overflow_literals(&s);
             // plan64 时钟二刀：查询侧 PG 时间特殊字面量（today/yesterday/
             // tomorrow/'now'/epoch）在 typed-string / postfix cast 语境下规范化
             // 为 ISO——DF 的 Arrow cast 不认识这些词。放在 numeric 特殊字面量之后：

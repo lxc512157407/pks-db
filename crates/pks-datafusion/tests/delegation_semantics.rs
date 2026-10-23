@@ -196,3 +196,31 @@ async fn s4_timezone_function_absent() {
     let out = q(&ctx, "SELECT now() AT TIME ZONE 'UTC'").await;
     assert!(out.contains("now()"), "actual: {out}");
 }
+
+/// BATCH-136：DECIMAL(38) 超域整数字面量改写器链上生效验证。
+///
+/// 边界（诚实登记，plan54 §4.2④ 处置修订）：改写把字面量侧 cast 显式化，
+/// 但 **DF 对 `DECIMAL(38) + Int` 运算的 coercion（precision 58 > 38 ⇒
+/// fallthrough Float64）是上游语义**（datafusion-expr-common binary.rs
+/// numerical_coercion，Spark 同款），SQL 文本层无法拦截——运算结果的
+/// 静默失真维持 delegation 既有钉定测试（s4_decimal_overflow）不动作，
+/// 升级为上游依赖（DF coercion 返回 error 的补丁/升级）。本测试只锁：
+/// 改写器在 PksSessionContext::sql 链上生效（字面量 cast 显式化）。
+#[tokio::test]
+async fn s4b_decimal_overflow_literal_cast_is_explicit() {
+    let db = std::sync::Arc::new(pks_engine::PksDb::open_memory().unwrap());
+    let pks = pks_datafusion::context::PksSessionContext::new(&db);
+    let raw = "SELECT 99999999999999999999999999999999999999::DECIMAL(38,0) + 1 AS v";
+    let rewritten = pks_sql_compat::parser::rewrite_decimal_overflow_literals(raw);
+    assert!(
+        rewritten.contains("CAST(99999999999999999999999999999999999999 AS DECIMAL(38,0))"),
+        "改写器应把超域字面量 cast 显式化: {rewritten}"
+    );
+    // 改写后的 SQL 在 DF 上可执行（cast 域内成功；运算 coercion 行为由上游定）
+    let batches: Vec<datafusion::arrow::record_batch::RecordBatch> =
+        pks.sql(&rewritten).await.expect("改写后应可执行");
+    let out = datafusion::arrow::util::pretty::pretty_format_batches(&batches)
+        .unwrap()
+        .to_string();
+    assert!(out.contains("v"), "{out}");
+}

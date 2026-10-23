@@ -238,7 +238,7 @@ pks-sql-compat 的自定义 UDF（`typeof`、`DATE_ADD`/`DATE_SUB` 等，date_fu
 | 整数除法语义 | `1/2 = 0`——**整除**（同 PG；`1.0/2 = 0.5` 浮点除并存） | **跟随**（SQL 标准未强制；与 PG 一致） |
 | ORDER BY 默认 NULL 位置 | ASC 时 NULL 在**最后**（同 PG NULLS LAST） | **跟随** |
 | 字符串截断函数边界行为 | substr 越界返回**空串不报错**；start=0 视作 1 | **跟随**（PG/MySQL 宽松派） |
-| Decimal 精度溢出行为 | DECIMAL(38,0) 上界 +1 → **静默提升 Float64 且尾数丢失**（实测输出 99999999999999997748809823456034029569 ≠ 真 1e38+1） | **纠正候选**——偏离"超精度报错"且属静默错值；wrapper 层超域拒绝，与 D6 字符串协议一并考虑，暂文档化 |
+| Decimal 精度溢出行为 | DECIMAL(38,0) 上界 +1 → **静默提升 Float64 且尾数丢失**（实测输出 99999999999999997748809823456034029569 ≠ 真 1e38+1） | **部分落地（BATCH-136，2026-10-24）**：字面量侧 cast 显式化改写器（`rewrite_decimal_overflow_literals`，≥38 位整数 + `::DECIMAL/NUMERIC` 形态 → `CAST(... AS DECIMAL(38,0))`）已挂 `PksSessionContext::sql` 改写链；**运算 coercion 拦截不可会话实现**——DF `DECIMAL(38)+Int` 需 precision 58 > 38 ⇒ fallthrough Float64 是上游语义（datafusion-expr-common binary.rs numerical_coercion，Spark 同款），SQL 文本层不可拦，升级为上游依赖（DF coercion 报错补丁/升级后重裁决）；钉定测试 s4_decimal_overflow 不动 |
 | 时区函数面 | `AT TIME ZONE` 不报错但被 planner 改写为裸 now()——**函数面缺失** | D4 时区语义的 SQL 层载体待 pks-sql-compat UDF 补（P2） |
 | **⑥ NaN 语义**（实测新增） | `NaN = NaN` 为 **true**、NaN > 任何有限值为 **true**——排序友好 NaN（同 PG"NaN 最大且自等"派，**反 IEEE**） | **跟随**（§3 委托清单原写"IEEE 语义"有误，v3.3 修正；PG 系用户预期一致） |
 | **⑦ CAST 错误时机**（实测新增） | `CAST('abc' AS INT)` plan 期 Ok，错误在**执行期 collect** 抛出 | 文档化（惰性求值口径；PKS 层透传时保持"响亮"不吞错即可） |
