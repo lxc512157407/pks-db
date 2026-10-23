@@ -6,7 +6,7 @@
 //! backend，plan42）暴露成 Redis 客户端能说的语言。RESP2 是文本行协议，
 //! 编解码手写（~200 行）优于引入协议 crate——协议面全部可控。
 //!
-//! # 命令面（plan43 A.1-A.20，126 命令；差分对拍真 Redis 8.10.2）
+//! # 命令面（plan43 A.1-A.20 基线 + BATCH-129~132 解锁，130 命令；差分对拍真 Redis 8.10.2）
 //!
 //! 完整清单以 dispatch 表为准（commands_ext.rs `dispatch` + handlers.rs
 //! 原生分支，文档不逐条罗列防漂移）。分族概览：
