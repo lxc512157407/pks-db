@@ -62,3 +62,34 @@ plan53 / 53§2.3 / 60 / 61 / 62 / 63 / 64 核心已 HEAD 实证落地，其过�
 - 8 个原登记 hash（`af0957d80` / `0ae97a965` / `0e5326f8b` / `b34e7abd2` / `0a1af2126` / `7d3b23376` / `0dde234cc` / `5bfc500ee`）全部 `git cat-file -e` 通过且 `git merge-base --is-ancestor` 确认可达 HEAD。
 - 各"真未做"项 HEAD grep 0 命中（见 §1 表）。
 - 脏文件判定以 `git diff HEAD` 非空为准（修正 `git status` 退出码恒 0 的误判）。
+
+## 6. Phase 0 交付物（2026-10-23）
+
+### 6.1 D — create.slt 跨文件 catalog 泄漏根因报告
+
+**结论先行**：create.slt 本身**不是**确定性死循环（单文件 1.26s 干净跑完、648 语句全过；@all 上下文挂死是张冠李戴，见 `sql-compat-longtail-registry-20261008.md` §五.1）。真实触发点 = `CREATE TABLE ... LIKE` 类语句 + 跨文件 catalog 状态累积；非确定性（三跑两过一挂、插桩即消失）指向**共享引擎/目录路径的锁竞争/持锁竞态**，非语法层死循环。
+
+**机制（据当前代码实证，修正 2026-10-08 旧论）**：
+- 旧论"runner 是 current_thread tokio，timeout 永不触发"**已失效**：当前 runner 为 `HardKillPool` 常驻 OS 线程池，每 worker 持独立 multi-thread runtime（2 worker），看门狗 `tokio::time::timeout` 跑在**外层独立 runtime**（`tests/slt_corpus_runner.rs:3441-3472`，BATCH-81/BATCH-86 改革 2026-10-15/17）。故 60s 超时**会触发**并遗弃挂死文件——旧"永久挂死全跑批"是改革前行为。
+- **真正泄漏点（catalog 幂等守卫）**：`PksSessionContext::register_all`（`crates/pks-datafusion/src/context/session.rs:21`）带 `table_exist` 幂等守卫——"catalog 已有同表名则跳过重注册"（`session.rs:155` 注释"幂等守卫：catalog 已有同表名则跳过"）；`pg_catalog_ext.rs:85` 亦记"register_all 的 table_exist 守卫只跳过"。默认每文件 `PksSltDb::new()`（`slt_corpus_runner.rs:2595`）若**未真正重建 SessionContext 目录**，则文件 N 建好的 `t1/t2/t3` provider 残留进文件 N+1 的 catalog。此与 `foreign_table_routing_tests.rs:237` 注释"stale PksTableProvider 未摘除，同名 CREATE 后 register_all 的 table_exist 幂等守卫会跳过重注册"**完全吻合——即跨文件 catalog 泄漏的确证机制**。
+- **挂死触发链**：文件 N+1 的 `CREATE TABLE ... LIKE t2` / 重 CREATE `t1` 解析到残留目录 → stale provider 不一致 → 在 `schema_lock` 等同步原语上争执 → 锁竞争挂死。改革前无超时=永久挂；改革后=60s 遗弃该文件。无论哪种，后果都是 **@all 跑批完整性被破坏**（文件被静默遗弃/跳过，台账不完整）——正是 plan61 §六.3 挂账的"阻塞全量跑批完整性"。
+
+**当前处置**：`SLT_SKIP_FILES` 维持跳过 create.slt / create-big_myisam.slt / join_nested 三文件（防跑批被打断）。根因仍属独立议题（非 create.slt 语义问题）。
+
+**未决 / 下一步（Phase 1 或独立题）**：
+1. 确认 `PksSltDb::new()` 是否真重建 SessionContext 目录；若复用，则每文件入口须显式 DROP/重建目录或摘除 stale provider（根治跨文件泄漏）。
+2. `schema_lock` 持锁方栈级证据（`SLT_LOCK_DIAG=1` 已在 create_table 锁等待前哨布点，仍待栈迹）。
+3. 根治后撤 `SLT_SKIP_FILES` 三文件，复跑 @all 验完整性。
+
+### 6.2 F — asctime PST 缩写形态核验结论
+
+**结论：已落地，非缺口（HEAD grep 0 命中时的"待核"是过期判定）。**
+- `format_timestamptz_asctime`（`timezone.rs:286`）输出 `asctime + " " + abbr`，`abbr` 取 `to_local` 缩写。
+- `PST8PDT` 冬季 → `abbr="PST"`（`pst_has_dst` 测试，`timezone.rs:371`）；固定偏移 `PST` 经 `pg_abbreviation` 表（`timezone.rs:125`）亦得 `abbr="PST"`。
+- **实测实证（本窗口 `cargo test -p pks-common --lib timezone`，6 passed）**：`asctime_formats` 断言 `"Wed Dec 26 12:05:06 2001 PST"` 通过。
+- 故 F 无需补实现；与 §0 已勘误的"过期残余"同理，仅文档待核标记滞后。
+
+### 6.3 Phase 0 收口状态
+- D：根因报告已交付（§6.1），真修复属 Phase 1 / 独立题。
+- F：核验完成，确为已落地（无代码改动）。
+- A / B / C：仍落同事脏文件（Phase 1）；E：阻塞于同事 journal WIP。

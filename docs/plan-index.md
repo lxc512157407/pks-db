@@ -73,7 +73,7 @@
 | plan64-sql-gate-ecosystem.md | SQL 门生态补齐：COPY 子协议/读己写/SQL↔VectorSearch 桥/列级统计 | done | 812c09069 | 2026-10-23 | 切片1-6+附加批+时钟/日期/horology/interval 已 HEAD 实证（asctime 基础已落地）；残余 pg_*视图/justify_*/dollar-quote/DateStyle→plan69 |
 | plan53-super-mvcc-txn-roadmap.md §2.3（plan64 文件级快照 AS OF） | 文件级快照 AS OF（基线+代际文件+行级 commit_ts） | done | 0ae97a965 | 2026-10-23 | §2.3 全链实施已 HEAD 实证（asof.rs/request.rs:221/route.rs:7431/config）；残余(快照代际水位登记)→plan69 |
 | plan67-json-typed-column-render.md | json/jsonb 列型镜像：列型保真 + 读出口双渲染分叉 | planned | 25cdf108b | 2026-10-23 | 设计稿 v2（未实施，不动代码）：11 台账条目（8 唯一 SQL），天花板 817/890=91.8%；解锁依赖同事 typed-column 列型管道重构（1528 行 json diff 在建）落地——代登记（同事 25cdf108b 提交被注册簿门拦，信息照抄文件头状态行，无增删） |
-| plan69-residual-closeout.md | 收口残余 consolidate 与分阶段完成（53/60/61/62/63/64 真未做项） | in-progress | - | 2026-10-23 | 经 HEAD 代码核验确属未做项 consolidate：pg_*视图/justify_*/块内dollar-quote（均落同事脏文件→Phase1）；create.slt root-cause/F9③/PST形态（Phase0 安全动手）；源计划残余→本 plan |
+| plan69-residual-closeout.md | 收口残余 consolidate 与分阶段完成（53/60/61/62/63/64 真未做项） | in-progress | - | 2026-10-23 | 经 HEAD 代码核验确属未做项 consolidate：pg_*视图/justify_*/块内dollar-quote（均落同事脏文件→Phase1）；D=create.slt 跨文件 catalog 泄漏根因报告已交付(§6.1)、F=asctime PST 形态实测已落地(§6.2)；E 阻塞于同事 journal WIP；源计划残余→本 plan |
 | plan68-fts-tsvector-headline.md | PG 全文检索 SQL 面：tsvector 求值族 + ts_headline | in-progress | 4618bf8c5 | 2026-10-23 | 第一批 tsvector 族落地（739→839/890，提交 72829e4f7 + 4618bf8c5），第二批 ts_headline 15 条实施中；纯函数求值面补全，不动索引架构——代登记（同事文件头「进行中」原样照抄，无增删） |
 
 ## 状态分布速记（2026-10-08 首建时点）
