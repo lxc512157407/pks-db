@@ -1,26 +1,33 @@
-//! PG 全文检索 SQL 表面 → BM25 内核兼容层（批次 B，2026-10-21）。
+//! PG 全文检索 SQL 表面兼容层（批次 B，2026-10-21；2026-10-22 按实现实况更正；
+//! plan68 第一批 2026-10-23：to_tsvector 族改走真 UDF，见文末）。
 //!
 //! 复用 `rewrite_match_against` 已接线的 `match_against(cols, query, boolean)`
-//! UDF（crates/pks-sql-compat/src/math_functions/match_against.rs，对接 BM25
-//! 倒排内核）。PKS 已有 BM25 内核（`storage::bm25::TextPostingIndex` 接生产写
-//! 路径）+ RRF 混合检索（`text_hybrid_ops.rs`），缺的只是 PG 用户熟悉的 SQL
-//! 表面。本改写把 PG 全文检索语法子集翻译到 `match_against`，零新内核代码。
+//! UDF（crates/pks-sql-compat/src/math_functions/match_against.rs）。**该 UDF 是
+//! 行级简化计分**（小写 + 非字母数字切词后算命中率），**不走倒排索引**——
+//! `pks-fulltext` 的 BM25 倒排（TextPostingIndex）只挂在生产写路径与检索 API 上，
+//! 本 SQL 面尚未与之接线。故本层语义 = "过滤形状正确 + `ts_rank` 为命中率近似"，
+//! 不是 PG 的词典/词位/相关性语义；`websearch_to_tsquery` / `ts_lexize` /
+//! `ts_headline` / `tsvector_update_trigger` 仍无实现（诚实边界）。
 //!
-//! 翻译规则：
-//!   to_tsvector(<e>)                   → <e>
-//!       （文本列在插入时已进 BM25 倒排；tsvector=tokenized 形态，PKS 内部已算）
+//! 翻译规则（plan68 起撤回第 1 条——to_tsvector 族保留给真 UDF 求值）：
 //!   to_tsquery(<q>) / plainto_tsquery(<q>) / phraseto_tsquery(<q>) → <q>
 //!       （tsquery 在 PKS 侧=查询字符串）
 //!   <a> @@ <b>                         → match_against(<a>, <b>, false) > 0
 //!   ts_rank(<a>,<b>) / ts_rank_cd(...)  → match_against(<a>, <b>, false)
+//!       （权重/归一化参数被丢弃——命中率本身即分数）
 //!
 //! 引号/注释感知，未命中零扰动（同 rewrite_match_against 风格，纯文本手术）。
+//!
+//! plan68 第一批（2026-10-23）：`to_tsvector`/`json_to_tsvector`/
+//! `jsonb_to_tsvector` 真实现在 `tsvector_functions.rs`（词位文本出口
+//! `'lex':pos`，simple/english 词典），已注册 UDF——本层不再剥除它们，
+//! 独立调用直接透传执行层；剥除名单仅余查询词三件（@@/ts_rank 实参需要）。
 
 use super::rewrite_partition::{matching_paren, split_top_level_commas};
 
 /// PG 全文检索包裹函数（剥离后取内部表达式/字面量）。
+/// plan68 起 `to_tsvector` 族不在名单——真 UDF 接管，独立调用透传。
 const TS_WRAPPERS: &[&str] = &[
-    "to_tsvector",
     "to_tsquery",
     "plainto_tsquery",
     "phraseto_tsquery",
@@ -251,12 +258,22 @@ fn rewrite_ts_match(sql: &str) -> String {
             // 左操作数文本已逐字符拷贝进 out 尾部（可能已有前次 @@ 的插入文本，
             // 故 out 与 sql 字节位置不再对齐）。从 out 尾部按左操作数跨度长度回退，
             // 避免残留 "body match_against(...)" 这类重复前缀（多次 @@ 也安全）。
+            // plan68：extract_left_operand 的 `(` 停符会把 `to_tsvector(body)`
+            // 截成 `body`——`to_tsvector(` 前缀残留（全局剥除已随 plan68 撤销）。
+            // 故左起点按紧邻的 `to_tsvector(` 前缀左移，把前缀一并回退掉。
+            let (left, left_start) = match prefix_to_tsvector(sql, left_start) {
+                Some(pfx_start) => (sql[pfx_start..left_end].to_string(), pfx_start),
+                None => (left, left_start),
+            };
             let drop = i - left_start;
             let new_len = out.len().saturating_sub(drop);
             out.truncate(new_len);
+            // plan68：to_tsvector 在 @@ 左侧仍剥（match_against 吃裸文本列；
+            // 独立投影处的 to_tsvector 已透传给真 UDF 求值）。
+            let left_stripped = strip_tsvector_in_operand(left.trim());
             out.push_str(&format!(
                 "match_against({}, {}, false) > 0",
-                left.trim(),
+                left_stripped,
                 right.trim()
             ));
             i = right_start + right.len();
@@ -350,6 +367,75 @@ fn extract_left_operand(sql: &str, at: usize) -> (String, usize) {
 /// 左操作数连接词（分隔兄弟表达式，边界停在此词之前）。
 fn is_left_connective(w: &str) -> bool {
     matches!(w, "and" | "or")
+}
+
+/// 左操作数起点若处于 `to_tsvector(...)` 调用内部（紧邻形态 `to_tsvector(x`
+/// 或中间形态 `to_tsvector('cfg', x`，忽略大小写），返回该调用名起点——
+/// 供 @@ 左侧把整个调用并入操作数跨度（plan68）。
+fn prefix_to_tsvector(sql: &str, operand_start: usize) -> Option<usize> {
+    let before = sql[..operand_start].trim_end();
+    // 直接形态：`to_tsvector(`
+    if let Some(p) = scan_tsvector_open_before(sql, operand_start) {
+        return Some(p);
+    }
+    // 中间形态：`'cfg', x` → 越过 `'cfg', ` 段再探。
+    if before.ends_with(',') {
+        let head = before[..before.len() - 1].trim_end();
+        if head.ends_with('\'') {
+            // 向前找配对开引号（操作数提取不会停在引号内，粗扫即可）。
+            if let Some(q) = head[..head.len() - 1].rfind('\'') {
+                return scan_tsvector_open_before(sql, q);
+            }
+        }
+    }
+    None
+}
+
+/// `pos` 之前（trim 尾空白后）是否以 `to_tsvector(` 收尾，是则返回名起点。
+fn scan_tsvector_open_before(sql: &str, pos: usize) -> Option<usize> {
+    let before = sql[..pos].trim_end();
+    if !before.ends_with('(') {
+        return None;
+    }
+    let name_start = before[..before.len() - 1]
+        .trim_end()
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| c.is_ascii_alphanumeric() || c == '_')
+        .last()
+        .map(|(i, _)| i)?;
+    if sql[name_start..pos]
+        .trim_end()
+        .eq_ignore_ascii_case("to_tsvector(")
+    {
+        Some(name_start)
+    } else {
+        None
+    }
+}
+
+/// plan68：`@@`/`ts_rank` 左操作数（vector 位）里的 `to_tsvector(...)`
+/// 剥一层——match_against 吃裸文本列/字面量。仅处理**操作数整体就是一个
+/// to_tsvector 调用**的形态（`to_tsvector(body)`/`to_tsvector('english', x)`）；
+/// 其它位置（独立投影）不碰，由已注册的真 UDF 求值。
+fn strip_tsvector_in_operand(operand: &str) -> String {
+    let t = operand.trim();
+    let Some((name, rest)) = t.split_once('(') else {
+        return operand.to_string();
+    };
+    if !name.eq_ignore_ascii_case("to_tsvector") {
+        return operand.to_string();
+    }
+    let Some(inner) = rest.strip_suffix(')') else {
+        return operand.to_string();
+    };
+    // 单参：内部就是文档表达式；两参：取逗号后那段（config 是字面量）。
+    let args = split_top_level_commas(inner);
+    match args.len() {
+        1 => args[0].trim().to_string(),
+        2 => args[1].trim().to_string(),
+        _ => operand.to_string(),
+    }
 }
 
 /// 左操作数子句引入词（where/from/select/...，操作数在其后开始）。
@@ -644,7 +730,7 @@ fn rewrite_ts_rank(sql: &str) -> String {
                     // PG: ts_rank([weights,] vector, query [, normalization])——
                     // 取最后两个顶层参数作为 (vector, query)。
                     if args.len() >= 2 {
-                        let vector = args[args.len() - 2].trim();
+                        let vector = strip_tsvector_in_operand(args[args.len() - 2].trim());
                         let query = args[args.len() - 1].trim();
                         out.push_str(&format!(
                             "match_against({}, {}, false)",
@@ -670,9 +756,11 @@ mod tests {
 
     #[test]
     fn to_tsvector_stripped() {
+        // plan68：独立投影的 to_tsvector 不再剥除——真 UDF（tsvector_functions）
+        // 求值词位文本；@@/ts_rank 实参位仍剥（match_against 近似语义）。
         assert_eq!(
             rw("SELECT to_tsvector(body) FROM docs"),
-            "SELECT body FROM docs"
+            "SELECT to_tsvector(body) FROM docs"
         );
     }
 
@@ -725,8 +813,14 @@ mod tests {
     #[test]
     fn match_operator_with_wrappers() {
         // to_tsvector(col) @@ to_tsquery('q') → match_against(col, 'q', false) > 0
+        // （plan68：@@ 实参位的 to_tsvector 仍剥——strip_tsvector_in_operand）
         assert_eq!(
             rw("SELECT * FROM docs WHERE to_tsvector(body) @@ to_tsquery('cat')"),
+            "SELECT * FROM docs WHERE match_against(body, 'cat', false) > 0"
+        );
+        // 两参形态同样剥到文档位。
+        assert_eq!(
+            rw("SELECT * FROM docs WHERE to_tsvector('english', body) @@ to_tsquery('cat')"),
             "SELECT * FROM docs WHERE match_against(body, 'cat', false) > 0"
         );
     }
@@ -792,9 +886,10 @@ mod tests {
 
     #[test]
     fn nested_wrapper_stripped() {
-        // 嵌套包裹（罕见但应支持）。
+        // 嵌套包裹（罕见但应支持）：to_tsquery 仍在剥除名单；
+        // to_tsvector(plan68) 已出名单——独立出现即透传。
         assert_eq!(
-            rw("SELECT to_tsvector(to_tsquery('x')) FROM docs"),
+            rw("SELECT plainto_tsquery(to_tsquery('x')) FROM docs"),
             "SELECT 'x' FROM docs"
         );
     }

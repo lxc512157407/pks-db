@@ -155,6 +155,10 @@ pub mod json_populate_render;
 /// query_first/exists/match。解析器+求值器+PG jsonb 渲染器非门控（决策 2：
 /// 纯 check 下也被编译覆盖），UDF 桥在模块内 `datafusion-integration` 门控。
 pub mod jsonpath_functions;
+/// PG tsvector 求值族（plan68 第一批）：to_tsvector/json_to_tsvector/
+/// jsonb_to_tsvector。分词器+simple/english 词典+JSON 遍历计价器非门控
+/// （同 jsonpath 决策 2），UDF 桥在模块内 `datafusion-integration` 门控。
+pub mod tsvector_functions;
 #[cfg(feature = "datafusion-integration")]
 pub mod date_functions;
 pub mod decimal_functions;

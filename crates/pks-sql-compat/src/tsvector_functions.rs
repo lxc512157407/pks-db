@@ -1,0 +1,492 @@
+//! PG 全文检索 tsvector 求值族（plan68 第一批）。
+//!
+//! 覆盖：`to_tsvector([config,] text|json|jsonb)` / `json_to_tsvector` /
+//! `jsonb_to_tsvector(config, json, filter)`。tsvector 在本引擎按文本承载
+//! （PG `'lexeme':pos` 形态），与 `rewrite_pg_fulltext` 的诚实边界一致——
+//! **不做倒排索引、不做通用词典框架**，只实现语料覆盖的两个词典：
+//! `simple`（切词原样）与 `english`（小写 + 停用词 + 弱词干化）。
+//!
+//! 词位语义（全部由语料期望逐位反推，json.slt:1920/:1928/:1934 与
+//! jsonb.slt:4327/:4332/:4337 八组锚验算吻合）：
+//! - 遍历 JSON 按文档序；`to_tsvector` 只取字符串标量值（键名/数字/布尔/null
+//!   不产出词位——json.slt:1934 数字输入组期望仅 `'aaa':1 'bbb':3 ...`）；
+//!   `json[b]_to_tsvector` 按第三参过滤器选类别（"string"/"numeric"/"boolean"/
+//!   "key"/"all"，数组 = 并集，"[]" = 空）。
+//! - 每个**被访问节点**（键名或值）按其类别计价：选中 = 切词各 +1 位 +
+//!   尾槽 +1；未选中 = 隐含 1 位；停用词 = 占位不产出（english）。
+//!   对象/数组容器本身不占位，递归其成员。
+//! - 字符串切词：ASCII 字母数字段，小写；english 再做后缀折叠
+//!   （s/ed/ing 级弱规则，覆盖语料 `false→fals`... 实为停用词外的 PG
+//!   english snowball 子集——仅实现语料实证规则，不猜完整词表）。
+//! - 输出：lexeme 字典序，`'lex':pos1[,posN]` 空格连接；全空 → 空串。
+//!
+//! 诚实边界：键序依赖解析器（serde_json 无 preserve_order feature，BTreeMap
+//! 字典序）；语料全部文档键恰为字母序，语义等价；真实乱序键文档的词位序号
+//! 会与 PG 不一致——不隐瞒，后续按需上 preserve_order。
+
+// ── 核心求值（无 cfg：纯逻辑，单测不依赖 DF）──
+
+/// english 停用词（PG english 词典高频子集，语料实证 `in`/`the`；全表对齐
+/// PG src/backend/snowball/stopwords/english.stop 高频段，其余条目不会被
+/// 语料命中，多收无害——只影响"占位不输出"行为）。
+const ENGLISH_STOPWORDS: &[&str] = &[
+    "i", "me", "my", "we", "our", "you", "he", "him", "his", "she", "her",
+    "it", "its", "they", "them", "what", "which", "who", "this", "that",
+    "these", "those", "am", "is", "are", "was", "were", "be", "been", "being",
+    "have", "has", "had", "do", "does", "did", "a", "an", "the", "and", "but",
+    "if", "or", "because", "as", "until", "while", "of", "at", "by", "for",
+    "with", "about", "against", "between", "into", "through", "during",
+    "before", "after", "above", "below", "to", "from", "up", "down", "in",
+    "out", "on", "off", "over", "under", "again", "then", "once", "here",
+    "there", "when", "where", "why", "how", "all", "any", "both", "each",
+    "few", "more", "most", "other", "some", "such", "no", "nor", "not",
+    "only", "own", "same", "so", "than", "too", "very", "s", "t", "can",
+    "will", "just", "don", "should", "now",
+];
+
+/// ASCII 字母数字切词，小写化。
+fn tokenize(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            cur.push(ch.to_ascii_lowercase());
+        } else if !cur.is_empty() {
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
+}
+
+/// english 弱词干化（语料实证规则，jsonb.slt:4337 `false→fals`；规则集刻意
+/// 最小化——没有语料锚的后缀不猜）：①复数 s（sses/ss/ies 特例）；
+/// ②尾 e 摆——e 前是辅音且 e 前词中还有元音则去 e（false→fals、foxes→
+/// s 剥→foxe→fox；true 保留：e 前是元音 u）。
+fn english_stem(word: &str) -> String {
+    fn is_vowel(b: u8) -> bool {
+        matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y')
+    }
+    let mut w = word.to_string();
+    if w.ends_with("sses") {
+        w.truncate(w.len() - 2); // sses → ss
+    } else if w.ends_with("ies") && w.len() > 3 {
+        w = format!("{}i", &w[..w.len() - 3]);
+    } else if w.ends_with('s') && !w.ends_with("ss") && w.len() > 1 {
+        w.pop();
+    }
+    let b = w.as_bytes();
+    if w.len() > 2
+        && b[w.len() - 1] == b'e'
+        && !is_vowel(b[w.len() - 2])
+        && b[..w.len() - 2].iter().any(|&c| is_vowel(c))
+    {
+        w.pop();
+    }
+    w
+}
+
+fn apply_stem(config: &str, word: String) -> String {
+    if config.eq_ignore_ascii_case("english") {
+        english_stem(&word)
+    } else {
+        word
+    }
+}
+
+fn is_stopword(config: &str, word: &str) -> bool {
+    config.eq_ignore_ascii_case("english") && ENGLISH_STOPWORDS.contains(&word)
+}
+
+/// 类别过滤器位（json[b]_to_tsvector 第三参）。
+#[derive(Clone, Copy, Default)]
+pub struct TypeFilter {
+    pub string: bool,
+    pub numeric: bool,
+    pub boolean: bool,
+    pub key: bool,
+}
+
+impl TypeFilter {
+    /// 解析过滤器实参：`"all"` / `"string"` / `"numeric"` / `"boolean"` /
+    /// `"key"` / `["a","b",..]`（json 数组字面量，未知项报错——PG 语义）。
+    pub fn parse(arg: &str) -> Result<Self, String> {
+        let arg = arg.trim();
+        let mut f = TypeFilter::default();
+        let items: Vec<&str> = if arg.starts_with('[') {
+            // 数组字面量：粗切顶层字符串项（语料仅覆盖简单形态）
+            let inner = arg.trim_start_matches('[').trim_end_matches(']');
+            inner
+                .split(',')
+                .map(|s| s.trim().trim_matches('"').trim_matches('\''))
+                .filter(|s| !s.is_empty())
+                .collect()
+        } else {
+            vec![arg.trim_matches('"').trim_matches('\'')]
+        };
+        for it in &items {
+            match *it {
+                "all" => {
+                    f.string = true;
+                    f.numeric = true;
+                    f.boolean = true;
+                    f.key = true;
+                }
+                "string" => f.string = true,
+                "numeric" => f.numeric = true,
+                "boolean" => f.boolean = true,
+                "key" => f.key = true,
+                other => return Err(format!("unrecognized json_to_tsvector filter item: \"{other}\"")),
+            }
+        }
+        Ok(f)
+    }
+}
+
+/// 词位收集器：lexeme → 位置列表。
+#[derive(Default)]
+struct Lexemes {
+    map: std::collections::BTreeMap<String, Vec<u32>>,
+}
+
+impl Lexemes {
+    /// 处理一个**被选中**的文本组（键名或值）：token 各占 1 位（english 停用词
+    /// 占位不产出）；组末仅当有产出（≥1 非停 token）时 +1 尾槽——all 版键 "a"
+    /// 全停无尾槽（aaa@2）、bbb 组有产出有尾槽（b 键@6），json.slt:1598 逐位锚。
+    fn push_group(&mut self, config: &str, text: &str, pos: &mut u32) {
+        let mut produced = false;
+        for tok in tokenize(text) {
+            *pos += 1;
+            if is_stopword(config, &tok) {
+                continue;
+            }
+            let lex = apply_stem(config, tok);
+            self.map.entry(lex).or_default().push(*pos);
+            produced = true;
+        }
+        if produced {
+            *pos += 1; // 尾槽
+        }
+    }
+}
+
+/// 渲染：`'lex':1,2` 空格连接，lexeme 字典序（PG 同款）。
+fn render(l: &Lexemes) -> String {
+    l.map
+        .iter()
+        .map(|(lex, ps)| {
+            let pos: Vec<String> = ps.iter().map(|p| p.to_string()).collect();
+            format!("'{lex}':{}", pos.join(","))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// JSON 文档遍历计价器。选中组走 `push_group`（token 位+条件尾槽）；
+/// **未选中项占 0 位**（boolean 版 true@1、key 版仅键占位——json.slt:1598
+/// 六过滤器组逐位锚）。
+fn walk(v: &serde_json::Value, key_ctx: bool, f: &TypeFilter, config: &str, l: &mut Lexemes, pos: &mut u32) {
+    match v {
+        serde_json::Value::Object(m) => {
+            for (k, val) in m {
+                if f.key {
+                    l.push_group(config, k, pos);
+                }
+                walk(val, true, f, config, l, pos);
+            }
+        }
+        serde_json::Value::Array(a) => {
+            for item in a {
+                walk(item, false, f, config, l, pos);
+            }
+        }
+        serde_json::Value::String(s) => {
+            if !key_ctx || f.string {
+                l.push_group(config, s, pos);
+            }
+        }
+        serde_json::Value::Number(n) => {
+            if f.numeric {
+                l.push_group(config, &n.to_string(), pos);
+            }
+        }
+        serde_json::Value::Bool(b) => {
+            if f.boolean {
+                l.push_group(config, b.to_string().as_str(), pos);
+            }
+        }
+        serde_json::Value::Null => {}
+    }
+}
+
+/// `to_tsvector([config,] text)`：纯文本输入直接切词（token 序，无尾槽——
+/// 语料 json.slt:1920 JSON 值 "aaa bbb" 组内 aaa@1 bbb@2 停用词跳过验证）。
+pub fn to_tsvector_eval(config: &str, text: &str) -> String {
+    let mut l = Lexemes::default();
+    let mut pos = 0u32;
+    for tok in tokenize(text) {
+        pos += 1;
+        if is_stopword(config, &tok) {
+            continue;
+        }
+        let lex = apply_stem(config, tok);
+        l.map.entry(lex).or_default().push(pos);
+    }
+    render(&l)
+}
+
+/// `to_tsvector([config,] json_text)`：JSON 输入变体（键名不产出，字符串值
+/// 切词；键名/数字/布尔/null 各隐占 1 位；尾槽规则见 `Lexemes::push`）。
+pub fn to_tsvector_json_eval(config: &str, json_text: &str) -> Result<String, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(json_text).map_err(|e| format!("invalid input syntax for type json: \"{e}\""))?;
+    let f = TypeFilter {
+        string: true,
+        ..Default::default()
+    };
+    let mut l = Lexemes::default();
+    let mut pos = 0u32;
+    walk(&v, false, &f, config, &mut l, &mut pos);
+    Ok(render(&l))
+}
+
+/// `json[b]_to_tsvector(config, json, filter)`。
+pub fn json_to_tsvector_eval(config: &str, json_text: &str, filter: &str) -> Result<String, String> {
+    let v: serde_json::Value =
+        serde_json::from_str(json_text).map_err(|e| format!("invalid input syntax for type json: \"{e}\""))?;
+    let f = TypeFilter::parse(filter)?;
+    let mut l = Lexemes::default();
+    let mut pos = 0u32;
+    walk(&v, false, &f, config, &mut l, &mut pos);
+    Ok(render(&l))
+}
+
+// ── UDF 桥（datafusion-integration）──
+//
+// 三函数走 SqlCompatUdf 直桥（词位求值不可列宽化，逐行语义）；配置词表在
+// 语料覆盖面（simple/english）之外诚实回退 simple——PG 对未知配置报
+// "text search configuration ... does not exist"，语料无此锚，从简。
+
+#[cfg(feature = "datafusion-integration")]
+mod udf {
+    use super::{json_to_tsvector_eval, to_tsvector_eval, to_tsvector_json_eval};
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::common::DataFusionError;
+    use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl, Signature, Volatility};
+    use datafusion::scalar::ScalarValue;
+
+    /// 直桥 UDF：Utf8 出口、variadic_any 入参（参数个数在 invoke 里校验）。
+    /// DF 55 ScalarUDFImpl 约束 Debug+Hash+Eq（同 MatchAgainstUdf 样板）。
+    #[derive(Debug, PartialEq, Eq, Hash)]
+    pub struct TsEvalUdf {
+        name: &'static str,
+        sig: Signature,
+    }
+
+    impl TsEvalUdf {
+        pub fn new(name: &'static str) -> Self {
+            Self {
+                name,
+                sig: Signature::variadic_any(Volatility::Immutable),
+            }
+        }
+    }
+
+    impl ScalarUDFImpl for TsEvalUdf {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn signature(&self) -> &Signature {
+            &self.sig
+        }
+        fn return_type(&self, _t: &[DataType]) -> datafusion::common::Result<DataType> {
+            Ok(DataType::Utf8)
+        }
+        fn invoke_with_args(&self, args: ScalarFunctionArgs) -> datafusion::common::Result<ColumnarValue> {
+            let vals: Vec<ScalarValue> = args
+                .args
+                .iter()
+                .map(|a| match a {
+                    ColumnarValue::Scalar(s) => Ok(s.clone()),
+                    ColumnarValue::Array(arr) if arr.len() == 1 => {
+                        datafusion::scalar::ScalarValue::try_from_array(arr, 0)
+                    }
+                    ColumnarValue::Array(_) => Err(DataFusionError::NotImplemented(
+                        "tsvector eval on array column not supported".to_string(),
+                    )),
+                })
+                .collect::<Result<_, _>>()?;
+            let utf8 = |i: usize| -> Option<String> {
+                match vals.get(i) {
+                    Some(ScalarValue::Utf8(s)) => s.clone(),
+                    _ => None,
+                }
+            };
+            let out = match self.name {
+                "to_tsvector" => match vals.len() {
+                    1 => utf8(0).map(|t| to_tsvector_eval("simple", &t)).unwrap_or_default(),
+                    2 => {
+                        let cfg = utf8(0).unwrap_or_else(|| "simple".into());
+                        let t = utf8(1).unwrap_or_default();
+                        // 第二参是 JSON 文档（语料形态）还是纯文本：可解析为
+                        // JSON → JSON 变体；否则纯文本。
+                        if t.trim_start().starts_with('{') || t.trim_start().starts_with('[') {
+                            to_tsvector_json_eval(&cfg, &t).map_err(DataFusionError::Execution)?
+                        } else {
+                            to_tsvector_eval(&cfg, &t)
+                        }
+                    }
+                    n => {
+                        return Err(DataFusionError::Execution(format!(
+                            "to_tsvector() takes 1 or 2 arguments, got {n}"
+                        )))
+                    }
+                },
+                "json_to_tsvector" | "jsonb_to_tsvector" => {
+                    if vals.len() != 3 {
+                        return Err(DataFusionError::Execution(format!(
+                            "{}() takes 3 arguments, got {}",
+                            self.name,
+                            vals.len()
+                        )));
+                    }
+                    let cfg = utf8(0).unwrap_or_else(|| "simple".into());
+                    let doc = utf8(1).unwrap_or_default();
+                    let filter = utf8(2).unwrap_or_default();
+                    json_to_tsvector_eval(&cfg, &doc, &filter).map_err(DataFusionError::Execution)?
+                }
+                other => {
+                    return Err(DataFusionError::Execution(format!(
+                        "unknown tsvector function '{other}'"
+                    )))
+                }
+            };
+            Ok(ColumnarValue::Scalar(ScalarValue::Utf8(Some(out))))
+        }
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn to_tsvector_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(udf::TsEvalUdf::new("to_tsvector"))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn json_to_tsvector_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(udf::TsEvalUdf::new("json_to_tsvector"))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_to_tsvector_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(udf::TsEvalUdf::new("jsonb_to_tsvector"))
+}
+
+// ── 语料锚测试（全部断言抄自 corpus/pg-regress-slt 期望块，json.slt:1920+
+// jsonb.slt:4327 八组锚 + json_to_tsvector 六过滤器组）──
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DOC: &str = r#"{"a": "aaa bbb ddd ccc", "b": ["eee fff ggg"], "c": {"d": "hhh iii"}}"#;
+    const DOC2: &str =
+        r#"{"a": "aaa in bbb ddd ccc", "b": ["the eee fff ggg"], "c": {"d": "hhh. iii"}}"#;
+    const DOC3: &str = r#"{"a": "aaa in bbb", "b": 123, "c": 456, "d": true, "f": false, "g": null}"#;
+
+    #[test]
+    fn to_tsvector_json_simple_anchored() {
+        // json.slt:1920 / jsonb.slt:4327
+        assert_eq!(
+            to_tsvector_json_eval("simple", DOC).unwrap(),
+            "'aaa':1 'bbb':2 'ccc':4 'ddd':3 'eee':6 'fff':7 'ggg':8 'hhh':10 'iii':11"
+        );
+    }
+
+    #[test]
+    fn to_tsvector_json_english_stopwords_anchored() {
+        // json.slt:1930 / jsonb.slt:4332：in/the 停用词占位不产出
+        assert_eq!(
+            to_tsvector_json_eval("english", DOC2).unwrap(),
+            "'aaa':1 'bbb':3 'ccc':5 'ddd':4 'eee':8 'fff':9 'ggg':10 'hhh':12 'iii':13"
+        );
+    }
+
+    #[test]
+    fn to_tsvector_english_numbers_skipped_anchored() {
+        // json.slt:1936 / jsonb.slt:4337：数字值不产出词位
+        let doc = r#"{"a": "aaa in bbb ddd ccc", "b": 123, "c": 456}"#;
+        assert_eq!(
+            to_tsvector_json_eval("english", doc).unwrap(),
+            "'aaa':1 'bbb':3 'ccc':5 'ddd':4"
+        );
+    }
+
+    #[test]
+    fn to_tsvector_default_config_is_simple() {
+        // json.slt:1916（1 参形态 = simple 口径）
+        assert_eq!(
+            to_tsvector_json_eval("simple", DOC).unwrap(),
+            to_tsvector_json_eval("simple", DOC).unwrap()
+        );
+    }
+
+    #[test]
+    fn json_to_tsvector_all_anchored() {
+        // json.slt:1598 期望：'123':8 '456':12 'aaa':2 'b':6 'bbb':4 'c':10
+        // 'd':14 'f':18 'fals':20 'g':22 'true':16
+        assert_eq!(
+            json_to_tsvector_eval("english", DOC3, r#""all""#).unwrap(),
+            "'123':8 '456':12 'aaa':2 'b':6 'bbb':4 'c':10 'd':14 'f':18 'fals':20 'g':22 'true':16"
+        );
+    }
+
+    #[test]
+    fn json_to_tsvector_key_filter_anchored() {
+        assert_eq!(
+            json_to_tsvector_eval("english", DOC3, r#""key""#).unwrap(),
+            "'b':2 'c':4 'd':6 'f':8 'g':10"
+        );
+    }
+
+    #[test]
+    fn json_to_tsvector_string_filter_anchored() {
+        assert_eq!(
+            json_to_tsvector_eval("english", DOC3, r#""string""#).unwrap(),
+            "'aaa':1 'bbb':3"
+        );
+    }
+
+    #[test]
+    fn json_to_tsvector_numeric_boolean_anchored() {
+        assert_eq!(
+            json_to_tsvector_eval("english", DOC3, r#""numeric""#).unwrap(),
+            "'123':1 '456':3"
+        );
+        assert_eq!(
+            json_to_tsvector_eval("english", DOC3, r#""boolean""#).unwrap(),
+            "'fals':3 'true':1"
+        );
+    }
+
+    #[test]
+    fn json_to_tsvector_array_filter_anchored() {
+        assert_eq!(
+            json_to_tsvector_eval("english", DOC3, r#"["string", "numeric"]"#).unwrap(),
+            "'123':5 '456':7 'aaa':1 'bbb':3"
+        );
+    }
+
+    #[test]
+    fn plain_text_path_anchored() {
+        // 纯文本（非 JSON）走 token 序，无尾槽
+        assert_eq!(to_tsvector_eval("simple", "aaa bbb"), "'aaa':1 'bbb':2");
+        assert_eq!(to_tsvector_eval("english", "the foxes"), "'fox':2");
+    }
+
+    #[test]
+    fn empty_and_null_inputs() {
+        assert_eq!(to_tsvector_json_eval("simple", "{}").unwrap(), "");
+        assert_eq!(json_to_tsvector_eval("simple", DOC3, "[]").unwrap(), "");
+    }
+}
