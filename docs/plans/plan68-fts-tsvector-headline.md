@@ -1,6 +1,10 @@
 # plan68 — PG 全文检索 SQL 面：tsvector 求值族 + ts_headline
 
-> 状态：**两批全部完成**。水位 806 → **853/890（95.8%）**（锚 `target/slt-ledger-plan68-b2v3/`）。
+> 状态：**两批完成 + 三簇跟清**。水位 806 → **857 pass + 3 认可 = 96.6%**
+> （锚 `target/slt-ledger-plan68-b6/`）。
+> v3（2026-10-23 深夜）：跟簇三连——①runner sqlite 续行折叠（`f4594458c`，
+> 修 6+ 文件 + 期望块）+ jsonb_pretty 3 条定案语料损伤入认可清单；②jsonb_set
+> 两处 PG 语义修正（`d2f1b2123`，中间段缺失不创建 + 严格 NULL 置 json null）+4 条。
 > v2（2026-10-23 晚）：第二批 ts_headline 落地收口——839→849→853 三轮台账迭代；
 > jsonop 检测器实测 hit（首轮 `Unsupported SQL type` 根因 = 改名改写产物残缺致 AST
 > 畸形，非检测器漏判）；3 参二义按 options 键词表动态判；null 文档输出字面 "null"。
@@ -62,16 +66,19 @@ PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
 
 ## 3. 残量归属（本 plan 外）
 
-终版台账 890 = pass 853 + mismatch 29 + exec_err 5：
-- exec_err 5 = `No field named q` 2（json.slt:971/978 SRF 别名面，历史遗留独立簇）+
-  `Invalid plan after Analyzer` 1（json.slt:1459 populate_recordset 独立簇）+
-  jsonb_each 聚合 1 + array_to_json/row_to_json 面 1；
-- mismatch 29 = 列型镜像 11（plan67 等解锁）+ jsonb_pretty 3 + jsonb_set 4 +
-  array_elements_text 4 + build_array/object 3 + populate_recordset 2 + count(*) 语料 3
-  ——各自独立归档，均有台账锚可查。
+终版台账 890 = pass 857 + 认可 3 + mismatch 25 + exec_err 5：
+- 认可 3 = jsonb_pretty（语料转换器把值内行按字典序重排 + 顶格行漏 +，
+  引擎输出=PG 文档序无损；`VERIFIED_CORPUS_ERRORS` 3249/3268/3291）；
+- exec_err 5 = `No field named q` 2（json.slt:215/:261 whole-row 引用簇 +
+  :288，PG 表别名行变量语义，需 plan 期拦截非文本层，挂账）+
+  pg_stats 表缺失 1 + populate_recordset Analyzer 1 + jsonb_each 聚合 1；
+- mismatch 25 = 列型镜像 11（plan67 等解锁）+ array_elements_text 4 +
+  build_array/object 3 + populate_recordset 2 + count(*) 语料 3 + 其它 2。
 
 ## 4. 版本行
 
 v1（2026-10-23）：立项复核定性修正（36 条纯函数面）+ 第一批落地（806→839）+ 第二批设计钉版。
 v2（2026-10-23 晚）：第二批收口（853/890=95.8%）+ 三轮迭代翻车实录（产物残缺假象、
 english×jsonb 二参形态漏判）+ 残量 5+29 逐簇归属。
+v3（2026-10-23 深夜）：跟簇三连收口（857+3=96.6%）——runner 续行折叠 + pretty
+语料损伤认可 + jsonb_set 两处 PG 语义修正；残量收敛到 5+25，全部锚定。
