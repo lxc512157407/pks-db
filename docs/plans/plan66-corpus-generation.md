@@ -687,3 +687,24 @@ differential 复跑早于 S10 修复提交（03:27），独立撞出同一组缺
   为**基线既有态**（18 mismatch 全部为 BOOLTBL 热区行渲染/IS TRUE 族
   引擎缺口，非 Ne 语义回归——ne-flavored 两条同形于 BOOLTBL 缺口）；
   工作树版本 28.8% 中间态系同事 plan65 重生成在途，非回归。
+
+### S10 修复后独立复跑（第三窗口代收尾，2026-10-23 11:4x 实跑）
+
+上节「当前阻断」的复跑待办由另一窗口（plan65 S22/S24a/S25 同窗口）完成——当前 HEAD
+（含 `15213cc49` + 今日上午同事批次）、无 cargo 锁竞争（工友批次已退潮）、内存门
+34.5GB 过。跑法沿用上节分目录小批，**两轮对照**定案：
+
+- **首轮（误带 `SLT_BOOL_STYLE=tf`）**：844/912 = 92.54%，diff_bool 全线
+  `expected [1] got [t]`——跑批环境口径污染（pks-native 语料按规范 bool=1/0，
+  tf 是 pg-regress 的口径），非产品问题。教训入账：**pks-native 各族跑批
+  不得继承 pg-regress 的 SLT_BOOL_STYLE**。
+- **正轮（去 tf）**：**896/912 = 98.25%**，16 mismatch **全部**集中于
+  `diff_decimal.slt`（BATCH-123 §二 bitcask DECIMAL 写读布局错位挂账，
+  行号 131–358 ne/not-in 类 fail-open + 850–1115 not-between/or
+  fail-closed + NULL 行 f1 渲染空串——与上节独立发现①②③逐条互证）；
+  bool/int/date/text/float/timestamp 六族 **896/896 = 100%**，exec_err 0。
+- **结论**：上节待坐实的两项全部成立——①「六族 782/782=100%」他窗自述
+  二次坐实（本轮口径 896/896 含 S7 扩的 bool 族新对）；② decimal 16 红 =
+  挂账缺陷本身，非 S10 修复回归。**S10 修复后独立复跑就此闭环**；
+  `diff_decimal 转绿`仍依赖 §二 修复（同事 bitcask 域）。
+- 台账：`target/s26-diff`（首轮，口径污染存证）/ `target/s26-diff2`（正轮）。
