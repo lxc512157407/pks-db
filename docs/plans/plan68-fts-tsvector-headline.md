@@ -94,9 +94,12 @@ PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
   f=null（pg_stats exec_err 同族；plan69 正在铺视图骨架，衔接点）；
 - **whole-row/真表别名 2**：json.slt:288 `row_to_json(q,true) FROM rows q`
   （真表别名不在 derived 查表，需 schema 感知改写）+ Dot access 1；
+- **populate_recordset 关联展开 2**（json.slt:1459 / jsonb.slt:2038）：带 FROM +
+  基行含外层列引用（`row(i,50)`）被改写层双重拒绝（s22d 挂账实锚）；真修=
+  LATERAL 化，但 DF 55 物理计划不支持相关列（`rewrite_lateral.rs` 头注释
+  上游实证）——**上游依赖挂账**，等 DF 升级；
 - exec_err 3 = pg_stats 1 + populate_recordset Analyzer 1 + Dot access 1；
-- 其余 mismatch：列型镜像 11（plan67 等解锁）+ populate_recordset 2 +
-  test_json 负下标 1 + json_agg 残 1 + 其它——独立锚定。
+- 其余 mismatch：列型镜像 11（plan67 等解锁）+ test_json 负下标 1 + 其它——独立锚定。
 
 ## 4. 版本行
 
