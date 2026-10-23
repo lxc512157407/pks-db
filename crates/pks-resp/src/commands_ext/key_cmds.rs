@@ -36,6 +36,8 @@ pub(crate) fn cmd_flushdb(h: &crate::handlers::RespHandler) -> Reply {
     // 整表 clear 是单库时代遗留，会把别的库 TTL 项连带清掉）
     let db = h.db.load(std::sync::atomic::Ordering::Acquire);
     h.ttl_index.write().remove(&db);
+    // BATCH-126：访问统计只清当前库桶（与 TTL 索引同款多库纪律）。
+    h.mem.access_clear_db(db);
     if h.ttl_index.read().is_empty() {
         h.ttl_any.store(false, std::sync::atomic::Ordering::Release);
     }

@@ -2171,3 +2171,114 @@ fn a21_info_memory_section() {
     let used: u64 = used_line["used_memory:".len()..].trim().parse().unwrap();
     assert!(used > 0, "写入后 used_memory 应为正数: {s}");
 }
+
+// ==================== BATCH-126：per-key 访问统计（LRU/LFU 真实化）====================
+
+/// LRU：淘汰最久未访问的 key——刚 GET 过的哪怕写入更早也必须活下来。
+///
+/// 容量口径：value 200B，SET 的 write 估算 = (key+32)+(value+32) ≈ 265，
+/// 上限 800 ⇒ 前 3 个 SET 放行（3×265=795 ≤ 800），第 4 个触发全量精算 +
+/// 淘汰 1 个（引擎实际 3×233 + 265 > 800）。
+#[test]
+fn a26_lru_evicts_least_recently_accessed() {
+    let h = handler();
+    let value = "l".repeat(200);
+    assert_eq!(
+        h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory", "800"])).encode(),
+        b"+OK\r\n"
+    );
+    assert_eq!(
+        h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory-policy", "allkeys-lru"])).encode(),
+        b"+OK\r\n"
+    );
+    for k in ["a", "b"] {
+        assert_eq!(h.dispatch(&cmd(&["SET", k, &value])).encode(), b"+OK\r\n");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    assert_eq!(h.dispatch(&cmd(&["SET", "c", &value])).encode(), b"+OK\r\n");
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    // 刷新 a 的访问时钟（此刻 b 最旧）
+    assert!(h.dispatch(&cmd(&["GET", "a"])).encode().starts_with(b"$"));
+    // 第 4 个 key 触发淘汰：LRU 必须选 b（最久未访问）
+    assert_eq!(h.dispatch(&cmd(&["SET", "d", &value])).encode(), b"+OK\r\n");
+    assert_eq!(
+        h.dispatch(&cmd(&["EXISTS", "a"])).encode(),
+        b":1\r\n",
+        "刚访问过的 a 不得被 LRU 淘汰"
+    );
+    assert_eq!(
+        h.dispatch(&cmd(&["EXISTS", "b"])).encode(),
+        b":0\r\n",
+        "最久未访问的 b 应被淘汰"
+    );
+    assert_eq!(h.dispatch(&cmd(&["EXISTS", "c"])).encode(), b":1\r\n");
+    assert_eq!(h.dispatch(&cmd(&["EXISTS", "d"])).encode(), b":1\r\n");
+}
+
+/// LFU：淘汰访问频率最低的 key——刚写入的 c（freq=1）优先于被反复访问的
+/// a/b 出局；若 LFU 退化成任意顺序/LRU，本测试会抓到。
+#[test]
+fn a26_lfu_evicts_least_frequent() {
+    let h = handler();
+    let value = "f".repeat(200);
+    assert_eq!(
+        h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory", "800"])).encode(),
+        b"+OK\r\n"
+    );
+    assert_eq!(
+        h.dispatch(&cmd(&["CONFIG", "SET", "maxmemory-policy", "allkeys-lfu"])).encode(),
+        b"+OK\r\n"
+    );
+    for k in ["a", "b", "c"] {
+        assert_eq!(h.dispatch(&cmd(&["SET", k, &value])).encode(), b"+OK\r\n");
+    }
+    // a: freq=1+4=5；b: 1+2=3；c: 1（最冷，且最新写入——LFU 与 LRU 相反）
+    for _ in 0..4 {
+        assert!(h.dispatch(&cmd(&["GET", "a"])).encode().starts_with(b"$"));
+    }
+    for _ in 0..2 {
+        assert!(h.dispatch(&cmd(&["GET", "b"])).encode().starts_with(b"$"));
+    }
+    // 第 4 个 key 触发淘汰：LFU 必须选 c（freq 最低）
+    assert_eq!(h.dispatch(&cmd(&["SET", "d", &value])).encode(), b"+OK\r\n");
+    assert_eq!(h.dispatch(&cmd(&["EXISTS", "a"])).encode(), b":1\r\n");
+    assert_eq!(h.dispatch(&cmd(&["EXISTS", "b"])).encode(), b":1\r\n");
+    assert_eq!(
+        h.dispatch(&cmd(&["EXISTS", "c"])).encode(),
+        b":0\r\n",
+        "频率最低的 c 应被淘汰（LFU 不得退化为 LRU）"
+    );
+    assert_eq!(h.dispatch(&cmd(&["EXISTS", "d"])).encode(), b":1\r\n");
+}
+
+/// 埋点面：真正执行的 key 命令记账；无 key 命令与 MULTI 入队不记账
+///（EXEC 递归 dispatch 时才记账）。
+#[test]
+fn a26_dispatch_records_key_access() {
+    let h = handler();
+    assert_eq!(h.dispatch(&cmd(&["SET", "kk", "vv"])).encode(), b"+OK\r\n");
+    let (last, freq) = h.mem.access_get(0, b"kk");
+    assert!(last > 0 && freq >= 1, "SET 应记账: ({last}, {freq})");
+    assert!(h.dispatch(&cmd(&["GET", "kk"])).encode().starts_with(b"$"));
+    assert!(h.mem.access_get(0, b"kk").1 >= 2, "GET 应累加频率");
+    // 无 key 命令不记账
+    h.dispatch(&cmd(&["PING"]));
+    h.dispatch(&cmd(&["KEYS", "*"]));
+    assert_eq!(h.mem.access_get(0, b"ping"), (0, 0));
+    // MULTI 入队不构成访问；EXEC 真正执行时记账
+    assert_eq!(h.dispatch(&cmd(&["MULTI"])).encode(), b"+OK\r\n");
+    assert_eq!(
+        h.dispatch(&cmd(&["SET", "queued", "v"])).encode(),
+        b"+QUEUED\r\n"
+    );
+    assert_eq!(
+        h.mem.access_get(0, b"queued").1,
+        0,
+        "入队命令不构成访问"
+    );
+    assert!(h.dispatch(&cmd(&["EXEC"])).encode().starts_with(b"*"));
+    assert!(
+        h.mem.access_get(0, b"queued").1 >= 1,
+        "EXEC 执行时应收账"
+    );
+}

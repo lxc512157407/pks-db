@@ -9,9 +9,13 @@
 //! - 写命令（内存增长类）执行前做闸门：超限且策略允许 → 按策略淘汰整 key
 //!   （主键 + 结构键 + member/chunk 尾片 + TTL 键全清，走 `expire_delete`）；
 //!   无淘汰策略（noeviction）或无可淘汰 key → 回 `-OOM ...`（Redis 原文）。
-//! - **LRU/LFU 是近似**：引擎没有 per-key 访问统计，`*-lru` / `*-lfu` 按
-//!   任意顺序选择牺牲者（与 random 同实现）；`volatile-ttl` 取 deadline
-//!   最近的一个。这项差异在 README 边界列明示，不假装有真实 LRU 链表。
+//! - **LRU/LFU 真实化（BATCH-126）**：`RespHandler::dispatch` 对真正执行的
+//!   按 key 寻址命令记账（`AccessStats`：last_ms 时钟 + freq 计数，挂
+//!   Arc 共享的 MemoryState ⇒ 跨连接可见，同 Redis 语义）；`*-lru` 淘汰
+//!   last_ms 最小者、`*-lfu` 淘汰 freq 最小者，**无统计的 key 按最冷处理**。
+//!   与 Redis 的差异（诚实登记）：LFU 计数为单调递增 u32（无 8-bit 饱和 +
+//!   概率衰减），LRU 时钟为毫秒时间戳（非 24-bit 相对时钟）——排序语义等价，
+//!   只是刻度不同。
 //!
 //! # 内存口径（估算，明示）
 //!
@@ -101,6 +105,87 @@ impl MaxmemoryPolicy {
     }
 }
 
+/// per-key 访问统计（BATCH-126：LRU 时钟 + LFU 频率）。
+///
+/// 挂 `MemoryState`（Arc 跨连接共享）= Redis 语义：LRU/LFU 元数据属于键本身，
+/// 任一连接访问都对全局淘汰可见。按 db 分桶（`HashMap<u8, HashMap<Vec<u8>, _>>`）
+/// 让 `get(&[u8])` 走 `Borrow<[u8]>` 零分配查询（不构造临时 (db, Vec)）。
+///
+/// 未出现过的 key（无统计）按最冷处理：last_ms=0 / freq=0。
+#[derive(Debug, Default)]
+pub(crate) struct AccessStats {
+    inner: parking_lot::Mutex<
+        std::collections::HashMap<u8, std::collections::HashMap<Vec<u8>, AccessStat>>,
+    >,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct AccessStat {
+    last_ms: u64,
+    freq: u32,
+}
+
+impl AccessStats {
+    /// 记一次访问（时钟更新 + 频率 +1，饱和不溢出）。
+    pub(crate) fn touch(&self, db: u8, key: &[u8]) {
+        let now = stru::now_ms();
+        let mut guard = self.inner.lock();
+        let e = guard.entry(db).or_default().entry(key.to_vec()).or_insert(AccessStat {
+            last_ms: 0,
+            freq: 0,
+        });
+        e.last_ms = now;
+        e.freq = e.freq.saturating_add(1);
+    }
+
+    /// (last_ms, freq)；无记录 ⇒ (0, 0)（最冷）。
+    pub(crate) fn get(&self, db: u8, key: &[u8]) -> (u64, u32) {
+        let guard = self.inner.lock();
+        guard
+            .get(&db)
+            .and_then(|m| m.get(key))
+            .map(|s| (s.last_ms, s.freq))
+            .unwrap_or((0, 0))
+    }
+
+    /// 淘汰/过期删除后摘除。
+    pub(crate) fn remove(&self, db: u8, key: &[u8]) {
+        let mut guard = self.inner.lock();
+        if let Some(m) = guard.get_mut(&db) {
+            m.remove(key);
+        }
+    }
+
+    /// 清空（FLUSHALL；FLUSHDB 由调用方按 db 保留其它桶）。
+    pub(crate) fn clear(&self) {
+        self.inner.lock().clear();
+    }
+
+    /// FLUSHDB：只摘当前 db 桶。
+    pub(crate) fn clear_db(&self, db: u8) {
+        self.inner.lock().remove(&db);
+    }
+
+    /// 剪除不在存活集里的幽灵条目（key 已被 DEL/FLUSH 且从未参与淘汰）——
+    /// 防统计表随历史键无限增长。仅在淘汰路径（本身已是全量精算）调用。
+    pub(crate) fn retain_live(
+        &self,
+        live: &std::collections::HashSet<(u8, Vec<u8>)>,
+    ) {
+        self.inner
+            .lock()
+            .retain(|db, m| {
+                m.retain(|k, _| live.contains(&(*db, k.clone())));
+                !m.is_empty()
+            });
+    }
+
+    /// 统计条目数（INFO/测试观测用）。
+    pub(crate) fn len(&self) -> usize {
+        self.inner.lock().values().map(|m| m.len()).sum()
+    }
+}
+
 /// 服务器级内存配置（Arc 共享：CONFIG SET 对所有连接即时生效）。
 #[derive(Debug)]
 pub(crate) struct MemoryState {
@@ -114,6 +199,8 @@ pub(crate) struct MemoryState {
     last_scan_ms: AtomicU64,
     /// 累计淘汰 key 数（INFO memory）。
     evicted_keys: AtomicU64,
+    /// per-key 访问统计（BATCH-126；LRU/LFU 选择器数据源）。
+    access: AccessStats,
 }
 
 impl Default for MemoryState {
@@ -125,6 +212,7 @@ impl Default for MemoryState {
             since_write: AtomicU64::new(0),
             last_scan_ms: AtomicU64::new(0),
             evicted_keys: AtomicU64::new(0),
+            access: AccessStats::default(),
         }
     }
 }
@@ -132,6 +220,29 @@ impl Default for MemoryState {
 impl MemoryState {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// 记一次 key 访问（dispatch 埋点；BATCH-126）。
+    pub(crate) fn access_touch(&self, db: u8, key: &[u8]) {
+        self.access.touch(db, key);
+    }
+
+    /// (last_ms, freq) 读取（淘汰选择器）。
+    pub(crate) fn access_get(&self, db: u8, key: &[u8]) -> (u64, u32) {
+        self.access.get(db, key)
+    }
+
+    /// 摘除统计（淘汰/FLUSH 路径）。
+    pub(crate) fn access_remove(&self, db: u8, key: &[u8]) {
+        self.access.remove(db, key);
+    }
+
+    pub(crate) fn access_clear(&self) {
+        self.access.clear();
+    }
+
+    pub(crate) fn access_clear_db(&self, db: u8) {
+        self.access.clear_db(db);
     }
 
     pub(crate) fn maxmemory(&self) -> u64 {
@@ -234,6 +345,47 @@ pub(crate) fn is_memory_growth_cmd(name: &str) -> bool {
     )
 }
 
+/// 命令访问的 user key（BATCH-126 访问统计埋点）。
+///
+/// 只覆盖**按 key 寻址的命令**；扫描类（KEYS/SCAN/RANDOMKEY）、连接/服务器类
+///（PING/INFO/CONFIG/MULTI/SUBSCRIBE/FLUSH*…）不构成单 key 访问，不记账——
+/// Redis 同语义（这些命令不刷新任何 key 的 LRU 时钟）。`WATCH` 在本实现中
+/// 显式拒绝（不做 CAS），不记账。
+///
+/// 分类依据 = `dispatch.rs` 各命令分支的参数语义。新增命令若为无 key 形态，
+/// 须补进 `NO_KEY`；其余默认按「首参数即 key」处理（与数据命令惯例一致）。
+pub(crate) fn touched_keys<'a>(name: &str, rest: &'a [Vec<u8>]) -> Vec<&'a [u8]> {
+    const NO_KEY: &[&str] = &[
+        "auth", "client", "config", "dbsize", "discard", "exec", "flushall", "flushdb",
+        "info", "keys", "multi", "ping", "echo", "select", "command", "quit", "shutdown",
+        "time", "scan", "randomkey", "publish", "pubsub", "subscribe", "unsubscribe",
+        "psubscribe", "punsubscribe", "watch",
+    ];
+    // 全部参数都是 key：DEL/UNLINK/TOUCH/EXISTS/MGET + 集合聚合/STORE 族
+    //（STORE 的目标 key 同属访问面）。
+    const ALL_ARGS: &[&str] = &[
+        "del", "unlink", "touch", "exists", "mget", "sdiff", "sinter", "sunion",
+        "sdiffstore", "sinterstore", "sunionstore",
+    ];
+    // 源/目标双 key：两个都得记账（RENAME/COPY/LMOVE/RPOPLPUSH/SMOVE）。
+    const TWO_KEYS: &[&str] = &["rename", "renamenx", "copy", "lmove", "rpoplpush", "smove"];
+    // 键值交替：偶数下标是 key（MSET/MSETNX）。
+    const KEY_VALUE_PAIRS: &[&str] = &["mset", "msetnx"];
+
+    if NO_KEY.contains(&name) {
+        Vec::new()
+    } else if ALL_ARGS.contains(&name) {
+        rest.iter().map(|k| k.as_slice()).collect()
+    } else if TWO_KEYS.contains(&name) {
+        rest.iter().take(2).map(|k| k.as_slice()).collect()
+    } else if KEY_VALUE_PAIRS.contains(&name) {
+        rest.iter().step_by(2).map(|k| k.as_slice()).collect()
+    } else {
+        // 默认单 key = 首参数（GET/SET/EXPIRE/H*/L*/S*/Z*/INCR 族/MOVE…）。
+        rest.first().map(|k| vec![k.as_slice()]).unwrap_or_default()
+    }
+}
+
 /// 单次写的字节估算（参数总长 + 每条记录开销；偏保守，早触发淘汰）。
 fn estimate_write_bytes(rest: &[Vec<u8>]) -> u64 {
     rest.iter()
@@ -242,12 +394,16 @@ fn estimate_write_bytes(rest: &[Vec<u8>]) -> u64 {
 }
 
 /// 一个 user key 的内存估算（跨 string/结构/分片/member/TTL 记录合并）。
+/// `last_ms`/`freq` 来自 `AccessStats`（BATCH-126；无记录 = 0/0 = 最冷）。
+#[derive(Clone)]
 struct KeyUsage {
     db: u8,
     key: Vec<u8>,
     bytes: u64,
     has_ttl: bool,
     deadline_ms: u64,
+    last_ms: u64,
+    freq: u32,
 }
 
 /// 全量快照：总 used_memory + 每个 user key 的估算占用。
@@ -288,44 +444,72 @@ fn usage_snapshot(h: &crate::handlers::RespHandler) -> (u64, Vec<KeyUsage>) {
     let mut cands = Vec::with_capacity(per_key.len());
     for ((db, key), bytes) in per_key {
         let deadline = idx.get(&db).and_then(|m| m.get(&key)).copied();
+        let (last_ms, freq) = h.mem.access_get(db, &key);
         cands.push(KeyUsage {
             db,
             key,
             bytes,
             has_ttl: deadline.is_some(),
             deadline_ms: deadline.unwrap_or(0),
+            last_ms,
+            freq,
         });
     }
     (total, cands)
 }
 
-/// 选择牺牲者（注释见模块头：LRU/LFU 是近似 = 任意顺序）。
-fn select_victim(
-    cands: &mut Vec<KeyUsage>,
-    policy: MaxmemoryPolicy,
-) -> Option<KeyUsage> {
-    match policy {
-        MaxmemoryPolicy::Noeviction => None,
-        MaxmemoryPolicy::VolatileTtl => {
-            let (i, _) = cands
-                .iter()
-                .enumerate()
-                .filter(|(_, c)| c.has_ttl)
-                .min_by_key(|(_, c)| c.deadline_ms)?;
-            Some(cands.swap_remove(i))
-        }
-        p if p.is_volatile() => {
-            let i = cands.iter().position(|c| c.has_ttl)?;
-            Some(cands.swap_remove(i))
-        }
-        _ => {
+/// 选择牺牲者（BATCH-126：LRU/LFU 读 AccessStats 真实统计）。
+///
+/// - `*-lru`：`last_ms` 最小（最久未访问；无统计=0 ⇒ 最先出局）；
+/// - `*-lfu`：`freq` 最小（最少访问；无统计=0 ⇒ 最先出局），平局按 `last_ms` 更旧者优先；
+/// - `*-random`：任意（HashMap 迭代序，语义即随机）；
+/// - `volatile-ttl`：deadline 最近；
+/// - volatile-*：只在带 TTL 的候选里选，无 TTL 候选 ⇒ None（调用方回 OOM）。
+fn select_victim(cands: &mut Vec<KeyUsage>, policy: MaxmemoryPolicy) -> Option<KeyUsage> {
+    use MaxmemoryPolicy as P;
+    let i = match policy {
+        P::Noeviction => return None,
+        P::VolatileTtl => cands
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.has_ttl)
+            .min_by_key(|(_, c)| c.deadline_ms)
+            .map(|(i, _)| i)?,
+        P::AllkeysLru => cands
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, c)| c.last_ms)
+            .map(|(i, _)| i)?,
+        P::VolatileLru => cands
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.has_ttl)
+            .min_by_key(|(_, c)| c.last_ms)
+            .map(|(i, _)| i)?,
+        P::AllkeysLfu => cands
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, c)| (c.freq, c.last_ms))
+            .map(|(i, _)| i)?,
+        P::VolatileLfu => cands
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.has_ttl)
+            .min_by_key(|(_, c)| (c.freq, c.last_ms))
+            .map(|(i, _)| i)?,
+        P::VolatileRandom => cands
+            .iter()
+            .enumerate()
+            .find(|(_, c)| c.has_ttl)
+            .map(|(i, _)| i)?,
+        P::AllkeysRandom => {
             if cands.is_empty() {
-                None
-            } else {
-                Some(cands.swap_remove(0))
+                return None;
             }
+            0
         }
-    }
+    };
+    Some(cands.swap_remove(i))
 }
 
 fn oom_reply() -> Reply {
@@ -369,8 +553,17 @@ pub(crate) fn memory_gate(
         };
         // 整 key 级联删除（主键 + 结构键 + 尾片 + member + TTL 索引）
         expire_delete(h, victim.db, &victim.key);
+        h.mem.access_remove(victim.db, &victim.key);
         actual = actual.saturating_sub(victim.bytes);
         evicted += 1;
+    }
+    // 统计表剪枝（BATCH-126）：候选集即全量存活 key，统计里的幽灵条目
+    //（历史 DEL/过期残留）一并摘除——防统计表随历史键无限增长。淘汰路径
+    // 本就是全量精算，此处 O(keys) 边际成本可忽略。
+    {
+        let live: std::collections::HashSet<(u8, Vec<u8>)> =
+            cands.iter().map(|c| (c.db, c.key.clone())).collect();
+        h.mem.access.retain_live(&live);
     }
     h.mem.evicted_keys.fetch_add(evicted, Ordering::Relaxed);
     h.mem.baseline.store(actual, Ordering::Relaxed);
@@ -451,5 +644,180 @@ mod tests {
         assert!(!is_memory_growth_cmd("del"));
         assert!(!is_memory_growth_cmd("get"));
         assert!(!is_memory_growth_cmd("expire"));
+    }
+
+    // —— BATCH-126：LRU/LFU 真实统计选择器 ——
+
+    fn usage(key: &str, last_ms: u64, freq: u32, has_ttl: bool) -> KeyUsage {
+        KeyUsage {
+            db: 0,
+            key: key.as_bytes().to_vec(),
+            bytes: 100,
+            has_ttl,
+            deadline_ms: if has_ttl { 10_000 } else { 0 },
+            last_ms,
+            freq,
+        }
+    }
+
+    fn victim_key(mut cands: Vec<KeyUsage>, policy: MaxmemoryPolicy) -> Option<String> {
+        select_victim(&mut cands, policy)
+            .map(|v| String::from_utf8_lossy(&v.key).into_owned())
+    }
+
+    #[test]
+    fn lru_picks_least_recently_touched() {
+        let cands = vec![
+            usage("a", 300, 1, false),
+            usage("b", 100, 9, false), // 最久未访问（freq 高也不救）
+            usage("c", 200, 5, false),
+        ];
+        assert_eq!(
+            victim_key(cands.clone(), MaxmemoryPolicy::AllkeysLru).as_deref(),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn lfu_picks_least_frequent() {
+        let cands = vec![
+            usage("a", 300, 5, false),
+            usage("b", 100, 1, false), // 最少访问（最近被访问也不救）
+            usage("c", 200, 3, false),
+        ];
+        assert_eq!(
+            victim_key(cands, MaxmemoryPolicy::AllkeysLfu).as_deref(),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn untouched_key_is_coldest_for_both() {
+        // 无统计记录（历史键）按 (last_ms=0, freq=0) 最冷处理。
+        let cands = vec![
+            usage("hot", 999, 42, false),
+            usage("ghost", 0, 0, false),
+        ];
+        assert_eq!(
+            victim_key(cands.clone(), MaxmemoryPolicy::AllkeysLru).as_deref(),
+            Some("ghost")
+        );
+        assert_eq!(
+            victim_key(cands, MaxmemoryPolicy::AllkeysLfu).as_deref(),
+            Some("ghost")
+        );
+    }
+
+    #[test]
+    fn volatile_lru_only_considers_ttl_keys() {
+        // 无 TTL 的 key（哪怕最冷）不得被 volatile-lru 选中。
+        let cands = vec![
+            usage("no_ttl_cold", 0, 0, false),
+            usage("ttl_warm", 500, 2, true),
+            usage("ttl_cold", 100, 1, true),
+        ];
+        assert_eq!(
+            victim_key(cands, MaxmemoryPolicy::VolatileLru).as_deref(),
+            Some("ttl_cold")
+        );
+    }
+
+    #[test]
+    fn volatile_lfu_without_ttl_candidates_returns_none() {
+        let cands = vec![usage("a", 100, 1, false), usage("b", 200, 2, false)];
+        assert!(select_victim(&mut cands.clone(), MaxmemoryPolicy::VolatileLfu).is_none());
+        // 对应的 allkeys-lfu 仍可淘汰（策略差异边界）。
+        assert!(select_victim(&mut cands.clone(), MaxmemoryPolicy::AllkeysLfu).is_some());
+    }
+
+    #[test]
+    fn volatile_ttl_still_prefers_nearest_deadline() {
+        let mut a = usage("a", 0, 0, true);
+        a.deadline_ms = 5_000;
+        let mut b = usage("b", 999, 9, true);
+        b.deadline_ms = 1_000;
+        let cands = vec![a, b];
+        assert_eq!(
+            victim_key(cands, MaxmemoryPolicy::VolatileTtl).as_deref(),
+            Some("b")
+        );
+    }
+
+    #[test]
+    fn random_policies_still_work() {
+        let cands = vec![usage("a", 1, 1, false), usage("b", 2, 2, false)];
+        assert!(select_victim(&mut cands.clone(), MaxmemoryPolicy::AllkeysRandom).is_some());
+        assert!(select_victim(&mut cands.clone(), MaxmemoryPolicy::Noeviction).is_none());
+    }
+
+    // —— BATCH-126：访问埋点命令分类 ——
+
+    fn keys_of(name: &str, args: &[&str]) -> Vec<String> {
+        let rest: Vec<Vec<u8>> = args.iter().map(|a| a.as_bytes().to_vec()).collect();
+        touched_keys(name, &rest)
+            .into_iter()
+            .map(|k| String::from_utf8_lossy(k).into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn touched_keys_classification() {
+        // 单 key（首参数）
+        assert_eq!(keys_of("get", &["k"]), vec!["k"]);
+        assert_eq!(keys_of("expire", &["k", "10"]), vec!["k"]);
+        assert_eq!(keys_of("hset", &["k", "f", "v"]), vec!["k"]);
+        // 多 key
+        assert_eq!(keys_of("del", &["a", "b", "c"]), vec!["a", "b", "c"]);
+        assert_eq!(keys_of("mget", &["a", "b"]), vec!["a", "b"]);
+        // 键值交替（MSET 偶数下标）
+        assert_eq!(keys_of("mset", &["a", "1", "b", "2"]), vec!["a", "b"]);
+        assert_eq!(keys_of("msetnx", &["a", "1"]), vec!["a"]);
+        // 源/目标双 key
+        assert_eq!(keys_of("rename", &["src", "dst"]), vec!["src", "dst"]);
+        assert_eq!(keys_of("copy", &["src", "dst"]), vec!["src", "dst"]);
+        // 无 key 命令
+        assert!(keys_of("ping", &[]).is_empty());
+        assert!(keys_of("keys", &["*"]).is_empty());
+        assert!(keys_of("info", &[]).is_empty());
+        assert!(keys_of("multi", &[]).is_empty());
+        assert!(keys_of("watch", &["k"]).is_empty());
+        // 空参数（arity 错误命令）：不 panic、不记账
+        assert!(keys_of("get", &[]).is_empty());
+    }
+
+    #[test]
+    fn access_stats_touch_get_remove_and_clear() {
+        let st = AccessStats::default();
+        st.touch(0, b"a");
+        let (last, freq) = st.get(0, b"a");
+        assert!(last > 0 && freq == 1);
+        st.touch(0, b"a");
+        assert_eq!(st.get(0, b"a").1, 2);
+        // db 隔离：db1 的同名 key 互不影响
+        assert_eq!(st.get(1, b"a"), (0, 0));
+        st.remove(0, b"a");
+        assert_eq!(st.get(0, b"a"), (0, 0));
+        st.touch(0, b"a");
+        st.touch(1, b"b");
+        st.clear_db(0);
+        assert_eq!(st.get(0, b"a"), (0, 0));
+        assert_eq!(st.get(1, b"b").1, 1);
+        st.clear();
+        assert_eq!(st.len(), 0);
+    }
+
+    #[test]
+    fn access_stats_retain_live_prunes_ghosts() {
+        let st = AccessStats::default();
+        st.touch(0, b"live");
+        st.touch(0, b"ghost");
+        st.touch(1, b"live1");
+        let mut live = std::collections::HashSet::new();
+        live.insert((0u8, b"live".to_vec()));
+        live.insert((1u8, b"live1".to_vec()));
+        st.retain_live(&live);
+        assert_eq!(st.len(), 2);
+        assert_eq!(st.get(0, b"ghost"), (0, 0));
+        assert_eq!(st.get(0, b"live").1, 1);
     }
 }

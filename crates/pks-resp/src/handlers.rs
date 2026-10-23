@@ -178,6 +178,16 @@ impl RespHandler {
             return reply;
         }
 
+        // BATCH-126：per-key 访问统计（LRU/LFU 真实化）。放在闸门放行之后——
+        // 入队（QUEUED）/认证拒绝/订阅态拒绝/OOM 都不构成访问；淘汰在上一行
+        // 已完成，选择器读的是本命令之前的统计（语义正确）。db = 连接当前库。
+        {
+            let touch_db = self.db.load(std::sync::atomic::Ordering::Acquire);
+            for k in crate::commands_ext::touched_keys(&name, rest) {
+                self.mem.access_touch(touch_db, k);
+            }
+        }
+
         match name.as_str() {
             "" => Reply::err("empty command"),
             "ping" => self.cmd_ping(rest),

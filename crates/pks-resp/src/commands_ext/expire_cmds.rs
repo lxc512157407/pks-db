@@ -174,6 +174,8 @@ pub(crate) fn cmd_flushall(h: &crate::handlers::RespHandler) -> Reply {
     }
     h.ttl_index.write().clear();
     h.ttl_any.store(false, std::sync::atomic::Ordering::Release);
+    // BATCH-126：访问统计整体清空（全库清空语义）。
+    h.mem.access_clear();
     Reply::ok()
 }
 
