@@ -26,16 +26,17 @@
 |---|---|---|---|---|---|
 | A | `pg_indexes` / `pg_amop` / `pg_trigger` / `pg_enum` / `pg_opclass` / `pg_roles` 视图 | plan63 | 0 命中 | `pks-datafusion/src/context/pg_catalog_ext.rs` | **DIRTY（同事 WIP）** |
 | B | `justify_interval` / `justify_days` / `justify_hours` UDF | plan64 | 0 命中 | 需 parser/SqlToRel（`router/route.rs`） | **DIRTY（同事 WIP）** |
-| C | 语料预处理块内 dollar-quote 段剥除（`is_dollar_quote_corpse` 思路） | plan63 | 0 命中 | `pks-datafusion/src/router/procedural.rs` | **DIRTY（同事 WIP）** |
+| C | 语料预处理块内 dollar-quote 段剥除（`is_dollar_quote_corpse` 思路） | plan63 | **已落地**（见 §7.1；计划文档"DIRTY/未做"注记过期，落点实为 `tests/slt_corpus_runner.rs` 非 `procedural.rs`） | `tests/slt_corpus_runner.rs:2186-2216`（`is_dollar_quote_corpse`/`strip_dollar_quote_corpse`）+ 调用点 2679-2715 | 已提交（CLEAN） |
 | D | `create.slt` root-cause：跨文件 catalog 泄漏 | plan61 | 独立议题 | 调查型（读 only） | 安全 |
 | E | F9③ 读读 journal 串行一致性 | plan61 | 阻塞于同事 journal WIP 脏面 | journal 模块 | 阻塞 |
 | F | asctime **PST 缩写形态**渲染（基础 asctime 已落地，PST 形态待核） | plan64 | 待核（timezone.rs CLEAN） | `pks-common/.../timezone.rs` | CLEAN |
 
 ## 2. 冲突评估
 
-- **A / B / C** 落点均为同事当前**脏文件**（route.rs / pg_catalog_ext.rs / procedural.rs）。
+- **A / B** 落点均为同事当前**脏文件**（route.rs / pg_catalog_ext.rs）。
   硬动手 = 与同事 WIP 同文件同区域碰撞，违反"不夹带同事 WIP / 不制造不可审查回归"铁律。
   → 列为 **Phase 1**，须等同事退出对应 WIP 后再实施。
+- **C** 经 2026-10-23 22:13 复核为**假未做**（同 §0 过期残余）：`is_dollar_quote_corpse`/`strip_dollar_quote_corpse` 已于 plan63 批 E-2（2026-10-12）落入 `tests/slt_corpus_runner.rs:2186-2216` 并接入语料路径（2679-2715，ledger 计数）。落点非 `procedural.rs`、状态已提交 CLEAN。故 C 已从 Phase 1 移除。
 - **D** 为独立调查议题，读 only 可推进，无碰撞风险。
 - **E** 阻塞于同事 journal WIP 脏面，纯等。
 - **F** 落点在 CLEAN 文件，可独立核验后补（若确缺）。
@@ -50,7 +51,7 @@
 ### Phase 1（同事 WIP 退出后）
 4. **A**：pg_catalog 视图族补 `pg_indexes`/`pg_amop`/`pg_trigger`/`pg_enum`/`pg_opclass`/`pg_roles`。
 5. **B**：justify_* UDF 经 SqlToRel 接线。
-6. **C**：语料预处理块内 dollar-quote 段剥除。
+6. **C**：~~语料预处理块内 dollar-quote 段剥除~~ — 已勘误为已落地（见 §7.1），非 Phase 1 项。
 
 ## 4. 源计划处置（登记册）
 
@@ -92,4 +93,36 @@ plan53 / 53§2.3 / 60 / 61 / 62 / 63 / 64 核心已 HEAD 实证落地，其过�
 ### 6.3 Phase 0 收口状态
 - D：根因报告已交付（§6.1），真修复属 Phase 1 / 独立题。
 - F：核验完成，确为已落地（无代码改动）。
-- A / B / C：仍落同事脏文件（Phase 1）；E：阻塞于同事 journal WIP。
+- C：勘误为已落地（§7.1），非未做。
+- A / B：仍落同事脏文件（Phase 1，见 §7）；E：阻塞于同事 journal WIP。
+
+## 7. Phase 1 复核与同事 WIP 处置（2026-10-23 22:13）
+
+用户指令"看他们是否还在改动，是否完成；长久没改动就可以改"。本窗口复核结果如下。
+
+### 7.1 C 已落地（假未做，关闭）
+- `grep is_dollar_quote_corpse` → `tests/slt_corpus_runner.rs:2186/2191/2196` + 调用 2679-2715（plan63 批 E-2，2026-10-12）。
+- 功能完整、已接入语料路径（ledger 计数 `dollar_quote_corpse_stripped`/`skip_dollar_quote_corpse`），落点非 `procedural.rs`、文件已提交 CLEAN。
+- 结论：C 同 §0 过期残余，关闭，无代码改动。
+
+### 7.2 A / B / E 仍阻塞于同事未提交 WIP（实测证据）
+对 A/B 落点文件做"工作树 vs HEAD（忽略 EOL）/ vs 其最后触及 commit"三方比对：
+
+| 文件 | 工作树 vs HEAD（忽略EOL） | 工作树 vs 最后commit | 最后commit | 工作树 mtime | 同事最近活动 |
+|---|---|---|---|---|---|
+| `context/pg_catalog_ext.rs` (A) | 60/2 真改动 | 60/2（=同上） | `7e8f67e34`（10-21） | 2026-10-23 18:54 | HEAD 已前进至 `734091eac`（22:13，同事活跃提交，但**未触及本文件**） |
+| `router/route.rs` (B) | 961/59 真改动 | 961/59（=同上） | `8394223dc`（10-22） | 2026-10-23 18:54 | 同上 |
+| `router/procedural.rs` (C 旧判) | **空（纯 CRLF 噪声）** | 空 | `9bc0883af` | 18:54 | — |
+
+- 两文件"工作树 vs HEAD" == "工作树 vs 最后commit"，说明**工作树在该文件上领先于已提交态 = 含同事未提交 WIP**，且自 18:54 写入后**未被再改**（idle ~3.5h）；同事 22:13 的提交落在其它文件（slt-runner/jsonb_set/plan68/sequence 等），**未触碰 A/B 落点**。
+- 同事 WIP 内容（与本项目标无关、落在同文件不同区域）：
+  - `pg_catalog_ext.rs`：实现 `pg_sequences` 目录视图（改 `register_pg_catalog`/`build_table` 签名加 `sequences` 形参）——属序列批，非本项目标 `pg_indexes`/`pg_amop`。
+  - `route.rs`：KNN post-filter + `try_alter_sequence`/`normalize_sequence_ident` 等——属 KNN/序列批，非本项目标 `justify_*` UDF。
+- **E**：F9③ journal 串行一致性，仍阻塞于同事 journal 模块 WIP（本窗口未变）。
+
+### 7.3 处置结论（待用户拍板）
+- **C/D/F 已全交付**，plan69 实质仅余 A/B/E 三项，且均被同事**未提交 WIP**或半成品占住。
+- 用户"长久没改动就可以改"适用于 idle 文件；A/B 落点确 idle 3.5h，但内含同事未提交 WIP：
+  - 若基于 HEAD 改写 → 会**回退同事 WIP**（破坏性）；
+  - 若基于工作树改写（preserve-extend）→ 须把同事未提交 WIP 一并带入本 plan 提交，且需 `cargo check` 确认其半成品自洽（如 `register_pg_catalog` 调用方是否已同步改），否则可能带入不可编译态。
+- **建议**：等同事提交其 WIP（其正活跃，预计很快）后，A/B/E 落点转 CLEAN，我再干净收口；若用户坚持现在动手，则走 preserve-extend + 构建验证路径。
