@@ -421,3 +421,71 @@ pks-sql-compat 的自定义 UDF（`typeof`、`DATE_ADD`/`DATE_SUB` 等，date_fu
 - **登记册 note**：代码实证：`crates/pks-common/src/entity/field.rs` 定义 `enum FieldType` 类型系统核心（agent 代码交叉验证核准）
 - **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
 
+
+## D9 第二阶段设计稿：ColKind 扩变体的线格式版本门控（2026-10-23 新增，batch-4 嵌套实现期执行）
+
+> 状态：**设计稿（未实施）**。用户拍板"1,2,3,4 一起做"批中产出——D9 第二阶段
+> 本体仍随 batch-4 嵌套期做（本稿不提前动代码），但把"枚举扩变体须带线格式
+> 版本门控"从一句挂账落成可执行方案，消除嵌套期的设计悬空。
+> 全部锚点 2026-10-23 实定位；行号引用前重锚。
+
+### D9-§1 现状事实（2026-10-23 实证）
+
+| 事实 | 锚点 |
+|---|---|
+| `ColKind` 仅 4 变体（I64/F64/Bool/Str），`from_field_type` 把 Date/Time/Timestamp/Uuid/Serial 全归 `I64`、Decimal/Json/Array/Struct 归 `Str` | `pax_table_write/mod.rs:47-96`（旧引用 `pax_table_write.rs:77-94` 已随 2026-09-26 拆分失效） |
+| 第一/二写路径已产专属 TypedColumn（v3.4 落码），但 **ColKind 层仍是 4 变体**——`from_field_type` 的 `_ => I64` 兜底在 | 分派发生在 `build_value_column`/`build_block_generic` 前置层，ColKind 本身未扩 |
+| raw 字节路径按 ColKind 宽度表解 V2/V3 载荷：`build_block_from_raw(rows, names, types, tagged)` 单遍扫描，`ColAcc` 4 变体累积 | `pax_table_write/raw_build.rs:65-130`（V2=tagged+XOR，V3=raw LE，由调用方二选一） |
+| V2/V3 调用方 = `recluster.rs:77,94`（重排路径读旧块字节 → 重建块） | 存量盘上 Date 列载荷 = **8B I64 宽度**写的（第一/二路径升级前落盘的块） |
+| 慢路径 `decode_slow_path_field` 同样 match 4 变体 | `pax_table_write/decode_slow.rs:6-21` |
+| rotation_cluster 提键器**镜像** ColKind 宽度表 walk 载荷（注释级格式契约） | `rotation_cluster.rs:12-23,91-94` |
+| v5 帧写侧专属车道已就绪：`typed_fixed_raw`（pax_io/encoders.rs:40）+ `PHYS_DATE/TIME/TIMESTAMP` 等 PHYS 标签（pax_io_v5/lanes.rs:24） | v5 落盘往返已在 v3.4 实锤 |
+| 表级版本字节存在：v5 头 40B 含 `[magic][version=5]`，读侧校验 | `pax_io_v5/header.rs:52-92` |
+
+### D9-§2 核心矛盾（为什么必须版本门控）
+
+ColKind 扩变体（如 `Date`/`Time`/`Timestamp`/`Uuid` 独立变体）后，`build_block_from_raw`
+的宽度表与 `rotation_cluster` 的提键镜像会**同时改变对同一字节流的解读**：
+
+- 存量块（旧写路径落的盘）：Date 字段在行内载荷里是 **8B 小端整数**（I64 宽度）；
+- 新写路径落的块：若 ColKind::Date 选择更窄宽度（如 Date=i32 days）或不同编码，
+  同一张表的**新旧块字节布局分叉**。
+
+recluster/rotation 在**同一张表**上混合触碰新旧块（重排范围跨代），无版本信息
+就无法按块选对解码器——读错宽度 = 静默数据损坏（非报错）。
+
+### D9-§3 方案：块级格式版本戳（随 batch-4 实施）
+
+**门控粒度选块级而非表级**：同一表的新块由新路径写、旧块停留在盘上，块级才能
+精确表达"这块是谁写的"。
+
+1. **块头扩展**：PaxBlock 序列化头增加 `col_format_version: u8`（0=legacy 即现状
+   4 变体宽度表，1=typed 即扩变体后宽度表）。v5 帧侧借 `header.rs` 的 version
+   字段自然承载（>5 即 typed）；V2/V3 行内载荷路径在块头元数据区补 1 字节。
+2. **写侧**：ColKind 扩变体只对**新块**生效——`build_value_column`/`build_block_generic`
+   落 `col_format_version=1`；存量重排路径（recluster/rotation）读旧块时按块头
+   版本选宽度表，重建出的新块统一落版本 1（重排即升级，摊还迁移）。
+3. **读侧**：`decode_slow_path_field` / 提键器 walk 前先读版本字节，双宽度表
+   并存（legacy 4 变体 / typed N 变体），版本未知 → 拒绝该块并报错（fail-fast，
+   不猜）。
+4. **兼容矩阵**：v3.4 已保证"读侧 typed_get_compact 按 TypedColumn 变体分派，
+   存量 I64(0) 块照读"——本方案把同样的双向兼容下沉到 raw 字节路径与提键器。
+
+### D9-§4 实施清单（batch-4 嵌套期一并做，预估 2~3 天）
+
+1. ColKind 扩 `Date/Time/Timestamp/Uuid` 变体 + `ColAcc` 对应臂
+   （`pax_table_write/mod.rs`）；
+2. `build_block_from_raw` 双宽度表 + 块头版本戳读写（`raw_build.rs`）；
+3. `decode_slow_path_field` 版本分派（`decode_slow.rs`）；
+4. `rotation_cluster.rs` 提键器镜像同步（**最高风险点**——注释级契约，改错即
+   静默错键，须块级版本断言测试钉死）；
+5. recluster 混代测试：旧版本块 + 新版本块同表，重排后行数守恒 + 逐行值等价
+   （回读比对，非 count）；
+6. v5 帧侧 version>5 门控（`header.rs` 读侧 + `lanes.rs` 车道选择）。
+
+### D9-§5 与嵌套期的接口
+
+嵌套 LIST/STRUCT（enc 13/14）落在 ColKind::Str 车道（现状）或独立变体（若 batch-4
+选择扩）——本方案的版本戳机制对两者透明：嵌套列无论走哪个车道，块级版本戳
+保证旧代码不误读新块。嵌套期只需保证：新变体（若有）纳入 typed 宽度表 + 版本
+号递增纪律（一次 batch 递增一位，不做多版本跳跃）。
