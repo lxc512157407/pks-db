@@ -12,7 +12,7 @@
 //!   UTC`（Warsaw 本地 10/31 −1d = 10/30 00:00 CEST(+02)——DST 跨界保 2h 偏移）
 
 #[cfg(feature = "datafusion-integration")]
-use datafusion::arrow::datatypes::{DataType, TimeUnit};
+use datafusion::arrow::datatypes::{DataType, IntervalUnit, TimeUnit};
 #[cfg(feature = "datafusion-integration")]
 use datafusion::common::{DataFusionError, Result};
 #[cfg(feature = "datafusion-integration")]
@@ -280,4 +280,140 @@ use chrono::Datelike as _;
 mod tests {
     // UDF 主体在 datafusion-integration feature 后；纯逻辑面由语料对拍覆盖
     // （pinned 两条在 timestamptz.slt:1625-1638）。
+}
+
+// plan69 项 B：PG justify_* 区间归一化族（interval → interval）。
+// - justify_hours：仅把 24h 时间折叠进 days（hours<24），months 不动。
+// - justify_days / justify_interval：再额外把 days 按 30 天/月 折进 months
+//   （PG 语义：month = 30 days）。justify_interval 与 justify_days 在 30 天
+//   折算上等价（PG 文档口径）。
+// 入参接受 Arrow IntervalMonthDayNano 或文本（'1 day 2 hours'）；出参归一化
+// 后的 IntervalMonthDayNano。
+#[cfg(feature = "datafusion-integration")]
+use pks_common::entity::extended_types::PgInterval;
+
+#[cfg(feature = "datafusion-integration")]
+const NANOS_PER_DAY: i64 = 86_400_000_000_000; // 86400 * 1e9
+
+#[cfg(feature = "datafusion-integration")]
+pub fn justify_interval_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(JustifyUdf::new("justify_interval", 2))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn justify_days_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(JustifyUdf::new("justify_days", 1))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn justify_hours_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(JustifyUdf::new("justify_hours", 0))
+}
+
+#[cfg(feature = "datafusion-integration")]
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct JustifyUdf {
+    signature: Signature,
+    name: &'static str,
+    mode: u8, // 0=hours, 1=days, 2=interval
+}
+
+#[cfg(feature = "datafusion-integration")]
+impl JustifyUdf {
+    fn new(name: &'static str, mode: u8) -> Self {
+        Self {
+            signature: Signature::variadic_any(Volatility::Immutable),
+            name,
+            mode,
+        }
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+impl Default for JustifyUdf {
+    fn default() -> Self {
+        Self::new("justify_hours", 0)
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+impl ScalarUDFImpl for JustifyUdf {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn signature(&self) -> &Signature {
+        &self.signature
+    }
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+        Ok(DataType::Interval(IntervalUnit::MonthDayNano))
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        if args.args.len() != 1 {
+            return Err(DataFusionError::Execution(format!(
+                "{} requires exactly 1 interval argument",
+                self.name
+            )));
+        }
+        let sv = match &args.args[0] {
+            ColumnarValue::Scalar(s) => s.clone(),
+            ColumnarValue::Array(a) if a.len() == 1 => ScalarValue::try_from_array(a, 0)
+                .map_err(|e| DataFusionError::Execution(format!("{} arg: {e}", self.name)))?,
+            ColumnarValue::Array(_) => {
+                return Err(DataFusionError::Execution(format!(
+                    "{} requires a scalar interval argument",
+                    self.name
+                )))
+            }
+        };
+        let iv: PgInterval = match sv {
+            ScalarValue::IntervalMonthDayNano(Some(v)) => PgInterval {
+                months: v.months,
+                days: v.days,
+                nanos: v.nanoseconds,
+            },
+            ScalarValue::Utf8(Some(s)) => {
+                pks_common::entity::extended_types::parse_pg_interval_text(&s).ok_or_else(|| {
+                    DataFusionError::Execution(format!("{} cannot parse interval: {s}", self.name))
+                })?
+            }
+            other => {
+                return Err(DataFusionError::Execution(format!(
+                    "{} argument must be interval, got {:?}",
+                    self.name,
+                    other.data_type()
+                )))
+            }
+        };
+        let (months, days, nanos) = justify_normalize(&iv, self.mode);
+        let out = ScalarValue::IntervalMonthDayNano(Some(
+            datafusion::arrow::datatypes::IntervalMonthDayNano {
+                months,
+                days,
+                nanoseconds: nanos,
+            },
+        ));
+        Ok(ColumnarValue::Scalar(out))
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+fn justify_normalize(iv: &PgInterval, mode: u8) -> (i32, i32, i64) {
+    let mut months = iv.months as i64;
+    let mut days = iv.days as i64;
+    let mut nanos = iv.nanos as i64;
+    // 1) 时间字段折叠进 days（24h = 1 day）
+    let extra_days = nanos / NANOS_PER_DAY;
+    nanos -= extra_days * NANOS_PER_DAY;
+    days += extra_days;
+    // 2) days→months 仅 justify_days / justify_interval（30 天/月）
+    if mode >= 1 {
+        let extra_months = days / 30;
+        days -= extra_months * 30;
+        months += extra_months;
+    }
+    (
+        months.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        days.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
+        nanos,
+    )
 }

@@ -120,9 +120,19 @@ plan53 / 53§2.3 / 60 / 61 / 62 / 63 / 64 核心已 HEAD 实证落地，其过�
   - `route.rs`：KNN post-filter + `try_alter_sequence`/`normalize_sequence_ident` 等——属 KNN/序列批，非本项目标 `justify_*` UDF。
 - **E**：F9③ journal 串行一致性，仍阻塞于同事 journal 模块 WIP（本窗口未变）。
 
-### 7.3 处置结论（待用户拍板）
-- **C/D/F 已全交付**，plan69 实质仅余 A/B/E 三项，且均被同事**未提交 WIP**或半成品占住。
-- 用户"长久没改动就可以改"适用于 idle 文件；A/B 落点确 idle 3.5h，但内含同事未提交 WIP：
-  - 若基于 HEAD 改写 → 会**回退同事 WIP**（破坏性）；
-  - 若基于工作树改写（preserve-extend）→ 须把同事未提交 WIP 一并带入本 plan 提交，且需 `cargo check` 确认其半成品自洽（如 `register_pg_catalog` 调用方是否已同步改），否则可能带入不可编译态。
-- **建议**：等同事提交其 WIP（其正活跃，预计很快）后，A/B/E 落点转 CLEAN，我再干净收口；若用户坚持现在动手，则走 preserve-extend + 构建验证路径。
+### 7.3 处置结论（用户拍板：preserve-extend）
+- **C/D/F 已全交付**（见 §6/§7.1）。
+- 用户指令"长久没改动就可以改"：A/B 落点 idle 3.5h，但含同事未提交 WIP；用户拍板走 **preserve-extend**（基于工作树改写，保留同事 WIP + 叠加 plan69 实现），并以 `cargo check` 验证可编译后提交。
+- **A/B 已交付**（见 §7.4）。E（F9③ journal 串行一致性）仍阻塞于同事 journal 模块 WIP，不在本窗口范围。
+
+### 7.4 A/B 已交付（preserve-extend，2026-10-23）
+**A — pg_catalog 视图族**（`pg_catalog_ext.rs`，保留同事 `pg_sequences` WIP 一并带入）：
+- `PG_CATALOG_TABLES` 增 `pg_indexes`/`pg_amop`/`pg_opclass`/`pg_trigger`/`pg_enum`/`pg_roles`。
+- `build_table` 增 6 个 arm，均按 PG 列集返回**诚实空表**（0 行，正确 schema）——与既有 `pg_operator`/`pg_cast` 空表族同口径（引擎无对应目录面，保 join/计数断言不炸，不伪绿）。
+
+**B — justify_* 区间归一化 UDF**（`pg_time_fns.rs` 新增 + `external.rs` 注册，紧邻 `pg_sleep`/`date_subtract`）：
+- `justify_interval_udf` / `justify_days_udf` / `justify_hours_udf`（interval → interval）。
+- 语义：`justify_hours` 仅 24h→day；`justify_days`/`justify_interval` 再按 30 天/月 折 days→months（PG 口径）。
+- 入参接受 Arrow `IntervalMonthDayNano` 或文本，出参归一化 `IntervalMonthDayNano`。
+
+**验证**：`CARGO_TARGET_DIR=/f/datachain/pks-iso-target cargo check -p pks-datafusion --features sql-compat` → **Finished，仅既有 dead-code 警告，无错误**（确认同事 WIP 半自洽、A/B 叠加可编译）。提交方式：私有 index plumbing（hash-object 工作树现状），仅含本窗口 3 代码文件 + 本文档，零夹带其它同事文件。

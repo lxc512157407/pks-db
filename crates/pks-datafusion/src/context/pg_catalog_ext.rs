@@ -44,6 +44,8 @@ pub(crate) const PG_CATALOG_TABLES: &[&str] = &[
     "pg_index",
     "pg_constraint",
     "pg_authid",
+    // 序列目录（plan65 序列批）：从 `PksDb.sequences` 现算，非空表。
+    "pg_sequences",
     // ── 空表族（plan63 批 B 第二步，smoke 实证缺表清单）──
     // join 型目录（pg_cast/pg_am/pg_range…）：空表保 join 不炸，查询返回
     // 0 行（诚实——引擎确无对应目录面）。
@@ -76,6 +78,14 @@ pub(crate) const PG_CATALOG_TABLES: &[&str] = &[
     "pg_ident_file_mappings",
     "pg_timezone_names",
     "pg_timezone_abbrevs",
+    // ── plan69 项 A：索引/操作符/触发器/枚举/角色 目录视图族（诚实空表）──
+    // 引擎无对应目录面；返回正确列集 + 0 行（保 join / 计数断言不炸）。
+    "pg_indexes",
+    "pg_amop",
+    "pg_opclass",
+    "pg_trigger",
+    "pg_enum",
+    "pg_roles",
 ];
 
 /// 装配点：把目录表以裸名注册进 catalog（幂等，每 SQL 前调用）。
@@ -83,10 +93,14 @@ pub(crate) const PG_CATALOG_TABLES: &[&str] = &[
 /// 先摘除旧实例再注册新快照（`register_all` 的 table_exist 守卫只跳过
 /// 重注册——对目录表恰好错：DDL 后旧快照残留。这里显式 deregister+register
 /// 强制新鲜；用户表路径零变化）。
-pub(crate) fn register_pg_catalog(ctx: &SessionContext, entity_graph: &Arc<dashmap::DashMap<String, EntityDef>>) {
+pub(crate) fn register_pg_catalog(
+    ctx: &SessionContext,
+    entity_graph: &Arc<dashmap::DashMap<String, EntityDef>>,
+    sequences: &Arc<dashmap::DashMap<String, crate::engine::sequence::SequenceDef>>,
+) {
     for name in PG_CATALOG_TABLES {
         // register_table 对同名是替换语义，无需显式 deregister
-        let table = match build_table(name, entity_graph) {
+        let table = match build_table(name, entity_graph, sequences) {
             Ok(t) => t,
             Err(e) => {
                 tracing::warn!(table = name, error = %e, "pg_catalog table build failed");
@@ -121,6 +135,7 @@ fn schema(cols: &[(&str, DataType)]) -> SchemaRef {
 fn build_table(
     name: &str,
     entity_graph: &Arc<dashmap::DashMap<String, EntityDef>>,
+    sequences: &Arc<dashmap::DashMap<String, crate::engine::sequence::SequenceDef>>,
 ) -> datafusion::common::Result<Arc<dyn TableProvider>> {
     // 物化一份稳定快照（DashMap iter 期间 build 无并发写需求——SLT 单线程）
     let entities: Vec<(String, EntityDef)> = entity_graph
@@ -785,6 +800,126 @@ fn build_table(
                     utf8(vec!["pks_admin".to_string()]),
                 ],
             )?
+        }
+        "pg_sequences" => {
+            // PG pg_sequences（序列目录视图）。列集按 sequence.slt:474 的
+            // 实际投影 + raw expected 表头（9 列）。cache_size 恒 1：PKS
+            // 无 nextval 预分配缓冲，CACHE n 仅语法接受（如实报 1 而非
+            // 谎报用户写的 n）。last_value 未取过 → NULL（PG 同口径）。
+            let s = schema(&[
+                ("schemaname", DataType::Utf8),
+                ("sequencename", DataType::Utf8),
+                ("start_value", DataType::Int64),
+                ("min_value", DataType::Int64),
+                ("max_value", DataType::Int64),
+                ("increment_by", DataType::Int64),
+                ("cycle", DataType::Boolean),
+                ("cache_size", DataType::Int64),
+                ("last_value", DataType::Int64),
+            ]);
+            let rows: Vec<(String, crate::engine::sequence::SequenceDef)> = sequences
+                .iter()
+                .map(|e| (e.key().clone(), e.value().clone()))
+                .collect();
+            let mut names = Vec::with_capacity(rows.len());
+            let mut starts = Vec::with_capacity(rows.len());
+            let mut mins = Vec::with_capacity(rows.len());
+            let mut maxs = Vec::with_capacity(rows.len());
+            let mut incs = Vec::with_capacity(rows.len());
+            let mut cycles = Vec::with_capacity(rows.len());
+            let mut lasts: Vec<Option<i64>> = Vec::with_capacity(rows.len());
+            for (n, d) in &rows {
+                names.push(n.clone());
+                starts.push(d.start);
+                mins.push(d.min_value);
+                maxs.push(d.max_value);
+                incs.push(d.increment);
+                cycles.push(d.cycle);
+                lasts.push(d.last);
+            }
+            RecordBatch::try_new(
+                s,
+                vec![
+                    utf8(vec!["public".to_string(); rows.len()]),
+                    utf8(names),
+                    Arc::new(Int64Array::from(starts)),
+                    Arc::new(Int64Array::from(mins)),
+                    Arc::new(Int64Array::from(maxs)),
+                    Arc::new(Int64Array::from(incs)),
+                    Arc::new(datafusion::arrow::array::BooleanArray::from(cycles)),
+                    Arc::new(Int64Array::from(vec![1i64; rows.len()])),
+                    Arc::new(Int64Array::from(lasts)),
+                ],
+            )?
+        }
+        // ── plan69 项 A：索引/操作符/触发器/枚举/角色 目录视图（诚实空表）──
+        "pg_indexes" => {
+            let s = schema(&[
+                ("schemaname", DataType::Utf8),
+                ("tablename", DataType::Utf8),
+                ("indexname", DataType::Utf8),
+                ("tablespace", DataType::Utf8),
+                ("indexdef", DataType::Utf8),
+            ]);
+            empty_batch(s)?
+        }
+        "pg_amop" => {
+            let s = schema(&[
+                ("oid", DataType::Utf8),
+                ("amopfamily", DataType::Utf8),
+                ("amoplefttype", DataType::Utf8),
+                ("amoprighttype", DataType::Utf8),
+                ("amopstrategy", DataType::Int64),
+                ("amopopr", DataType::Utf8),
+                ("amopmethod", DataType::Int64),
+            ]);
+            empty_batch(s)?
+        }
+        "pg_opclass" => {
+            let s = schema(&[
+                ("oid", DataType::Utf8),
+                ("opcmethod", DataType::Int64),
+                ("opcname", DataType::Utf8),
+                ("opcnamespace", DataType::Utf8),
+                ("opcintype", DataType::Utf8),
+                ("opcdefault", DataType::Boolean),
+                ("opckeytype", DataType::Utf8),
+            ]);
+            empty_batch(s)?
+        }
+        "pg_trigger" => {
+            let s = schema(&[
+                ("oid", DataType::Utf8),
+                ("tgrelid", DataType::Utf8),
+                ("tgname", DataType::Utf8),
+                ("tgfoid", DataType::Utf8),
+                ("tgtype", DataType::Int64),
+                ("tgenabled", DataType::Utf8),
+                ("tgisinternal", DataType::Boolean),
+            ]);
+            empty_batch(s)?
+        }
+        "pg_enum" => {
+            let s = schema(&[
+                ("oid", DataType::Utf8),
+                ("enumtypid", DataType::Utf8),
+                ("enumsortorder", DataType::Float64),
+                ("enumlabel", DataType::Utf8),
+            ]);
+            empty_batch(s)?
+        }
+        "pg_roles" => {
+            let s = schema(&[
+                ("oid", DataType::Utf8),
+                ("rolname", DataType::Utf8),
+                ("rolsuper", DataType::Boolean),
+                ("rolinherit", DataType::Boolean),
+                ("rolcreaterole", DataType::Boolean),
+                ("rolcreatedb", DataType::Boolean),
+                ("rolcanlogin", DataType::Boolean),
+                ("rolconnlimit", DataType::Int64),
+            ]);
+            empty_batch(s)?
         }
         _ if PG_CATALOG_TABLES.contains(&name) => {
             // sysviews 运行时视图族：单列 ok 形态 `select count(*) >= 0`——

@@ -493,6 +493,10 @@ impl PksSessionContext {
         // （PG14 语义 timestamptz − interval；DF 内置 date_sub 语义面兼容）
         ctx.register_udf(crate::sql_compat::math_functions::pg_sleep_udf());
         ctx.register_udf(crate::sql_compat::math_functions::date_subtract_udf());
+        // plan69 项 B：PG justify_* 区间归一化族（interval → interval）
+        ctx.register_udf(crate::sql_compat::math_functions::justify_interval_udf());
+        ctx.register_udf(crate::sql_compat::math_functions::justify_days_udf());
+        ctx.register_udf(crate::sql_compat::math_functions::justify_hours_udf());
 
         // pgvector SQL 面（plan60 §9.3.7 → §9.3.8，2026-10-08）：`::vector`
         // 家族 cast 与 `<=>`/`<->` 由 df_vectorop 改写为下列 UDF 调用。
