@@ -113,6 +113,10 @@ pub struct PksSqlRouter {
     listen_channels: parking_lot::Mutex<std::collections::HashMap<String, u64>>,
     /// EXECUTE 重入深度护栏（防 PREPARE x AS EXECUTE x 无限循环）。
     execute_depth: std::sync::atomic::AtomicUsize,
+    /// PG `lastval()`：本会话最近一次 nextval 返回的值（setval/currval 不改变它，
+    /// 序列被 DROP 后仍按 PG 会话语义保留）。随 router 实例生命周期，pgwire
+    /// 每连接独立 router——会话隔离恰与 PG 一致。
+    session_lastval: parking_lot::Mutex<Option<i64>>,
     /// 挂账①（plan64 附加批）：事务内 NOTIFY 缓冲队列——PG 语义是通知
     /// 随**事务提交**投递（回滚则丢弃）。当前实现写后即投，事务内的
     /// NOTIFY 会在 ROLLBACK 后仍被监听者收到（语义违规）。本队列在事务
@@ -202,6 +206,8 @@ pub mod procedural;
 mod route;
 mod schemas;
 mod temp_tables;
+/// KNN post-filter 第二阶段的候选行谓词求值（避开 DataFusion 全表扫）。
+mod knn_predicate;
 
 pub(crate) use temp_tables::{TempTableMap, next_session_id};
 
@@ -233,6 +239,8 @@ mod slow_query_metrics_tests; // BATCH-109：路由层监控埋点
 mod set_transaction_tests;
 #[cfg(test)]
 mod grant_revoke_tests;
+#[cfg(test)]
+mod user_mgmt_ddl_tests;
 #[cfg(test)]
 mod policy_tests;
 #[cfg(test)]

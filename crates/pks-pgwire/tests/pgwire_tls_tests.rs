@@ -60,6 +60,8 @@ async fn spawn_tls_server() -> String {
             key_pem: key.to_string_lossy().into_owned(),
             client_ca_pem: None,
             client_auth: ClientCertAuth::None,
+            client_crl_pem: None,
+            crl_unknown_policy: pks_pgwire::serve::CrlUnknownPolicy::Deny,
         }),
         ..Default::default()
     };
@@ -355,6 +357,8 @@ async fn spawn_tls_server_with_client_auth(client_auth: ClientCertAuth) -> Strin
             key_pem: key.to_string_lossy().into_owned(),
             client_ca_pem: Some(ca.to_string_lossy().into_owned()),
             client_auth,
+            client_crl_pem: None,
+            crl_unknown_policy: pks_pgwire::serve::CrlUnknownPolicy::Deny,
         }),
         ..Default::default()
     };

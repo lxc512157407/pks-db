@@ -54,6 +54,16 @@ pub struct PgWireUser {
     pub tenant_id: Option<String>,
 }
 
+/// BATCH-135：CRL 未覆盖（证书链不在任何已加载 CRL 的 CA 下）时策略。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CrlUnknownPolicy {
+    /// 拒绝（默认——保守；要求 CRL 覆盖全部信任锚）。
+    #[default]
+    Deny,
+    /// 放行未覆盖证书（容忍部分 CA 的 CRL 部署）。
+    Allow,
+}
+
 /// BATCH-133：客户端证书认证模式（`tls.client_ca_pem` 提供信任锚）。
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum ClientCertAuth {
@@ -88,6 +98,12 @@ pub struct PgWireTlsMaterial {
     pub client_ca_pem: Option<String>,
     /// BATCH-133：客户端证书模式（None/Optional/Required）。
     pub client_auth: ClientCertAuth,
+    /// BATCH-135：CRL PEM 路径（吊销清单；可多张串联）。`Some` 且配置了
+    /// `client_ca_pem` 时，客户端证书须不在 CRL 内（WebPki 链校验含撤销）。
+    pub client_crl_pem: Option<String>,
+    /// BATCH-135：CRL 未覆盖证书时的策略（默认 Deny——保守拒；`Allow` 放行
+    /// 未列入 CRL 的证书，容忍 CRL 只覆盖部分 CA 的部署）。
+    pub crl_unknown_policy: CrlUnknownPolicy,
 }
 
 impl Default for PgWireConfig {
@@ -353,6 +369,30 @@ fn build_tls_acceptor(
                 .map_err(|e| format!("client CA add failed: {e}"))?;
         }
         let vb = rustls::server::WebPkiClientVerifier::builder(std::sync::Arc::new(roots));
+        // BATCH-135：CRL 吊销——client_crl_pem 加载（PEM 多张）进 verifier；
+        // 未覆盖策略按 crl_unknown_policy（默认 Deny 保守拒）。
+        let vb = if let Some(crl_path) = &m.client_crl_pem {
+            let crls: Vec<rustls_pki_types::CertificateRevocationListDer> =
+                rustls_pemfile::crls(&mut BufReader::new(
+                    std::fs::File::open(crl_path)
+                        .map_err(|e| format!("open client CRL {crl_path}: {e}"))?,
+                ))
+                .collect::<Result<_, _>>()
+                .map_err(|e| format!("parse client CRL pem: {e}"))?;
+            if crls.is_empty() {
+                return Err(format!("no CRL in {crl_path}"));
+            }
+            let n = crls.len();
+            let vb = vb.with_crls(crls);
+            let vb = match m.crl_unknown_policy {
+                CrlUnknownPolicy::Deny => vb,
+                CrlUnknownPolicy::Allow => vb.allow_unknown_revocation_status(),
+            };
+            tracing::info!(crls = n, path = %crl_path, "PG wire client CRL loaded");
+            vb
+        } else {
+            vb
+        };
         // 两种模式同一 verifier（allow_unauthenticated）：带证书时 rustls
         // 总是走链校验（证书无效 ⇒ 握手失败）；差异（Required 缺证书必须拒）
         // 在 startup 阶段应用层落地——`ClientCertGate` 检查
