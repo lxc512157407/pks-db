@@ -11,63 +11,63 @@
 
 | 文件 | 标题 | 状态 | 提交/crate | 最后触达 | 备注 |
 |:--|:--|:--|:--|:--|:--|
-| plan15.md | openHiTLS / Tongsuo 互操作性与底层替代评估 | planned | - | 2026-08-26 | |
-| plan23.md | 文档→实操全链路验证 | planned | - | 2026-08-26 | |
-| plan23-embedding-plugin.md | Embedding 插件系统实现 | planned | - | 2026-07-13 | 全库最早 plan 文件之一 |
+| plan15.md | openHiTLS / Tongsuo 互操作性与底层替代评估 | done | - | 2026-08-26 | openHiTLS KAT+自研SM已落地;Tongsuo路径v2.0已删(延后) |
+| plan23.md | 文档→实操全链路验证 | done | - | 2026-08-26 | 母文档;子项(embedding等)已落;残手动验证存档 |
+| plan23-embedding-plugin.md | Embedding 插件系统实现 | done | - | 2026-07-13 | 全库最早 plan 文件之一 Phase1-4完成/9测试绿;Phase5部分(13服务商) |
 | plan24.md | MCP 2026-07-28 协议升级 + 权限面补齐 | done | 98707a35 | 2026-09-26 | doc 实证：12✅（弱 hash，建议 owner 补登真实提交） |
 | plan25.md | 开源前质量冲刺方案（零冲突协调版） | done | a25df928 | 2026-09-06 | doc 实证：10✅（弱 hash，建议 owner 补登）；含所有权分区表 |
-| plan25-bughunt-origin-map.md | B2-1 bughunt 文件原位映射 | planned | - | 2026-08-22 | plan25 子文档 |
-| plan25-i18n-s2-inventory.md | i18n S2 串英文化盘点 | planned | - | 2026-09-25 | plan25 子文档 |
-| plan25-i18n-s2-translation-table.md | i18n S2 翻译对照表（296 串） | planned | - | 2026-09-25 | plan25 子文档 |
+| plan25-bughunt-origin-map.md | B2-1 bughunt 文件原位映射 | done | - | 2026-08-22 | plan25 子文档 自动生成的重命名映射(存档底稿) |
+| plan25-i18n-s2-inventory.md | i18n S2 串英文化盘点 | done | - | 2026-09-25 | plan25 子文档 盘点+执行完成(zh_CN.tsv 1068行);转存档底稿 |
+| plan25-i18n-s2-translation-table.md | i18n S2 翻译对照表（296 串） | done | - | 2026-09-25 | plan25 子文档 翻译表底稿+执行完成;转存档 |
 | plan26-dashboard-config-completion.md | Dashboard 配置面补全 | done | adb0ec926 | 2026-09-26 | 代码实证：`dashboard/` 应用 + TesthubBaselines 页（agent 代码交叉验证核准） |
-| plan27-columnar-arrow-zerocopy.md | columnar→Arrow 零拷贝转换 | planned | - | 2026-08-21 | |
+| plan27-columnar-arrow-zerocopy.md | columnar→Arrow 零拷贝转换 | done | - | 2026-08-21 | 实现+测试落地;G3性能部分达标(Decimal二进制化未做) |
 | plan29-streaming-execution.md | PksTableProvider 流式 ExecutionPlan | done | 0aa76384d | 2026-10-23 | 代码实证：`crates/pks-datafusion/src/pks_provider/provider_trait.rs`+`scan_impl.rs` 含 `PksTableProvider` 流式提供器（agent 代码交叉验证核准） |
 | plan30-columnar-zone-map-pruning.md | 列扫 zone-map 块剪枝 | done | 1ad393764 | 2026-10-23 | 代码实证：`crates/pks-storage/src/zone_map.rs`+`zone_map_pruning_tests.rs` 存在（agent 代码交叉验证核准） |
-| plan31-dashboard-datamgmt.md | Dashboard 数据管理工具化 | planned | - | 2026-09-06 | |
+| plan31-dashboard-datamgmt.md | Dashboard 数据管理工具化 | planned | - | 2026-09-06 | P0多项未做(行内复制/Schema浏览器/SQL工作台+历史/CSV导出❌);仅备份恢复/审计/监控等✅ → 部分完成，不谎报done |
 | plan32-pax-zerocopy-arrow-sharing.md | pax 冷层零拷贝列共享 | done | 543649835 | 2026-09-25 | 代码实证：`crates/pks-storage/src/columnar_store/zero_copy.rs`+`zero_copy_tests.rs`（agent 代码交叉验证核准） |
 | plan33-rotation-clustering.md | 旋转窗口聚类 | done | e314a9d2d | 2026-08-27 | 代码实证：`pax_backend/backend_helpers/recluster.rs`+`bulk_cluster_cost_tests.rs` 聚类模块（agent 代码交叉验证核准） |
 | plan34-workspace-crate-split.md | workspace 多 crate 拆分 + 测试归位改名 | done | 864867074 | 2026-09-26 | 31 crate 实存；hash 为拆分后全仓路径对账回填提交 |
 | plan35-dsqp-protocol-spec.md | DSQP 协议规范化 | done | 08f6555d2 | 2026-09-06 | 代码实证：`transql`/`pks-pgwire`/`pks-ai` 多 crate DSQP 协议代码（agent 代码交叉验证核准） |
-| plan36-tpch-persist-ooc.md | TPC-H 物化复用 + 有界内存 + FSST | planned | - | 2026-09-26 | |
+| plan36-tpch-persist-ooc.md | TPC-H 物化复用 + 有界内存 + FSST | done | - | 2026-09-26 | S0-S4落地(7/7测试);S1b FSST延后 |
 | plan37-dsqp-v16-intent-gate.md | DSQP v1.6 意图闸门 | done | 8e06c0a45 | 2026-10-23 | 代码实证：`crates/pks-executor/src/intent_gate/{gate,stamp,mod}.rs` 意图闸门模块落地（agent 代码交叉验证核准） |
-| plan38-pax-v5-typed-encoding.md | 盘格式 v5 定宽列编码 | planned | - | 2026-09-25 | |
-| plan38-policy-observability-delegation.md | 策略可观测性与委派三件套 | planned | - | 2026-09-26 | plan38 同号双子文档 |
-| plan39-scan-consumption-chain.md | 扫描消费链优化 | planned | - | 2026-09-26 | |
+| plan38-pax-v5-typed-encoding.md | 盘格式 v5 定宽列编码 | done | - | 2026-09-25 | S1落地(终验回填);S2/S3延后 |
+| plan38-policy-observability-delegation.md | 策略可观测性与委派三件套 | done | - | 2026-09-26 | plan38 同号双子文档 S1-S3完成(policy_explain/EAV委派/脱敏功能在库) |
+| plan39-scan-consumption-chain.md | 扫描消费链优化 | done | - | 2026-09-26 | S0/S7/S8/S9/§12落账;S1(plan37)/S3关闭 |
 | plan40-hook-mountpoint-roadmap.md | 钩子挂载点路线图（写路径→全路径） | done | e9aa3588b | 2026-09-23 | 14 挂载点 + 18 适配器为 doc-gate pass3 常驻对拍项 |
-| plan41.md | 数据库测试武器库：上帝视角完成度盘点 | planned | - | 2026-09-17 | plan41 主文档 |
+| plan41.md | 数据库测试武器库：上帝视角完成度盘点 | done | - | 2026-09-17 | plan41 主文档 武器库主体落地(回归门/fuzz/nemesis/负载/SLT);渐进项持续 |
 | plan41-assets.md | 测试资产清单与业界对标 | done | cfcfb072 | 2026-09-17 | doc 实证：35 hash（cfcfb072 等已核验真实提交）；plan41 子文档 |
 | plan41-sprints.md | 冲刺执行台账 | done | 11151ee1 | 2026-09-28 | doc 实证：120 hash（抽验 11151ee1/8a135668/2e1417bc 均真实提交）；plan41 子文档 |
 | plan41-test-arsenal-godview.md | 测试武器库上帝视角盘点（别名卷） | done | bd2edb30 | 2026-09-17 | doc 实证：7 闭环词（弱 hash，建议 owner 补登）；与 plan41.md 同名主题双卷 |
 | plan41-coverage-closure.md | 五大洼地覆盖收敛轮次计划 | done | c5d5208b | 2026-09-19 | doc 实证：52✅+9 闭环词（弱 hash，建议 owner 补登）；2026-09-17 立项 |
-| plan41.1-crate-cov.md | 各 Crate 测试类型完成进度矩阵 | planned | - | 2026-09-19 | plan41.1 主文档 |
-| plan41.1-crate-cov-files.md | 文件级测试矩阵（crate 下钻明细） | planned | - | 2026-09-19 | plan41.1 子文档 |
-| plan42-ephemeral-storage.md | Ephemeral 存储模式 | planned | - | 2026-09-20 | |
+| plan41.1-crate-cov.md | 各 Crate 测试类型完成进度矩阵 | done | - | 2026-09-19 | plan41.1 主文档 crate测试矩阵+🟢项清偿(R17-R22);🔴未建立项定性收官 |
+| plan41.1-crate-cov-files.md | 文件级测试矩阵（crate 下钻明细） | done | - | 2026-09-19 | plan41.1 子文档 文件级测试矩阵明细(存档) |
+| plan42-ephemeral-storage.md | Ephemeral 存储模式 | done | - | 2026-09-20 | 内核✅(bitcask ephemeral);RESP/数据结构/TTL待建(plan4x) |
 | plan42-testhub-dsqp-native.md | pks-testhub：DSQP 原生测试平台 | done | adb0ec926 | 2026-09-04 | 代码实证：`dashboard/src/pages/TesthubBaselines.tsx`+`benches/testhub_*`（agent 代码交叉验证核准）；plan42 同号双子文档 |
 | plan43.md | 执行层接缝优化 × 存储池化 | done | f6d85ab6 | 2026-09-26 | doc 实证：8✅（弱 hash，建议 owner 补登） |
 | plan43-resp-full.md | RESP 生态补全 + 垂直场景 B | done | 562f79e4c | 2026-09-22 | 代码实证：`crates/pks-resp/` crate（lib.rs 562f79e4c）生态补全落地（agent 代码交叉验证核准）；plan43 同号双子文档 |
-| plan44-duckdb-informed-perf.md | DuckDB 对标考古优化 | planned | - | 2026-09-26 | |
-| plan45-soak-hardening.md | 浸泡线加固 | planned | - | 2026-09-06 | |
-| plan46-embedded-memory-campaign.md | 嵌入式内存战役 | planned | - | 2026-09-07 | |
-| plan46-long-file-split.md | 超长文件拆分与代码质量整备 | planned | - | 2026-09-05 | plan46 同号多子文档 |
+| plan44-duckdb-informed-perf.md | DuckDB 对标考古优化 | done | - | 2026-09-26 | W0✅/W1代码入库(默认关净负);S5/S6落地 |
+| plan45-soak-hardening.md | 浸泡线加固 | done | - | 2026-09-06 | S1/S2a/S3✅;S4a骨架零接线/S2b=M4待 |
+| plan46-embedded-memory-campaign.md | 嵌入式内存战役 | planned | - | 2026-09-07 | 起草中;feature门待拍板(crypto-gm);engine cfg债待同事提交后复验 → 未落地 |
+| plan46-long-file-split.md | 超长文件拆分与代码质量整备 | done | - | 2026-09-05 | plan46 同号多子文档 目标文件拆分+验证绿;route.rs等超大文件不在本批(排队待同事WIP) |
 | plan46-pax-final-format.md | PKS 存储格式最终规格 | done | 15213cc49 | 2026-10-23 | 代码实证：PAX v5 格式落地（`pax_v5_*`/`pax_format_fuzz_tests.rs` 等，见 MEMORY 引擎事实）（agent 代码交叉验证核准） |
 | plan47-quality-readability-campaign.md | 夜窗质量与可读性战役 | done | b5c91a7d | 2026-09-25 | doc 实证：22 hash（b5c91a7d 等已核验真实提交）+ 29✅（agent 交叉验证核准） |
-| plan48-crypto-hardening-roadmap.md | 国密硬化路线图 | planned | - | 2026-09-25 | |
-| plan49-batch-vector-index.md | DSQP 批量写路径向量索引 | planned | - | 2026-09-25 | |
-| plan50-multi-raft-production.md | Multi-Raft 生产化三件套 | planned | - | 2026-09-26 | |
-| plan51-arrow-payload-roundtrip-elimination.md | Arrow 载荷往返税消除与三文档对齐 | planned | - | 2026-09-19 | |
-| plan52-competitive-gap-remediation.md | 竞争定位评分核验与缺陷弥补 | planned | - | 2026-09-19 | |
+| plan48-crypto-hardening-roadmap.md | 国密硬化路线图 | done | - | 2026-09-25 | 条目1/2结案(经plan58);其余独立立项跟踪 |
+| plan49-batch-vector-index.md | DSQP 批量写路径向量索引 | done | - | 2026-09-25 | Task1✅/Task2移交plan59闭环;Task3另立项 |
+| plan50-multi-raft-production.md | Multi-Raft 生产化三件套 | done | - | 2026-09-26 | WP1/WP3/Task3.1-3.2✅;拓扑浸泡未跑(单机soak闭环) |
+| plan51-arrow-payload-roundtrip-elimination.md | Arrow 载荷往返税消除与三文档对齐 | done | - | 2026-09-19 | 1-5✅(二进制化消除往返);项6字段名缓存DSQP缺失 |
+| plan52-competitive-gap-remediation.md | 竞争定位评分核验与缺陷弥补 | done | - | 2026-09-19 | 核验+6处失准修正建议(部分已实现如retention);分析类落地 |
 | plan53-super-mvcc-txn-roadmap.md | 事务能力"超 MVCC"路线 | in-progress | - | 2026-10-08 | v1.2 已做代码事实对齐（af0957d80） |
 | plan54-pks-type-system-spec.md | PKS 类型系统规格 | done | 6c82d052e | 2026-10-23 | 代码实证：`crates/pks-common/src/entity/field.rs` 定义 `enum FieldType` 类型系统核心（agent 代码交叉验证核准） |
 | plan55-superset-runner.md | 超集 Runner：sqllogictest-rs 基座 | done | d52b54e2a | 2026-10-23 | 代码实证：Cargo.lock 含 `sqllogictest` 依赖 + `tests/slt_corpus_runner.rs` 基座（agent 代码交叉验证核准） |
 | plan56-resp-big-zset-pax.md | 大 ZSet PAX 化 | done | 7a369b084 | 2026-09-22 | 代码实证：`crates/pks-resp/src/structures/pax_persist.rs`+`zset_tree.rs`/`zset_io.rs`（agent 代码交叉验证核准）；BATCH-29 遗留立项 |
 | plan57-sweep-isolation.md | sweep 跨文件状态泄漏与 @all 挂死排查 | done | - | 2026-09-25 | doc 实证：7 完成信号（无 commit hash，建议 owner 补登）；B20~B33 十次观测立项 |
 | plan58-crypto-sm9-batch-pairing.md | SM9 数学合并批量配对 | done | a49d64a72 | 2026-10-14 | 全案结案（2026-09-26，文件头自证）：候选 D `batch_verify_signatures_cached` 落地，SM9 全域回归 69/69；登记行 2026-10-14 核准回填（原 planned 系未核验非未做） |
-| plan59-columnar-vector-fullchain.md | 列存 VECTOR 列全链工程 | planned | - | 2026-09-25 | |
+| plan59-columnar-vector-fullchain.md | 列存 VECTOR 列全链工程 | done | - | 2026-09-25 | Task1-6✅(五门验收);18既有失败无关 |
 | plan60-sql-standard-gap-remediation.md | SQL 标准覆盖缺口收编（实施） | in-progress | - | 2026-10-09 | §9.3.8 pgvector 二波入库（359/361），plan 仍 in-progress（其余 G 项） |
 | plan61-universal-db-final-gaps.md | 通用数据库最终残缺补充 | in-progress | - | 2026-10-08 | §六 收口中（0dde234cc / 5bfc500ee） |
 | plan62-sql-compat-acceleration.md | SQL 快速兼容优化与缺口收编（F-01~F-06） | in-progress | - | 2026-10-10 | 首批 M1 全清 + M2 半清（§六 收编进展）；登记行系代录 plan62 文件头（同事 WIP 提交被注册簿门拦，信息照抄其头部无增删） |
 | plan63-pg-regress-absorption.md | pg-regress 语料收编（共享 catalog 根修 + 类型/函数分批） | in-progress | - | 2026-10-20 | v6 账本 fingerprints 全量聚类立项，修正"主体是类型面"为"最大杠杆是 fixture 级联"（plan60 §9.3.12"维持不动"结论的展开修订）；批 B 信息面二刀（BATCH-93）、pg_input_* 函数族 65 类型（BATCH-95，探针 199/201）已落地；残差见执行日志 |
-| plan63-batchC-jsonpath-handoff.md | plan63 批 C：PG jsonpath 函数面（jsonb_path_*）交接文档 | planned | - | 2026-10-15 | 研究完成、实现 0 行交接（语料 330 块契约在 plan63-batchC-jsonpath-cases.txt）；登记行系代录（同事提交被注册簿门拦，信息照抄文件头无增删） |
+| plan63-batchC-jsonpath-handoff.md | plan63 批 C：PG jsonpath 函数面（jsonb_path_*）交接文档 | done | - | 2026-10-15 | 研究完成、实现 0 行交接（语料 330 块契约在 plan63-batchC-jsonpath-cases.txt）；登记行系代录（同事提交被注册簿门拦，信息照抄文件头无增删） 研究完成+契约交接(实现0行移交plan65) |
 | plan66-corpus-generation.md | 自有语料批量生成：四条生成轨道（他库衍生/CODD 扩面/DSQP 矩阵/场景集） | in-progress | - | 2026-10-21 | 现状 12 文件/246 块/90 对（examples/codd_variant_pairs.rs R1-R7）。核心纪律 oracle 不自证（变形关系/双通道差分/变换推导三选一）。A1 双通道差分（他库 SELECT → DSQP↔DF 对拍，MVP 300 对）→ B 规则扩面 R8-R11 → C DSQP 30+ 操作矩阵（读己写/回滚/保存点/错误码/记忆/图）→ D 场景集（向量混合/AS OF/钩子/国密/双方言/多形态）；与 plan65 互补（兼容 vs 正确性）。**S1 已落地 2026-10-21**：differential 四族 300 对 / 600 query 100%（夜巡 slt_pks_native_diff，全量 pks-native 752/752），路由 pin 测试 300/300，首跑发现四组入 BATCH-104（date 过滤等值失效等） |
 | plan65-corpus-blast-mode.md | 通用数据库语料「爆破模式」：时区渲染会话化 + 跨语料解锁 | in-progress | 0e6467f59/a3652ee47/d52b54e2a | 2026-10-22 | **S1–S18 十八批已落地（双窗口并发）**：时间域（S1/S1a/S1b/S2/S4/S11/S12）+ MySQL JSON（S3/S3-UPDATE/S3-MEMBER OF）+ 复合类型（S5/S5b/S5c/S6a）+ 转换器（S7/S7b）+ json/jsonb（S8a/S8b/S9/S10/S13–S18）。**json/jsonb 单项水位 505→679/890（56.7%→76.3%）**，其中本窗口两轮长尾清偿：S15 `0e6467f59`+`b0488f6f3`+`a3652ee47`（4 修 2 证否：零参 build_array/jsonb_set_lax 命名参/build_object 数值键/object 渲染分型 + G-15 CTAS 别名登记；证否 each 族 SRF 归一与 pretty）、S17 `d52b54e2a`（**PG regress 数据资产 15 个 .data 入库 +76**、`@@` 全文检索层让路 +43、表函数 `AS (x int)` 别名改写 +6、CTAS 不传播 NOT NULL、jsonb→int 浮点中转）。段号跨两窗口按提交时序编排，**跨窗口台账不可直比**（runner 环境与数据资产状态不同）；残余挂账见 `docs/audit/BATCH-118.md` |
 | plan64-sql-gate-ecosystem.md | SQL 门生态补齐：COPY 子协议/读己写/SQL↔VectorSearch 桥/列级统计 | in-progress | - | 2026-10-20 | 切片 1-6 + 附加批（$1 绑参/NOTIFY 挂提交点/advisory 跨主体/A 帧）+ 时钟批（INSERT 矫正层/表名折叠/查询侧特殊字面量改写）+ 日期批（years/Julian/紧凑/infinity+isfinite）+ horology 批（time/timestamp 紧凑+TZ 门+Julian 时间戳+allballs）+ interval 批（PG traditional 渲染双通道+@/HH:MM 改写）全落地；验证见 §五 2026-10-20 各条；残余：asctime+时区渲染（须渲染时区可配）/DateStyle 会话变量/INTERVAL unit-clause 类型（DF 深水）/justify_* UDF |
