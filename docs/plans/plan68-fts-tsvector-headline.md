@@ -98,9 +98,10 @@ PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
   数值等值类分组键 UDF（AST 手术面大）；
 - **json 型 byte-span 缺口 1**（json.slt:1555 build_array）：json 型 TypedString
   剥壳后与 text 在 UDF 标量接口不可区分，需改写层常量折叠手术，挂账；
-- **系统目录残量 1**：json.slt:1603 已转绿（pg_class 自身行），pg_stats
-  statement 转绿（regnamespace cast + pg_my_temp_schema 恒 NULL UDF）；
-  剩 pg_stats 邻近锚若需真实统计行等 ANALYZE 域；
+- **系统目录残量 2**：json.slt:297/1603/1092 已转绿（v9）；jsonb.slt:217
+  `to_jsonb(histogram_bounds)` 期望 2 行真实统计（PG 铁证 analyze rows 后
+  x:[1,2,3]/y:[txt…]）——需存储层行数据接入 catalog build（ANALYZE 域
+  架构挂账，pg_stats 空表拒绝谎数据）；
 - **whole-row/真表别名 1**：json.slt:288 `row_to_json(q,true) FROM rows q`
   （真表别名不在 derived 查表，需 schema 感知改写）；
 - **populate_recordset 关联展开 2**（json.slt:1459 / jsonb.slt:2038）：带 FROM +
@@ -108,8 +109,10 @@ PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
   LATERAL 化，但 DF 55 物理计划不支持相关列（`rewrite_lateral.rs` 头注释
   上游实证）——**上游依赖挂账**，等 DF 升级；
 - exec_err 2 = populate_recordset Analyzer 1 + Dot access 1；
-- 其余 mismatch：列型镜像 11（plan67 等解锁）+ test_json 负下标 1 +
-  build_object 1（pg_class 同族已解，残余为键序簇）+ 其它——独立锚定。
+- 其余 mismatch：列型镜像 11（plan67 等解锁）+ test_json 负下标 1
+  （json.slt:463，json 型**裸列** `->` 的 raw 分派缺失——left_is_json_typed
+  只认字面 cast，裸列型需 schema 感知改写（5 处手术且 route.rs 同事活跃
+  WIP），byte-span 同根挂账）+ 其它——独立锚定。
 
 ## 4. 版本行
 
