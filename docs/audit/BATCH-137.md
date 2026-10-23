@@ -43,8 +43,11 @@ verify_password 用）+ `api_key`（SM3(同明文)，pgwire 面 verify_api_key �
 ## 四、验证与边界
 
 - `batch137_registry_auth_tests` 2/2：api_key 回退不回归 / 静态表 miss 文案。
-- e2e（SQL CREATE USER → pgwire 登录）：受同事 vector_meta 窗口阻塞（route.rs
-  同文件交叠，`git apply --cached` 分块暂存我的 hunk 提交），窗口落定后补跑
+- e2e（SQL CREATE USER → pgwire 登录）：受同事 route.rs WIP 窗口阻塞（同
+  文件交叠；其工作区未提交段含 vector_meta 调用而 executor 侧 sql-compat
+  组合下 fn 未门控——工作区态 2 错误恒定 30 分钟）。处置：`git apply
+  --cached` 分块暂存我的 hunk（delta 零污染实证：staged-vs-HEAD 差异行
+  不含任何 knn_predicate/vector_meta 引用）先行提交；窗口落定后补跑 e2e
   ——凭证写读路径两侧各自有单测锁定（写：persist 原语；读：verify_api_key）。
 - 边界：静态表（`users`）配置时优先于 registry（显式配置 > 隐式目录）；
   SCRAM+registry 用户拒；密码强度/轮转属 admin 面职责不变。
