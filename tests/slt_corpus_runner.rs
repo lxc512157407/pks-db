@@ -6711,6 +6711,14 @@ const VERIFIED_CORPUS_ERRORS: &[(&str, u32, &str)] = &[
     ("jsonb.slt", 3249, "转换器把 pretty 值内行按字典序重排（1,2,3 排到 ddd 后）+ 顶格行漏 +；引擎输出=PG 文档序"),
     ("jsonb.slt", 3268, "同上：值内行字典序重排（fold 后行数一致、内容序错位）"),
     ("jsonb.slt", 3291, "同上：值内行字典序重排"),
+    // plan68 跟簇（2026-10-23）：json[b]_array_elements_text 期望块被转换器
+    // 截断——NULL 元素行渲染为空行，转换器把空行当期望块结束，其后 3 行
+    // （{...}/false/stringy）与 NULL 行全丢。PG 原始铁证 expected/json.out
+    // 「(7 rows)」=引擎 got 7 行（1/true/[1,[2,3]]/NULL/{...}/false/stringy）。
+    ("json.slt", 971, "转换器把 NULL 空行当块结束截断期望（PG json.out 实锚 7 rows，slt 期望只 3 行）；引擎 7 行正确"),
+    ("json.slt", 978, "同上（q 别名形态同块）"),
+    ("jsonb.slt", 1556, "同上（jsonb 变体，json.out 同源 7 rows）"),
+    ("jsonb.slt", 1563, "同上（q 别名形态同块）"),
 ];
 
 /// 查 (file, line) 是否在认可清单，命中返回证据摘要。
