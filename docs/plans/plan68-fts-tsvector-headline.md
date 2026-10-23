@@ -64,25 +64,26 @@ PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
   首参 `::jsonb` 判定漏掉该形态（台账第三轮才抓出，前两轮探针没覆盖 english×jsonb
   组合——探针形态要贴语料全变体，不是"能跑就行"）。
 
-## 3. 残量归属（本 plan 外）
+## 3. 残量归属（本 plan 外，全部定性完毕）
 
 终版台账 890 = pass 857 + 认可 7 + mismatch 21 + exec_err 5：
-- 认可 7 = jsonb_pretty 3（语料转换器把值内行按字典序重排 + 顶格行漏 +，
-  引擎输出=PG 文档序无损）+ json[b]_array_elements_text 4（转换器把 NULL
-  空行当期望块结束截断，PG json.out 铁证 (7 rows)=引擎 got 7 行）；
-- exec_err 5 = `No field named q` 2（json.slt:215/:261 whole-row 引用簇 +
-  :288，PG 表别名行变量语义，需 plan 期拦截非文本层）+ pg_stats 表缺失 1 +
-  populate_recordset Analyzer 1 + 关联子查询聚合限制 1；
-- mismatch 21：
-  - **分组键归一缺失 3**（jsonb.slt:2616/:2624/:2635，count(distinct j)=895
-    vs PG 894）——1007 `{"age":25}` 与 1008 `{"age":25.0}` 在 PG numeric
-    等值（distinct 一组）但引擎 DISTINCT/GROUP BY 按 Utf8 原文分组分两组。
-    比较器路径（@>/==）已数值归一（`@> '{"age":25.0}'` count=2 pass 实证）；
-    真修需 df_jsonop 对 Distinct/GroupBy 的 jsonb 列包数值等值类分组键 UDF
-    （渲染+嵌套 Number 标度折叠），AST 手术面大，**架构挂账**不硬做——
-    注意**不可入认可清单**：PG 894 是正确行为，此为真实引擎语义差距；
-  - 列型镜像 11（plan67 等解锁）+ populate_recordset 2 + build_array/object 3
-    + json_agg 2 = 18，各自独立锚定。
+- 认可 7 = jsonb_pretty 3（转换器字典序重排值内行 + 顶格行漏 +）+
+  json[b]_array_elements_text 4（转换器把 NULL 空行当块结束截断；
+  PG json.out 铁证 (7 rows)=引擎 got 7 行）；
+- **真实语义差距 3（架构挂账，不可认可）**：count(distinct j)/GROUP BY j
+  895 vs PG 894——1007 `{"age":25}` / 1008 `{"age":25.0}` PG numeric 等值
+  但引擎 DISTINCT 按 Utf8 原文分组。比较器路径（@>/==）已数值归一；
+  真修需 Distinct/GroupBy jsonb 列包数值等值类分组键 UDF（AST 手术面大）；
+- **json 型 byte-span 缺口 1**（json.slt:1555 build_array）：json 型 TypedString
+  剥壳后与 text 在 UDF 标量接口不可区分（'123'::text→["123"] vs '123'::json→[123]），
+  全字面量形态需改写层常量折叠手术，挂账；
+- **系统目录缺失 2**（json.slt:1603 / jsonb.slt:1092）：`pg_class where
+  relname='pg_class'` 空结果→标量子查询 f=null（pg_stats 表缺失 exec_err 同族，
+  pg_catalog 域挂账）；
+- **whole-row 引用 3**（json.slt:215/:261/:288）：`q` 表别名行变量喂
+  array_agg/row_to_json，需 plan 期拦截非文本层，挂账；
+- 其余 mismatch：列型镜像 11（plan67 等解锁）+ populate_recordset 2 +
+  json_agg 2 + test_json 负下标 1 + build_object 1（pg_class 同族）——独立锚定。
 
 ## 4. 版本行
 
@@ -94,3 +95,6 @@ v3（2026-10-23 深夜）：跟簇三连收口（857+3=96.6%）——runner 续�
 v4（2026-10-24 凌晨）：array_elements_text 4 条认可（`734091eac`，PG json.out
 7 rows 铁证）→ 857+7=97.1%；count(distinct) 3 条定性为分组键归一缺失架构挂账
 （不可认可：真实语义差距）。
+v5（2026-10-24）：残量**全部定性完毕**——byte-span 1（UDF 接口结构性）、系统目录 2
+（pg_class/pg_stats 族）、whole-row 3、分组键归一 3、其余独立锚定；json/jsonb 两文件
+从 plan65 起点 505 条到 **857 pass + 7 认可 = 97.1%**，可动簇清偿完成，剩全挂账。
