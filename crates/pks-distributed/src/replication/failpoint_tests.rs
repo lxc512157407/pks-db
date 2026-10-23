@@ -161,25 +161,44 @@ fn make_entry(index: u64, term: u64) -> RaftLogEntry {
 /// 注入点 1：follower_apply_entries——100% 注入下 Apply 必拒绝
 #[test]
 fn failpoint_follower_apply_rejects() {
+    // FIX 2026-10-22（chronic-red 立案修复）：P0-D1（bc1acc81c，09-29）把 apply 从
+    // "收到即 apply"（apply_entries_on_follower）延迟到 "commit 推进后补 apply"
+    // （apply_committed_on_follower，仅 commit_advanced 时调用）。本测试的请求
+    // leader_commit=0 永不推进 commit → failpoint 注入点根本不执行 → 注入后仍
+    // success=true，自 10-01 起连红（夜巡 26/27 常态）。测试意图（failpoint 注入
+    // apply 必拒绝）在 P0-D1 语义下依然合法，修场景：baseline 推进 commit 到 1
+    // （entry#1 真正 apply），注入阶段再发 entry#2 + leader_commit=2 制造第二次
+    // commit 推进 → apply_pending_upto 处理 index2（> last_applied=1）→ failpoint
+    // 触发 → apply 失败拒绝本消息。
     let coord = make_coordinator();
-    let req = AppendEntriesRequest {
+    let baseline_req = AppendEntriesRequest {
         shard_id: 0,
         term: 1,
         leader_id: NodeId::new(2),
         prev_log_index: 0,
         prev_log_term: 0,
         entries: vec![make_entry(1, 1)],
-        leader_commit: 0,
+        leader_commit: 1,
         leader_hlc_ts: 0,
     };
 
-    // 基线：无注入时 apply 成功（success=true）
-    let baseline = coord.handle_append_entries(req.clone());
+    // 基线：无注入时 entry#1 落日志且 commit 推进到 1，apply 成功（success=true）
+    let baseline = coord.handle_append_entries(baseline_req);
     assert!(baseline.success, "baseline without injection must succeed");
 
-    // 注入：apply 整批拒绝
+    // 注入：apply 整批拒绝——entry#2 + leader_commit=2 推进 commit 触发 apply
+    let injected_req = AppendEntriesRequest {
+        shard_id: 0,
+        term: 1,
+        leader_id: NodeId::new(2),
+        prev_log_index: 1,
+        prev_log_term: 1,
+        entries: vec![make_entry(2, 1)],
+        leader_commit: 2,
+        leader_hlc_ts: 0,
+    };
     fail::cfg("follower_apply_entries", "return").unwrap();
-    let resp = coord.handle_append_entries(req);
+    let resp = coord.handle_append_entries(injected_req);
     fail::cfg("follower_apply_entries", "off").unwrap();
 
     assert!(!resp.success, "injected apply must be rejected");

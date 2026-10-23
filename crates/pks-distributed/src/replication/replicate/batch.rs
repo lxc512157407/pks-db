@@ -249,7 +249,69 @@ impl ReplicationCoordinator {
         // 追认的前缀，保证状态机无空洞。
         self.apply_pending_upto()?;
 
+        // FIX 2026-10-22（two_node_network 慢性红根修）：commit 推进后同步补一轮
+        // commit 广播。缺口链：发批时 AppendEntries 帧的 leader_commit 取的是发批前
+        // 的 commit_index（peers.rs:46，彼时本批尚未判定）→ Follower 收到条目落
+        // pending 但不 apply；本批判定成功后 advance_commit_index_multi 只推进本地，
+        // 无任何广播 → Follower 的 pending 要等"下一笔写"或后台心跳线程才消化。
+        // 无后台线程的环境（two_node_network_tests 直连 gRPC、嵌入库用法）里 Follower
+        // 状态机永远落后一步（N2 count=0 实锤，10 月 12 跑 10 红）。标准 Raft（etcd）
+        // 在 commit 推进后立即广播心跳——此处同步补一轮空 AppendEntries（纯 commit
+        // 通知，无日志条目），fire-and-forget：广播失败不影响已判定的提交（安全性由
+        // 多数派持久化保证，心跳线程后续轮次兜底重试）。
+        self.broadcast_commit_advance();
+
         Ok(raft_entries.iter().map(|e| (e.term, e.index)).collect())
+    }
+
+    /// commit 推进后的同步广播：向所有 Follower 发空 AppendEntries 携带最新
+    /// leader_commit，触发其 apply_pending_upto 消化 pending 队列。
+    ///
+    /// 语义约束：仅通知不重试——失败场景由后台心跳线程/下一笔写自然兜底；
+    /// 单节点（无 peers）零开销直接返回。空帧不发 prev 检查（entries 为空时
+    /// Follower 走 heartbeat 分支，prev_log_index 传 commit 位点即可被接受）。
+    fn broadcast_commit_advance(&self) {
+        use crate::distributed::transport::AppendEntriesRequest;
+
+        let peers: Vec<NodeId> = {
+            let inner = self.inner.lock();
+            inner.match_index.keys().copied().collect()
+        };
+        if peers.is_empty() {
+            return;
+        }
+        let (term, leader_commit) = {
+            let inner = self.inner.lock();
+            (inner.current_term, inner.commit_index)
+        };
+        let request = AppendEntriesRequest {
+            shard_id: self.shard_id.0,
+            term,
+            leader_id: self.config.read().local_id,
+            // 空帧心跳语义：prev 位点取最后已提交条目（无 log_store 纯内存时退 0）
+            prev_log_index: leader_commit,
+            prev_log_term: if let Some(ref store) = self.log_store {
+                store.lock().term_for_index(leader_commit).unwrap_or(term)
+            } else {
+                term
+            },
+            entries: Vec::new(),
+            leader_commit,
+            leader_hlc_ts: self.hlc.now().encode(),
+        };
+        for peer in peers {
+            // transport 具体错误只记日志：commit 已判定，广播属通知性质；
+            // 不走 replicate_to_single_peer（其 next_index 回退重试语义是给
+            // 日志条目用的，通知空帧重试只会放大故障面，心跳线程自然兜底）。
+            let result = self.transport.append_entries(peer, request.clone());
+            if let Err(e) = result {
+                tracing::debug!(
+                    error = %e,
+                    peer = %peer,
+                    "commit-advance broadcast to peer failed (heartbeat will retry)"
+                );
+            }
+        }
     }
 
     /// CR-2026-09-06-E5：Leader 侧应用批内的成员变更条目到本地 config。
