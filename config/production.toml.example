@@ -290,3 +290,10 @@ retention = 8
 # export PKS_SECURITY_TLS_KEY="/etc/pks/tls/key.pem"
 # export PKS_EMBED_OPENAI_API_KEY="sk-xxx"
 # export PKS_MAX_CONNECTIONS="10000"
+
+[storage.auto_ttl]
+# BATCH-128：带 TTL 列的表持续写入时建议开启——过期 key 若滞留热区，
+# 热区水位上涨会挤占行存缓冲（A5 纪律）；开启后每轮把过期 key 旋转到冷区
+# （数据不删，只挪层）。纯聚合/无 TTL 场景保持 false（省一个常驻线程）。
+enabled = true
+interval_secs = 600

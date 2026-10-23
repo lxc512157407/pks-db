@@ -192,16 +192,33 @@ impl PaxBackend {
     /// 避免 backend 被释放后线程还在持有强引用。
     ///
     /// 线程模型：std::thread + sleep（与 heartbeat/election 一致，不在 tokio 里跑）。
-    pub fn start_ttl_scanner(self: &Arc<Self>, interval: std::time::Duration) {
-        let weak = Arc::downgrade(self);
+    ///
+    /// **BATCH-128 签名对齐（2026-10-23，装配层可达）**：原 `self: &Arc<Self>` 签名
+    /// 在 crate 外不可调（装配层手里只有 `Arc<dyn StorageBackend>` trait 弧）——
+    /// 抄 `start_pk_compactor`/`start_cold_gc` 同款：`&self` + storage 弧参数 +
+    /// 线程内 upgrade→downcast。原 `self: &Arc<Self>` 语义（upgrade `self` 自身）
+    /// 由调用方传 `Arc::clone` 等价承载；crate 内直调点（mod_tests）随签名更新。
+    pub fn start_ttl_scanner(
+        &self,
+        storage: Arc<dyn pks_common::storage_backend::StorageBackend>,
+        interval: std::time::Duration,
+    ) {
+        let weak = Arc::downgrade(&storage);
         let spawned = std::thread::Builder::new()
             .name("pks-ttl-scanner".into())
             .spawn(move || {
                 loop {
                     std::thread::sleep(interval);
 
-                    let Some(backend) = weak.upgrade() else {
+                    let Some(holder) = weak.upgrade() else {
                         tracing::debug!("PaxBackend released, TTL scanner thread exiting");
+                        return;
+                    };
+                    let Some(backend) = holder
+                        .as_any()
+                        .downcast_ref::<crate::pax_backend::PaxBackend>()
+                    else {
+                        tracing::debug!("TTL scanner: storage is not PaxBackend, exiting");
                         return;
                     };
 

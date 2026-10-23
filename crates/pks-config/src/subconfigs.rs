@@ -264,6 +264,10 @@ pub struct StorageConfig {
     /// 冷区块 PK 压实调度器。默认**关**——builder 装配时读本段，
     /// 开启才起后台 compactor 线程（`PaxBackend::start_pk_compactor`）。
     pub auto_compaction: AutoCompactionConfig,
+    /// `[storage.auto_ttl]` 段（BATCH-128 装配，2026-10-23）：
+    /// 热区 TTL 过期 key 冷区收敛调度器。默认**关**——builder 装配时读本段，
+    /// 开启才起后台 scanner 线程（`PaxBackend::start_ttl_scanner`）。
+    pub auto_ttl: AutoTtlConfig,
 }
 
 /// 冷区块 PK 压实调度配置（`[storage.auto_compaction]`，plan61 P0.3 装配缺口补线）。
@@ -291,6 +295,32 @@ impl Default for AutoCompactionConfig {
             enabled: false,
             interval_secs: 300,
             overlap_threshold: 0.1,
+        }
+    }
+}
+
+/// 热区 TTL 冷区收敛调度配置（`[storage.auto_ttl]`，BATCH-128 装配缺口补线）。
+///
+/// 语义边界（诚实登记，区别于 RESP 层过期删行）：`start_ttl_scanner` 的行为是
+/// 把热区里 TTL 已过期的 key **旋转到冷区**（`rotate_hot_to_cold`，数据不删）——
+/// 治理的是「过期 key 滞留热区占水位」（A5 热区水位纪律），不是过期删行。
+/// RESP 协议面的 TTL 过期**删行**由 `pks-resp` 自己的惰性 + 主动 sweeper 承担
+/// （`commands_ext/dispatch.rs sweep_expired` + serve ticker），与本调度器独立。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AutoTtlConfig {
+    /// 是否启用后台 TTL 扫描（默认 false——默认值不动产品行为，opt-in）
+    pub enabled: bool,
+    /// 扫描轮间隔秒（默认 600 = 10min；冷区收敛时效要求低，rotate 是
+    /// O(N) 表级操作与前台写抢锁，勿过频）
+    pub interval_secs: u64,
+}
+
+impl Default for AutoTtlConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_secs: 600,
         }
     }
 }
@@ -525,6 +555,25 @@ mod coverage_tests {
         assert_eq!(on, back, "TOML 往返恒等");
         // serde(default)：空段 ⇒ 全默认（缺字段不炸）
         let empty: AutoCompactionConfig = toml::from_str("").expect("empty section");
+        assert!(!empty.enabled, "空段 = 默认关");
+    }
+
+    #[test]
+    fn auto_ttl_defaults_anchor_and_toml_roundtrip() {
+        // BATCH-128：默认关（opt-in 才起后台线程，默认零行为变更）
+        let d = AutoTtlConfig::default();
+        assert!(!d.enabled, "auto_ttl 默认关");
+        assert!(d.interval_secs > 0, "间隔非零（max(1) 兜底前锚）");
+        // TOML 往返：显式开启的配置可序列化回来（builder 读 pks.toml 的路径）
+        let on = AutoTtlConfig {
+            enabled: true,
+            interval_secs: 60,
+        };
+        let toml_str = toml::to_string(&on).expect("serialize");
+        let back: AutoTtlConfig = toml::from_str(&toml_str).expect("deserialize");
+        assert_eq!(on, back, "TOML 往返恒等");
+        // serde(default)：空段 ⇒ 全默认（缺字段不炸）
+        let empty: AutoTtlConfig = toml::from_str("").expect("empty section");
         assert!(!empty.enabled, "空段 = 默认关");
     }
 

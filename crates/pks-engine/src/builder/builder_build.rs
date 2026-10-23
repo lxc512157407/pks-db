@@ -258,6 +258,10 @@ impl PksDbBuilder {
         // 之后：首轮扫描须看得见恢复注册的表。downcast 非 PaxBackend
         // （bitcask 引擎/RemoteShard）⇒ 跳过（冷区块概念仅 PAX 有）。
         Self::start_auto_compaction_if_enabled(&db);
+        // BATCH-128 装配：`[storage].auto_ttl` 开 ⇒ build 末起热区 TTL 冷区收敛
+        // 后台线程（语义 = 过期 key 旋转冷区，非删行；见 AutoTtlConfig 文档）。
+        // 同样只对持久实例有意义、默认关零行为变更。
+        Self::start_auto_ttl_if_enabled(&db);
         // plan61 §三.2 装配：`[backup].auto_backup_enabled` 开 ⇒ build 末起
         // 定时备份线程（只持久实例有意义——内存实例备份无意义）。放 recover
         // 之后：首轮备份须含恢复的数据。
@@ -293,6 +297,33 @@ impl PksDbBuilder {
             interval_secs = section.interval_secs,
             overlap_threshold = section.overlap_threshold,
             "auto PK-compaction scheduler started ([storage].auto_compaction)"
+        );
+    }
+
+    /// BATCH-128：按 `[storage].auto_ttl` 装配热区 TTL 冷区收敛调度器。
+    ///
+    /// 同 start_auto_compaction_if_enabled 纪律：读 config_holder 当前生效配置，
+    /// **默认关 ⇒ 零行为变更**；非 PaxBackend 跳过；线程 Weak upgrade，
+    /// db 释放后自动退出。
+    fn start_auto_ttl_if_enabled(db: &PksDb) {
+        let cfg = db.config_holder.load();
+        let section = &cfg.storage.auto_ttl;
+        if !section.enabled {
+            return;
+        }
+        let Some(pax) = db
+            .storage
+            .as_any()
+            .downcast_ref::<crate::storage::pax_backend::PaxBackend>()
+        else {
+            tracing::debug!("auto_ttl enabled but engine is not PaxBackend; skipping");
+            return;
+        };
+        let interval = std::time::Duration::from_secs(section.interval_secs.max(1));
+        pax.start_ttl_scanner(Arc::clone(&db.storage), interval);
+        tracing::info!(
+            interval_secs = section.interval_secs,
+            "auto TTL-rotate scheduler started ([storage].auto_ttl)"
         );
     }
 

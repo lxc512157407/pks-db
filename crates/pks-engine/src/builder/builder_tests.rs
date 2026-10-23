@@ -70,6 +70,33 @@ fn auto_compaction_enabled_build_smoke() {
     drop(db);
 }
 
+/// BATCH-128 装配：auto_ttl 默认关 ⇒ build 成功零后台（冒烟，同
+/// auto_compaction_disabled 契约）。
+#[test]
+fn auto_ttl_disabled_by_default_builds_clean() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = PksDbBuilder::persistent(dir.path())
+        .build()
+        .expect("默认配置 build 应成功");
+    drop(db);
+}
+
+/// BATCH-128 装配：auto_ttl enabled=true 的持久实例 build 成功（装配函数真跑通：
+/// config_holder → downcast PaxBackend → start_ttl_scanner 不 panic）。rotate
+/// 收敛行为由 storage 侧 ttl_scanner 测试覆盖，此处只锁装配面契约。
+#[test]
+fn auto_ttl_enabled_build_smoke() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut cfg = crate::config::PksConfig::default();
+    cfg.storage.auto_ttl.enabled = true;
+    cfg.storage.auto_ttl.interval_secs = 3600; // 不在本测试窗口内触发
+    let db = PksDbBuilder::persistent(dir.path())
+        .with_pks_config(cfg)
+        .build()
+        .expect("auto_ttl enabled build 应成功");
+    drop(db);
+}
+
 /// plan61 §三.2 装配：`[backup]` 默认关 ⇒ build 成功零后台（冒烟，同
 /// auto_compaction_disabled 契约——备份线程默认不启）。
 #[test]

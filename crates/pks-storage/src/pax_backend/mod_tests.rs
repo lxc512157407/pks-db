@@ -210,7 +210,9 @@ mod mod_tests {
         // weak 退出），不触发改动性扫描（TTL 淘汰时序属集成域，不在此断言）
         // count 为列存口径（不含未旋转热区行——见缺陷登记 #7），数据可见性用 scan 验证
         let c0 = b.scan("ttl_t").unwrap().len();
-        b.start_ttl_scanner(std::time::Duration::from_secs(3600));
+        // BATCH-128 签名对齐：&self + trait 弧（原 self:&Arc<Self>）
+        let arc: std::sync::Arc<dyn pks_common::storage_backend::StorageBackend> = b.clone();
+        b.start_ttl_scanner(arc, std::time::Duration::from_secs(3600));
         std::thread::sleep(std::time::Duration::from_millis(50));
         let c1 = b.scan("ttl_t").unwrap().len();
         assert_eq!((c0, c1), (1, 1), "未到扫描间隔数据不动（scan 口径）");

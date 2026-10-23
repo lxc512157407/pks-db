@@ -230,3 +230,14 @@ batch_size = 32
 # PKS_CACHE_MAX_SIZE_MB=2048
 # PKS_SECURITY_TLS_ENABLED=true
 # PKS_EMBED_OPENAI_API_KEY="sk-xxx"
+
+[storage.auto_ttl]
+# BATCH-128：启用后台热区 TTL 冷区收敛调度器（默认 false——opt-in 才起线程，
+# 零行为变更）。语义边界：把热区里 TTL 已过期的 key 旋转到冷区（数据不删），
+# 治理「过期 key 滞留热区占水位」；RESP 协议面的过期删行由 pks-resp 自己的
+# 惰性+主动 sweeper 承担，与本开关独立。PAX 持久实例 + 大量带 TTL 的表才有收益。
+enabled = false
+
+# 扫描轮间隔（秒）。rotate 是 O(N) 表级操作与前台写抢锁，冷区收敛时效要求低，
+# 建议维持默认 600（10min）
+interval_secs = 600

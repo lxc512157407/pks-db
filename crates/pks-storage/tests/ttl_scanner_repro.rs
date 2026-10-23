@@ -31,7 +31,9 @@ fn ttl_scanner_concurrent_batches() {
     let b = Arc::new(PaxBackend::new());
     b.create_table(&acc_entity6()).unwrap();
     // 线上 server 形态：启动 TTL 扫描（短 interval 压缩竞态窗口出现概率）
-    b.start_ttl_scanner(Duration::from_millis(50));
+    // BATCH-128 签名对齐：&self + trait 弧（原 self:&Arc<Self>）
+    let arc: std::sync::Arc<dyn pks_common::storage_backend::StorageBackend> = b.clone();
+    b.start_ttl_scanner(arc, Duration::from_millis(50));
     let field_names: Vec<String> = acc_entity6().fields.iter().map(|f| f.name.clone()).collect();
 
     for batch in 0..10 {

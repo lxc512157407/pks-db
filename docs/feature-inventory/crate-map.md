@@ -160,6 +160,7 @@
 | `crates/pks-sql-compat/src/functions.rs` + 函数族模块 | SQL 函数扩展主模块（类型系统配套函数面入口） |
 | `crates/pks-sql-compat/src/math_functions/` / `date_functions/` / `decimal_functions.rs` / `jsonb_functions.rs` / `array_enum_uuid_functions.rs` / `spatial_functions.rs` / `vector_sql_functions.rs` | 兼容函数族（数学/日期/Decimal/JSONB/数组枚举 UUID/空间/向量） |
 | `crates/pks-sql-compat/src/jsonpath_functions.rs` | PG jsonpath 求值器 + `jsonb_path_*` 五函数（plan63 批 C，2026-10-16；Dec 精确十进制/JVal 求值域/词法解析器/求值器/PG jsonb 文本渲染器非门控 + UDF 桥门控；代录同事 WIP——crate-map 门拦提交时按模块 //! 头注释补行） |
+| `crates/pks-sql-compat/src/tsvector_functions.rs` | PG 全文检索 tsvector 求值族（plan68 第一批）：`to_tsvector([config,] text\|json\|jsonb)` / `json_to_tsvector` / `jsonb_to_tsvector`；tsvector 按文本承载（PG `'lexeme':pos` 形态），不做倒排/通用词典框架，只实现语料覆盖的 simple/english 两词典；分词器+词典+JSON 遍历计价器非门控 + UDF 桥门控（代录同事 plan68 WIP——crate-map 门拦提交时按模块 //! 头注释补行，同 jsonpath 行惯例） |
 | `crates/pks-sql-compat/src/json_value_render.rs` | ScalarValue → PG JSON 文本渲染（plan65 S14：json 紧凑 / jsonb 空格双口径、List/Struct 递归、json 保原文、NaN/±Infinity 带引号；供 json_agg 翻译层与 row_to_json 命名对象共用） |
 | `crates/pks-sql-compat/src/json_populate_render.rs` | populate_record 列值 PG 类型化渲染（plan65 S16：int[] 族 JSON→PG 数组文本、json/jsonb/text/数值/布尔分型、全空嵌套收缩、PG 数组文本再解析；`__pks_cols2` 带型提示编解码） |
 | `crates/pks-sql-compat/src/math_functions/pg_input_functions.rs` | PG 输入校验函数族 `pg_input_is_valid` / `pg_input_error_info`（BATCH-95：65 类型分派校验器 + 标量 UDF + 4 列 SRF；PG 文案逐字对齐，199 条语料钉住单测；reg*/aclitem 名称解析诚实降级） |
