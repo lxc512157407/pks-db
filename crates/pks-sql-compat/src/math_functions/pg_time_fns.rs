@@ -276,19 +276,181 @@ fn out_ts(v: i64) -> ColumnarValue {
 
 use chrono::Datelike as _;
 
-#[cfg(test)]
+// plan69 项 B 运行时测试（语料 interval.slt:396-418 七条钉定 + 文本入参/错误路径）。
+// UDF 主体在 datafusion-integration feature 后，测试同理门控。
+#[cfg(all(test, feature = "datafusion-integration"))]
 mod tests {
-    // UDF 主体在 datafusion-integration feature 后；纯逻辑面由语料对拍覆盖
-    // （pinned 两条在 timestamptz.slt:1625-1638）。
+    use super::*;
+    use datafusion::arrow::datatypes::Field;
+    use std::sync::Arc;
+
+    const H: i64 = 3_600_000_000_000;
+    const MIN: i64 = 60 * 1_000_000_000;
+    const SEC: i64 = 1_000_000_000;
+
+    fn iv(months: i32, days: i32, nanos: i64) -> ScalarValue {
+        ScalarValue::IntervalMonthDayNano(Some(
+            datafusion::arrow::datatypes::IntervalMonthDayNano {
+                months,
+                days,
+                nanoseconds: nanos,
+            },
+        ))
+    }
+
+    fn ret_field() -> Arc<Field> {
+        Arc::new(Field::new(
+            "r",
+            DataType::Interval(IntervalUnit::MonthDayNano),
+            true,
+        ))
+    }
+
+    fn invoke(udf: &ScalarUDF, arg: ScalarValue) -> Result<ScalarValue> {
+        let out = udf.invoke_with_args(ScalarFunctionArgs {
+            args: vec![ColumnarValue::Scalar(arg)],
+            arg_fields: vec![Arc::new(Field::new(
+                "a",
+                DataType::Interval(IntervalUnit::MonthDayNano),
+                true,
+            ))],
+            number_rows: 1,
+            return_field: ret_field(),
+            config_options: Default::default(),
+        })?;
+        match out {
+            ColumnarValue::Scalar(s) => Ok(s),
+            other => panic!("expected scalar output, got {other:?}"),
+        }
+    }
+
+    // interval.slt:396——justify_hours 仅 24h→day，不动 days/months
+    #[test]
+    fn corpus_justify_hours_normal() {
+        let out = invoke(
+            &justify_hours_udf(),
+            iv(6, 3, 52 * H + 3 * MIN + 2 * SEC),
+        )
+        .unwrap();
+        assert_eq!(out, iv(6, 5, 4 * H + 3 * MIN + 2 * SEC));
+    }
+
+    // interval.slt:401——justify_days 再按 30 天/月 折 days→months
+    #[test]
+    fn corpus_justify_days_normal() {
+        let out = invoke(
+            &justify_days_udf(),
+            iv(6, 36, 5 * H + 4 * MIN + 3 * SEC),
+        )
+        .unwrap();
+        assert_eq!(out, iv(7, 6, 5 * H + 4 * MIN + 3 * SEC));
+    }
+
+    // interval.slt:406——PG 原样报错（旧实现静默 clamp 出 2147483647，已修）
+    #[test]
+    fn corpus_justify_hours_overflow_errors() {
+        let err = invoke(&justify_hours_udf(), iv(0, 2147483647, 24 * H)).unwrap_err();
+        assert!(
+            err.to_string().contains("out of range"),
+            "expected out-of-range error, got: {err}"
+        );
+    }
+
+    // interval.slt:409——months 折叠后超 i32 报错
+    #[test]
+    fn corpus_justify_days_overflow_errors() {
+        let err = invoke(&justify_days_udf(), iv(2147483647, 30, 0)).unwrap_err();
+        assert!(
+            err.to_string().contains("out of range"),
+            "expected out-of-range error, got: {err}"
+        );
+    }
+
+    // interval.slt:405——justify_interval 符号借位：1 month -1 hour → 29 days 23 hours
+    #[test]
+    fn corpus_justify_interval_sign_adjust() {
+        let out = invoke(&justify_interval_udf(), iv(1, 0, -H)).unwrap();
+        assert_eq!(out, iv(0, 29, 23 * H));
+    }
+
+    // interval.slt:412——2147483647 days 24 hrs → 5965232 years 4 mons 8 days。
+    // years 是渲染概念（months/12）；载体三元组 (71582788, 8, 0) 即 PG 存储态。
+    #[test]
+    fn corpus_justify_interval_overflow_folds_to_months() {
+        let out = invoke(&justify_interval_udf(), iv(0, 2147483647, 24 * H)).unwrap();
+        assert_eq!(out, iv(71582788, 8, 0));
+    }
+
+    // interval.slt:418——-2147483648 days -24 hrs → 5965232 years 4 mons 9 days ago
+    #[test]
+    fn corpus_justify_interval_negative_overflow() {
+        let out = invoke(&justify_interval_udf(), iv(0, -2147483648, -24 * H)).unwrap();
+        assert_eq!(out, iv(-71582788, -9, 0));
+    }
+
+    // 文本入参路径（parse_pg_interval_text）
+    #[test]
+    fn text_input_path() {
+        let out = invoke(
+            &justify_days_udf(),
+            ScalarValue::Utf8(Some("45 days".to_string())),
+        )
+        .unwrap();
+        assert_eq!(out, iv(1, 15, 0));
+        let out2 = invoke(
+            &justify_hours_udf(),
+            ScalarValue::Utf8(Some("36 hours".to_string())),
+        )
+        .unwrap();
+        assert_eq!(out2, iv(0, 1, 12 * H));
+    }
+
+    // 错误路径：参数量 / 类型 / 坏文本
+    #[test]
+    fn error_paths() {
+        let udf = justify_hours_udf();
+        let err = udf
+            .invoke_with_args(ScalarFunctionArgs {
+                args: vec![],
+                arg_fields: vec![],
+                number_rows: 0,
+                return_field: ret_field(),
+                config_options: Default::default(),
+            })
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("requires exactly 1"),
+            "got: {err}"
+        );
+        let err = invoke(&udf, ScalarValue::Int64(Some(1))).unwrap_err();
+        assert!(err.to_string().contains("must be interval"), "got: {err}");
+        let err = invoke(&udf, ScalarValue::Utf8(Some("not an interval".into())))
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("cannot parse interval"),
+            "got: {err}"
+        );
+    }
+
+    // 负数时间折叠的 C 截断对称性：-25h → -1 day -1 hour（PG 同款）
+    #[test]
+    fn normalize_negative_truncation() {
+        let (m, d, n) =
+            justify_normalize(&PgInterval { months: 0, days: 0, nanos: -25 * H }, 0).unwrap();
+        assert_eq!((m, d, n), (0, -1, -H));
+    }
 }
 
 // plan69 项 B：PG justify_* 区间归一化族（interval → interval）。
 // - justify_hours：仅把 24h 时间折叠进 days（hours<24），months 不动。
-// - justify_days / justify_interval：再额外把 days 按 30 天/月 折进 months
-//   （PG 语义：month = 30 days）。justify_interval 与 justify_days 在 30 天
-//   折算上等价（PG 文档口径）。
+// - justify_days：再按 30 天/月 折 days→months（PG 口径）。
+// - justify_interval：justify_days + **符号借位调整**（PG "additional sign
+//   adjustments"：混合符号字段沿 月→日(30)→时间(24h) 链借位成同号，
+//   如 `1 month -1 hour` → `29 days 23 hours`）——与 justify_days **不等价**。
+// - 归一化后 months/days 超 i32 载体上限 → 报错 "interval out of range"
+//   （PG 同款，语料 interval.slt statement error 实证；旧实现静默 clamp 已修）。
 // 入参接受 Arrow IntervalMonthDayNano 或文本（'1 day 2 hours'）；出参归一化
-// 后的 IntervalMonthDayNano。
+// 后的 IntervalMonthDayNano。语料七条实证见下方 tests（interval.slt:396-418）。
 #[cfg(feature = "datafusion-integration")]
 use pks_common::entity::extended_types::PgInterval;
 
@@ -384,7 +546,7 @@ impl ScalarUDFImpl for JustifyUdf {
                 )))
             }
         };
-        let (months, days, nanos) = justify_normalize(&iv, self.mode);
+        let (months, days, nanos) = justify_normalize(&iv, self.mode)?;
         let out = ScalarValue::IntervalMonthDayNano(Some(
             datafusion::arrow::datatypes::IntervalMonthDayNano {
                 months,
@@ -396,8 +558,20 @@ impl ScalarUDFImpl for JustifyUdf {
     }
 }
 
+/// 区间归一化（PG 口径，语料 `interval.slt:396-418` 七条实证）：
+/// - 所有模式：时间字段按 24h 折进 days（C 截断朝零，负数对称）。
+/// - mode>=1（justify_days/interval）：days 按 30 天/月 折进 months。
+/// - mode==2（justify_interval）：额外做**符号借位调整**（PG 文档
+///   "additional sign adjustments"）——混合符号字段沿 月→日(30)→时间(24h)
+///   链借位成同号，如 `1 month -1 hour` → `29 days 23 hours`
+///   （interval.slt:405 实证）。步骤 1 后 |nanos|<24h，每次借位一步即消除混合。
+/// - 归一化后 months/days 超 i32（Arrow IntervalMonthDayNano 载体上限）→
+///   **报错 "interval out of range"**（PG 同款报错；interval.slt:406/409
+///   `statement error` 实证）。旧实现静默 clamp 出错误值，已修——借位与
+///   days→months 折叠都发生在范围检查**之前**（justify_interval 的
+///   2147483648 days 折叠成 months 后仍在 i32 内，PG 正常返回）。
 #[cfg(feature = "datafusion-integration")]
-fn justify_normalize(iv: &PgInterval, mode: u8) -> (i32, i32, i64) {
+fn justify_normalize(iv: &PgInterval, mode: u8) -> Result<(i32, i32, i64)> {
     let mut months = iv.months as i64;
     let mut days = iv.days as i64;
     let mut nanos = iv.nanos as i64;
@@ -411,9 +585,33 @@ fn justify_normalize(iv: &PgInterval, mode: u8) -> (i32, i32, i64) {
         days -= extra_months * 30;
         months += extra_months;
     }
-    (
-        months.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-        days.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-        nanos,
-    )
+    // 3) justify_interval 专属：混合符号借位成同号
+    if mode >= 2 {
+        while months > 0 && nanos < 0 {
+            months -= 1;
+            days += 30 - 1;
+            nanos += NANOS_PER_DAY;
+        }
+        while months < 0 && nanos > 0 {
+            months += 1;
+            days -= 30 - 1;
+            nanos -= NANOS_PER_DAY;
+        }
+        while days > 0 && nanos < 0 {
+            days -= 1;
+            nanos += NANOS_PER_DAY;
+        }
+        while days < 0 && nanos > 0 {
+            days += 1;
+            nanos -= NANOS_PER_DAY;
+        }
+    }
+    // 4) 载体上限守卫：超 i32 报错（PG "interval out of range"）
+    if !(i32::MIN as i64..=i32::MAX as i64).contains(&months) {
+        return Err(DataFusionError::Execution("interval out of range".into()));
+    }
+    if !(i32::MIN as i64..=i32::MAX as i64).contains(&days) {
+        return Err(DataFusionError::Execution("interval out of range".into()));
+    }
+    Ok((months as i32, days as i32, nanos))
 }

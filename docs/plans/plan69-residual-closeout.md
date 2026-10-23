@@ -136,3 +136,22 @@ plan53 / 53§2.3 / 60 / 61 / 62 / 63 / 64 核心已 HEAD 实证落地，其过�
 - 入参接受 Arrow `IntervalMonthDayNano` 或文本，出参归一化 `IntervalMonthDayNano`。
 
 **验证**：`CARGO_TARGET_DIR=/f/datachain/pks-iso-target cargo check -p pks-datafusion --features sql-compat` → **Finished，仅既有 dead-code 警告，无错误**（确认同事 WIP 半自洽、A/B 叠加可编译）。提交方式：私有 index plumbing（hash-object 工作树现状），仅含本窗口 3 代码文件 + 本文档，零夹带其它同事文件。
+
+### 7.5 A/B 运行时坐实 + B 两处语义修正（2026-10-23 23:20）
+
+§7.4 的 B 仅 `cargo check` 通过；本轮按语料 `corpus/pg-regress-slt/interval.slt:396-418` 七条实证做运行时钉定，发现并修正两处语义偏差（均属"编译过但行为错"类，正是运行时验证的价值所在）：
+
+1. **溢出静默钳位 → 报错**：旧实现 months/days 超 i32 时 clamp 到边界（输出错误值）。PG 对 `justify_hours('2147483647 days 24 hrs')` / `justify_days('2147483647 months 30 days')` 原样报 `ERROR: interval out of range`（语料 `statement error` 实证）。修正：归一化后做 i32 范围检查，超限 → `Execution("interval out of range")`。**顺序要点**：范围检查在 days→months 折叠**之后**——`justify_interval('2147483647 days 24 hrs')` 折叠成 `71582788 mons + 8 days` 后仍在 i32 内，PG 正常返回（语料 query 实证），不能误报。
+2. **justify_interval 符号借位调整**：PG 文档口径 = justify_days + justify_hours + **"additional sign adjustments"**。混合符号字段沿 月→日(30)→时间(24h) 链借位成同号：`justify_interval('1 month -1 hour')` → `29 days 23 hours`（语料:405 实证）。旧实现无此步、输出 `1 month -1 hour`（错）。justify_interval 与 justify_days **不等价**（文件头注释已同步勘误）。
+
+**运行时验证（全绿）**：
+- 单测：`cargo test -p pks-sql-compat --features sql-compat --lib pg_time_fns` → **10 passed**——语料七条（4 query 值 + 2 overflow error + 符号借位 + 负向溢出折叠）+ 文本入参（`parse_pg_interval_text`）+ 错误路径（参数量/类型/坏文本）+ 负数 C 截断对称（`-25h` → `-1 day -1 hour`）。
+- e2e（新文件 `crates/pks-datafusion/tests/plan69_pg_catalog_views_tests.rs`）：六视图 `SELECT *` 恒 0 行 + `count(*)` 恒 0（诚实空表）；`(VALUES(1)) LEFT JOIN pg_indexes` 左行存活不炸（设计目的实证——pg_class 是用户表目录、空内存库恒 0 行，故左侧用 VALUES 保底）；justify_* 全链路冒烟（router 注册→interval 字面量解析→UDF 调用成功，overflow 用例端到端传播 `out of range` 错误而非静默值）。
+- 语料对拍（`SLT_FILES=interval.slt`，**ledger 数字为准**）：queries 124 = pass 53 + mismatch 13 + exec_err 58；stmts 194/181。
+  - **5 条 justify `statement error` 用例全过**——out-of-range 正确传播（旧实现会静默钳值成错误结果）。
+  - 7 条 justify query 全 mismatch，但**均为渲染层**：ledger 实证 `expected [@ 6 mons 5 days 4 hours 3 mins 2 secs] got [6 mons 5 days 04:03:02]`——三元组一致，差在 IntervalStyle 渲染；L415/L431 甚至只差转换器 `@ ` 标记前缀、值完全一致。
+  - **零回归**：同文件 11 条 result_mismatch 中另 4 条（L83/88 错误信息缺 SQLSTATE 后缀、L672 `interval '1.234' second` 小数秒截断、L846 普通 interval 字面量 verbose 风格）均为既有缺口、早于本次改动。
+- 全量回归：`cargo test -p pks-sql-compat --features sql-compat --lib` → **639 passed / 6 failed**；基线实证（临时还原本次改动重跑）同样 6 failed / 629 passed ⇒ 6 失败全在**同事未提交 WIP 区**（jsonb_functions/parser/translator/type_map，约 50 文件在途），本次改动零回归、+10 新测试全过。
+- **plan65 S1 缺口精确化**（本轮语料实证收敛，供 S1 直接取用）：interval 渲染需补三样——① verbose 时间格式 `4 hours 3 mins 2 secs`（现输出 `04:03:02`）；② 负区间 `ago` 后缀风格（现为 `-x -y -z` 减号形态）；③ `@ ` 转换器标记处理（L415/L431 值已对、只差标记，最快可摘）。L672 小数秒截断是独立既有渲染精度 bug，不属 justify。
+
+> 注：years 是**渲染概念**（PG postgres_verbose 把 months/12 显示为 years）；Arrow 载体三元组 `(71582788 mons, 8 days, 0)` 即 PG 存储态，渲染形态归 plan65 S1 IntervalStyle 轨。
