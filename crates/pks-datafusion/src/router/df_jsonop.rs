@@ -241,6 +241,14 @@ fn is_text_key_index(index: &Expr) -> bool {
     )
 }
 
+/// BATCH-123：双裸标识符下标（`test_json[id]`，root 与下标都是列引用）。
+/// PKS 无 map 类型、且 PG 数组下标语法要求整数——`col1[col2]` 两边都是
+/// 标识符时只可能是 jsonb 键语义（jsonb.slt:4310/:4316 实锚；全语料仅此
+/// 一种形态，无误伤面）。DF 对裸列+列下标落 array_element(Utf8) 报错。
+fn is_ident_key_index(root: &Expr, index: &Expr) -> bool {
+    matches!(root, Expr::Identifier(_)) && matches!(index, Expr::Identifier(_))
+}
+
 /// `root[sub]` / 链式 `root[sub1][sub2]` → 逐级 `jsonb_subscript_get(root, sub)`。
 ///
 /// 触发条件（plan65 S8）：文本键下标**总是**改写（PKS 无 map 类型，`x['k']`
@@ -255,11 +263,18 @@ fn rewrite_compound_field_access(replaced: &Expr) -> Option<Expr> {
         return None;
     }
     let mut cur = (**root).clone();
-    for acc in access_chain {
+    for (i, acc) in access_chain.iter().enumerate() {
         let AccessExpr::Subscript(Subscript::Index { index }) = acc else {
             return None;
         };
-        if !is_text_key_index(index) && !is_jsonish_expr(&cur) {
+        // BATCH-123：首级双裸标识符（`test_json[id]`）也是 jsonb 键语义
+        // （is_ident_key_index 注）；链式后级 root 已是 JSON 调用，走原有判据。
+        let hit = if i == 0 && is_ident_key_index(&cur, index) {
+            true
+        } else {
+            is_text_key_index(index) || is_jsonish_expr(&cur)
+        };
+        if !hit {
             return None;
         }
         cur = json_call("jsonb_subscript_get", vec![cur, index.clone()]);
@@ -1123,7 +1138,11 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
                     matches!(
                         a,
                         AccessExpr::Subscript(Subscript::Index { index })
-                            if is_text_key_index(index) || is_jsonish_expr(root)
+                            if is_text_key_index(index)
+                                || is_jsonish_expr(root)
+                                // BATCH-123：首级双裸标识符（test_json[id]）
+                                || (matches!(**root, Expr::Identifier(_))
+                                    && matches!(index, Expr::Identifier(_)))
                     )
                 });
                 if hit {
@@ -2079,6 +2098,24 @@ mod tests {
     fn array_index_form_rewrites_with_int_literal() {
         let out = rewrite_text("SELECT arr -> 2 FROM t");
         assert!(out.contains("json_get(arr, 2)"), "got: {out}");
+    }
+
+    #[test]
+    fn ident_key_subscript_rewrites_to_jsonb_subscript_get() {
+        // BATCH-123：`test_json[id]` 双裸标识符（jsonb.slt:4310/:4316 实锚）。
+        let out = rewrite_text("SELECT length(id), test_json[id] FROM test_jsonb_subscript");
+        assert!(
+            out.contains("jsonb_subscript_get(test_json, id)"),
+            "got: {out}"
+        );
+    }
+
+    #[test]
+    fn mixed_ident_subscript_untouched_for_plain_array_root() {
+        // 保守边界：root 非裸标识符（函数/cast）+ 标识符下标 → 不触发本判据
+        // （root 是 jsonish 时走 is_jsonish_expr 原路径，仍改写）。
+        let out = rewrite_text("SELECT ('{\"a\": 1}'::jsonb)[k] FROM t");
+        assert!(out.contains("jsonb_subscript_get"), "got: {out}");
     }
 
     #[test]

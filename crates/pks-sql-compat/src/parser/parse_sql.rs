@@ -60,6 +60,13 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     // 实锚）。窄化为纯投影 SELECT → `(select array_agg(__c) from (…) __pks_arrx(__c))`
     // （派生表列别名免静态列名解析）；含 FROM/WHERE/… 或多列时原样放过。
     let sql = super::rewrite_array_subquery::rewrite_array_subquery(&sql);
+    // ④-f4 `FROM repeat(<v>, <n>) <alias>` 行生成形态（BATCH-124）：PG 的
+    // SRF 行生成、DF 只认标量 repeat → FROM 位报 table function not found
+    // （jsonb.slt:4306 实锚，INSERT 断供级联下游断言）。转单列派生表
+    // `(SELECT repeat(<v>, 1) AS value FROM generate_series(1, <n>)) <alias>`
+    // ——别名标量折叠由 S14 的 df_aliasrow tf_aliases 无缝衔接。
+    // 窄化：仅 FROM 位置 + 后随别名 + 实参无嵌套括号；标量位 repeat 不触碰。
+    let sql = super::rewrite_from_repeat::rewrite_from_repeat(&sql);
     // ④ GENERATED ... AS IDENTITY (opts) 括号内选项顺序归一（BATCH-99）：
     // sqlparser 的 sequence 选项解析是单遍顺序匹配，`start with 7 increment
     // by 5` 因 START 在前报 "Expected: ), found: increment"——重排为解析器

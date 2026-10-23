@@ -335,4 +335,18 @@ mod tests {
         let sql = "select ('[1]'::jsonb)[0]";
         assert_eq!(rewrite_jsonb_subscript_assign(sql), sql);
     }
+
+    /// BATCH-123：`SET test_json[id] = v`（标识符下标，jsonb.slt:4313 实锚）
+    /// 与字面量下标同款承接——pks_jsonb_subscript_set_path 的键实参收文本，
+    /// 标识符列值运行时即文本。
+    #[test]
+    fn ident_key_assign_expanded() {
+        let out = rewrite_jsonb_subscript_assign(
+            "UPDATE test_jsonb_subscript SET test_json[id] = '\"baz\"'",
+        );
+        assert!(
+            out.contains("test_json = pks_jsonb_subscript_set_path(test_json, id, '\"baz\"')"),
+            "got {out}"
+        );
+    }
 }
