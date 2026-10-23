@@ -667,3 +667,23 @@ differential 复跑早于 S10 修复提交（03:27），独立撞出同一组缺
 因此 **`782/782`（六族差分）与 `diff_decimal 修复后转绿` 目前仍属"他窗口自述"，
 本窗口尚未二次坐实**。按"不碰同事 WIP"纪律不修 route.rs；待锁释放后补跑并回填
 本节（含 decimal/timestamp 的实际红数）。
+
+### S10 交叉验证回填（2026-10-23，第三窗口复坐实）
+
+上节阻断登记的两项待坐实，由本窗口在共享检出编译恢复后（route.rs KNN WIP
+03:51 自行补齐）完成。**七族全量复跑（912 query，当前 HEAD=57f4b9f8b，含
+2b967f22b 的 S9 前向修复）**：
+
+- **896/912 = 98.25%**；16 mismatch **全部**集中在 `diff_decimal.slt`
+  （BATCH-123 §二 bitcask DECIMAL 写读错位挂账缺陷，行号 131–244 ne 类，
+  与上节独立发现①互证）；**timestamp 族 0 红 0 err**（'2300'→'2199' 域
+  修正生效，上节独立发现④已清）；
+- **六族（除 decimal）782/782 = 100%**——上节标注"他窗口自述"的该数字
+  二次坐实成立；`diff_decimal 修复后转绿`仍未发生（依赖 §二 修复，预期内）；
+- 全量回归补强：`pks-common --lib` **828/828**、`pks-storage --lib`
+  **1376/1376**、`pks-executor --lib` **1114/1114**（Ne 语义全局变更的
+  三个改动 crate 全量零回归，超出上节 44/44+29/29 的过滤词口径）；
+- pg-regress 交叉对照：boolean.slt（HEAD 版，SLT_BOOL_STYLE=tf）65.5%
+  为**基线既有态**（18 mismatch 全部为 BOOLTBL 热区行渲染/IS TRUE 族
+  引擎缺口，非 Ne 语义回归——ne-flavored 两条同形于 BOOLTBL 缺口）；
+  工作树版本 28.8% 中间态系同事 plan65 重生成在途，非回归。
