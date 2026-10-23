@@ -66,14 +66,23 @@ PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
 
 ## 3. 残量归属（本 plan 外）
 
-终版台账 890 = pass 857 + 认可 3 + mismatch 25 + exec_err 5：
-- 认可 3 = jsonb_pretty（语料转换器把值内行按字典序重排 + 顶格行漏 +，
-  引擎输出=PG 文档序无损；`VERIFIED_CORPUS_ERRORS` 3249/3268/3291）；
+终版台账 890 = pass 857 + 认可 7 + mismatch 21 + exec_err 5：
+- 认可 7 = jsonb_pretty 3（语料转换器把值内行按字典序重排 + 顶格行漏 +，
+  引擎输出=PG 文档序无损）+ json[b]_array_elements_text 4（转换器把 NULL
+  空行当期望块结束截断，PG json.out 铁证 (7 rows)=引擎 got 7 行）；
 - exec_err 5 = `No field named q` 2（json.slt:215/:261 whole-row 引用簇 +
-  :288，PG 表别名行变量语义，需 plan 期拦截非文本层，挂账）+
-  pg_stats 表缺失 1 + populate_recordset Analyzer 1 + jsonb_each 聚合 1；
-- mismatch 25 = 列型镜像 11（plan67 等解锁）+ array_elements_text 4 +
-  build_array/object 3 + populate_recordset 2 + count(*) 语料 3 + 其它 2。
+  :288，PG 表别名行变量语义，需 plan 期拦截非文本层）+ pg_stats 表缺失 1 +
+  populate_recordset Analyzer 1 + 关联子查询聚合限制 1；
+- mismatch 21：
+  - **分组键归一缺失 3**（jsonb.slt:2616/:2624/:2635，count(distinct j)=895
+    vs PG 894）——1007 `{"age":25}` 与 1008 `{"age":25.0}` 在 PG numeric
+    等值（distinct 一组）但引擎 DISTINCT/GROUP BY 按 Utf8 原文分组分两组。
+    比较器路径（@>/==）已数值归一（`@> '{"age":25.0}'` count=2 pass 实证）；
+    真修需 df_jsonop 对 Distinct/GroupBy 的 jsonb 列包数值等值类分组键 UDF
+    （渲染+嵌套 Number 标度折叠），AST 手术面大，**架构挂账**不硬做——
+    注意**不可入认可清单**：PG 894 是正确行为，此为真实引擎语义差距；
+  - 列型镜像 11（plan67 等解锁）+ populate_recordset 2 + build_array/object 3
+    + json_agg 2 = 18，各自独立锚定。
 
 ## 4. 版本行
 
@@ -82,3 +91,6 @@ v2（2026-10-23 晚）：第二批收口（853/890=95.8%）+ 三轮迭代翻车�
 english×jsonb 二参形态漏判）+ 残量 5+29 逐簇归属。
 v3（2026-10-23 深夜）：跟簇三连收口（857+3=96.6%）——runner 续行折叠 + pretty
 语料损伤认可 + jsonb_set 两处 PG 语义修正；残量收敛到 5+25，全部锚定。
+v4（2026-10-24 凌晨）：array_elements_text 4 条认可（`734091eac`，PG json.out
+7 rows 铁证）→ 857+7=97.1%；count(distinct) 3 条定性为分组键归一缺失架构挂账
+（不可认可：真实语义差距）。
