@@ -77,11 +77,13 @@ fn json_family_data_type(dt: &sqlparser::ast::DataType) -> bool {
 /// `::jsonpath`/`::tsvector` 等 Custom 类型在 DF convert_data_type 炸
 /// "Unsupported SQL type"——373 条 pgregress 指纹面。JSON 文本即本引擎存储
 /// 终态，cast 剥除为恒等语义；jsonpath/tsvector 无存储映射，cast 后仍会被
-/// 函数面诚实拒绝（jsonpath 族维持拒绝面，仅消除类型炸点噪音）。
+/// 函数面诚实拒绝（jsonpath 族维持拒绝面，仅消除类型炸点噪音）。plan68
+/// 跟簇：regnamespace 入名单（`pg_my_temp_schema()::regnamespace::text`，
+/// json.slt:297 pg_stats 锚——剥 cast 消类型炸点，oid 引用文本承载）。
 fn is_json_family_cast(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
-        "json" | "jsonb" | "jsonpath" | "tsvector" | "tsquery"
+        "json" | "jsonb" | "jsonpath" | "tsvector" | "tsquery" | "regnamespace"
     )
 }
 

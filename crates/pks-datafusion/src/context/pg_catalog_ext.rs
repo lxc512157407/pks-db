@@ -44,6 +44,10 @@ pub(crate) const PG_CATALOG_TABLES: &[&str] = &[
     "pg_index",
     "pg_constraint",
     "pg_authid",
+    // plan68 跟簇：pg_stats（json.slt:301 statement 锚 `select attname,
+    // histogram_bounds from pg_stats where tablename='rows'`——诚实空表，
+    // 列名集满足下推谓词即可）。
+    "pg_stats",
     // 序列目录（plan65 序列批）：从 `PksDb.sequences` 现算，非空表。
     "pg_sequences",
     // ── 空表族（plan63 批 B 第二步，smoke 实证缺表清单）──
@@ -111,6 +115,47 @@ pub(crate) fn register_pg_catalog(
             tracing::warn!(table = name, error = %e, "pg_catalog table register failed");
         }
     }
+    // plan68 跟簇：临时 schema 函数族（json.slt:297 pg_stats 锚）。PKS 无
+    // 临时 schema 概念——诚实返回 NULL（NULL::regnamespace::text → 等值
+    // 必 false，与空 pg_stats 同效）。PG 签名无参——exact 固定 0 参
+    // （variadic_any 会撞 DF 零参不支持）。
+    ctx.register_udf(pg_temp_schema_fn("pg_my_temp_schema"));
+    ctx.register_udf(pg_temp_schema_fn("pg_temp_schema_by_oid"));
+}
+
+/// 临时 schema oid 函数（恒 NULL）：无参/单参两形态统一 variadic_any。
+fn pg_temp_schema_fn(name: &'static str) -> datafusion::logical_expr::ScalarUDF {
+    #[derive(Debug, PartialEq, Eq, Hash)]
+    struct TempSchemaFn {
+        name: &'static str,
+        sig: datafusion::logical_expr::Signature,
+    }
+    impl datafusion::logical_expr::ScalarUDFImpl for TempSchemaFn {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn signature(&self) -> &datafusion::logical_expr::Signature {
+            &self.sig
+        }
+        fn return_type(&self, _t: &[DataType]) -> datafusion::common::Result<DataType> {
+            Ok(DataType::Utf8)
+        }
+        fn invoke_with_args(
+            &self,
+            _args: datafusion::logical_expr::ScalarFunctionArgs,
+        ) -> datafusion::common::Result<datafusion::logical_expr::ColumnarValue> {
+            Ok(datafusion::logical_expr::ColumnarValue::Scalar(
+                datafusion::scalar::ScalarValue::Utf8(None),
+            ))
+        }
+    }
+    datafusion::logical_expr::ScalarUDF::new_from_impl(TempSchemaFn {
+        name,
+        sig: datafusion::logical_expr::Signature::exact(
+            Vec::<DataType>::new(),
+            datafusion::logical_expr::Volatility::Stable,
+        ),
+    })
 }
 
 fn utf8(v: Vec<String>) -> Arc<StringArray> {
@@ -484,6 +529,24 @@ fn build_table(
                 ],
             )?
         }
+        "pg_stats" => {
+            // plan68 跟簇：pg_stats（统计视图）。语料锚 json.slt:301 是
+            // statement ok（`where tablename='rows'`——PKS 无 ANALYZE 统计，
+            // 诚实 0 行；列名集满足谓词下推即可）。
+            let s = schema(&[
+                ("schemaname", DataType::Utf8),
+                ("tablename", DataType::Utf8),
+                ("attname", DataType::Utf8),
+                ("null_frac", DataType::Float64),
+                ("avg_width", DataType::Int64),
+                ("n_distinct", DataType::Float64),
+                ("most_common_vals", DataType::Utf8),
+                ("most_common_freqs", DataType::Utf8),
+                ("histogram_bounds", DataType::Utf8),
+                ("correlation", DataType::Float64),
+            ]);
+            empty_batch(s)?
+        }
         "pg_stat_slru" => {
             // sysviews.slt：count(*) > 0。PG 的 SLRU 名字集合（计数器归零——
             // 无对应内核结构，诚实零值）。
@@ -558,24 +621,51 @@ fn build_table(
                 ("relnatts", DataType::Int64),
                 ("relam", DataType::Utf8),
             ]);
+            // plan68 跟簇：系统目录自身行（PG 里 pg_class/pg_attribute 等都是
+            // relkind='r' 的真实行）——json.slt:1092/:1603 `relname='pg_class'`
+            // + `oid::regclass as name` 锚需要命中自身（regclass 渲染 = oid
+            // 文本即表名，type_map regclass=String 承载口径一致）。oid = 表名
+            // 字符串（既有 oid 占位口径）。
+            const CATALOG_SELF: &[&str] = &[
+                "pg_class",
+                "pg_attribute",
+                "pg_namespace",
+                "pg_type",
+                "pg_proc",
+                "pg_index",
+                "pg_constraint",
+                "pg_authid",
+            ];
+            let n_self = CATALOG_SELF.len();
             let n = entities.len();
-            let oids: Vec<String> = entities.iter().map(|(k, _)| k.clone()).collect();
+            let mut oids: Vec<String> = entities.iter().map(|(k, _)| k.clone()).collect();
             let mut has_idx = Vec::with_capacity(n);
             let mut natts = Vec::with_capacity(n);
             for (_, e) in &entities {
                 has_idx.push(!e.indexes.is_empty());
                 natts.push(e.fields.len() as i64);
             }
+            oids.extend(CATALOG_SELF.iter().map(|s| s.to_string()));
+            has_idx.extend(std::iter::repeat(false).take(n_self));
+            natts.extend(std::iter::repeat(0i64).take(n_self));
+            let relnamespace: Vec<String> = std::iter::repeat("public".to_string())
+                .take(n)
+                .chain(std::iter::repeat("pg_catalog".to_string()).take(n_self))
+                .collect();
+            let relkind: Vec<String> =
+                std::iter::repeat("r".to_string()).take(n + n_self).collect();
+            let relam: Vec<String> =
+                std::iter::repeat(String::new()).take(n + n_self).collect();
             RecordBatch::try_new(
                 s,
                 vec![
                     utf8(oids.clone()),
                     utf8(oids),
-                    utf8(vec!["public".to_string(); n]),
-                    utf8(vec!["r".to_string(); n]),
+                    utf8(relnamespace),
+                    utf8(relkind),
                     Arc::new(datafusion::arrow::array::BooleanArray::from(has_idx)),
                     Arc::new(Int64Array::from(natts)),
-                    utf8(vec![String::new(); n]), // relam
+                    utf8(relam),
                 ],
             )?
         }

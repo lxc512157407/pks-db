@@ -183,12 +183,17 @@ pub fn sql_data_type_to_field_type(
         // 值域由 int4 序列产生——I64 承载无损）；自增行为由 CREATE TABLE
         // 语句文本的 `serial` 词法回查落 auto_increment（route.rs 与
         // AUTO_INCREMENT 同款兜底），INSERT 缺省时由序列赋值。
+        // serial2/4/8 是 PG 的位宽别名（=smallserial/serial/bigserial，
+        // sequence.slt:136、alter_table.slt:2341 实证）。
         Dt::Custom(name, _)
             if {
                 let n = name.to_string();
                 n.eq_ignore_ascii_case("serial")
                     || n.eq_ignore_ascii_case("smallserial")
                     || n.eq_ignore_ascii_case("bigserial")
+                    || n.eq_ignore_ascii_case("serial2")
+                    || n.eq_ignore_ascii_case("serial4")
+                    || n.eq_ignore_ascii_case("serial8")
             } =>
         {
             FieldType::I64
@@ -231,6 +236,37 @@ pub fn sql_data_type_to_field_type(
         {
             FieldType::String
         }
+        // PG range/multirange 类型族（plan65 S18，2026-10-22）：rangetypes/
+        // multirangetypes 两文件建表根断点——NUMRANGE 等落 `_ => Err` →
+        // CREATE TABLE 失败 → 87 条 table not found 级联（v19 台账实测）。
+        // 存储语义同上族"文本同构"：区间/多区间的值形态即 PG 文本渲染
+        // （`[1.1,2.2)`、`empty`、`{[1,2],[5,6)}`），String 承载 DDL-插值-
+        // 查询全链；构造器/包含/相邻等运算语义由 UDF 层补（S18 同批）。
+        // 覆盖：标准六 range + 三 multirange + 语料自建 domain
+        // （float8range/textrange——test_setup 以 CREATE TYPE … AS RANGE
+        // 定义、转换器按 CREATE TYPE 跳过，列引用落 Custom 到这里）。
+        // test 类型名后缀（textrange1/2、bogus_float8range）同前缀判定。
+        Dt::Custom(name, _)
+            if {
+                let n = name.to_string().to_ascii_lowercase();
+                n.eq_ignore_ascii_case("numrange")
+                    || n.eq_ignore_ascii_case("int4range")
+                    || n.eq_ignore_ascii_case("int8range")
+                    || n.eq_ignore_ascii_case("tsrange")
+                    || n.eq_ignore_ascii_case("tstzrange")
+                    || n.eq_ignore_ascii_case("daterange")
+                    || n.eq_ignore_ascii_case("nummultirange")
+                    || n.eq_ignore_ascii_case("int4multirange")
+                    || n.eq_ignore_ascii_case("int8multirange")
+                    || n.eq_ignore_ascii_case("tsmultirange")
+                    || n.eq_ignore_ascii_case("tstzmultirange")
+                    || n.eq_ignore_ascii_case("datemultirange")
+                    || n.ends_with("range")
+                    || n.ends_with("multirange")
+            } =>
+        {
+            FieldType::String
+        }
         // 整数语义族：tid（行位置 (block,offset)）/xid/xid8（事务号）/pg_lsn
         // （WAL 位置，十六进制文本更常见但语义可比）/oid 家族扩展——v7 台账
         // 散量（各 <15 条），按 I64 承载行标识与事务号；pg_lsn 按 String
@@ -247,6 +283,10 @@ pub fn sql_data_type_to_field_type(
         }
         Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("pg_lsn") => FieldType::String,
         Dt::Custom(name, _) if name.to_string().eq_ignore_ascii_case("regclass") => FieldType::String,
+        // plan68 跟簇：regnamespace（`pg_my_temp_schema()::regnamespace::text`，
+        // json.slt:297 pg_stats 锚）——oid 引用类同 regclass，文本承载。
+        Dt::Custom(name, _)
+            if name.to_string().eq_ignore_ascii_case("regnamespace") => FieldType::String,
         // NCHAR/NCHAR VARYING/NVARCHAR（国家标准字符集，fk_datatypes.slt）——sqlparser
         // 无对应枚举走 Custom；语义=定长/变长字符串 → String（BATCH-19）
         Dt::Custom(name, _)
