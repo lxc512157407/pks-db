@@ -17,6 +17,8 @@ pub(crate) const TAG_LIST: u8 = 0x02;
 pub(crate) const TAG_SET: u8 = 0x03;
 pub(crate) const TAG_ZSET: u8 = 0x04;
 pub(crate) const TAG_TTL: u8 = 0x05;
+/// BATCH-138：Stream 结构 tag（plan70 Phase A）。
+pub(crate) const TAG_STREAM: u8 = 0x06;
 
 /// 内部键构造：TAG + user_key
 pub(crate) fn internal_key(tag: u8, key: &[u8]) -> Vec<u8> {
@@ -107,6 +109,8 @@ mod hash_io;
 mod io_registry;
 mod zset_io;
 mod key_ops;
+// BATCH-138：Stream 结构存取（plan70 Phase A）
+mod stream_io;
 
 pub(crate) use codec::*;
 pub(crate) use chunking::*;
@@ -114,6 +118,7 @@ pub(crate) use hash_io::*;
 pub(crate) use io_core::*;
 pub(crate) use io_registry::*;
 pub(crate) use key_ops::*;
+pub(crate) use stream_io::*;
 pub(crate) use pax_persist::*;
 pub(crate) use zset_io::*;
 pub(crate) use zset_tree::*;

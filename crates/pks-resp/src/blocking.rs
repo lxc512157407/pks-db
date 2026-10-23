@@ -46,6 +46,14 @@ pub(crate) fn list_notify_one(db: u8, key: &[u8]) {
     notifier(db, key).notify_one();
 }
 
+/// BATCH-138：流写侧通知——唤醒该 key 的**全部**等待读者（`notify_waiters`
+/// 不留 permit）。与 `list_notify_one` 的差别是消费语义：list 弹出即消失，
+/// 一个 permit 链式传递即可；stream 读后数据仍在，多个 XREAD BLOCK 读者
+/// 都应见到新 entry。虚假唤醒由等待方 re-check 兜底。
+pub(crate) fn key_notify_waiters(db: u8, key: &[u8]) {
+    notifier(db, key).notify_waiters();
+}
+
 /// 读侧等待：任一 key 有新写入时返回。虚假唤醒由调用方 re-check 兜底。
 ///
 /// 实现零新依赖（不引 futures::select_all）：每 key 一个短命监听任务 +

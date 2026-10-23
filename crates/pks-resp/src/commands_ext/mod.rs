@@ -234,8 +234,11 @@ mod scan_info;
 mod bitmap_cmds;
 // BATCH-130：HyperLogLog 命令族（PFADD/PFCOUNT/PFMERGE，稠密 16384×6bit）
 mod hll_cmds;
+// BATCH-138（plan70 Phase A）：Stream 命令面
+mod stream_cmds;
 
 pub(crate) use bitmap_cmds::*;
+pub(crate) use stream_cmds::*;
 pub(crate) use dispatch::*;
 pub(crate) use expire_cmds::*;
 pub(crate) use hash_cmds::*;

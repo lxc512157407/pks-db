@@ -6,7 +6,7 @@
 //! backend，plan42）暴露成 Redis 客户端能说的语言。RESP2 是文本行协议，
 //! 编解码手写（~200 行）优于引入协议 crate——协议面全部可控。
 //!
-//! # 命令面（plan43 A.1-A.20 基线 + BATCH-129~132 解锁，130 命令；差分对拍真 Redis 8.10.2）
+//! # 命令面（plan43 A.1-A.20 基线 + BATCH-129~132 解锁 + BATCH-138 Streams，137 命令；差分对拍真 Redis 8.10.2）
 //!
 //! 完整清单以 dispatch 表为准（commands_ext.rs `dispatch` + handlers.rs
 //! 原生分支，文档不逐条罗列防漂移）。分族概览：
@@ -43,8 +43,12 @@
 //!   MurmurHash64A 同 Redis；无稀疏编码）
 //! - ✅ 阻塞弹出：BLPOP/BRPOP（BATCH-131，Notify 等待注册表 + serve 异步拦截；
 //!   多等待者唤醒顺序不保证 FIFO）
+//! - ✅ Streams：XADD/XLEN/XRANGE/XREVRANGE/XREAD(含 BLOCK)/XDEL/XTRIM
+//!   （BATCH-138 / plan70 Phase A，TAG_STREAM=0x06 复用 shard 分片面；
+//!   XDEL/XTRIM 全量重写非节点级删除；MAXLEN/MINID 的 `~` 恒精确；无消费者组）
 //!
-//! - ❌ 明确不做：cluster / Lua / Streams（桥接定位，见 plan43 A.16 映射表）
+//! - ❌ 明确不做：cluster / Lua（桥接定位，见 plan43 A.16 映射表；plan70
+//!   Phase B/C 立项未开工）
 //!
 //! # 挂载形态
 //!

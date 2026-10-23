@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use tokio::net::TcpListener;
+use tokio::net::TcpStream;
 
 use pks_bitcask::bitcask::engine::PksEngine;
 
@@ -186,7 +187,7 @@ async fn connection_loop(
                 }
             }
         } else {
-            match rbuf.read_commands(&mut r).await {
+        match rbuf.read_commands(&mut r).await {
                 Ok(Some(())) => {}
                 Ok(None) => break Ok(()),
                 Err(e) => break Err(e),
@@ -251,14 +252,21 @@ async fn connection_loop(
                 let mut pending: Vec<crate::codec::Command> = Vec::new();
                 for c in std::mem::take(&mut cmds) {
                     let name = c.name();
-                    if name == "blpop" || name == "brpop" {
+                    let is_blocking = name == "blpop"
+                        || name == "brpop"
+                        || (name == "xread"
+                            && crate::commands_ext::xread_has_block(&c.args.iter().skip(1).cloned().collect::<Vec<_>>()));
+                    if is_blocking {
                         if !pending.is_empty() {
                             handler.dispatch_chunk(std::mem::take(&mut pending), &mut replies);
                         }
                         let rest: Vec<Vec<u8>> = c.args.iter().skip(1).cloned().collect();
-                        replies.push(
-                            crate::commands_ext::blpop_wait(handler, &name, &rest).await,
-                        );
+                        let reply = if name == "xread" {
+                            crate::commands_ext::xread_block_wait(handler, &rest).await
+                        } else {
+                            crate::commands_ext::blpop_wait(handler, &name, &rest).await
+                        };
+                        replies.push(reply);
                     } else {
                         pending.push(c);
                     }
@@ -776,6 +784,154 @@ mod blocking_e2e_tests {
             "应真实阻塞到超时附近（elapsed={:?}）",
             t.elapsed()
         );
+    }
+
+    // ── Stream（BATCH-138 / plan70 Phase A）──────────────────────────────
+
+    /// 基本面：XADD 自动 ID → XLEN → XRANGE/XREVRANGE → XREAD → XDEL → XTRIM。
+    #[tokio::test]
+    async fn stream_basic_roundtrip() {
+        let engine = Arc::new(PksEngine::open_ephemeral().unwrap());
+        let handler = RespHandler::new(engine);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(RespServer::serve_listener(handler, listener));
+        let mut c = TcpStream::connect(addr).await.unwrap();
+
+        // 显式 ID 追加两条（确定性，便于断言）
+        c.write_all(&frame(&["XADD", "s", "1-1", "a", "1"])).await.unwrap();
+        let id1 = read_reply(&mut c, 1000).await;
+        assert_eq!(id1, b"$3\r\n1-1\r\n", "got {id1:?}");
+        c.write_all(&frame(&["XADD", "s", "1-2", "b", "2"])).await.unwrap();
+        let _ = read_reply(&mut c, 1000).await;
+
+        c.write_all(&frame(&["XLEN", "s"])).await.unwrap();
+        assert_eq!(read_reply(&mut c, 1000).await, b":2\r\n");
+
+        // XRANGE 全量
+        c.write_all(&frame(&["XRANGE", "s", "-", "+"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        assert!(r.starts_with(b"*2\r\n"), "两条 entry，got {r:?}");
+        assert!(r.windows(3).any(|w| w == b"1-1") && r.windows(3).any(|w| w == b"1-2"));
+
+        // XREVRANGE 反序（首条应是 1-2）
+        c.write_all(&frame(&["XREVRANGE", "s", "+", "-"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        let pos = |hay: &[u8], needle: &[u8]| hay.windows(needle.len()).position(|w| w == needle);
+        let p1 = pos(&r, b"1-1").expect("含 1-1");
+        let p2 = pos(&r, b"1-2").expect("含 1-2");
+        assert!(p2 < p1, "rev 应 1-2 在前，got {r:?}");
+
+        // XREAD 指定起点（1-1 之后只有 1-2）
+        c.write_all(&frame(&["XREAD", "STREAMS", "s", "1-1"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        assert!(r.windows(3).any(|w| w == b"1-2"), "应见 1-2，got {r:?}");
+        assert!(!r.windows(4).any(|w| w == b"a\r\n"), "不应再见 1-1 的字段 a，got {r:?}");
+
+        // XDEL 中间条
+        c.write_all(&frame(&["XDEL", "s", "1-1"])).await.unwrap();
+        assert_eq!(read_reply(&mut c, 1000).await, b":1\r\n");
+        c.write_all(&frame(&["XLEN", "s"])).await.unwrap();
+        assert_eq!(read_reply(&mut c, 1000).await, b":1\r\n");
+
+        // XTRIM MAXLEN 0 → 清空
+        c.write_all(&frame(&["XTRIM", "s", "MAXLEN", "0"])).await.unwrap();
+        assert_eq!(read_reply(&mut c, 1000).await, b":1\r\n");
+        c.write_all(&frame(&["XLEN", "s"])).await.unwrap();
+        assert_eq!(read_reply(&mut c, 1000).await, b":0\r\n");
+
+        // 冲突 ID 报错
+        c.write_all(&frame(&["XADD", "s2", "5-0", "x", "1"])).await.unwrap();
+        let _ = read_reply(&mut c, 1000).await;
+        c.write_all(&frame(&["XADD", "s2", "5-0", "x", "2"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        assert!(r.starts_with(b"-ERR"), "相等 ID 应报错，got {r:?}");
+    }
+
+    /// XREAD BLOCK 跨连接唤醒：A 阻塞读 → B XADD → A 收到新 entry。
+    #[tokio::test]
+    async fn xread_block_wakes_on_cross_connection_xadd() {
+        let engine = Arc::new(PksEngine::open_ephemeral().unwrap());
+        let handler = RespHandler::new(engine);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(RespServer::serve_listener(handler, listener));
+        let mut blocked = TcpStream::connect(addr).await.unwrap();
+        let mut adder = TcpStream::connect(addr).await.unwrap();
+
+        // A：XREAD BLOCK 3000 从 $（空流）等新 entry
+        blocked
+            .write_all(&frame(&["XREAD", "BLOCK", "3000", "STREAMS", "sb", "$"]))
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        // B：XADD 唤醒
+        adder
+            .write_all(&frame(&["XADD", "sb", "100-1", "k", "v"]))
+            .await
+            .unwrap();
+        // 先取 B 的回执（若 XADD 报错这里会先暴露）
+        let ack = read_reply(&mut adder, 1000).await;
+        let r = read_reply(&mut blocked, 2000).await;
+        assert!(
+            r.windows(2).any(|w| w == b"sb") && r.windows(5).any(|w| w == b"100-1"),
+            "XREAD BLOCK 应被跨连接 XADD 唤醒并见到 entry，got {r:?}"
+        );
+    }
+
+
+
+
+    /// XREAD BLOCK 超时：无写入 → 回 null array `*-1`。
+    #[tokio::test]
+    async fn xread_block_timeout_returns_null_array() {
+        let engine = Arc::new(PksEngine::open_ephemeral().unwrap());
+        let handler = RespHandler::new(engine);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(RespServer::serve_listener(handler, listener));
+        let mut c = TcpStream::connect(addr).await.unwrap();
+
+        let t = std::time::Instant::now();
+        c.write_all(&frame(&["XREAD", "BLOCK", "150", "STREAMS", "st", "$"]))
+            .await
+            .unwrap();
+        let r = read_reply(&mut c, 2000).await;
+        assert_eq!(r, b"*-1\r\n", "超时应回 null array，got {r:?}");
+        assert!(
+            t.elapsed() >= std::time::Duration::from_millis(120),
+            "应真实阻塞，elapsed={:?}",
+            t.elapsed()
+        );
+    }
+
+    /// XADD MAXLEN 修剪 + NOMKSTREAM。
+    #[tokio::test]
+    async fn stream_xadd_maxlen_and_nomkstream() {
+        let engine = Arc::new(PksEngine::open_ephemeral().unwrap());
+        let handler = RespHandler::new(engine);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(RespServer::serve_listener(handler, listener));
+        let mut c = TcpStream::connect(addr).await.unwrap();
+
+        // NOMKSTREAM 对不存在的流 → null bulk（不建流）
+        c.write_all(&frame(&["XADD", "nm", "NOMKSTREAM", "1-1", "a", "1"])).await.unwrap();
+        assert_eq!(read_reply(&mut c, 1000).await, b"$-1\r\n");
+        c.write_all(&frame(&["EXISTS", "nm"])).await.unwrap();
+        assert_eq!(read_reply(&mut c, 1000).await, b":0\r\n");
+
+        // MAXLEN 2：加 3 条只留尾 2
+        for id in ["1-1", "2-1", "3-1"] {
+            c.write_all(&frame(&["XADD", "mx", "MAXLEN", "2", id, "f", "v"])).await.unwrap();
+            let _ = read_reply(&mut c, 1000).await;
+        }
+        c.write_all(&frame(&["XLEN", "mx"])).await.unwrap();
+        assert_eq!(read_reply(&mut c, 1000).await, b":2\r\n");
+        c.write_all(&frame(&["XRANGE", "mx", "-", "+"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        assert!(!r.windows(4).any(|w| w == b"1-1\r"), "1-1 应被修剪，got {r:?}");
+        assert!(r.windows(3).any(|w| w == b"2-1") && r.windows(3).any(|w| w == b"3-1"));
     }
 
     /// BRPOP：尾弹（与 BLPOP 头弹方向相反）。

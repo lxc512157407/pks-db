@@ -75,6 +75,8 @@
 | plan67-json-typed-column-render.md | json/jsonb 列型镜像：列型保真 + 读出口双渲染分叉 | planned | 25cdf108b | 2026-10-23 | 设计稿 v2（未实施，不动代码）：11 台账条目（8 唯一 SQL），天花板 817/890=91.8%；解锁依赖同事 typed-column 列型管道重构（1528 行 json diff 在建）落地——代登记（同事 25cdf108b 提交被注册簿门拦，信息照抄文件头状态行，无增删） |
 | plan69-residual-closeout.md | 收口残余 consolidate 与分阶段完成（53/60/61/62/63/64 真未做项） | in-progress | 8ee4fe911 | 2026-10-23 | 经 HEAD 核验：A(pg_*视图族: pg_indexes/pg_amop/pg_opclass/pg_trigger/pg_enum/pg_roles 诚实空表) 已交付(8ee4fe911, preserve-extend 带入同事未提交 pg_sequences WIP, cargo check 通过)；B(justify_hours/days/interval UDF) 已交付(8ee4fe911)；C(块内dollar-quote) 已勘误=早前已落地(plan63 E-2, tests/slt_corpus_runner.rs, 无代码改动)；D(create.slt 跨文件 catalog 泄漏根因报告) 已交付 §6.1；F(asctime PST 形态) 实测已落地 §6.2；仅 E(F9③ journal 串行一致性) 仍阻塞于同事 journal WIP，未做 ⇒ plan69 维持 in-progress；源计划残余→本 plan |
 | plan68-fts-tsvector-headline.md | PG 全文检索 SQL 面：tsvector 求值族 + ts_headline | in-progress | 31c29405f | 2026-10-24 | v9 系统目录三件落地（`a95d6ee3a`+`5e3116a7d`+`31c29405f`）——pg_class 自身行/pg_stats/regnamespace/pg_my_temp_schema 恒 NULL 四件，水位 806→**862+8=97.8%**；残量 18+2 全锚定解锁条件（byte-span UDF 接口结构性/whole-row/分组键归一/count(distinct) 架构挂账，均不可认可=真实语义差距）；纯函数求值面补全，不动索引架构——代登记（照抄同事文档 v9 追账） |
+| plan-engine-ann-traversal-opt.md | 引擎级 ANN 遍历优化：SIMD 距离 + HNSW 调优（原生 641µs → ≤449µs 追平 PG 简版） | planned | - | 2026-10-24 | 同事 WIP 立项草案（§21.6 用户选 A 方向）；仅为登记册完整性代登记，实施归属原作者 |
+| plan70-redis-cluster-lua-streams.md | Redis 企业面三件立项：Cluster / Lua 脚本 / Streams | in-progress | (本批) | 2026-10-24 | 2026-10-24 用户拍板"都可以做"；Phase A Streams **done**（BATCH-138：XADD/XLEN/XRANGE/XREVRANGE/XREAD+BLOCK/XDEL/XTRIM，+7 命令，\$ 边界冻结根因修复+回归锚，243/243 绿）；Phase B Lua（resp-lua feature）/ Phase C Cluster（依赖 pks-distributed 窗口）未开工 |
 
 ## 状态分布速记（2026-10-08 首建时点）
 

@@ -317,6 +317,11 @@ pub(crate) fn is_memory_growth_cmd(name: &str) -> bool {
             | "bitop"
             | "pfadd"
             | "pfmerge"
+            // BATCH-138：Stream 追加/删改都改整体字节量（xdel/xtrim 只删不增，
+            // 收录仅为口径完整——估算偏保守早触发淘汰，符合该闸门取向）
+            | "xadd"
+            | "xdel"
+            | "xtrim"
             | "getset"
             | "incr"
             | "decr"
@@ -424,6 +429,15 @@ pub(crate) fn touched_keys<'a>(name: &str, rest: &'a [Vec<u8>]) -> Vec<&'a [u8]>
         rest.iter().map(|k| k.as_slice()).collect()
     } else if TWO_KEYS.contains(&name) {
         rest.iter().take(2).map(|k| k.as_slice()).collect()
+    } else if name == "xread" {
+        // XREAD：STREAMS 关键字之后前半段是 key 列表（后半段是对应 ID）
+        match rest.iter().position(|a| a.eq_ignore_ascii_case(b"streams")) {
+            Some(p) => {
+                let n = (rest.len() - p - 1) / 2;
+                rest[p + 1..p + 1 + n].iter().map(|k| k.as_slice()).collect()
+            }
+            None => Vec::new(),
+        }
     } else if KEY_VALUE_PAIRS.contains(&name) {
         rest.iter().step_by(2).map(|k| k.as_slice()).collect()
     } else {
