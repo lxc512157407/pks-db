@@ -1,7 +1,14 @@
 # plan68 — PG 全文检索 SQL 面：tsvector 求值族 + ts_headline
 
-> 状态：**两批完成 + 三簇跟清**。水位 806 → **857 pass + 3 认可 = 96.6%**
-> （锚 `target/slt-ledger-plan68-b6/`）。
+> 状态：**两批完成 + 五簇跟清**。水位 806 → **859 pass + 7 认可 = 97.3%**
+> （锚 `target/slt-ledger-plan68-b8/`）。
+> v6（2026-10-24）：json_agg 元素分隔符修正（`4c6a32589`+`6dd94b790`）——PG
+> json.out 铁证 json_agg 分隔 `, `，紧凑 `,` 是 array_to_json(,false) 口径；
+> 两者曾共用 pks_json_agg_named 致混用，拆 compact 变体分名承载，array_to_json
+> 零翻面。⚠️ 工作区行尾翻转吞提交**二次发生**（df_aliasrow.rs，同 lib.rs）——
+> Edit 落盘前应查文件行尾（`head -1 | xxd | tail -1` 看结尾 0a 还是 0d0a），
+> 提交后 diff 行数异常即 `diff <(git show HEAD~1:f) <(git show HEAD:f | sed
+> 's/\r$//')` 验实质差异。
 > v3（2026-10-23 深夜）：跟簇三连——①runner sqlite 续行折叠（`f4594458c`，
 > 修 6+ 文件 + 期望块）+ jsonb_pretty 3 条定案语料损伤入认可清单；②jsonb_set
 > 两处 PG 语义修正（`d2f1b2123`，中间段缺失不创建 + 严格 NULL 置 json null）+4 条。
@@ -98,3 +105,5 @@ v4（2026-10-24 凌晨）：array_elements_text 4 条认可（`734091eac`，PG j
 v5（2026-10-24）：残量**全部定性完毕**——byte-span 1（UDF 接口结构性）、系统目录 2
 （pg_class/pg_stats 族）、whole-row 3、分组键归一 3、其余独立锚定；json/jsonb 两文件
 从 plan65 起点 505 条到 **857 pass + 7 认可 = 97.1%**，可动簇清偿完成，剩全挂账。
+v6（2026-10-24）：json_agg 分隔符修正（859+7=97.3%）——PG json.out 铁证 `", "`，
+compact 拆分承载 array_to_json；行尾翻转吞提交二次发生，预防手法已记录。
