@@ -38,6 +38,7 @@ use super::df_jsonop::json_call;
 /// 内部函数名（注册见 `pg_json_agg`/`pg_row_json` 与 external.rs）。
 const ROW_NAMED: &str = "pks_row_to_json_named";
 const JSON_AGG_NAMED: &str = "pks_json_agg_named";
+const JSON_AGG_COMPACT: &str = "pks_json_agg_named_compact";
 const JSONB_AGG_NAMED: &str = "pks_jsonb_agg_named";
 
 /// 语句级入口：是否值得跑本 pass（无命中零开销）。
@@ -754,7 +755,10 @@ fn expand_composite(expr: &Expr, derived: &HashMap<String, Vec<String>>) -> Opti
                     return None;
                 }
                 let alias = arg_alias(&inner_args[0], derived)?;
-                return named_call(JSON_AGG_NAMED, alias, derived);
+                // plan68 跟簇：array_to_json(,false) 元素间紧凑 `,`
+                // （json.slt:210 锚），与 json_agg 的 `, `（:371，PG json.out
+                // 铁证）分名承载。
+                return named_call(JSON_AGG_COMPACT, alias, derived);
             }
             None
         }
