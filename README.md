@@ -135,7 +135,7 @@ cargo build --release --features crypto-gm
 |---|---|---|---|
 | PostgreSQL | `pks-pgwire` | simple + extended query（Parse/Bind/Execute，文本/二进制结果格式按 Bind 请求）、COPY 子协议（FROM STDIN 文本/CSV、TO STDOUT）、事务与保存点、pg_catalog / information_schema 网关、cleartext 或 SCRAM-SHA-256 认证、TLS（`pg-wire-tls` feature） | 单凭证（API Key）；不支持客户端证书/多用户角色；参数类型按比较语境推断（字符串列 + 非字面量对端可能申报 INT8） |
 | MySQL | `pks-mywire` | COM_QUERY 文本协议、COM_STMT_PREPARE/EXECUTE/CLOSE/RESET/SEND_LONG_DATA（AST 层类型化参数替换 + EXECUTE 二进制结果行：列定义按 Arrow 类型声明具体类型码，行值按声明类型编码——数值定长小端/DATETIME 变长/字符串 lenenc，无符号列带 UNSIGNED_FLAG）、mysql_native_password + caching_sha2 fast 认证、TLS（`tls` feature，按配置宣告 CLIENT_SSL，SSLRequest 升级） | 单凭证；caching_sha2 full path 不做（需明文降级通道）；二进制结果行列类型按 Arrow schema 映射（Arrow 无对应码的类型兜底 VAR_STRING） |
-| Redis | `pks-resp` | RESP2 + RESP3（HELLO 切换，Map/Set/Double/Boolean/Nil/Verbatim/BigNumber 专属帧，RESP2 官方降级）、126 命令（字符串/Hash/List/Set/ZSet/TTL/键管理/事务桥/PubSub/认证/Server）、`maxmemory` + 八种淘汰策略（超限整 key 淘汰，noeviction 回 OOM）、差分对拍真 Redis 8.10.2 | 不做 cluster / WATCH CAS / BLPOP 阻塞 / Lua / Streams / Bitmap / HLL；淘汰的 LRU/LFU 为近似（无 per-key 访问统计） |
+| Redis | `pks-resp` | RESP2 + RESP3（HELLO 切换，Map/Set/Double/Boolean/Nil/Verbatim/BigNumber 专属帧，RESP2 官方降级）、126 命令（字符串/Hash/List/Set/ZSet/TTL/键管理/事务桥/PubSub/认证/Server）、`maxmemory` + 八种淘汰策略（超限整 key 淘汰，noeviction 回 OOM）、差分对拍真 Redis 8.10.2 | 不做 cluster / WATCH CAS / BLPOP 阻塞 / Lua / Streams / Bitmap / HLL；淘汰 LRU/LFU 为真实 per-key 统计（BATCH-126：跨连接共享访问时钟/频率；LFU 计数不衰减、时钟为毫秒戳） |
 
 > 口径说明：wire 兼容解决的是"接入"，不改变 SQL 语义面——PostgreSQL 客户端的语义边界仍以 pg-regress 账本为准；认证与 TLS 是生产部署的前置项。
 
@@ -150,7 +150,7 @@ cargo build --release --features crypto-gm
 | **PaxBackend 列存** | PAX 格式列存 + bitcask L0 热区行缓冲 |
 | **Multi-Raft 分布式** | per-shard 独立选举 + 自动分片分裂 + gRPC 全链路 |
 | **国密全栈** | SM2/SM3/SM4/SM9（crypto-gm feature 按需打包） |
-| **插件优先架构** | PksHook 13 挂载点（写路径 10 + 读路径 3），横切能力全部做成插件 |
+| **插件优先架构** | PksHook 14 挂载点（写路径 11 + 读路径 3），横切能力全部做成插件 |
 | **空间索引** | R*-Tree 动态插入/删除 + .pksr 持久化 + KNN/窗口/半径查询 |
 | **图查询** | Cypher 子集（MATCH/WHERE/变长路径）+ GraphRAG |
 | **向量检索** | HNSW + DiskANN + GPU 加速 + BM25 全文 |
@@ -187,7 +187,7 @@ PKS-DB 的核心设计理念：**任何横切能力（权限/审计/加密/脱�
 ### 编译
 
 ```bash
-# 默认全 feature（含分布式+国密+向量+图+空间）
+# 默认特性集（分布式+国密+向量+图+空间+SQL 全量；不含 C/S HTTP、对象存储冷层、PG 线协议）
 cargo build --release
 
 # 最小化裁剪（纯明文 + API Key 认证）
@@ -238,7 +238,7 @@ cargo test --test dsqp_release_gate_e2e_tests --test dsqp_release_gate_intent_e2
 
 ### workspace 多 crate 布局与编译预期（Plan34）
 
-本仓库是 Cargo workspace：26 个成员 crate（`crates/pks-*`）+ 根包 `pks-db`
+本仓库是 Cargo workspace：31 个成员 crate（`crates/pks-*`）+ 根包 `pks-db`
 （facade——bins/benches/examples/跨域集成测试留根，`pub use pks_x as x`
 重导出使 `cargo add pks-db` 下游零感知）。
 
@@ -307,6 +307,22 @@ result = db.execute({
 | `spatial` | R*-Tree 空间索引 | 不编译 |
 | `gpu` | GPU 向量加速 | CPU 标量路径 |
 | `sql-compat` | SQL 兼容层 | 不编译 |
+| `http-server` | MCP HTTP/SSE 服务 | 仅进程内 / stdio 调用 |
+| `object-store` | S3/OSS/MinIO 冷层（云原生形态） | LocalFile 本地冷层 |
+| `pg-wire` | PostgreSQL 线协议直连 | 仅原生 / HTTP 入口 |
+| `pg-wire-tls` | PG 线协议 TLS | 明文（需显式开启） |
+
+五种部署形态对应的最小 feature 组合：
+
+| 部署形态 | 最小 feature 组合 |
+|---|---|
+| 嵌入式 | `--no-default-features --features embedded`（向量+全文+图+AI 原生+SQL 核心） |
+| 传统 C/S | `--features http-server`（`distributed` 隐含 `http-server`） |
+| 分布式 | 默认（`distributed` 在 default） |
+| AI 原生 | 默认（`ai-native` + `vector-search` 在 default） |
+| 云原生 | `--features "distributed,object-store"`（冷层下沉 + 无状态计算节点） |
+
+组合已进 CI：ARM64 信创组合、`object-store` 的 MinIO 真机 job、macOS `--no-default-features` 编译。
 
 ```bash
 # 只打包需要的能力
@@ -326,11 +342,11 @@ cargo build --no-default-features --features "crypto-gm,distributed"
 | 安全检查 | 9 | 信息泄露/并发/密码学/持久化/供应链/密钥/许可证/备份 |
 | 代码质量 | 4 | 文件长度/测试占比/代码重复/注释密度 |
 | 第三方工具 | 4 | cargo-deny / jscpd / semgrep / typos |
-| 覆盖率 | 1 | cargo-llvm-cov 98% 门槛 + 回归检测 |
+| 覆盖率 | 1 | cargo-llvm-cov 60% floor + 1% 漂移回归（当前基线 75%） |
 | 时序安全 | 1 | dudect 常量时间验证（SM4/SM2/SM3） |
 | 崩溃恢复 | 1 | failpoints 故障注入测试 |
 | 防回归 | 2 | 内置角色护栏 + CLAIM 不变量 lint |
-| Fuzz | 10 | cargo-fuzz targets（bitcask/pax/filter/sql/sm9） |
+| Fuzz | 44 | cargo-fuzz targets（bitcask/pax/filter/sql/pgwire/resp/国密等） |
 
 ## 性能基线
 
@@ -374,33 +390,30 @@ cargo build --no-default-features --features "crypto-gm,distributed"
 
 ```
 pks-db/
-├── src/
+├── crates/                       # 31 个成员 crate —— 域逻辑在这里
+│   ├── pks-common/               # 基础类型 / DSQP 协议 / 存储 trait
+│   ├── pks-hooks/                # PksHook trait + HookRegistry（14 挂载点）
+│   ├── pks-storage/              # PaxBackend（PAX 列存）+ 冷热分层
+│   ├── pks-bitcask/              # bitcask L0 热区行缓冲 + GC
+│   ├── pks-vector/               # HNSW / DiskANN / IVF / BM25 / 混合检索
+│   ├── pks-graph/ pks-spatial/   # 图存储 + Cypher / R*-Tree 空间索引
+│   ├── pks-executor/             # DSQP 直译执行器（OCC 事务）
+│   ├── pks-datafusion/           # Arrow / DataFusion 路由与适配
+│   ├── pks-sql-compat/           # SQL 方言兼容层
+│   ├── pks-distributed/          # Multi-Raft + gRPC + 存算分离
+│   ├── pks-pgwire/ pks-mywire/ pks-resp/  # 三生态线协议直连
+│   ├── pks-mcp/                  # MCP Server（HTTP/SSE）
+│   └── pks-engine/ pks-auth/ pks-crypto/ …
+├── src/                          # 根包 pks-db：facade + bin/bench/cli + C ABI
 │   ├── lib.rs                    # 库入口 + C ABI 导出
-│   ├── hooks/                    # PksHook 统一钩子管道（10 挂载点）
-│   │   ├── mod.rs               # HookRegistry + PksHook trait
-│   │   └── adapters.rs          # 8 个插件实现
-│   ├── protocol/                 # DSQP v1.6 协议
-│   ├── executor/                 # DSQP 直译执行器
-│   │   ├── spatial_ops/         # 空间索引操作（R-Tree）
-│   │   ├── aggregate/           # 聚合 + 近似查询
-│   │   └── transaction.rs       # OCC 事务
-│   ├── storage/
-│   │   ├── bitcask/             # 自研 Bitcask 引擎
-│   │   ├── bitcask_backend/     # StorageBackend 实现
-│   │   ├── graph_store/         # 图存储 + Cypher 解析器
-│   │   ├── rtree/               # R*-Tree 空间索引
-│   │   ├── vector/              # HNSW + DiskANN 向量索引
-│   │   └── pax/                 # PAX 列存
-│   ├── distributed/             # Multi-Raft + gRPC
-│   ├── crypto/                  # SM2/SM3/SM4/SM9 国密
-│   ├── plugin/                  # 索引插件体系
-│   └── mcp/                     # MCP Server（HTTP/SSE）
-├── fuzz/                        # cargo-fuzz targets（10 个）
-├── tests/                       # 集成测试
-├── benches/                     # 性能基准
-├── docs/                        # 完整文档
-├── .github/workflows/ci.yml    # CI/CD pipeline
-└── Cargo.toml
+│   ├── hooks/mod.rs              # 转发到 pks-hooks（插件实现在该 crate）
+│   └── protocol/ executor/ …     # 薄转发层（域逻辑见 crates/）
+├── tests/                        # 集成测试（含 SLT 语料 runner）
+├── corpus/                       # SQL 兼容语料（pg-regress / mysql-mtr / 自有）
+├── fuzz/                         # cargo-fuzz targets（44 个）
+├── benches/                      # 性能基准
+├── docs/                         # 设计 / 计划 / 审计 / 门禁文档
+└── .github/workflows/            # CI/CD pipeline
 ```
 
 ---
