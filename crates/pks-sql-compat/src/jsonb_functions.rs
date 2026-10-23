@@ -940,8 +940,9 @@ pub fn jsonb_set_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionErr
     // 松弛变体遇 NULL 新值：按 treatment 处理（不消费 new_val——后续仍要用）。
     if new_val.is_none() {
         match nvt {
-            // 严格 jsonb_set（无第 5 参）：保持旧语义——NULL 新值 → 结果 NULL。
-            None => return Ok(ScalarValue::Utf8(None)),
+            // 严格 jsonb_set（无第 5 参）：SQL NULL 新值 → 置 JSON null
+            // （jsonb.slt:3761 锚：'{"a":1,"b":2}' {b} null → {"a": 1, "b": null}）。
+            None => {}
             Some("raise_exception") => return Err(exec_error(
                 "jsonb_set_lax: cannot set value to NULL (null_value_treatment=raise_exception)"
                     .to_string(),
@@ -1166,6 +1167,12 @@ fn set_path(
             let obj = cur.as_object_mut().ok_or(())?;
             // create_missing=false 且键缺失 → Err（调用方原样返回，PG 口径）
             if !obj.contains_key(k) && !create_missing {
+                return Err(());
+            }
+            // plan68 跟簇：**中间段**键缺失恒不创建（PG jsonb_set 只对叶子段
+            // 生效 create_missing；{x,y}/{x,-33} 在无 x 的 target 上原样返回，
+            // jsonb.slt:3713/:3718 锚）。
+            if !obj.contains_key(k) && !rest.is_empty() {
                 return Err(());
             }
             let entry = obj.entry(k.clone()).or_insert_with(|| {
