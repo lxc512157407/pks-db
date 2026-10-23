@@ -10,6 +10,10 @@
 > `5e3116a7d` 审计注记可回退）。⚠️ 协作窗口实录：同事 knn_predicate E0382
 > 半成品 4 分钟内自愈，阻塞自然解除后接续——**"该解锁解锁、没动就接过"**
 > 前先验阻塞是否仍存在。
+> v10（2026-10-24）：残量二扫终局（`2870fd08d`）+ 夜巡账本保护——定向跑批
+> 曾覆盖轮换默认账本 `target/slt-ledger/`，`nightly_rotation_gate.py` 改按
+> 套件分目录 `slt-ledger-rotation-{which}`（调用方显式传 SLT_LEDGER_DIR 则
+> 尊重），与定向跑批互不可覆写。
 > v8（2026-10-24）：pretty 变体（`3517ccd6c`）——array_to_json(,true) 元素间
 > `,\n`（PG json.out 铁证真换行，json.slt:215 顶格 + 续行同构）；row_to_json
 > 两参放行；261 认可（psql 列宽折行被转换器切进期望块，4 值边界丢失）。

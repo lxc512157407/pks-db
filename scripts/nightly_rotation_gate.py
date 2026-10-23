@@ -188,6 +188,11 @@ def suite_slt(which, count, dry):
     env = os.environ.copy()
     env["SLT_CORPUS_DIR"] = rel_root
     env["SLT_FILES"] = ",".join(picked)
+    # plan68 教训（2026-10-24）：轮换台账落默认 target/slt-ledger 会被单文件
+    # 定向跑批（如 SLT_FILES="json.slt,jsonb.slt" 水位跑）覆盖——夜巡账本按
+    # 套件分目录，与定向跑批互不可覆写。调用方显式传 SLT_LEDGER_DIR 则尊重。
+    if "SLT_LEDGER_DIR" not in env:
+        env["SLT_LEDGER_DIR"] = f"target/slt-ledger-rotation-{which}"
     env.update(extra_env)
     cmd = ["cargo", "test", "--test", "slt_corpus_runner", "--features", "sql-full",
            "--", "--test-threads=1"]
