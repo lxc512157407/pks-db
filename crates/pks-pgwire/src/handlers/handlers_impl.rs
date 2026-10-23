@@ -35,6 +35,8 @@ pub struct PksPgWireHandlers {
     cert_users: Option<Arc<std::collections::HashMap<String, String>>>,
     /// BATCH-133：Required 闸门（startup 阶段查 client_certificates）
     client_auth: crate::serve::ClientCertAuth,
+    /// BATCH-137：finish 序列的参数 provider（registry 分支复用）
+    parameter_provider: std::sync::Arc<PksParameterProvider>,
 }
 
 /// 连接序号（进程内单调）：G-15 会话级临时表的会话 id 来源——每连接一个
@@ -72,6 +74,9 @@ impl PksPgWireHandlers {
         // BATCH-133：连接级身份槽（认证成功后写；查询执行面读取注入 scope）。
         let identity: Arc<std::sync::Mutex<Option<Principal>>> =
             Arc::new(std::sync::Mutex::new(None));
+        let parameter_provider = Arc::new(PksParameterProvider {
+            server_version: server_version.clone(),
+        });
         let startup = std::sync::Arc::new(PksStartupHandler {
             mode: auth_mode.clone(),
             cleartext: CleartextPasswordAuthStartupHandler::new(
@@ -102,6 +107,7 @@ impl PksPgWireHandlers {
             users: users.clone(),
             cert_users: cert_users.clone(),
             client_auth,
+            parameter_provider,
         });
         let ctx = Arc::new(PksSessionContext::new(&db));
         // G-15：绑定连接级会话 id，使 `CREATE TEMPORARY TABLE` 在本连接内可用、
@@ -792,6 +798,32 @@ impl pgwire::api::auth::StartupHandler for PksStartupHandler {
                 ));
             }
         }
+        // BATCH-137：registry 凭证分支前置——静态表未配置且登录名在
+        // UserRegistry（SQL CREATE USER 落盘的持久用户）⇒ 走自写 cleartext
+        // 交换（见 registry_cleartext_startup）。SCRAM 模式 + registry 用户
+        // ⇒ 诚实报错（SCRAM 需可逆取密码做 salted 派生，SM3 不可逆）。
+        if self.users.is_none() {
+            let username = client
+                .metadata()
+                .get(pgwire::api::METADATA_USER)
+                .cloned()
+                .unwrap_or_default();
+            if !username.is_empty()
+                && let Some(reg_user) = pks_auth::global_user_registry().find_user(&username)
+            {
+                if self.mode == crate::serve::PgWireAuthMode::ScramSha256 {
+                    return Err(user_error(
+                        super::core_exec::SQLSTATE_INVALID_AUTH,
+                        format!(
+                            "user \"{username}\" uses registry credentials: SCRAM unavailable, use cleartext auth mode"
+                        ),
+                    ));
+                }
+                return self
+                    .registry_cleartext_startup(client, message, username, reg_user)
+                    .await;
+            }
+        }
         let result = match self.mode {
             crate::serve::PgWireAuthMode::Cleartext => {
                 self.cleartext.on_startup(client, message).await
@@ -855,4 +887,89 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
         s.push_str(&format!("{b:02x}"));
     }
     s
+}
+
+impl PksStartupHandler {
+    /// BATCH-137：registry 凭证的 cleartext 交换（两阶段，照 pgwire 内建
+    /// `CleartextPasswordAuthStartupHandler` 的消息分派形态）——
+    /// Startup 消息：协议协商 + 发 `R(type3)`；
+    /// Password 消息：密码即 api_key，`verify_api_key`（SM3 常量时间）通过
+    /// ⇒ 写 identity（含 registry roles/tenant）+ finish 序列（ParameterStatus
+    /// + BackendKeyData + `Z`）；失败 ⇒ `ErrorResponse` 28P01。
+    /// finish 序列复用 pgwire `save_startup_parameters_to_metadata` +
+    /// `finish_authentication`（与内建 handler 同源，客户端视角无差别）。
+    async fn registry_cleartext_startup<C>(
+        &self,
+        client: &mut C,
+        message: pgwire::messages::PgWireFrontendMessage,
+        username: String,
+        reg_user: pks_auth::UserEntry,
+    ) -> pgwire::error::PgWireResult<()>
+    where
+        C: pgwire::api::ClientInfo
+            + futures::Sink<pgwire::messages::PgWireBackendMessage>
+            + Unpin
+            + Send
+            + Sync,
+        C::Error: std::fmt::Debug,
+        pgwire::error::PgWireError:
+            From<<C as futures::Sink<pgwire::messages::PgWireBackendMessage>>::Error>,
+    {
+        use futures::SinkExt;
+        use pgwire::api::PgWireConnectionState;
+        use pgwire::messages::response::Authentication;
+
+        match message {
+            pgwire::messages::PgWireFrontendMessage::Startup(ref startup) => {
+                pgwire::api::auth::protocol_negotiation(client, startup).await?;
+                pgwire::api::auth::save_startup_parameters_to_metadata(client, startup);
+                client.set_state(PgWireConnectionState::AuthenticationInProgress);
+                client
+                    .send(PgWireBackendMessage::Authentication(
+                        Authentication::CleartextPassword,
+                    ))
+                    .await?;
+                Ok(())
+            }
+            pgwire::messages::PgWireFrontendMessage::PasswordMessageFamily(pwd) => {
+                let pwd = pwd.into_password()?;
+                let principal =
+                    pks_auth::global_user_registry().verify_api_key(&pwd.password);
+                match principal {
+                    Some(p) if p.id == username && reg_user.enabled => {
+                        // 身份写连接槽（roles/tenant 来自 registry 用户条目）
+                        let principal = Principal {
+                            id: reg_user.user_id.clone(),
+                            kind: crate::auth::PrincipalKind::User,
+                            tenant_id: if reg_user.tenant_id.is_empty() {
+                                None
+                            } else {
+                                Some(reg_user.tenant_id.clone())
+                            },
+                            roles: reg_user.roles.clone(),
+                            enabled: true,
+                        };
+                        *self
+                            .identity
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner()) = Some(principal);
+                        // finish 序列 = pgwire 内建 finish_authentication
+                        //（AuthOk + ParameterStatus* + BackendKeyData + Z）
+                        client.set_state(PgWireConnectionState::ReadyForQuery);
+                        pgwire::api::auth::finish_authentication(
+                            client,
+                            &self.parameter_provider,
+                        )
+                        .await?;
+                        Ok(())
+                    }
+                    _ => Err(user_error(
+                        super::core_exec::SQLSTATE_INVALID_AUTH,
+                        format!("password authentication failed for user \"{username}\""),
+                    )),
+                }
+            }
+            _ => Ok(()),
+        }
+    }
 }

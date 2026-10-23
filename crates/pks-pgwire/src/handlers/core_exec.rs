@@ -675,3 +675,30 @@ mod batch133_auth_tests {
         assert!(format!("{err:?}").contains("no API key configured"));
     }
 }
+
+#[cfg(test)]
+mod batch137_registry_auth_tests {
+    use super::*;
+
+    /// BATCH-137：resolve_login_password 的 registry 分支——静态表 None +
+    /// 登录名不在 registry ⇒ 走 api_key 回退（v1 语义不回归）。
+    #[test]
+    fn resolve_falls_through_to_api_key_when_no_registry_user() {
+        let api_key = Some(Arc::from("shared-key"));
+        let pw = resolve_login_password(&None, &api_key, &login("stranger")).expect("fallback");
+        assert_eq!(pw.as_ref(), "shared-key");
+    }
+
+    /// 静态表存在但用户不在表 → 仍报 role does not exist（BATCH-133 语义）。
+    #[test]
+    fn resolve_static_table_miss_reports_role_missing() {
+        let users = Some(Arc::new(vec![crate::serve::PgWireUser {
+            username: "alice".into(),
+            password: "a-pw".into(),
+            roles: vec![],
+            tenant_id: None,
+        }]));
+        let err = resolve_login_password(&users, &None, &login("nobody")).unwrap_err();
+        assert!(format!("{err:?}").contains("does not exist"));
+    }
+}

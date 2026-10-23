@@ -42,7 +42,8 @@ use super::principal::{Principal, PrincipalKind};
 /// 用户目录表（user_id 为主键）。
 pub use crypto::{credential_hash, dummy_phc, generate_api_key, hash_password, verify_phc};
 pub use persist::{
-    create_api_key_credential, create_password_credential, delete_credential_row, delete_role_row,
+    create_api_key_credential, create_api_key_credential_from_password, create_password_credential,
+    delete_credential_row, delete_role_row,
     delete_user_rows, ensure_user_tables, load_custom_roles_into, validate_user_id,
     write_credential_row_direct, write_role_row, write_user_row,
 };

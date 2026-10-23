@@ -33,6 +33,30 @@ impl UserRegistry {
         *write_or_recover(&self.storage) = Some(storage);
     }
 
+    /// BATCH-137：读当前挂载的 storage（SQL CREATE USER 等外部写面取句柄；
+    /// 未挂载返回 None——嵌入式无目录面）。与私有 storage()（PksResult 版
+    /// 内部用）区分：本方法 Option 语义供跨 crate 调用方。
+    pub fn storage_handle(
+        &self,
+    ) -> Option<Arc<dyn pks_common::storage_backend::StorageBackend>> {
+        read_or_recover(&self.storage).clone()
+    }
+
+    /// 实例销毁时解挂（PksDb::drop 调用）：仅当注册表仍指向**本实例**的
+    /// storage 时清空（`Arc::ptr_eq` 判同一实例，不误清新实例已挂的 storage）。
+    /// 不清空的话，上一实例的 storage Arc 会跨实例存活到"下一实例 build
+    /// 重新 attach"才释放——旧 Journal 的最后一次 flush 迟到，与下一实例
+    /// 的 open/write_pos 记账错位（A1：reopen 后新 INSERT 行不可见）。
+    pub fn detach_storage(&self, storage: &Arc<dyn pks_common::storage_backend::StorageBackend>) {
+        let mut guard = write_or_recover(&self.storage);
+        if guard
+            .as_ref()
+            .is_some_and(|held| Arc::ptr_eq(held, storage))
+        {
+            *guard = None;
+        }
+    }
+
     fn storage(&self) -> PksResult<Arc<dyn pks_common::storage_backend::StorageBackend>> {
         read_or_recover(&self.storage)
             .clone()

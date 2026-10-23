@@ -127,6 +127,35 @@ pub fn create_api_key_credential(
     Ok((cred_id, plaintext))
 }
 
+/// BATCH-137：以**指定明文**建 api_key 类凭证（SM3(明文) 落盘）——
+/// SQL CREATE USER 的密码双凭证之一：pgwire cleartext 面经
+/// `verify_api_key`（常量时间 SM3 比对）校验「密码=API Key」语义。
+/// 与 `create_api_key_credential`（随机生成、返回明文一次）的区别：
+/// 明文由调用方给定（用户输入的密码），本函数不产生也不返回明文。
+pub fn create_api_key_credential_from_password(
+    storage: &dyn pks_common::storage_backend::StorageBackend,
+    user_id: &str,
+    password: &str,
+    expires_at: i64,
+) -> PksResult<String> {
+    let cred_id = generate_cred_id()?;
+    let entry = CredentialEntry {
+        cred_id: cred_id.clone(),
+        user_id: user_id.to_string(),
+        kind: "api_key".into(),
+        key_hash: hex::encode(credential_hash(password.as_bytes())),
+        expires_at,
+        created_at: now_secs_i64(),
+    };
+    storage.insert(
+        SYS_CREDENTIALS,
+        stable_str_key(&cred_id),
+        credential_row_values(&entry),
+    )?;
+    bump_epoch();
+    Ok(cred_id)
+}
+
 /// 新建口令凭证（argon2 哈希后写行；明文不落任何地方）。
 pub fn create_password_credential(
     storage: &dyn pks_common::storage_backend::StorageBackend,

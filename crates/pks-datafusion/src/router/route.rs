@@ -431,12 +431,19 @@ fn apply_sql_create_role(
     Ok(RouteResult::DataFusion(vec![]))
 }
 
-/// CREATE USER 的 PASSWORD 选项存在性（KeyValueOption，key 忽略大小写）。
-/// 仅用于语义校验（密码存在即接受语法）——不落盘（见区注释边界）。
-fn create_user_password_present(cu: &sqlparser::ast::CreateUser) -> bool {
-    cu.options.options.iter().any(|o| {
-        o.option_name.eq_ignore_ascii_case("password")
-            && matches!(o.option_value, sqlparser::ast::helpers::key_value_options::KeyValueOptionKind::Single(_))
+/// CREATE USER 的 PASSWORD 值提取（PASSWORD = 'literal'，key 忽略大小写）。
+fn create_user_extract_password(cu: &sqlparser::ast::CreateUser) -> Option<String> {
+    cu.options.options.iter().find_map(|o| {
+        if !o.option_name.eq_ignore_ascii_case("password") {
+            return None;
+        }
+        match &o.option_value {
+            sqlparser::ast::helpers::key_value_options::KeyValueOptionKind::Single(v) => Some(match &v.value {
+                sqlparser::ast::Value::SingleQuotedString(s) => s.clone(),
+                other => other.to_string(),
+            }),
+            _ => None,
+        }
     })
 }
 
@@ -444,14 +451,49 @@ fn apply_sql_create_user(
     registry: &crate::auth::rbac::RoleRegistry,
     cu: &sqlparser::ast::CreateUser,
 ) -> Result<RouteResult, RouterError> {
-    // 密码语法接受但不持久化（边界见区注释）；读面消 unused
-    let _ = create_user_password_present(cu);
+    use pks_auth::user_registry::{
+        create_api_key_credential_from_password, create_password_credential, delete_user_rows,
+        write_user_row, UserEntry,
+    };
+    let name = cu.name.value.clone();
+    // ① 角色面：同落 RoleRegistry（GRANT 目标；BATCH-134 语义不变）
     let role = crate::auth::rbac::Role {
-        name: cu.name.value.clone(),
+        name: name.clone(),
         permissions: vec![],
         is_builtin: false,
     };
     registry.create_role(role).map_err(RouterError::Dsqp)?;
+    // ② 用户目录面（BATCH-137 合流）：落 `__pks_users` 持久表 + 双凭证。
+    //    password（argon2）供 HTTP admin 面 verify_password；
+    //    api_key（SM3(同明文)）供 pgwire cleartext 面 verify_api_key——
+    //    pgwire AuthSource 协议约束只能「返回期望密码做比对」，不可逆哈希
+    //    无法走该路径；SM3 可验证形态与 v1「密码=API Key」语义同构。
+    //    任一凭证失败整体回滚（不留半用户）。
+    let Some(storage) = pks_auth::global_user_registry().storage_handle() else {
+        return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+            "CREATE USER: user registry storage not attached (embedded mode?)".into(),
+        )));
+    };
+    let password = create_user_extract_password(cu);
+    let user = UserEntry {
+        user_id: name.clone(),
+        kind: "user".to_string(),
+        roles: vec![],
+        enabled: true,
+        tenant_id: String::new(),
+        created_at: 0, // 未记时戳（admin 列表端按 0 兜底；免引 now_secs 依赖）
+    };
+    write_user_row(storage.as_ref(), &user).map_err(RouterError::Dsqp)?;
+    let cred_result = match &password {
+        Some(pw) => create_password_credential(storage.as_ref(), &name, pw, 0).and_then(|_| {
+            create_api_key_credential_from_password(storage.as_ref(), &name, pw, 0).map(|_| ())
+        }),
+        None => Ok(()),
+    };
+    if let Err(e) = cred_result {
+        let _ = delete_user_rows(storage.as_ref(), &name);
+        return Err(RouterError::Dsqp(e));
+    }
     Ok(RouteResult::DataFusion(vec![]))
 }
 
