@@ -28,9 +28,18 @@
   `FROM (SELECT repeat(<v>, 1) AS value FROM generate_series(1, <n>)) <alias>`
   （别名标量折叠与 S14 df_aliasrow tf_aliases 同宿）。窄化：仅 FROM 位置
   + 后随别名 + 实参无嵌套括号；标量位 repeat 零扰动。
-- **效果=前移一层**：改写生效后错误从 "table function not found" 变
-  "table 'test_jsonb_subscript' not found"——INSERT..FROM(派生表) 的
-  路由/DSQP 面缺口（temp 表作用域 + INSERT 子查询源），归属另批。
+- **效果=收口（复跑确认）**：首版产物 `(…) <alias>`（带表别名+列名 value）
+  让下游裸 `s` 引用报 `No field named s`（探针 probe_b124_insert ⑤ 实锚）——
+  表别名并不赋予列名，S14 的 tf 别名折叠只覆盖表函数形态、不覆盖派生表。
+  二版改 `(SELECT repeat(<v>, 1) AS <alias> FROM generate_series(1, <n>))`
+  （**无表别名**，派生表输出列名即原别名，裸引用天然合法）。二版首拍
+  发现 `find_resume` 双重 +6 偏移让原 repeat 段残留产物尾部
+  （`...(1,500))('xyzzy', 500) s`）→ sqlparser 在残留 `(` 炸——单测产物
+  形状对、全链炸，链级测试（full_parse_chain_accepts_product）的价值。
+  修正后探针全链通（INSERT 灌 500 行、下标 select 1000 行正确），
+  台账复跑 `target/slt-ledger-b124c`：**4306 转 pass**、stmt ok 496/17；
+  连带 `4420`（jsonb_to_tsvector）从"空表假 pass"诚实显形为 FTS 挂账
+  （BATCH-118 §A 同构），非回归。
 
 ## 二、实测
 
@@ -59,3 +68,10 @@
    的提交取决于编译时刻——b123 一拍里混着我的 2 条与同事的 4 条收益。
    归属以 `git log` 时序 + 指纹域（FTS 注册零存在）逐条判定，不按批次
    差额整包认领。
+3. **文本改写产物必须过全链 parse 验证**：产物形状单测对 ≠ 全链可用——
+   find_resume 的双重偏移让残留段躲过形状断言（`contains` 只查了新形态
+   在不在，没查旧段走没走），sqlparser 在残留处炸才暴露。改写类 pass 的
+   单测必须同时断言"新形态在、旧形态尽"。
+4. **表别名不赋予列名**：派生表 `(…) alias` 的 alias 只是关系名；要让
+   PG「别名即列名」语义落地，输出列必须显式 `AS alias` 且**不挂表别名**
+   （裸列引用直达）。首版想当然复用 S14 折叠，被探针一击即中。

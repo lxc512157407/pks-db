@@ -1,4 +1,4 @@
-//! `FROM repeat(<v>, <n>) <alias>` 行生成形态 → 派生表（BATCH-123）。
+//! `FROM repeat(<v>, <n>) <alias>` 行生成形态 → 派生表（BATCH-124）。
 //!
 //! 断点：PG 的 `FROM repeat('xyzzy', 500) s` 是 SRF 行生成（500 行、每行
 //! 'xyzzy'、别名 s 即列名）；DF 只认 `repeat` 标量函数，FROM 位报
@@ -7,11 +7,13 @@
 //!
 //! 改写（语义等价形）：
 //!   FROM repeat(<v>, <n>) s
-//!   → FROM (SELECT repeat(<v>, 1) AS value FROM generate_series(1, <n>)) s
+//!   → FROM (SELECT repeat(<v>, 1) AS s FROM generate_series(1, <n>))
 //!
-//! 单列派生表别名 s 与 S14 的「表函数别名当标量」折叠（df_aliasrow 的
-//! tf_aliases）同宿——下游裸 `s` 引用由该 pass 折成 `s.value`，与
-//! generate_series 形态完全一致。
+//! **产物不带表别名**：派生表的输出列名即 `<alias>`，语句里裸 `<alias>`
+//! 引用（PG 别名即列名语义）在 DF 里天然合法。首版曾产出
+//! `(...) <alias>`（带表别名 + 列名 value），下游裸 `s` 引用 DF 报
+//! `No field named s`（探针 probe_b124_insert ⑤ 实锚）——表别名并不赋予
+//! 列名，S14 的 tf 别名折叠只覆盖表函数形态、不覆盖派生表。
 //!
 //! 窄化（诚实拒绝）：仅 FROM 位置（前置词为 FROM 或 `,`，后随别名标识符）；
 //! 标量表达式位的 `repeat(...)` 不触碰（那是标量函数，DF 原生支持）。
@@ -44,8 +46,7 @@ pub fn rewrite_from_repeat(sql: &str) -> String {
             if let Some(new_text) = try_rewrite_from_position(b, i, sql) {
                 out.push_str(&sql[seg..i]);
                 out.push_str(&new_text);
-                i += 6;
-                // 跳过已消耗的整个 repeat(...) + 别名（try 里算好终点）
+                // 跳过已消耗的整个 repeat(...) + 别名（find_resume 内部自 +6）
                 i = find_resume(b, i);
                 seg = i;
                 continue;
@@ -104,7 +105,7 @@ fn try_rewrite_from_position(b: &[u8], pos: usize, sql: &str) -> Option<String> 
     let v = value_expr.trim();
     let n = count_expr.trim();
     Some(format!(
-        "(SELECT repeat({v}, 1) AS value FROM generate_series(1, {n})) {alias}"
+        "(SELECT repeat({v}, 1) AS {alias} FROM generate_series(1, {n}))"
     ))
 }
 
@@ -197,14 +198,16 @@ mod tests {
 
     #[test]
     fn from_repeat_becomes_derived_table() {
-        // jsonb.slt:4306 实锚
+        // jsonb.slt:4306 实锚。产物无表别名：派生表列名即原别名，裸引用天然合法。
         let out = rewrite_from_repeat(
             "insert into test_jsonb_subscript select s, ('{\"' || s || '\": \"bar\"}')::jsonb from repeat('xyzzy', 500) s",
         );
         assert!(
-            out.contains("(SELECT repeat('xyzzy', 1) AS value FROM generate_series(1, 500)) s"),
+            out.contains("from (SELECT repeat('xyzzy', 1) AS s FROM generate_series(1, 500))"),
             "got {out}"
         );
+        // 不残留表别名（首版 `(…) s` 形态让下游裸 s 引用报 No field named s）。
+        assert!(!out.contains(") s;"), "got {out}");
     }
 
     #[test]
@@ -230,5 +233,49 @@ mod tests {
     fn repeat_ident_untouched() {
         let sql = "SELECT my_repeat(1) FROM t";
         assert_eq!(rewrite_from_repeat(sql), sql);
+    }
+}
+
+#[cfg(test)]
+mod shape_tests {
+    #[test]
+    fn product_shape_no_table_alias() {
+        let out = crate::sql_compat::parser::rewrite_from_repeat::rewrite_from_repeat(
+            "SELECT s FROM repeat('x', 3) s",
+        );
+        println!("PRODUCT: {out}");
+    }
+}
+
+#[cfg(test)]
+mod chain_tests {
+    use crate::sql_compat::parser::parse_sql;
+
+    /// BATCH-124 回归：完整 parse_sql 链上产物必须可解析（首版 find_resume
+    /// 双重 +6 偏移让原 repeat 段残留在产物尾部 → sqlparser 在残留 `(` 处
+    /// 炸 ParserError——单测产物形状对、全链炸，正是链级测试的价值）。
+    #[test]
+    fn full_parse_chain_accepts_product() {
+        let stmts = parse_sql(
+            "insert into test_jsonb_subscript select s, ('{\"' || s || '\": \"bar\"}')::jsonb from repeat('xyzzy', 500) s",
+        )
+        .expect("改写产物必须可解析");
+        let rendered = stmts[0].to_string();
+        assert!(rendered.to_ascii_uppercase().contains("GENERATE_SERIES"), "got {rendered}");
+        assert!(!rendered.contains(")('"), "残留原段: {rendered}");
+    }
+}
+
+#[cfg(test)]
+mod chain_tests2 {
+    #[test]
+    fn product_col_position() {
+        let out = crate::sql_compat::parser::rewrite_from_repeat::rewrite_from_repeat(
+            "insert into test_jsonb_subscript select s, ('{\"' || s || '\": \"bar\"}')::jsonb from repeat('xyzzy', 500) s",
+        );
+        // 定位 FROM 后的第一个 ( 的列号
+        let pos = out.find("from (").map(|i| i + 6).unwrap_or(0);
+        println!("PRODUCT_LEN={} FROM_PAREN_AT_BYTE={} char={:?}", out.len(), pos + 1, out.get(pos..pos+1));
+        println!("PRODUCT_TAIL: {}", &out[out.len().saturating_sub(80)..]);
     }
 }
