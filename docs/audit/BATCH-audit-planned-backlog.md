@@ -79,7 +79,7 @@ plan36-tpch-persist-ooc(0闭环/12hash，有引用无闭环标记)、plan63-batc
 ## 5. Stream 2（plan60–64 残余项）可行性提示
 
 实地核查 plan60–64 残余项落点：
-- plan64 残余：asctime+时区渲染 / DateStyle 会话变量 / INTERVAL unit-clause / justify_* UDF → 多落在 `pks-datafusion`、`pks-sql-compat`（**在 80 真实改动集内，冲突高风险**）。
+- plan64 残余：asctime+时区渲染 / DateStyle 会话变量 / INTERVAL unit-clause / justify_* UDF → 多落在 `pks-datafusion`、`pks-sql-compat`（**在 80 真实改动集内，冲突高风险**）。**2026-10-23 更新**：asctime+时区渲染（含 PST 缩写形态）已实证落地（plan69 §6.2，timezone 6 passed）、justify_* UDF 已交付（plan69 B, 8ee4fe911）；DateStyle 的 SET 参数名已入 pgwire 白名单（plan41-sprints:1887），渲染语义仍挂；INTERVAL unit-clause 仍待——残余面已收窄，冲突风险随之下降。
 - plan62 M4（F-04/F-05/F-06~08）→ 多落在 `pks-sql-compat/parser`(**冲突高风险**)。
 - plan60 MySQL caching_sha2 / prepared statement → 落 `pks-mywire`（**不在 80 集内，低风险**），但登记册已定"二期"。
 

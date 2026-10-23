@@ -225,7 +225,7 @@ error（无 `expected_error_not_raised`）。**回归对拍**（`target/slt-ledg
 horology/timestamp/date/timestamptz/time：pass 22/4/65/4/6，均 ≥ 已记录水位
 18/无基线/65/2/4——无回归）。
 
-**残差归属**：justify_interval/hours/days 7 条（UDF 缺失 + 期望 verbose 风格，归 S1
+**残差归属**：~~justify_interval/hours/days 7 条（UDF 缺失~~ **UDF 已于 2026-10-23 交付（plan69 B, 8ee4fe911），该 7 条残差现仅剩期望 verbose 风格**，归 S1
 会话 IntervalStyle）；precision `interval(...)/second(2)` 8 条与 ISO 8601 `P1Y...`
 8 条约 → 改写层可继续收（precision 涉及截断/舍入语义，另批评估）；COPY FROM STDIN
 加载的表（muldiv 5 条）、`avg(interval)` 1 条、EXTRACT CENTURY/DECADE 11 条维持深水。

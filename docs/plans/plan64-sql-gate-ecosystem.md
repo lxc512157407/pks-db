@@ -749,8 +749,8 @@ pass 维持 18（此族渲染不解决到不了 pass，解析债已清）。
 
 **效果**：interval.slt **pass 6→21（5.2%→18.3%）**，exec_err 92→79，
 mm 17→15。剩余 exec_err 大头：`INTERVAL '1-2' YEAR TO MONTH` 标准类型
-（19 条，DF SqlToRel 不支持，parser 级深水）+ justify_interval/hours/days
-UDF（7 条，独立小批）+ 写路径脏 interval 不拒（`@ 30 eons ago` 期望
+（19 条，DF SqlToRel 不支持，parser 级深水）+ ~~justify_interval/hours/days
+UDF（7 条，独立小批）~~ **已于 2026-10-23 交付（plan69 B, 8ee4fe911：`pg_time_fns.rs` 三 UDF + `external.rs` 注册，24h→day、30 天→月 归一化）** + 写路径脏 interval 不拒（`@ 30 eons ago` 期望
 error 现宽容落库，需 block_build 校验，挂账）。
 
 **诚实边界**：pinned 期望混 `@` 前缀风格段（`@ 29 days 23 hours`——原

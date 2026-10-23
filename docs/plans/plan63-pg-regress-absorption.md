@@ -214,6 +214,7 @@ gin/identity 仍倾向单文件可复现方向。累积态二分成本高（每�
 
 - pass 持平的解读：目录查询从"报错"换挡到"真值比对"（mismatch 口径），符合批 B 定位——它是后续语义收编的**前置地基**（表名能解析，语义面才轮得到被修）。
 - 残余 pg_* Top：pg_indexes 17 / pg_amop 14 / pg_trigger 10 / pg_enum 8 / pg_opclass 8 / pg_roles 8——下波候选（视图类 pg_indexes/pg_views/pg_roles 需索引/视图元数据投影；amop/opclass 是 AM 子目录，语料低频可挂"收编性价比低"）。
+  - **2026-10-23 收口（plan69 A, 8ee4fe911）**：pg_indexes/pg_amop/pg_opclass/pg_trigger/pg_enum/pg_roles 六视图已落地为**诚实空表**形态——引擎无对应目录面，按 PG 列集返回 0 行+正确 schema，与既有 pg_operator/pg_cast 空表族同口径（保 join/计数断言不炸、不伪绿）。本条"需元数据投影/性价比低"的前提（视图本体缺失）已消解；若后续要真数据投影，另立小批。
 
 ### 2026-10-20 批 B 二刀：信息面上层（可更新性 + 运行时目录面）——BATCH-93
 
@@ -263,6 +264,7 @@ gin/identity 仍倾向单文件可复现方向。累积态二分成本高（每�
 
 - 机制计数：split 7（粘连拆分）/ stripped 2（剥前缀单语句）/ skip 13（纯尸块吞吐）——smoke8 口径；ndistinct 级联全消（91→0），stats_ext exec_err 250→160（-90），代价是 90 条转 mm（估算对拍真跑出 actual 值）。
 - TokenizerError 残余 58 条：`$$` 尸块在 statement 块**中间**（前导真语句+尸块尾）的形态不进预处理（is_dollar_quote_corpse 只判块头）——下一波可扩"块内 dollar-quote 段剥除"，与"块级预拆真实拆分"（上注：块级预拆拼回仍是整条喂 router）一并评估。
+  - **2026-10-23 勘误（plan69 §7.1）**：块**头** dollar-quote 尸块的识别/剥除早已落地（plan63 批 E-2, 2026-10-12：`is_dollar_quote_corpse`/`strip_dollar_quote_corpse` 在 `tests/slt_corpus_runner.rs:2186-2216`，调用点 2679-2715，ledger 计数 `dollar_quote_corpse_stripped`/`skip_dollar_quote_corpse`）。本条"只判块头"的观察仍成立——**块中间**尸块形态未剥除，仍是真残项（下一波候选，非已交付）。
 - **方法论注记**：尸块根修在语料转换器（重转），runner 预处理是消费侧兜底——两层都值得做（转换器修后 runner 兜底自然空转，无害）。
 
 ### 2026-10-12 批 E-2b 落地：多语句粘连块逐条隔离执行（"一条拒整块死"根修）
