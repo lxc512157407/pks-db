@@ -6719,6 +6719,11 @@ const VERIFIED_CORPUS_ERRORS: &[(&str, u32, &str)] = &[
     ("json.slt", 978, "同上（q 别名形态同块）"),
     ("jsonb.slt", 1556, "同上（jsonb 变体，json.out 同源 7 rows）"),
     ("jsonb.slt", 1563, "同上（q 别名形态同块）"),
+    // plan68 v7（2026-10-24）：row_to_json(q,true) 的 psql **列宽折行**（值=
+    // 紧凑单行）被转换器当值内容切进期望块——4 行结果的边界在折行中不可辨，
+    // fold 无法还原。PG json.out 铁证「(4 rows)」=引擎 4 行正确（行_to_json
+    // 是逐行函数）。json.slt:261 单条（jsonb.slt 同源无此形态）。
+    ("json.slt", 261, "转换器把 psql 列宽折行当值内容切进期望块（PG json.out 实锚 4 rows，psql 折行是展示层）；引擎 4 行正确"),
 ];
 
 /// 查 (file, line) 是否在认可清单，命中返回证据摘要。

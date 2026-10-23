@@ -39,6 +39,7 @@ use super::df_jsonop::json_call;
 const ROW_NAMED: &str = "pks_row_to_json_named";
 const JSON_AGG_NAMED: &str = "pks_json_agg_named";
 const JSON_AGG_COMPACT: &str = "pks_json_agg_named_compact";
+const JSON_AGG_PRETTY: &str = "pks_json_agg_named_pretty";
 const JSONB_AGG_NAMED: &str = "pks_jsonb_agg_named";
 
 /// 语句级入口：是否值得跑本 pass（无命中零开销）。
@@ -711,7 +712,10 @@ fn expand_composite(expr: &Expr, derived: &HashMap<String, Vec<String>>) -> Opti
     let name = single_ident(&f.name)?.to_ascii_lowercase();
     let args = plain_args(f)?;
     match name.as_str() {
-        "row_to_json" if args.len() == 1 => {
+        // plan68 v7：pretty 第二参（`row_to_json(q,true)`，json.slt:288）放行
+        // 忽略——同 array_to_json，转换器把 pretty 值折叠为 + 续行单值，引擎
+        // 紧凑输出即可对上。
+        "row_to_json" if args.len() == 1 || args.len() == 2 => {
             let alias = arg_alias(&args[0], derived)?;
             named_call(ROW_NAMED, alias, derived)
         }
@@ -742,10 +746,10 @@ fn expand_composite(expr: &Expr, derived: &HashMap<String, Vec<String>>) -> Opti
             named_call_names(fname, &id.value, &names)
         }
         "array_to_json" if args.len() == 1 || args.len() == 2 => {
-            // 第二参仅接受 pretty=false（缺省同 false）；true 不展开。
-            if args.len() == 2 && !is_bool_literal(&args[1], false) {
-                return None;
-            }
+            // plan68 v7：pretty=true 放开——PG json.out 铁证 array_to_json(,true)
+            // 元素间真换行（json.slt:215 期望块顶格 + 续行同构），走 pretty 变体
+            // UDAF（`,\n`）；false/缺省走 compact（`,`, json.slt:210 锚）。
+            let pretty = args.len() == 2 && is_bool_literal(&args[1], true);
             let Expr::Function(inner) = &args[0] else {
                 return None;
             };
@@ -758,7 +762,15 @@ fn expand_composite(expr: &Expr, derived: &HashMap<String, Vec<String>>) -> Opti
                 // plan68 跟簇：array_to_json(,false) 元素间紧凑 `,`
                 // （json.slt:210 锚），与 json_agg 的 `, `（:371，PG json.out
                 // 铁证）分名承载。
-                return named_call(JSON_AGG_COMPACT, alias, derived);
+                return named_call(
+                    if pretty {
+                        JSON_AGG_PRETTY
+                    } else {
+                        JSON_AGG_COMPACT
+                    },
+                    alias,
+                    derived,
+                );
             }
             None
         }

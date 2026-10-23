@@ -30,6 +30,9 @@ struct JsonAggNamedUdaf {
     /// 元素间紧凑 `,`（array_to_json(array_agg(q),false) 专用）；缺省 = jsonb
     /// `", "` / json `", "`（plan68 跟簇：json_agg 分隔符 PG json.out 铁证带空格）。
     compact: bool,
+    /// 元素间 `,\n`（array_to_json(,true) 专用：PG json.out 铁证元素间真换行，
+    /// json.slt:215 期望块顶格 + 续行同构）。
+    pretty: bool,
     signature: Signature,
 }
 
@@ -38,6 +41,7 @@ impl JsonAggNamedUdaf {
         Self {
             jsonb,
             compact: false,
+            pretty: false,
             signature: Signature::variadic_any(Volatility::Immutable),
         }
     }
@@ -48,6 +52,18 @@ impl JsonAggNamedUdaf {
         Self {
             jsonb: false,
             compact: true,
+            pretty: false,
+            signature: Signature::variadic_any(Volatility::Immutable),
+        }
+    }
+
+    /// array_to_json(array_agg(q),true) 专用：元素间 `,\n`（json.slt:215 锚，
+    /// PG json.out 元素间真换行；fold 续行还原后 norm 等价 `, `）。
+    fn new_pretty() -> Self {
+        Self {
+            jsonb: false,
+            compact: false,
+            pretty: true,
             signature: Signature::variadic_any(Volatility::Immutable),
         }
     }
@@ -59,6 +75,8 @@ impl AggregateUDFImpl for JsonAggNamedUdaf {
             "pks_jsonb_agg_named"
         } else if self.compact {
             "pks_json_agg_named_compact"
+        } else if self.pretty {
+            "pks_json_agg_named_pretty"
         } else {
             "pks_json_agg_named"
         }
@@ -89,6 +107,7 @@ impl AggregateUDFImpl for JsonAggNamedUdaf {
         Ok(Box::new(JsonAggNamedAcc {
             jsonb: self.jsonb,
             compact: self.compact,
+            pretty: self.pretty,
             names,
             rows: Vec::new(),
         }))
@@ -100,6 +119,8 @@ struct JsonAggNamedAcc {
     jsonb: bool,
     /// 元素间紧凑 `,`（compact 变体；缺省 json/jsonb 均 `", "`）。
     compact: bool,
+    /// 元素间 `,\n`（pretty 变体，array_to_json(,true)）。
+    pretty: bool,
     names: Vec<String>,
     /// 每行已渲染的 JSON 对象文本（保输入序）。
     rows: Vec<String>,
@@ -168,13 +189,16 @@ impl Accumulator for JsonAggNamedAcc {
             return Ok(ScalarValue::Utf8(None));
         }
         // plan68 跟簇：json_agg 元素间 `, `（PG json.out 铁证，json.slt:371 锚）；
-        // compact 变体（array_to_json(,false)）与历史紧凑 `,`（json.slt:210 锚）。
+        // compact 变体（array_to_json(,false)）与历史紧凑 `,`（json.slt:210 锚）；
+        // pretty 变体（array_to_json(,true)）元素间 `,\n`（json.slt:215 锚，PG
+        // json.out 元素间真换行）。
         if self.compact {
             return Ok(ScalarValue::Utf8(Some(render_text_array(
                 &self.rows, false,
             ))));
         }
-        let joined = self.rows.join(", ");
+        let sep = if self.pretty { ",\n" } else { ", " };
+        let joined = self.rows.join(sep);
         Ok(ScalarValue::Utf8(Some(format!("[{joined}]"))))
     }
 
@@ -207,6 +231,7 @@ pub fn register_pg_row_json_aggs(ctx: &datafusion::prelude::SessionContext) {
     ctx.register_udaf(AggregateUDF::from(JsonAggNamedUdaf::new(false)));
     ctx.register_udaf(AggregateUDF::from(JsonAggNamedUdaf::new(true)));
     ctx.register_udaf(AggregateUDF::from(JsonAggNamedUdaf::new_compact()));
+    ctx.register_udaf(AggregateUDF::from(JsonAggNamedUdaf::new_pretty()));
 }
 
 #[cfg(test)]
