@@ -1,7 +1,14 @@
 # plan68 — PG 全文检索 SQL 面：tsvector 求值族 + ts_headline
 
-> 状态：**两批完成 + 五簇跟清**。水位 806 → **859 pass + 7 认可 = 97.3%**
-> （锚 `target/slt-ledger-plan68-b8/`）。
+> 状态：**两批完成 + 七簇跟清**。水位 806 → **860 pass + 8 认可 = 97.5%**
+> （锚 `target/slt-ledger-plan68-b10/`）。
+> v8（2026-10-24）：pretty 变体（`3517ccd6c`）——array_to_json(,true) 元素间
+> `,\n`（PG json.out 铁证真换行，json.slt:215 顶格 + 续行同构）；row_to_json
+> 两参放行；261 认可（psql 列宽折行被转换器切进期望块，4 值边界丢失）。
+> ⚠️ 过程翻案：初判"50 列折行展示层"被 b9 实测推翻——fold 拼接 `\n` 后
+> norm_line 变空格，expected/got 空格差暴露值内真含 `\n`；**假设必须过
+> PG 原始 json.out 对照才算数**。⚠️ 竞态教训：同 target 并发 cargo
+> check/test 互踩（跑批拿到半成品产物报编译错）——**跑批与编译必须串行**。
 > v6（2026-10-24）：json_agg 元素分隔符修正（`4c6a32589`+`6dd94b790`）——PG
 > json.out 铁证 json_agg 分隔 `, `，紧凑 `,` 是 array_to_json(,false) 口径；
 > 两者曾共用 pks_json_agg_named 致混用，拆 compact 变体分名承载，array_to_json
@@ -73,24 +80,23 @@ PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
 
 ## 3. 残量归属（本 plan 外，全部定性完毕）
 
-终版台账 890 = pass 857 + 认可 7 + mismatch 21 + exec_err 5：
-- 认可 7 = jsonb_pretty 3（转换器字典序重排值内行 + 顶格行漏 +）+
-  json[b]_array_elements_text 4（转换器把 NULL 空行当块结束截断；
-  PG json.out 铁证 (7 rows)=引擎 got 7 行）；
+终版台账 890 = pass 860 + 认可 8 + mismatch 19 + exec_err 3：
+- 认可 8 = jsonb_pretty 3（转换器字典序重排值内行 + 顶格行漏 +）+
+  json[b]_array_elements_text 4（转换器把 NULL 空行当块结束截断）+
+  json.slt:261（psql 列宽折行被切进期望块，4 值边界丢失）；
 - **真实语义差距 3（架构挂账，不可认可）**：count(distinct j)/GROUP BY j
   895 vs PG 894——1007 `{"age":25}` / 1008 `{"age":25.0}` PG numeric 等值
-  但引擎 DISTINCT 按 Utf8 原文分组。比较器路径（@>/==）已数值归一；
-  真修需 Distinct/GroupBy jsonb 列包数值等值类分组键 UDF（AST 手术面大）；
+  但引擎 DISTINCT 按 Utf8 原文分组。真修需 Distinct/GroupBy jsonb 列包
+  数值等值类分组键 UDF（AST 手术面大）；
 - **json 型 byte-span 缺口 1**（json.slt:1555 build_array）：json 型 TypedString
-  剥壳后与 text 在 UDF 标量接口不可区分（'123'::text→["123"] vs '123'::json→[123]），
-  全字面量形态需改写层常量折叠手术，挂账；
-- **系统目录缺失 2**（json.slt:1603 / jsonb.slt:1092）：`pg_class where
-  relname='pg_class'` 空结果→标量子查询 f=null（pg_stats 表缺失 exec_err 同族，
-  pg_catalog 域挂账）；
-- **whole-row 引用 3**（json.slt:215/:261/:288）：`q` 表别名行变量喂
-  array_agg/row_to_json，需 plan 期拦截非文本层，挂账；
+  剥壳后与 text 在 UDF 标量接口不可区分，需改写层常量折叠手术，挂账；
+- **系统目录缺失 2**（json.slt:1603 / jsonb.slt:1092）：pg_class 空结果→
+  f=null（pg_stats exec_err 同族；plan69 正在铺视图骨架，衔接点）；
+- **whole-row/真表别名 2**：json.slt:288 `row_to_json(q,true) FROM rows q`
+  （真表别名不在 derived 查表，需 schema 感知改写）+ Dot access 1；
+- exec_err 3 = pg_stats 1 + populate_recordset Analyzer 1 + Dot access 1；
 - 其余 mismatch：列型镜像 11（plan67 等解锁）+ populate_recordset 2 +
-  json_agg 2 + test_json 负下标 1 + build_object 1（pg_class 同族）——独立锚定。
+  test_json 负下标 1 + json_agg 残 1 + 其它——独立锚定。
 
 ## 4. 版本行
 
@@ -107,3 +113,6 @@ v5（2026-10-24）：残量**全部定性完毕**——byte-span 1（UDF 接口�
 从 plan65 起点 505 条到 **857 pass + 7 认可 = 97.1%**，可动簇清偿完成，剩全挂账。
 v6（2026-10-24）：json_agg 分隔符修正（859+7=97.3%）——PG json.out 铁证 `", "`，
 compact 拆分承载 array_to_json；行尾翻转吞提交二次发生，预防手法已记录。
+v7/v8（2026-10-24）：pretty 变体三件套（`3517ccd6c`）——array_to_json(,true)
+`,\n`、row_to_json 两参放行、261 认可 → **860+8=97.5%**；50 列折行假设被
+PG 原文推翻的翻案实录 + cargo 竞态教训（跑批与编译必须串行）。
