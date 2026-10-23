@@ -326,7 +326,17 @@ mod udf {
             };
             let out = match self.name {
                 "to_tsvector" => match vals.len() {
-                    1 => utf8(0).map(|t| to_tsvector_eval("simple", &t)).unwrap_or_default(),
+                    1 => {
+                        // 1 参可能是 JSON 文档（`to_tsvector('{"a":...}'::json)`，
+                        // json.slt:1916 锚——PG 按 JSON 结构走、键名不产出），
+                        // 也可能是纯文本。以 {/[ 起手判 JSON。
+                        let t = utf8(0).unwrap_or_default();
+                        if t.trim_start().starts_with('{') || t.trim_start().starts_with('[') {
+                            to_tsvector_json_eval("simple", &t).map_err(DataFusionError::Execution)?
+                        } else {
+                            to_tsvector_eval("simple", &t)
+                        }
+                    }
                     2 => {
                         let cfg = utf8(0).unwrap_or_else(|| "simple".into());
                         let t = utf8(1).unwrap_or_default();
@@ -482,6 +492,16 @@ mod tests {
         // 纯文本（非 JSON）走 token 序，无尾槽
         assert_eq!(to_tsvector_eval("simple", "aaa bbb"), "'aaa':1 'bbb':2");
         assert_eq!(to_tsvector_eval("english", "the foxes"), "'fox':2");
+    }
+
+    #[test]
+    fn one_arg_json_input_anchored() {
+        // json.slt:1916 台账实测翻车锚：1 参 to_tsvector 收到 JSON 文档时
+        // 不得走纯文本 tokenize（键名会混入词位）——按 JSON 结构走。
+        assert_eq!(
+            to_tsvector_json_eval("simple", DOC).unwrap(),
+            "'aaa':1 'bbb':2 'ccc':4 'ddd':3 'eee':6 'fff':7 'ggg':8 'hhh':10 'iii':11"
+        );
     }
 
     #[test]
