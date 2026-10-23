@@ -18,7 +18,7 @@ use bytes::{BytesMut};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::auth::{gen_salt, verify_caching_sha2_fast, verify_native_password};
+use crate::auth::{constant_time_eq, gen_salt, verify_caching_sha2_fast, verify_native_password};
 use pks_engine::PksDb;
 use crate::exec::{
     count_placeholders, execute as exec_execute, split_statements,
@@ -310,7 +310,7 @@ async fn handle_conn_inner(
                     return Ok(());
                 };
                 return handle_auth_and_loop(
-                    tls_sock, db, api_key, max_rows, salt, thread_id, payload, hseq,
+                    tls_sock, db, api_key, max_rows, salt, thread_id, payload, hseq, true,
                 )
                 .await;
             }
@@ -332,12 +332,13 @@ async fn handle_conn_inner(
     }
 
     // 明文路径：HandshakeResponse 已读（seq=1），直接进认证 + 命令循环。
-    handle_auth_and_loop(sock, db, api_key, max_rows, salt, thread_id, payload, 1).await
+    handle_auth_and_loop(sock, db, api_key, max_rows, salt, thread_id, payload, 1, false).await
 }
 
 /// 认证 + 命令循环（BATCH-107 从 `handle_conn_inner` 抽出）：明文与 TLS 两条
 /// 入口共用。`payload` = 客户端 HandshakeResponse 原文；`seq` = 其包头序号
-/// （明文 1；TLS 升级后客户端在加密通道内重发，序号 2）。
+/// （明文 1；TLS 升级后客户端在加密通道内重发，序号 2）。`over_tls` = 当前
+/// 通道已 TLS 升级（BATCH-127：caching_sha2 full path 变体的门控条件）。
 #[allow(clippy::too_many_arguments)]
 async fn handle_auth_and_loop<S: MyWireStream>(
     mut sock: S,
@@ -348,6 +349,7 @@ async fn handle_auth_and_loop<S: MyWireStream>(
     _thread_id: u64,
     payload: Vec<u8>,
     mut seq: u8,
+    over_tls: bool,
 ) -> std::io::Result<()> {
     let mut rbuf = BytesMut::with_capacity(256);
 
@@ -377,7 +379,7 @@ async fn handle_auth_and_loop<S: MyWireStream>(
         };
         reply
     };
-    let authed = api_key
+    let mut authed = api_key
         .as_ref()
         .map(|key| {
             if resp.plugin.as_deref() == Some(PLUGIN_CACHING_SHA2) {
@@ -389,6 +391,29 @@ async fn handle_auth_and_loop<S: MyWireStream>(
             }
         })
         .unwrap_or(false);
+    // BATCH-127：caching_sha2 full path 的 **TLS 通道变体**（用户拍板 2026-10-23
+    // 「不留活茬」批）。fast 校验失败且通道已 TLS 时，按官方 full path 流程发
+    // AuthMoreData(0x01 0x02) 请求明文口令——加密通道内传输等同 RSA-OAEP 通道
+    // 的机密性（mysql 协议官方：TLS 下服务端可直接收明文）。NULL 结尾应答与
+    // API Key 常量时间比对。非 TLS 通道维持 fail-closed（明文口令过明文线 =
+    // 降级，不做）；RSA-OAEP 裸通道仍不做（需服务器私钥面）。
+    if !authed
+        && over_tls
+        && resp.plugin.as_deref() == Some(PLUGIN_CACHING_SHA2)
+        && api_key.is_some()
+    {
+        // AuthMoreData(0x01) + 0x02 = "perform full authentication"（协议原文）
+        write_one(&mut sock, seq.wrapping_add(1), &[0x01, 0x02]).await?;
+        seq = seq.wrapping_add(1);
+        let Some((_, reply)) = read_packet(&mut sock, &mut rbuf).await? else {
+            return Ok(());
+        };
+        // 应答 = NULL 结尾明文口令（协议规定）；剥尾部 NUL 后常量时间比对
+        let presented = reply.strip_suffix(&[0u8]).unwrap_or(&reply);
+        if let Some(key) = api_key.as_deref() {
+            authed = constant_time_eq(presented, key.as_bytes());
+        }
+    }
     if !authed {
         let hint = if api_key.is_none() {
             "no API key configured on server (set PKS_SERVER_API_KEY)".to_string()

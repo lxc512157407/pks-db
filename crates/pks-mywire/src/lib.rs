@@ -3,7 +3,8 @@
 //! ## 定位（handoff ④；二期 2026-10-07 接真实执行；prepared statement 2026-10-11 落地）
 //! 三生态矩阵补全项：MySQL 迁移桥入口。文本协议（COM_QUERY）+
 //! `mysql_native_password` 认证（AuthSwitch 降级兜底异插件客户端）+
-//! `caching_sha2_password` fast-auth 校验（API Key 单凭证面）；
+//! `caching_sha2_password` 认证（API Key 单凭证面）：fast-auth proof + full
+//! path 的 TLS 通道变体（BATCH-127；非 TLS fail-closed，RSA-OAEP 裸通道不做）；
 //! SQL 执行镜像 `pks-pgwire` 执行链——SELECT→DataFusion / DML→DSQP 转译 /
 //! DDL→SqlCompatPlugin / 事务→per-connection `PksSqlRouter`，零新执行路径。
 //! **prepared statement（2026-10-11）**：COM_STMT_PREPARE/EXECUTE/CLOSE/
@@ -24,7 +25,7 @@
 //! - [`protocol`]：报文封帧 + COM 解析 + OK/ERR/EOF/列定义/行编码 +
 //!   HandshakeResponse41 解析（能力位/lenenc 原语）+ prepared statement
 //!   应答/参数二进制协议解析
-//! - [`auth`]：native_password / caching_sha2 fast 校验（盐熵：项目 CSPRNG）
+//! - [`auth`]：native_password / caching_sha2 fast + full path(TLS 变体) 校验（盐熵：项目 CSPRNG）
 //! - [`exec`]：SQL 四臂路由 + MySQL 会话网关（SET/USE/SHOW/@@变量）+ 多语句
 //!   分割 + prepared statement 插值（占位符计数/绑定值转 SQL 字面量）
 //! - [`serve`]：TCP 监听 → 握手 → 认证 → 命令循环（含 stmt 命令分发）

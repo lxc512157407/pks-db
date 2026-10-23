@@ -134,7 +134,7 @@ cargo build --release --features crypto-gm
 | 生态 | 实现 | 已支持（代码实况） | 明确边界 |
 |---|---|---|---|
 | PostgreSQL | `pks-pgwire` | simple + extended query（Parse/Bind/Execute，文本/二进制结果格式按 Bind 请求）、COPY 子协议（FROM STDIN 文本/CSV、TO STDOUT）、事务与保存点、pg_catalog / information_schema 网关、cleartext 或 SCRAM-SHA-256 认证、TLS（`pg-wire-tls` feature） | 单凭证（API Key）；不支持客户端证书/多用户角色；参数类型按比较语境推断（字符串列 + 非字面量对端可能申报 INT8） |
-| MySQL | `pks-mywire` | COM_QUERY 文本协议、COM_STMT_PREPARE/EXECUTE/CLOSE/RESET/SEND_LONG_DATA（AST 层类型化参数替换 + EXECUTE 二进制结果行：列定义按 Arrow 类型声明具体类型码，行值按声明类型编码——数值定长小端/DATETIME 变长/字符串 lenenc，无符号列带 UNSIGNED_FLAG）、mysql_native_password + caching_sha2 fast 认证、TLS（`tls` feature，按配置宣告 CLIENT_SSL，SSLRequest 升级） | 单凭证；caching_sha2 full path 不做（需明文降级通道）；二进制结果行列类型按 Arrow schema 映射（Arrow 无对应码的类型兜底 VAR_STRING） |
+| MySQL | `pks-mywire` | COM_QUERY 文本协议、COM_STMT_PREPARE/EXECUTE/CLOSE/RESET/SEND_LONG_DATA（AST 层类型化参数替换 + EXECUTE 二进制结果行：列定义按 Arrow 类型声明具体类型码，行值按声明类型编码——数值定长小端/DATETIME 变长/字符串 lenenc，无符号列带 UNSIGNED_FLAG）、mysql_native_password + caching_sha2 认证（fast proof + full path 的 TLS 通道变体，BATCH-127）、TLS（`tls` feature，按配置宣告 CLIENT_SSL，SSLRequest 升级） | 单凭证；caching_sha2 full path 仅 TLS 通道变体（加密通道内明文口令，fail-closed 非 TLS；RSA-OAEP 裸通道不做）；二进制结果行列类型按 Arrow schema 映射（Arrow 无对应码的类型兜底 VAR_STRING） |
 | Redis | `pks-resp` | RESP2 + RESP3（HELLO 切换，Map/Set/Double/Boolean/Nil/Verbatim/BigNumber 专属帧，RESP2 官方降级）、126 命令（字符串/Hash/List/Set/ZSet/TTL/键管理/事务桥/PubSub/认证/Server）、`maxmemory` + 八种淘汰策略（超限整 key 淘汰，noeviction 回 OOM）、差分对拍真 Redis 8.10.2 | 不做 cluster / WATCH CAS / BLPOP 阻塞 / Lua / Streams / Bitmap / HLL；淘汰 LRU/LFU 为真实 per-key 统计（BATCH-126：跨连接共享访问时钟/频率；LFU 计数不衰减、时钟为毫秒戳） |
 
 > 口径说明：wire 兼容解决的是"接入"，不改变 SQL 语义面——PostgreSQL 客户端的语义边界仍以 pg-regress 账本为准；认证与 TLS 是生产部署的前置项。

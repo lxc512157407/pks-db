@@ -171,6 +171,12 @@ fn native_scramble(password: &str, salt: &[u8]) -> Vec<u8> {
 
 /// HandshakeResponse41 包体（native_password，用户名 root，无 database）。
 fn handshake_response_body(caps: u32, scramble: &[u8]) -> Vec<u8> {
+    handshake_response_body_plugin(caps, scramble, b"mysql_native_password\0")
+}
+
+/// BATCH-127：plugin 可指定的变体（caching_sha2 full path 测试用）。
+/// `plugin` 须自带 NUL 结尾。
+fn handshake_response_body_plugin(caps: u32, scramble: &[u8], plugin: &[u8]) -> Vec<u8> {
     let mut body = Vec::new();
     body.extend_from_slice(&caps.to_le_bytes());
     body.extend_from_slice(&16u32.to_le_bytes());
@@ -179,7 +185,7 @@ fn handshake_response_body(caps: u32, scramble: &[u8]) -> Vec<u8> {
     body.extend_from_slice(b"root\0");
     body.push(20);
     body.extend_from_slice(scramble);
-    body.extend_from_slice(b"mysql_native_password\0");
+    body.extend_from_slice(plugin);
     body
 }
 
@@ -787,6 +793,105 @@ yyIkKVSWEX8GgjnAwSacUnLXkx6wwoNjjLlZFAtpUgMl50WYPxGZSimJ
             .await
             .expect_err("缺证书必须启动失败");
         assert!(err.to_string().contains("cert"), "got {err}");
+    }
+
+    /// BATCH-127：TLS 通道内 caching_sha2 full path——fast 校验失败（本测试
+    /// 客户端发垃圾 proof）→ 服务端发 AuthMoreData(0x01 0x02) 请求明文 →
+    /// 客户端回 NULL 结尾明文口令 → 放行。变体语义（TLS 内明文 = RSA-OAEP
+    /// 通道的等价机密性，用户拍板 2026-10-23）。
+    #[tokio::test]
+    async fn caching_sha2_full_path_over_tls_succeeds() {
+        let (addr, _handle) = start_tls_server().await;
+        let mut sock = TcpStream::connect(&addr).await.expect("connect");
+        let (_, greeting) = read_packet(&mut sock).await.expect("greeting");
+        let salt = parse_greeting_salt(&greeting);
+
+        let caps: u32 = 0x800 | 0x200 | 0x8000 | 0x80000; // SSL|41|SECURE|PLUGIN_AUTH
+        let mut ssl_req = Vec::with_capacity(32);
+        ssl_req.extend_from_slice(&caps.to_le_bytes());
+        ssl_req.extend_from_slice(&(16u32 * 1024 * 1024).to_le_bytes());
+        ssl_req.push(45);
+        ssl_req.extend_from_slice(&[0u8; 23]);
+        write_packet(&mut sock, 1, &ssl_req).await.expect("ssl request");
+
+        let mut tls = tls_connector()
+            .connect(
+                rustls_pki_types::ServerName::try_from("localhost").expect("server name"),
+                sock,
+            )
+            .await
+            .expect("tls handshake");
+
+        // 声明 caching_sha2 + 垃圾 proof（长度对但内容错 ⇒ fast 必败 ⇒ 进 full path）
+        let junk_proof = [0x5au8; 20];
+        let mut body = handshake_response_body_plugin(
+            caps,
+            &junk_proof,
+            b"caching_sha2_password\0",
+        );
+        body.truncate(body.len() - 22); // 撤掉 plugin 串，重放正确形态
+        let mut body2 = Vec::new();
+        body2.extend_from_slice(&caps.to_le_bytes());
+        body2.extend_from_slice(&16u32.to_le_bytes());
+        body2.push(45);
+        body2.extend_from_slice(&[0u8; 23]);
+        body2.extend_from_slice(b"root\0");
+        body2.push(20);
+        body2.extend_from_slice(&junk_proof);
+        body2.extend_from_slice(b"caching_sha2_password\0");
+        let _ = body; // 上面 truncate 演算弃用，直接用 body2
+        write_packet(&mut tls, 2, &body2).await.expect("handshake over tls");
+
+        // 服务端应回 AuthMoreData：0x01 0x02（full path 请求）
+        let (_, more) = read_packet(&mut tls).await.expect("auth more data");
+        assert_eq!(&more[..2], &[0x01, 0x02], "应请求 full path，got {more:?}");
+
+        // 客户端回 NULL 结尾明文口令（协议规定形态）
+        let mut plain = API_KEY.as_bytes().to_vec();
+        plain.push(0u8);
+        write_packet(&mut tls, 3, &plain).await.expect("plaintext password");
+        let (_, ok) = read_packet(&mut tls).await.expect("auth reply");
+        assert_eq!(ok[0], 0x00, "full path 明文口令应放行，got {ok:?}");
+
+        // 命令循环可用
+        let mut payload = vec![0x03u8];
+        payload.extend_from_slice(b"SELECT 1");
+        write_packet(&mut tls, 0, &payload).await.expect("query");
+        let (_, first) = read_packet(&mut tls).await.expect("result header");
+        assert!(first[0] != 0xff, "SELECT 1 不应报错");
+    }
+
+    /// BATCH-127 反向闸门：**非 TLS** 通道 fast 校验失败必须维持 fail-closed
+    /// （绝不发明文口令请求——明文线传明文口令 = 降级）。回归锚。
+    #[tokio::test]
+    async fn caching_sha2_full_path_without_tls_still_rejected() {
+        let db = PksDb::open_memory().expect("open memory db");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().unwrap().to_string();
+        let cfg = MyWireConfig {
+            addr: addr.clone(),
+            api_key: Some(Arc::from(API_KEY)),
+            max_rows: 1000,
+            max_connections: None,
+            tls: None,
+        };
+        let cfg: &'static MyWireConfig = Box::leak(Box::new(cfg));
+        tokio::spawn(async move {
+            let _ = crate::serve::serve_listener(Arc::new(db), cfg, listener).await;
+        });
+
+        let mut sock = TcpStream::connect(&addr).await.expect("connect");
+        let (_, greeting) = read_packet(&mut sock).await.expect("greeting");
+        let salt = parse_greeting_salt(&greeting);
+        let junk = [0x5au8; 20];
+        let body = handshake_response_body_plugin(0x200 | 0x8000 | 0x80000, &junk, b"caching_sha2_password\0");
+        write_packet(&mut sock, 1, &body).await.expect("handshake");
+        // 应直接 Access denied（ERR 1045），绝无 AuthMoreData(0x01 0x02)
+        let (_, reply) = read_packet(&mut sock).await.expect("auth reply");
+        assert_eq!(reply[0], 0xff, "应 ERR，got {reply:?}");
+        let msg = String::from_utf8_lossy(&reply);
+        assert!(msg.contains("Access denied"), "{msg}");
+        assert!(!msg.contains("\x01\x02"), "不得出现 full path 请求");
     }
 }
 

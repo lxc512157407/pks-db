@@ -87,9 +87,11 @@ fn sha1_hash(input: &[u8]) -> Vec<u8> {
 /// 发送的是 `salt` 的一次性 scramble，复用同一校验式（缓存命中的 reply
 /// 形态=fast auth proof，官方 doc 的 fast path 同公式）。
 ///
-/// full path（客户端要求 RSA-OAEP 加密通道传输明文口令）本仓不实现：
-/// 需要 TLS 或服务器 RSA 私钥面，二期——上层收到 full-path 意图
-/// （`perform_full_authentication` 请求）时 fail-closed 拒绝，不降级明文。
+/// full path（客户端要求加密通道传输明文口令）：**BATCH-127 起支持 TLS 通道
+/// 变体**——`serve.rs` 在 fast 校验失败且通道已 TLS 时发 AuthMoreData(0x01 0x02)
+/// 请求明文口令，NULL 结尾应答常量时间比对（加密通道内明文 = RSA-OAEP 通道
+/// 的等价机密性，官方协议 TLS 下的标准形态）。非 TLS 通道 fail-closed 拒绝
+/// （明文口令过明文线 = 降级，不做）；RSA-OAEP 裸通道仍不做（需服务器私钥面）。
 pub fn verify_caching_sha2_fast(salt: &[u8], password: &[u8], client_reply: &[u8]) -> bool {
     use sha2::{Digest, Sha256};
     if password.is_empty() {
@@ -119,6 +121,19 @@ pub fn verify_caching_sha2_fast(salt: &[u8], password: &[u8], client_reply: &[u8
 /// 与 [verify_caching_sha2_fast] 同式（nonce=本次连接盐）。
 pub fn verify_caching_sha2_scramble(nonce: &[u8], password: &[u8], proof: &[u8]) -> bool {
     verify_caching_sha2_fast(nonce, password, proof)
+}
+
+/// 常量时间字节串比较（BATCH-127 full path 明文口令比对用；长度不同立即
+/// false——长度本身不构成秘密泄露，内容比较不短路）。
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
 }
 
 #[cfg(test)]
