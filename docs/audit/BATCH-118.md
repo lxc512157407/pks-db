@@ -117,6 +117,16 @@ sqlparser 的 `TableAlias` 只收列名标识符、不收类型 → `AS (` 落
 > `(f(x)).*`）归同事 S24/S25 排产桶。语料重生成尝试已撤回（`65eaf16ae`，
 > 本地 `.out` 漂移禁重生），回退后全量复测 **796/890（89.4%）**
 > （`target/slt-ledger-docsync`，含同事 S23/S24a）。
+>
+> **2026-10-23 回访三（BATCH-124/125 + 同事 S25 全套）**：水位 796 →
+> **808/890（90.79%）**（plan65 S25 三件合账口径）。本窗口三批：
+> BATCH-124（下标列键 `test_json[id]` 2 + `FROM repeat()` 行生成 1，
+> `3abde2f7a`+`6bc026521`）、BATCH-125（jsonb_strip_nulls 渲染双型分叉 4，
+> `7c0c44b37`）；同事 S25 一二三件（比较六族/exists_all 空集/object_keys）。
+> §D mismatch 侧同步消减：write-side（strip_nulls 4、delete 键集 3 等）
+> 与 B3 比较族已清，剩 FTS 架构挂账（§A，~52 含诚实显形）、列型镜像 14
+> （route.rs 序列批落库后解锁）、语料行数差等低优先项。json lane 独立面
+> 官方收官声明见 plan65 S25 段。
 
 | 指纹 | 条数 |
 |---|---|
