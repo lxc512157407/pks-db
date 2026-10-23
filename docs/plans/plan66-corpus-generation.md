@@ -708,3 +708,12 @@ differential 复跑早于 S10 修复提交（03:27），独立撞出同一组缺
   挂账缺陷本身，非 S10 修复回归。**S10 修复后独立复跑就此闭环**；
   `diff_decimal 转绿`仍依赖 §二 修复（同事 bitcask 域）。
 - 台账：`target/s26-diff`（首轮，口径污染存证）/ `target/s26-diff2`（正轮）。
+
+**集成驱动面补扫（同日）**：Ne 语义/`$and` 兜底/Str* 变体的全部集成消费面
+复跑绿——dsqp_op_matrix 36 + dsqp_metamorphic 11 + dsqp_operation_boundary
+22 + dsqp_spec_drift 3 + dualpath_route_pin 1 + join_autoinfer 15 = **88
+用例**；scenario 四套（crypto_gm 4 / hook_matrix 1 / multiform 1 /
+time_travel 1）= **7 用例**；协议直连 `$ne` 面 select_route 10 +
+select_deep 8 + compound_filter_proptest 6 = **24 用例**。至此 Ne 修复的
+消费面（行级 eval ×3、PAX SIMD、协议直连、SQL translator、DSQP 驱动、
+场景双通道）全部有绿测覆盖。
