@@ -190,3 +190,14 @@ B30 已实测 152/152 未复现，同归环境窗口。
 
 *文档版本：v1.6（2026-09-24 结案）——soak 两轮背靠背 38/38 通过（free 平直 -471MB、挂死位 0.1s），累积模型证伪；症候 A/B 全部收口为环境窗口事件，P2 决策=维持现状+工具常备。v1.5：静态可达性。v1.4：P1 准备件。v1.3：修复三件。v1.2：P0 收口。v1.1：探针。v1.0：立项*
 *纪律声明：本文档所有"已排除"均附代码锚点可复核；所有"候选"均标证据等级，未实证不进结论。*
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`be45095bf`（Batch 3 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-datafusion/src/mysql_type_bridge/analyzer.rs:6`
+  - `crates/pks-datafusion/src/mysql_type_bridge/bytes_bitop.rs:6`
+  - `crates/pks-datafusion/src/mysql_type_bridge/mod.rs:6`
+- **登记册 note**：doc 实证：7 完成信号（无 commit hash，建议 owner 补登）；B20~B33 十次观测立项
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

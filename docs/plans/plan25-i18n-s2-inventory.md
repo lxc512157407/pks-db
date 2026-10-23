@@ -73,3 +73,14 @@ grep -rIn 'format!("[^"]*[一-龥]' src/ --include='*.rs' \
 **前置**：① S1 入库；② `src/mcp` 解禁（同事 WIP 落地）；③ 构建排空窗口（动文件前双查）。
 
 **验收**：own 域复跑 §1 命令归零（mcp 批除外）；zh_CN 目录条目数 ≥ 迁移串数；S4 CI 门禁（目录完整性 + 无中文字面量 + 码唯一性）随后跟上。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-common/src/i18n/mod.rs:1`
+  - `crates/pks-common/src/i18n/zh_CN.tsv:1`
+  - `crates/pks-common/tests/i18n_catalog_sync.rs:1`
+- **登记册 note**：plan25 子文档 盘点+执行完成(zh_CN.tsv 1068行);转存档底稿
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

@@ -373,3 +373,14 @@ Raft 强一致复制（Redis 主从异步、failover 可丢数据）——分布
 ---
 
 **Plan 42 结束**
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-bitcask/examples/prof_ephemeral_get.rs:1`
+  - `crates/pks-bitcask/examples/prof_v9_ephemeral_vs_memory.rs:1`
+  - `crates/pks-bitcask/src/bitcask/engine/open_ephemeral_tests.rs:1`
+- **登记册 note**：内核✅(bitcask ephemeral);RESP/数据结构/TTL待建(plan4x)
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

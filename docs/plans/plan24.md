@@ -329,3 +329,14 @@ cargo test --features mcp-sdk               # rmcp 引擎全绿
 | rmcp OAuth 中间件无法关闭且与 SM9 分流冲突 | Plan B：同上 |
 | 信创要求禁用 MIT 依赖 | rmcp vendoring / 或永久保留自研引擎（`mcp-sdk` 不开） |
 | rmcp 大版本升级与产品层冲突 | 回滚开关 + 下个版本周期再议 |
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`be45095bf`（Batch 3 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-mcp/src/admin/import/helpers.rs:1`
+  - `crates/pks-mcp/src/admin/users/user_handlers.rs:2`
+  - `crates/pks-mcp/src/http/http_route_probe_tests.rs:2`
+- **登记册 note**：doc 实证：12✅（弱 hash，建议 owner 补登真实提交）
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

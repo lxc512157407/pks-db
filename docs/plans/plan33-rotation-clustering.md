@@ -325,3 +325,14 @@ pax_backend::` 60/60）。SF=0.5 B 轮干净 A/B 仍待夜窗补测（白天禁 
   盘格式，自洽无混淆。
 - **plan36 接管**：v4d 格式 + 扫描消费链（单表查询 30-60× 适配层税段）
   是下一轮性能优化主战场，见 plan36 §10.3/§10.5。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`b71d3b6e1`（Batch 2 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-storage/src/pax_backend/backend_helper_more_tests.rs:1`
+  - `crates/pks-storage/src/pax_backend/pax_write_tests.rs:1`
+  - `crates/pks-storage/src/pax_backend/pax_table_write/write_buffer.rs:3`
+- **登记册 note**：代码实证：`pax_backend/backend_helpers/recluster.rs`+`bulk_cluster_cost_tests.rs` 聚类模块（agent 代码交叉验证核准）
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

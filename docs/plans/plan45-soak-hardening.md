@@ -69,3 +69,14 @@ M4（水位惰性 repack）的后台版。v8 终局归因定档（plan43 §5 条
 - plan43（M 线刀位 M3/M4 与本 plan S2 互通：M4 惰性 repack 的后台版=调度器注册项）
 - plan44（DuckDB 对标；WAL compact 自动化对照 RocksDB compaction 线程组）
 - v6/v7/v8 soak 谱系（soak-v6-death-fixes 记忆）：#1/#2 即 v6 死因的默认面收口
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-bitcask/src/bitcask_backend/m3_cache_bounds.rs:5`
+  - `crates/pks-executor/src/audit/audit_log/manager_gc.rs:5`
+  - `crates/pks-engine/src/memory_arbiter.rs:28`
+- **登记册 note**：S1/S2a/S3✅;S4a骨架零接线/S2b=M4待
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

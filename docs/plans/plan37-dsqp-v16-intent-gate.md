@@ -249,3 +249,14 @@ watch 的 `since`、memory/graph 的 `top_k` **不是分页**（时间游标/Top
 - 每阶段收口跑 `cargo check --lib`（CARGO_BUILD_JOBS=4，并行门 + 内存核算）；测试分模块 `--test-threads=2`，禁全量 lib。
 - pks-storage/pks-datafusion 是同事活跃域，本 plan 主战场在 pks-executor/pks-common/pks-mcp/pks-protocol/pks-engine hooks——交叉时动前双查。
 - 涉及 bench/TPC-H 的验证零项（本 plan 无性能基准），无夜间窗口需求；若 S1 影响估算做性能测试，用单模块 bench 白天可跑。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`ab029e692`（Batch 1 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-executor/src/intent_gate/intent_gate_cov_tests.rs:1`
+  - `crates/pks-executor/src/intent_gate/mod.rs:4`
+  - `crates/pks-executor/src/intent_gate/stamp.rs:5`
+- **登记册 note**：代码实证：`crates/pks-executor/src/intent_gate/{gate,stamp,mod}.rs` 意图闸门模块落地（agent 代码交叉验证核准）
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

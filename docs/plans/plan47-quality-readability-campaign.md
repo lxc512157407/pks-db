@@ -99,3 +99,14 @@
 - [plan46-long-file-split](plan46-long-file-split.md)（同事）：B1 正是其 hooks 拆分的下游文档对账。
 - [AUDIT-SOP §9](../AUDIT-SOP.md)（五债门禁）：本战役主巡检面；门1/门2 命令已于 2026-09-05 修正为全仓口径。
 - [plan41-sprints](plan41-sprints.md) §三排期表 P6 行（LLM SQL 生成 POC）：B4 的接线先例（plan41 拆分后内容所在处）。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`b71d3b6e1`（Batch 2 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-common/src/backend_utils/utils/project.rs:1`
+  - `crates/pks-plugin-core/src/registry.rs:1`
+  - `crates/pks-crypto/src/crypto/sm9/pairing/g1_scalar.rs:2`
+- **登记册 note**：doc 实证：22 hash（b5c91a7d 等已核验真实提交）+ 29✅（agent 交叉验证核准）
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

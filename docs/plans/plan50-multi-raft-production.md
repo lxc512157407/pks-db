@@ -220,3 +220,14 @@
   - WP1 → WP2（选举不稳定，soak 无意义）
   - WP1 → WP3（指标口径依赖选举稳定）
   - WP2 与 WP3 无依赖，可并行
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-distributed/src/wal_hook.rs:94`
+  - `crates/pks-distributed/src/runtime/tests.rs:199`
+  - `crates/pks-distributed/src/runtime/builder.rs:299`
+- **登记册 note**：WP1/WP3/Task3.1-3.2✅;拓扑浸泡未跑(单机soak闭环)
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

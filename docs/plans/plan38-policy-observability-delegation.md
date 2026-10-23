@@ -169,3 +169,14 @@ pub struct ConditionalMask {
 - A 的 trace 收集在非 explain 路径必须零分配（Option None 短路）；
 - C 的谓词求值器与 executor 侧语义漂移风险——以共享测试向量锚定
   （auth 内嵌与 executor filter 相同的用例表）。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-auth/src/identity_group/tests.rs:1`
+  - `crates/pks-auth/tests/rls_tenant_isolation_tests.rs:3`
+  - `crates/pks-auth/src/owner_stamp/rls_mode_and_decision_tests.rs:7`
+- **登记册 note**：plan38 同号双子文档 S1-S3完成(policy_explain/EAV委派/脱敏功能在库)
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

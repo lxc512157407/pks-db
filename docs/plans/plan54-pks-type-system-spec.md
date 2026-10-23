@@ -410,3 +410,14 @@ pks-sql-compat 的自定义 UDF（`typeof`、`DATE_ADD`/`DATE_SUB` 等，date_fu
 6. **"plan46 v1.11 是否存在"**（审阅 3.1）：伪问题——v1.11 为本会话亲手写入（文件头 v1.11 + §4.7 + 附录 D/E/F 实测在盘）；DeepSeek 读到的是 git 提交 1bf673cb（v1.10 封卷），**v1.11 修改尚在工作区未提交**——这正是它信息滞后的原因。教训：外部审阅基于 git 快照时，工作区领先提交的部分会"消失"，审阅请求应附当前版本号。
 
 **审阅确认无需动作**：D7 阻断定性、D2/D4 缺陷定性、定位评价、待办分级——与我方既有判断一致，账已在。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`ab029e692`（Batch 1 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-bitcask/src/bitcask_backend/insert/mod.rs:2`
+  - `crates/pks-bitcask/src/bitcask_backend/update/txn_deep_tests.rs:2`
+  - `crates/pks-bitcask/src/bitcask_backend/update/update_deep_tests.rs:2`
+- **登记册 note**：代码实证：`crates/pks-common/src/entity/field.rs` 定义 `enum FieldType` 类型系统核心（agent 代码交叉验证核准）
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

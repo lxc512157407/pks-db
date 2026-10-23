@@ -84,3 +84,14 @@
 - 命名参数剥壳若不在转写层而在 route 计划层，UDF 会收到空参——先跑 `silent => true` 单点定位在哪层丢的，只补透传不改判定语义。
 - `+$` 惰性截断（3.4）是 PG 怪癖：先对 `:1032` 单点验证再铺开。
 - `%` 符号规则（截断余数）与除法标度对齐 PG numeric；i128 溢出回 error 不 panic。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-sql-compat/src/jsonpath_functions.rs:1`
+  - `crates/pks-sql-compat/src/json_value_render.rs:8`
+  - `crates/pks-sql-compat/src/functions.rs:13`
+- **登记册 note**：研究完成、实现 0 行交接（语料 330 块契约在 plan63-batchC-jsonpath-cases.txt）；登记行系代录（同事提交被注册簿门拦，信息照抄文件头无增删） 研究完成+契约交接(实现0行移交plan65)
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

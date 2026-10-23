@@ -96,3 +96,14 @@
 - v1（2026-08-21）：初版。
 - v2（2026-08-21）：上帝视角复核——修正 3 处失实（clippy 门禁已存在 / README benchmark 已有 / 迁移实为移出构建）、数字修正（97+331、600ms）、补齐遗漏（G0 处置、AGENTS.md、zip、WIP 清点）、对齐既有资产。
 - v3（2026-08-21）：用户两拍板——① 92 文件不默认移出，改为恢复回归编译（探测：51 单元式迁回 src/、87 集成式 [[test]] 恢复）；② 错误消息走多语言架构（英文源码 + 错误码 + zh_CN 目录），B2-2 改为"先码后串"迁移。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`be45095bf`（Batch 3 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-ai/Cargo.toml:4`
+  - `crates/pks-config/Cargo.toml:4`
+  - `crates/pks-datafusion/Cargo.toml:4`
+- **登记册 note**：doc 实证：10✅（弱 hash，建议 owner 补登）；含所有权分区表
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

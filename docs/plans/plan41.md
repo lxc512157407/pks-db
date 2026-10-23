@@ -136,3 +136,14 @@
 | #22 驱动矩阵 | 🟢 50% | 🟢 60% | psycopg3 六面 + go 五面 + sqlsmith 真执行 E2E + driver-e2e 进 CI（§11.52b/§11.52c） |
 | #25 向量检索 | 🟢 40% | 🟢 45% | vector-corpus weekly CI 门 + SIFT10K 截断冒烟（§11.52c ②） |
 | 表口径注 | 无 | 三层口径声明 + 锚点引用 | 本节 |
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-engine/src/dual_engine_probe_tests.rs:1`
+  - `crates/pks-storage/examples/zone_probe_tpch.rs:2`
+  - `crates/pks-storage/tests/pax_v5_migrated_verify.rs:3`
+- **登记册 note**：plan41 主文档 武器库主体落地(回归门/fuzz/nemesis/负载/SLT);渐进项持续
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

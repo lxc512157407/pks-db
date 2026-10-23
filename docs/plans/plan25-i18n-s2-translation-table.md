@@ -379,3 +379,14 @@
 3. **测试断言联动**：428 个中文断言测试文件中有引用这些串的（活跃 97），S3 批次改断言为 `code()` 匹配，与 S2 配对提交（见 i18n-design.md §S2 验收）；
 4. **本表覆盖 own 域 296 唯一串**：mcp 域 47 串 defer（同事 WIP），等解禁后按同规则补一批；
 5. 串内 `pksg:`/`B15:`/`SVFUSION:` 等技术前缀保留原样（调试定位锚点，不翻译）。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-common/src/i18n/mod.rs:1`
+  - `crates/pks-common/src/i18n/zh_CN.tsv:1`
+  - `crates/pks-common/tests/i18n_catalog_sync.rs:1`
+- **登记册 note**：plan25 子文档 翻译表底稿+执行完成;转存档
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

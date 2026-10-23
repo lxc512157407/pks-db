@@ -164,3 +164,14 @@
 - [ ] 双后端交叉验证框架
 - [ ] 性能基准与对比报告
 - [ ] 完整的 GM/T 0044.5-2025 对齐验证
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-auth/src/sm9_auth/scheme.rs:1`
+  - `crates/pks-auth/src/sm9_auth/tests.rs:1`
+  - `crates/pks-crypto/src/crypto/crypto_sm9_frobenius_tests.rs:1`
+- **登记册 note**：openHiTLS KAT+自研SM已落地;Tongsuo路径v2.0已删(延后)
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

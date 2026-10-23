@@ -583,3 +583,14 @@ vectorize_fields = ["title", "content"]
 > **验证日期**: 2026-07-10  
 > **验证方法**: 源码逐行验证  
 > **验证结论**: 所有核心功能已完整实现，文档严重过时
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-graph/src/storage/auto_embed/plugin_adapter.rs:3`
+  - `crates/pks-plugin-core/src/lib.rs:5`
+  - `crates/pks-graph/src/plugin/embedding_impl/cohere.rs:6`
+- **登记册 note**：全库最早 plan 文件之一 Phase1-4完成/9测试绿;Phase5部分(13服务商)
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

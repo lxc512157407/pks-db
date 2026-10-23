@@ -198,3 +198,14 @@ plan32（零拷贝列共享）将把 `scan_columns_impl` 块循环的产出方�
   同列多算子合并 + Decimal128 从 ScalarValue 三元组取值）；范围算子声明
   Inexact（语义修订记录见 W4）；W3.5 DSQP 行式范围剪枝回接（G5）。
 - **W4 ✅（2026-08-23）**：见上方 W4 收口记录。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`ab029e692`（Batch 1 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-bitcask/src/bitcask/region/types_tests.rs:1`
+  - `crates/pks-storage/src/pax_backend/backend_helper_more_tests.rs:1`
+  - `crates/pks-storage/src/pax_backend/utils/gin_prune.rs:1`
+- **登记册 note**：代码实证：`crates/pks-storage/src/zone_map.rs`+`zone_map_pruning_tests.rs` 存在（agent 代码交叉验证核准）
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

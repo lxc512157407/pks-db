@@ -476,3 +476,14 @@ Q1=22s 有 ~7s 削减空间。遗留：①多查询面验证（Q12/Q18 等重扫
 中位数口径；②lz4 档物化吞吐 80K 行/s vs zstd 67.7K（SF=1000 口径）——
 热数据集默认档位取舍待拍板；③FORBP SIMD 解码（第二刀②）在 lz4 之上
 还有多少空间，待 ① 铺开后测。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-storage/examples/zone_probe_tpch.rs:2`
+  - `crates/pks-storage/tests/pax_v5_migrated_verify.rs:3`
+  - `crates/pks-engine/src/memory_arbiter.rs:4`
+- **登记册 note**：S0-S4落地(7/7测试);S1b FSST延后
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

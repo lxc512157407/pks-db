@@ -111,3 +111,13 @@ if let Err(e) = self.index_columnar_vectors(&req.table, start_row, &validated_ro
 
 - meta 批量处理简化可能导致行级归属信息丢失（待评估是否需要）
 - 部分失败处理策略需对齐产品语义（当前是 fail-closed）
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-executor/src/vector_ops/index_ops.rs:50`
+  - `crates/pks-executor/src/columnar_ops/columnar_write.rs:186`
+- **登记册 note**：Task1✅/Task2移交plan59闭环;Task3另立项
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

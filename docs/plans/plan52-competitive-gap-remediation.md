@@ -147,3 +147,11 @@
 - [x] 路线图重排：审计 retention 移出 / HTAP 成本下调 / PyO3 与投机列拼装标记拍板/证据前置（2026-09-19 更新：投机列拼装已以存储层旁路形态实现，脱离 P3 观察区）
 - [x] 与 plan40/41/51 关系明确
 - [x] architecture.md 两处 retention 漂移同步修正
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**：本计划为文档/台账/分析类，无单一代码 crate 锚定；实证见登记册该行 note 及审计交付物。
+- **登记册 note**：核验+6处失准修正建议(部分已实现如retention);分析类落地
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

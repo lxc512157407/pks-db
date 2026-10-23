@@ -684,3 +684,11 @@ Q2 本身晚时段高波动（控制组 92→50→64 摆动），非改动引入
 （零成本）后默认开。上游 PR #24821 同模式（build 期拉统计）对慢统计
 provider 有同样风险——maintainer 若问需说明/建议 StatisticsContext
 结果缓存。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**：本计划为文档/台账/分析类，无单一代码 crate 锚定；实证见登记册该行 note 及审计交付物。
+- **登记册 note**：S0/S7/S8/S9/§12落账;S1(plan37)/S3关闭
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

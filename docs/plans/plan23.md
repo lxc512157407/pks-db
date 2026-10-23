@@ -202,3 +202,14 @@
 2. 确认 `pks-db --mcp` 可以在 Trae 等编辑器中实际使用
 3. 更新 `install.md` 中任何与实测不一致的步骤
 4. 补充每个 Phase 中发现的缺失环境依赖到 FAQ
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-graph/src/storage/auto_embed/plugin_adapter.rs:3`
+  - `crates/pks-datafusion/src/router/knn_bridge_probe_tests.rs:3`
+  - `crates/pks-executor/src/dsqp_vector_e2e_tests.rs:3`
+- **登记册 note**：母文档;子项(embedding等)已落;残手动验证存档
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

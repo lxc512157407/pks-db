@@ -252,3 +252,14 @@ W1 是唯一"纯我们层 + 收益已实锤"的刀，先落袋；W2/W3 是上游
 - 22 题 EXPLAIN：`benches/reports/duckdb_explain_sf01_all22_20260904.txt`；
 - 我们层 file:line 锚点：见 §3 核验表；
 - 基线数字：plan39 §S9/§12.1/§12.8 + tpch_compare_sf10_20260829.md + a08704ac。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-datafusion/src/mysql_type_bridge/duckdb_aggs.rs:1`
+  - `crates/pks-sql-compat/src/math_functions/duckdb_fn_batch4.rs:1`
+  - `crates/pks-sql-compat/src/math_functions/enum_functions.rs:1`
+- **登记册 note**：W0✅/W1代码入库(默认关净负);S5/S6落地
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

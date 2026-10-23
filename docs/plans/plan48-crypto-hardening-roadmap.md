@@ -40,3 +40,14 @@
 - 不为"看起来先进"换库（ring/boringssl 无国密）
 - 不引入外部密码学审计（SOW 成本，先内部 KAT 榨干）
 - 不动签名格式（线格式兼容硬约束）
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-crypto/src/crypto/crypto_sm4_gcm_tests.rs:1`
+  - `crates/pks-crypto/src/crypto/sm4/cipher.rs:1`
+  - `crates/pks-crypto/src/crypto/sm4/coverage_tests.rs:1`
+- **登记册 note**：条目1/2结案(经plan58);其余独立立项跟踪
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

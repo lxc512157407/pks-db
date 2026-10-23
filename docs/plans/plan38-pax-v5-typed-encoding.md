@@ -157,3 +157,14 @@ bit_width=0 表示 RLE 全同值）：
   TLS 混流（plan29 §9.5）+ $eq 过滤器静默丢失（plan36 §11.7）。
 - **待测**：S1 的量化验收（Q1 解压相 ≤1200ms）尚未跑 q1_q6_phase_timing
   实测——归 plan39 S0 分相重测一并执行。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-storage/examples/decode_lane_probe.rs:1`
+  - `crates/pks-storage/tests/pax_v5_forbp_tests.rs:1`
+  - `crates/pks-storage/src/pax_backend/utils/pax_io/encoders.rs:1`
+- **登记册 note**：S1落地(终验回填);S2/S3延后
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

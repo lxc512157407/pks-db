@@ -417,3 +417,14 @@ MGET 也只有其 GET 的 1/3）；引擎侧锁次数 N→region 数的收益要
 
 **回归**：pks-resp 169 + bitcask get 54 + commands_ext_tests 103 全绿。
 
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`b71d3b6e1`（Batch 2 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-resp/src/commands_ext/zset_cmds2.rs:24`
+  - `crates/pks-resp/src/structures/key_ops.rs:27`
+  - `crates/pks-resp/src/structures/zset_io.rs:35`
+- **登记册 note**：代码实证：`crates/pks-resp/src/structures/pax_persist.rs`+`zset_tree.rs`/`zset_io.rs`（agent 代码交叉验证核准）；BATCH-29 遗留立项
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

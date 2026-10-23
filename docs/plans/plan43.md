@@ -301,3 +301,11 @@ v8 soak(守护轮自动重拉,进行中) → v8 24h 终局(约 09-05~09-06)
   I/O、lazy 开库元数据路径、块边界差异。归因考古下移至 plan44 W2 探针。
 - 测试面：pax_v4_dict_tests 恢复原断言（7/7 绿），新增的 E3-2 边界测试随刀
   回滚删除；pax_backend lib 61/61 绿。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`be45095bf`（Batch 3 系列收口提交之一）
+- **代码锚点**：本计划为文档/台账/分析类，无单一代码 crate 锚定；实证见登记册该行 note 及审计交付物。
+- **登记册 note**：doc 实证：8✅（弱 hash，建议 owner 补登）
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

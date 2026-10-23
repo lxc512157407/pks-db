@@ -291,3 +291,14 @@ testhub-report --run-id 2026-09-03T19:00-nightly \
 4. 从 **P0 起步**：benches/nightly_watch.ps1 任务清单外置 tasks.json + P0.5 spike 核验 §十四 9 项
 5. 关联文档：plan41（测试方法谱系台账，§10.2 是本计划基线回写的对口问题）
 6. cargo 纪律：CARGO_BUILD_JOBS=4，不跑全量测试；pks-db 是专利筹备私密项目，testhub 全本地，不接外部 SaaS
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`b71d3b6e1`（Batch 2 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `benches/testhub_start.ps1:7`
+  - `benches/testhub_backup.sh:16`
+  - `dashboard/src/pages/TesthubBaselines.tsx:35`
+- **登记册 note**：代码实证：`dashboard/src/pages/TesthubBaselines.tsx`+`benches/testhub_*`（agent 代码交叉验证核准）；plan42 同号双子文档
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

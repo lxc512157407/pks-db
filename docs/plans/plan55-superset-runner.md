@@ -944,3 +944,14 @@ FnTailUdf 模板第二批，Invalid function 簇收尾。详见 `docs/audit/BATC
 - 归一化脚本降级为"伪影修复工具"（只清伪影，不再做方言→标准转换）
 - 四套语料库原样保留；v3norm 跑批作为归一化路线最后基线
 - slt_corpus_runner.rs 台账体系保留复用
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`ab029e692`（Batch 1 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-datafusion/src/router_projection.rs:6`
+  - `crates/pks-sql-compat/src/math_functions/duckdb_fn_batch4.rs:27`
+  - `crates/pks-sql-compat/src/translator/translate_dml.rs:39`
+- **登记册 note**：代码实证：Cargo.lock 含 `sqllogictest` 依赖 + `tests/slt_corpus_runner.rs` 基座（agent 代码交叉验证核准）
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

@@ -69,3 +69,13 @@
 ---
 
 *文档版本：v1.1（2026-09-25 实现落地——Task 1-6 全落、五门验收绿、storage 侧转换按实证收敛为 executor 单侧；v1.0 同日立项，含对 plan49:7 初勘的三点复核修正）*
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-executor/src/vector_ops/index_ops.rs:50`
+  - `crates/pks-executor/src/columnar_ops/columnar_write.rs:174`
+- **登记册 note**：Task1-6✅(五门验收);18既有失败无关
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

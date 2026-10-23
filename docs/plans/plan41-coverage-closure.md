@@ -118,3 +118,14 @@
 | R16 补6 | 2026-09-19 | **批次M +18 测（saga 快照补偿全链路 / aggregate JOIN 聚合 / dispatch 闸门主路径 pending 幂等）/ r7=88.39%**。语义钉死：insert 补偿需用户 compensations（无快照）；聚合值统一 f64（Count 整型）；无条件危险集操作须两步挑战-响应才达路由兜底。saga 93.1%、dispatch 86.0% 达标。基线 29.25%→+59.1pp。90% 尾段差 281 行（state 并发/select 流式/insert 深臂，1-2 批次量级） | ✅ 数字锚定 |
 | R16 补7 | 2026-09-19 | **批次N +10 测（builder 家族链式注入 / with_column_security 双态 / select GSI+fast_path+optimizer+投影+预算+过滤缓存六臂 / uid 同步回填 / F4 flush 失败臂）/ r8=89.20%**。select 87.7%、state 89.3%、insert 85.1%。基线 29.25%→+59.95pp。90% 冲线差 141 行（一批次量级） | ✅ 数字锚定 |
 | R16 补8 | 2026-09-19 | **r9=89.34%**（15604/17465，批次O TTL 过期点查 +1 测）。**可达面清偿判定**：残余 431 行中——state 2PC 65 行需 RemoteShardBackend（分布式 crate）、insert B8 17 行需 RBAC 表级授权夹具、dispatch 115 行多为 feature 门控臂、select 流式/sort 失败臂需内部态构造——单 crate 单测口径的可达面已清偿，90% 需转集成测试口径（engine 夹具/分布式后端/RBAC 表级授权）推进。基线 29.25%→89.34%（+60.09pp），全程 +146 测，产品修复 ×4 | ✅ 数字锚定 |
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`be45095bf`（Batch 3 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-crypto/src/crypto/ec/coverage_tests.rs:1`
+  - `crates/pks-crypto/src/crypto/ec_jacobian/coverage_tests.rs:1`
+  - `crates/pks-crypto/src/crypto/field/montgomery/types/fp12/coverage_tests.rs:1`
+- **登记册 note**：doc 实证：52✅+9 闭环词（弱 hash，建议 owner 补登）；2026-09-17 立项
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

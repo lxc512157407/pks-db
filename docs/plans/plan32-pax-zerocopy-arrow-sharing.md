@@ -310,3 +310,14 @@ Q19 较 plan30 口径 +15.6ms 在逐次波动范围内（184.8 与 200.4 均远�
 - src/plugin/index_impl/rtree.rs — 测试适配 Arc::new
 - tests/plan32_shared_column_parity.rs（新增）/ tests/plan32_txn_regression.rs
   （新增，事务回归门）/ tests/scan_columns_p0_regression.rs（强化）
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`b71d3b6e1`（Batch 2 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-datafusion/src/arrow_conv/builders_prim.rs:1`
+  - `crates/pks-datafusion/src/arrow_conv/builders_var.rs:1`
+  - `crates/pks-storage/src/columnar_store/manager_table_tests.rs:1`
+- **登记册 note**：代码实证：`crates/pks-storage/src/columnar_store/zero_copy.rs`+`zero_copy_tests.rs`（agent 代码交叉验证核准）
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

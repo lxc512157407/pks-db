@@ -97,3 +97,14 @@
 | `tests/audit_archive/bughunt_r8_boundary_tests.rs` | `tests/bughunt_r8_boundary_tests.rs` |
 | `tests/audit_archive/bughunt_r9_boundary_tests.rs` | `tests/bughunt_r9_boundary_tests.rs` |
 | `tests/audit_archive/bughunt_round2_boundary_tests.rs` | `tests/bughunt_round2_boundary_tests.rs` |
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-executor/src/compound/join_tests.rs:5`
+  - `crates/pks-storage/tests/ttl_boundary_tests.rs:16`
+  - `crates/pks-storage/tests/aeris_filter_large_i64_precision_tests.rs:18`
+- **登记册 note**：plan25 子文档 自动生成的重命名映射(存档底稿)
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

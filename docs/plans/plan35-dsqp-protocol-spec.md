@@ -121,3 +121,14 @@ Arrow 赢在不选边站（中立基金会 + 所有主流引擎共同实现）�
 - "标准是采纳游戏"——plan35 只做"具备被采纳资格"，不做"推广为标准"；
 - "我们就是标准实现"——因此规范抽取必须从代码反向生成（宏即单一事实源），
   绝不允许文档与代码两套手工维护。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`b71d3b6e1`（Batch 2 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-common/src/protocol_types/mod.rs:1`
+  - `crates/pks-common/src/protocol_types/operation/mod.rs:1`
+  - `crates/pks-common/src/protocol_types/request.rs:1`
+- **登记册 note**：代码实证：`transql`/`pks-pgwire`/`pks-ai` 多 crate DSQP 协议代码（agent 代码交叉验证核准）
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

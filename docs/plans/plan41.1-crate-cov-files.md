@@ -1699,3 +1699,12 @@
 > 全仓 src 零测试文件（不含 lib.rs/mod.rs）合计：288 个；其中 >300 行（原始行数口径）的见各 crate 分节。
 > 注意与 plan41-coverage-closure.md「38 个 >300 行零内嵌测试文件」数字不可直接对表——对方口径按 R1-R9 后余量/有效代码行统计，本清单为原始行数全仓扫描，两套数字各自内部自洽。
 > 零测试文件 Top3：pks-vector / pks-bitcask / pks-crypto——与 crate 级覆盖率排名（executor 最低）不同维度：executor 是「测过的文件不够深」，vector/bitcask 是「没测的文件多」。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `scripts/compare-llvm-cov-ab.py:74`
+- **登记册 note**：plan41.1 子文档 文件级测试矩阵明细(存档)
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

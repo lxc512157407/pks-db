@@ -134,3 +134,14 @@ from_str_radix 一致；补零/截断/空串/负号分支数学等价）。
 
 纯适配层改造，5 个 wave 均可独立验证：**2-3 天**（含基准与文档）。
 Decimal 二进制化（非目标，后续单独立项）预估另计 3-5 天（涉存储层与写路径回归）。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-common/src/decimal.rs:9`
+  - `crates/pks-common/src/storage_backend/columns/columnar_chunk.rs:9`
+  - `crates/pks-datafusion/src/pks_provider/mod.rs:9`
+- **登记册 note**：实现+测试落地;G3性能部分达标(Decimal二进制化未做)
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

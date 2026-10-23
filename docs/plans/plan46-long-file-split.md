@@ -322,3 +322,11 @@ fmt.rs(format_results) / tests.rs(19/19 绿)。本拆经验：①子模块下移
 super::pattern 须上提为 crate::storage::graph_store::pattern（super 语义随层变）；
 ②原 use 清单不含 EdgePattern/EdgeDir/CompareOp（靠裸名解析兜着），拆分后裸名
 失效须补全；③cursor 边界带出下段 doc 注释 + tests 尾闭合花括号，逐轮收敛。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**：本计划为文档/台账/分析类，无单一代码 crate 锚定；实证见登记册该行 note 及审计交付物。
+- **登记册 note**：plan46 同号多子文档 目标文件拆分+验证绿;route.rs等超大文件不在本批(排队待同事WIP)
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

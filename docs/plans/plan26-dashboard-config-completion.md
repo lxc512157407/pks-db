@@ -175,3 +175,14 @@
 6. `/cluster`：拓扑加载；配置段保存（C 类标注生效后核对）
 7. `/audit-log`：查询正常；enabled 开关（3.9 后）
 8. 深链刷新（如 `/cluster` 直开）不 404 —— SPA fallback 路由验证（0.1 嵌入实现必须覆盖）
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`b71d3b6e1`（Batch 2 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-mcp/src/http_static.rs:1`
+  - `crates/pks-mcp/build.rs:2`
+  - `crates/pks-mcp/src/admin/export/formats.rs:3`
+- **登记册 note**：代码实证：`dashboard/` 应用 + TesthubBaselines 页（agent 代码交叉验证核准）
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

@@ -2997,3 +2997,14 @@ runner 双跑守卫（写语句二跑短路，见 slt_corpus_runner.rs 工作区
 - **附加**：fallback 文件名 pksdb → vlog-seg（同步去除扫描前缀）
 - **回归**：bitcask lib 1080/1080 绿
 - **提交**：0daff7d0
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`b71d3b6e1`（Batch 2 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-sql-compat/src/math_functions/duckdb_fn_batch4.rs:27`
+  - `crates/pks-datafusion/tests/setup_replay_poison_locate.rs:39`
+  - `tests/fix_verification_crosscheck_tests.rs:3`
+- **登记册 note**：doc 实证：120 hash（抽验 11151ee1/8a135668/2e1417bc 均真实提交）；plan41 子文档
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

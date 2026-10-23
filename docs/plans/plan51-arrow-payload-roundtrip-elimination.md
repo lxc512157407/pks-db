@@ -438,3 +438,14 @@ grep 全仓（SDK/tests/benches/demos）确认 `response_format=arrow` 出口**�
 | feature 开关 | 关闭后 rotate 行为与 baseline 一致 |
 | 命中收益 | rotate 命中延迟 ≤ 未命中延迟 × 50%（即省一半以上） |
 | 正确性 | 两种场景下数据完整性校验（checksum/行数）一致 |
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-executor/src/arrow_util/arrow_decode.rs:3`
+  - `crates/pks-executor/src/select_insert_cov_tests.rs:3`
+  - `crates/pks-datafusion/src/router/ctas_ndjson_null_tests.rs:4`
+- **登记册 note**：1-5✅(二进制化消除往返);项6字段名缓存DSQP缺失
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

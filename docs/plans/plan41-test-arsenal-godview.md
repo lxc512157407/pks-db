@@ -408,3 +408,14 @@ plugin-core 低带扫描：无 <60% 大文件（89.5% 健康分布）。
 **修正后验证**：默认面 `--test column_chunk_secure_tests --test column_chunk_secure_no_provider_tests` = 9+1 全绿；crypto-gm 面 17+1 全绿（含首版"挂观察"的那颗）。
 
 **审计留痕的教训**：①"挂观察"必须有清单落点，口头挂=没挂；②文件级 cfg 前先数清楚门内门外各多少测试、CI 哪面跑它；③端到端验证失败（磁盘满）时降级为"读源码推断"要标注置信度差异，能用历史成功轮的 baseline log 补证就补（本次用 00:41 轮补上）。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`be45095bf`（Batch 3 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-engine/src/dual_engine_probe_tests.rs:1`
+  - `crates/pks-storage/examples/zone_probe_tpch.rs:2`
+  - `crates/pks-storage/tests/pax_v5_migrated_verify.rs:3`
+- **登记册 note**：doc 实证：7 闭环词（弱 hash，建议 owner 补登）；与 plan41.md 同名主题双卷
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

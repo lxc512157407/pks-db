@@ -584,3 +584,14 @@ pks-corpus/               # 私有，永不随产品公开
 
 ---
 
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`b71d3b6e1`（Batch 2 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-engine/src/dual_engine_probe_tests.rs:1`
+  - `crates/pks-storage/examples/zone_probe_tpch.rs:2`
+  - `crates/pks-storage/tests/pax_v5_migrated_verify.rs:3`
+- **登记册 note**：doc 实证：35 hash（cfcfb072 等已核验真实提交）；plan41 子文档
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

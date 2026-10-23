@@ -250,3 +250,14 @@ PksScanExec 无投影层可套，物理 schema 全列 vs 逻辑投影 0 列，Da
 解码仍在锁外 rayon——独占段领取 + 批内并行两个合题要素不变。归属在流
 自身则混流/丢块结构性不存在，死流随 Drop 回收。验证：pax_lazy_tests
 14/14（含 no_dup_no_miss）+ SF=3/100/300 e2e 22/22。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`ab029e692`（Batch 1 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `crates/pks-datafusion/src/pks_provider/mod.rs:1`
+  - `crates/pks-datafusion/src/context/ctor.rs:6`
+  - `crates/pks-datafusion/src/context/external.rs:6`
+- **登记册 note**：代码实证：`crates/pks-datafusion/src/pks_provider/provider_trait.rs`+`scan_impl.rs` 含 `PksTableProvider` 流式提供器（agent 代码交叉验证核准…
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+

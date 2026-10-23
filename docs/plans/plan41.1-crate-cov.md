@@ -189,3 +189,12 @@ plan41 定义了 **25 种测试方法**，本矩阵聚焦 **可按 crate 维度�
 ---
 
 > **测量口径**：本矩阵数据出自 plan41.md §6.2 实测锚点、plan41-sprints.md 覆盖率基线测绘（line 1164-1181）、plan41-coverage-closure.md 轮次台账、各 crate Cargo.toml 盘点、fuzz/fuzz_targets/ 映射、benches/tasks.json 编排。每条结论均带测量口径，非估算。
+## 收口记录（2026-10-23）
+
+- **判定**：done（实质性审核收口；登记册 `docs/plan-index.md` 该行状态已置 `done`）
+- **收口提交**：`acdc0312b`（Batch 4 系列收口提交之一）
+- **代码锚点**（实证落地位置，git grep 实定位）：
+  - `scripts/compare-llvm-cov-ab.py:74`
+- **登记册 note**：plan41.1 主文档 crate测试矩阵+🟢项清偿(R17-R22);🔴未建立项定性收官
+- **证据链**：`docs/audit/BATCH-audit-planned-backlog.md`（Batch 1–4 记录）
+
