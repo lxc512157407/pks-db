@@ -1286,6 +1286,14 @@ mod udf_impl {
                 "json_array_length" | "jsonb_array_length" | "pg_column_size" => {
                     Ok(DataType::Int64)
                 }
+                // plan65 S25-B3：object_keys 投影面 List 承载（unnest 上游）。
+                "jsonb_object_keys_arr" => Ok(DataType::List(std::sync::Arc::new(
+                    datafusion::arrow::datatypes::Field::new(
+                        "item",
+                        DataType::Utf8,
+                        true,
+                    ),
+                ))),
                 _ => Ok(DataType::Utf8),
             }
         }
@@ -2633,6 +2641,42 @@ jsonb_cmp_udf!(jsonb_le_udf, jsonb_le_impl, "jsonb_le");
 jsonb_cmp_udf!(jsonb_eq_udf, jsonb_eq_impl, "jsonb_eq");
 #[cfg(feature = "datafusion-integration")]
 jsonb_cmp_udf!(jsonb_ne_udf, jsonb_ne_impl, "jsonb_ne");
+
+/// plan65 S25-B3：`json[b]_object_keys` **投影/表达式面**标量承载——返回
+/// `List(Utf8)` 键数组，由 df_jsonop 改写 `json_object_keys(expr)` →
+/// `unnest(jsonb_object_keys_arr(expr))`（DF 55 裸 unnest 三形态全通——
+/// `probe_bare_unnest_and_object_keys` 实证；FROM 形态已有 UDTF 承载）。
+/// 键序 = 文档序（PG 同款）；非对象诚实报错（PG `cannot call jsonb_object_keys
+/// on a scalar`，json.slt:517 statement error 锚）。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_object_keys_arr_impl(
+    args: &[ScalarValue],
+) -> Result<ScalarValue, DataFusionError> {
+    let ScalarValue::Utf8(Some(json)) = &args[0] else {
+        return Ok(ScalarValue::Null);
+    };
+    let rows = jsonb_each_rows(json, true, None).map_err(exec_error)?;
+    let keys: Vec<ScalarValue> = rows
+        .into_iter()
+        .map(|(k, _)| ScalarValue::Utf8(Some(k)))
+        .collect();
+    Ok(ScalarValue::List(ScalarValue::new_list(
+        &keys,
+        &DataType::Utf8,
+        true,
+    )))
+}
+
+/// `jsonb_object_keys_arr` UDF（List 出口；`JsonUdf::return_type` 名单同步
+/// `DataType::List(Utf8)`——漏登即 DF result_data_type 断言炸，批 D 前科）。
+#[cfg(feature = "datafusion-integration")]
+pub fn jsonb_object_keys_arr_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(udf_impl::JsonUdf::new(
+        "jsonb_object_keys_arr",
+        jsonb_object_keys_arr_impl,
+        Signature::uniform(1, vec![DataType::Utf8], Volatility::Immutable),
+    ))
+}
 
 /// `jsonb_exists` UDF（`?` 操作符改写目标 + 函数面同名收编）。
 #[cfg(feature = "datafusion-integration")]

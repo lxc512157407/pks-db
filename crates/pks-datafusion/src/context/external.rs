@@ -258,6 +258,9 @@ impl PksSessionContext {
         ctx.register_udf(crate::sql_compat::jsonb_functions::jsonb_le_udf());
         ctx.register_udf(crate::sql_compat::jsonb_functions::jsonb_eq_udf());
         ctx.register_udf(crate::sql_compat::jsonb_functions::jsonb_ne_udf());
+        // plan65 S25-B3：object_keys 投影面 List 承载（df_jsonop 改写
+        // `json_object_keys(expr)` → `unnest(jsonb_object_keys_arr(expr))`）。
+        ctx.register_udf(crate::sql_compat::jsonb_functions::jsonb_object_keys_arr_udf());
         // plan63 批 I：jsonb 长尾标量件——contains 函数面（<@ 交换操作数）/
         // extract_path 族（json 同名 with_aliases）/delete 族/array_length/
         // build_array（零参合法，variadic_any 承载——D 批 build_object 零参

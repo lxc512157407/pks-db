@@ -1950,3 +1950,15 @@ per-file：json.slt 208/251（mismatch 18 / exec_err 25）、jsonb.slt 580/639�
 **验证**：corpus 797 → **802/890（90.11%）**，fixed 5 / new 0（含同事 04:10 叠的 `#>'{4,5}'` 对象数字段键化、`- text[]` 删键 3 条——B1/B2 面生效并撞批）。`pks-sql-compat --lib` 140 过 / 2 败（S23 set_path 存量，归属 S23 窗口）；df_jsonop 32/32（+1 比较改写单测含误伤反例）。
 
 **水位**：S21 末 735 → S25 末 **802/890（90.11%）**。B3 桶仅剩 `count(distinct j)` 894↔895（语料 .data 行数差已登记，非语义）；C 桶 11 条列型镜像归属同事窗口。
+
+## 2026-10-23 14:5x S25 三件：object_keys 投影面 unnest 承载（+2 本批，fixed 7/new 0 合账 808/890=90.79%）
+
+**前置实证（否定性断言解除）**：此前「unnest 可执行性无实证」的搁置理由作废——`probe_bare_unnest_and_object_keys` 三形态全通（投影 `SELECT unnest(ARRAY['a','b'])` / FROM SRF / 子查询计数，DF 55 原生支持；amutils 的 6 条 exec_err 全是 `UNNEST **with ordinality**` 不支持，裸 unnest 无涉）。搁置解除后此件解锁。
+
+**实现**：
+1. `jsonb_object_keys_arr` 标量 UDF（jsonb_functions.rs）：返回 `List(Utf8)` 键数组（键序=文档序，复用 `jsonb_each_rows` 解析与非对象报错）；`JsonUdf::return_type` 名单加 `DataType::List(Utf8)`（漏登即断言炸前科第三次兑现）。
+2. df_jsonop `rewrite_object_keys_expr`：`json_object_keys(expr)` → `unnest(jsonb_object_keys_arr(expr))`，表达式位通用（裸投影/聚合子查询/jsonb 双名全覆盖，json.slt:517/:529 + jsonb.slt:397 三锚）；visitor 接入走 `replaced` 克隆判定+改写放回（visitor 的 placeholder 机制坑：直接改 `*expr` 时节点已被取走，首写无效——单测抓出）；needs 门同步。
+
+**验证**：corpus **802 → 808/890（90.79%）**，fixed 7 / new 0（object_keys 2 本批 + strip_nulls 4 + SET 下标 1 系 BATCH-125 撞批生效，合账口径）。`pks-sql-compat --lib` 142 过 / 2 败（S23 set_path 存量，归属不变）；df_jsonop 35/35（+1 object_keys 改写单测）。
+
+**json lane 独立面收官声明**：exec_err 剩 43 中 FTS 族 38（ts_headline 14 + to/jsonb_to_tsvector 24，架构级挂账）+ fixture/路由面 4；mm 剩 39 中 col-typed 14（列型镜像，route.rs 序列批落库后解锁）、write-side 7（S23/S25 面同事收口中）、其余长尾。**不依赖他人施工面的独立件至此全部清偿**——本窗口累计 S22/S24a/S25 三件套 + object_keys，json/jsonb 自 S21 末 735 推至 808（+73）。

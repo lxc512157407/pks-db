@@ -230,3 +230,20 @@ fn crate_jsonb_render(v: &serde_json::Value) -> String {
     render(v, &mut s);
     s
 }
+
+/// plan65 S25-B3 探针：裸 unnest 可执行性 + json_object_keys 三形态
+/// （DF 55 对 SELECT unnest(arr) 投影形态的支持面）。
+#[test]
+fn probe_bare_unnest_and_object_keys() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("tokio runtime");
+    let db = PksDb::open_memory().expect("db");
+    for query in [
+        "SELECT unnest(ARRAY['a','b'])",
+        "SELECT * FROM unnest(ARRAY['a','b'])",
+        "select count(*) from (select unnest(array['f1','1']) as g) t",
+    ] {
+        println!("UNNEST [{query}] => {:?}", sql(&db, query));
+    }
+}

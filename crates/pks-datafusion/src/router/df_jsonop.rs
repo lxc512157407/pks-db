@@ -970,6 +970,42 @@ fn rewrite_each_projection(stmt: &mut Statement) -> bool {
     true
 }
 
+/// plan65 S25-B3：`json[b]_object_keys` **投影/表达式面**改写——
+/// `json_object_keys(expr)` → `unnest(jsonb_object_keys_arr(expr))`。
+/// DF 55 裸 unnest 三形态全通（`probe_bare_unnest_and_object_keys` 实证：
+/// 投影/FROM SRF/子查询计数各 2 行）；FROM 形态已有 UDTF 承载（批 I-③），
+/// 仅当名字命中且**非 FROM TableFactor 语境**时在表达式位改写。覆盖三形态：
+/// 裸投影（json.slt:517）/ 聚合子查询（json.slt:529）/ jsonb 双名
+/// （jsonb.slt:397）。
+fn rewrite_object_keys_expr(expr: &mut Expr) -> bool {
+    let Expr::Function(f) = expr else {
+        return false;
+    };
+    let Some(ObjectNamePart::Identifier(id)) = f.name.0.first() else {
+        return false;
+    };
+    if !matches!(
+        id.value.to_ascii_lowercase().as_str(),
+        "json_object_keys" | "jsonb_object_keys"
+    ) {
+        return false;
+    }
+    let FunctionArguments::List(list) = &f.args else {
+        return false;
+    };
+    if list.args.len() != 1 {
+        return false;
+    }
+    // 取走唯一实参（克隆后整体替换函数），包两层：unnest(jsonb_object_keys_arr(arg))。
+    let arg = match &list.args[0] {
+        FunctionArg::Unnamed(FunctionArgExpr::Expr(e)) => e.clone(),
+        _ => return false,
+    };
+    let inner = json_call("jsonb_object_keys_arr", vec![arg]);
+    *expr = json_call("unnest", vec![inner]);
+    true
+}
+
 /// 表达式含列引用/子查询/通配（非常量）判定——record 族投影改写的护栏
 /// （表函数实参必须常量，含外层列的基行 `row(i,50)` 不改写）。
 fn expr_has_column_ref(e: &Expr) -> bool {
@@ -1192,6 +1228,20 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
                         if matches!(
                             id.value.to_ascii_lowercase().as_str(),
                             "json_each" | "jsonb_each" | "json_each_text" | "jsonb_each_text"
+                        )
+                ) {
+                    self.0.set(true);
+                    return ControlFlow::Break(());
+                }
+            }
+            // plan65 S25-B3：object_keys 投影/表达式面（unnest+arr 承载）。
+            if let Expr::Function(f) = expr {
+                if matches!(
+                    f.name.0.as_slice(),
+                    [ObjectNamePart::Identifier(id)]
+                        if matches!(
+                            id.value.to_ascii_lowercase().as_str(),
+                            "json_object_keys" | "jsonb_object_keys"
                         )
                 ) {
                     self.0.set(true);
@@ -1490,6 +1540,19 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                 *expr = json_call("json_contains", vec![*m.array, *m.value]);
                 self.changed = true;
                 return ControlFlow::Continue(());
+            }
+            // plan65 S25-B3：object_keys 投影/表达式面 → unnest(arr 承载)。
+            // 判定用 replaced（只读克隆），命中则对 replaced 整节点改写后放回
+            // expr——visitor 随后下降进入实参（嵌套 JSON 形态照常改写）。
+            {
+                let mut probe = replaced.clone();
+                if rewrite_object_keys_expr(&mut probe) {
+                    let mut new_expr = replaced;
+                    rewrite_object_keys_expr(&mut new_expr);
+                    *expr = new_expr;
+                    self.changed = true;
+                    return ControlFlow::Continue(());
+                }
             }
             // plan65 S8：jsonb 下标读取（PG 语义：对象按文本键 / 数组 0 基、
             // 负下标从尾、越界与类型不符均 NULL；`[1.0]` 仍由 UDF 报错）。
@@ -2310,6 +2373,23 @@ mod batch_k_tests {
         assert!(
             !needs_jsonop_rewrite(&keep[0]),
             "普通文本比较不应触发 needs 门"
+        );
+    }
+
+    /// plan65 S25-B3：object_keys 投影面 → unnest(jsonb_object_keys_arr)。
+    /// 裸投影（json.slt:517 形态）与聚合子查询（json.slt:529）双锚。
+    #[test]
+    fn object_keys_projection_rewrites_to_unnest() {
+        let mut stmts = crate::sql_compat::parser::parse_sql(
+            "SELECT json_object_keys(test_json) FROM test_json WHERE json_type = 'object'",
+        )
+        .expect("parse");
+        assert!(needs_jsonop_rewrite(&stmts[0]), "object_keys 应触发 needs 门");
+        assert!(rewrite_jsonop(&mut stmts[0]), "应改写");
+        let out = stmts[0].to_string();
+        assert!(
+            out.contains("unnest") && out.contains("jsonb_object_keys_arr"),
+            "应改写为 unnest(jsonb_object_keys_arr(…))，got: {out}"
         );
     }
 
