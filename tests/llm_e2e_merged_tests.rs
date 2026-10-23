@@ -503,3 +503,66 @@ fn jsonl_corpus_replay() {
 // 防止 unused 警告（Map 在 filters 构造处经由 serde 反序列化路径使用）。
 #[allow(dead_code)]
 fn _map_type_anchor(_: Map<String, Value>) {}
+
+/// 案3 最小复现（2026-10-23 交互轮）：agent_meeting_rebook 5 步序列
+/// ins(1,60)→del(1)→ins(1,90)→select→ins(1,1,expect=error) 的去 fixture 化
+/// 直排版本——判定第 5 步 PK 重复 insert 是拒（DuplicateKey）还是吞（覆盖）。
+#[test]
+fn case3_pk_duplicate_minimal_repro() {
+    use serde_json::json;
+    let db = PksDb::open_memory().expect("open_memory");
+    db.create_table(build_entity(
+        "case3_t",
+        &[
+            ("id".to_string(), "I64".to_string(), true, false),
+            ("amount".to_string(), "I64".to_string(), false, true),
+        ],
+    ))
+    .expect("create_table");
+    let rt = tokio::runtime::Runtime::new().expect("tokio");
+    rt.block_on(scope_principal(Some(Principal::super_admin("case3")), async {
+        let ins = |v: serde_json::Value| DsqpRequest {
+            operation: DsqpOperation::Insert,
+            table: "case3_t".into(),
+            filters: Default::default(),
+            data: v,
+            via: Default::default(),
+            meta: None,
+            ..Default::default()
+        };
+        // 步骤 1：ins(1,60)
+        let r1 = db.execute(&ins(json!({"id": 1, "amount": 60})));
+        println!("[1] ins(1,60) -> ok? {}", r1.is_ok());
+        // 步骤 2：del(1)
+        let r2 = db.execute(&DsqpRequest {
+            operation: DsqpOperation::Delete,
+            table: "case3_t".into(),
+            filters: serde_json::from_value(json!({"id": 1})).unwrap(),
+            data: Default::default(),
+            via: Default::default(),
+            meta: None,
+            ..Default::default()
+        });
+        println!("[2] del(1) -> ok? {}", r2.is_ok());
+        // 步骤 3：ins(1,90)
+        let r3 = db.execute(&ins(json!({"id": 1, "amount": 90})));
+        println!("[3] ins(1,90) -> ok? {}", r3.is_ok());
+        // 步骤 5：ins(1,1) —— 期望 Err(DuplicateKey)（案3 永久回归锚：
+        // bitcask 直灌路径墓碑清理修复前此步被静默吞掉）
+        let r5 = db.execute(&ins(json!({"id": 1, "amount": 1})));
+        assert!(r5.is_err(), "案3 回归锚：重复 PK ins 必须拒绝，实际成功（墓碑漏清理复发）");
+        assert!(r5.err().map(|e| e.to_string().contains("Duplicate")).unwrap_or(false));
+        // 行数用 select 全表取（PksDb 未向测试暴露 storage 直读）
+        let rs = db.execute(&DsqpRequest {
+            operation: DsqpOperation::Select,
+            table: "case3_t".into(),
+            filters: Default::default(),
+            data: Default::default(),
+            via: Default::default(),
+            meta: None,
+            ..Default::default()
+        });
+        let n = rs.map(|r| r.data.len()).unwrap_or(usize::MAX);
+        assert_eq!(n, 1, "案3 回归锚：拒绝后应恰 1 行（原行保留）");
+    }));
+}

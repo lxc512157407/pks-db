@@ -515,3 +515,113 @@ mod upsert_constraint_tests {
     }
 }
                 
+
+/// 案3 最小复现（2026-10-23 交互轮）：agent_meeting_rebook 5 步序列的
+/// executor 层直排——ins(1,60)→del(1)→ins(1,90)→select→ins(1,1,expect=error)。
+/// 判定：第 5 步 PK 重复 insert 应被拒（DuplicateKey）——若吞下即实锤通道级漏检。
+#[test]
+fn case3_pk_duplicate_del_reins_sequence() {
+    let e = executor();
+    as_admin(&e, |e| {
+        // 步骤 1：ins(1,60)
+        let r1 = e.execute(&ins_req(DsqpOperation::Insert, json!({"id": 1, "v": 60})));
+        assert!(r1.is_ok(), "step1 ins(1,60) 应成功: {:?}", r1.err());
+        // 步骤 2：del(1)
+        let r2 = e.execute(&DsqpRequest {
+            operation: DsqpOperation::Delete,
+            table: "ins".into(),
+            via: HashMap::new(),
+            filters: json!({"id": 1}).as_object().map(|m| {
+                m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+            }).unwrap_or_default(),
+            ..Default::default()
+        });
+        assert!(r2.is_ok(), "step2 del(1) 应成功: {:?}", r2.err());
+        // 步骤 3：ins(1,90)（删后重插同 key）
+        let r3 = e.execute(&ins_req(DsqpOperation::Insert, json!({"id": 1, "v": 90})));
+        assert!(r3.is_ok(), "step3 ins(1,90) 删后重插应成功: {:?}", r3.err());
+        // 行数前置：此时恰 1 行（id=1, v=90）
+        assert_eq!(e.storage.scan("ins").unwrap().len(), 1, "step3 后应恰 1 行");
+        // 步骤 5：ins(1,1)——重复 PK，期望拒绝
+        let r5 = e.execute(&ins_req(DsqpOperation::Insert, json!({"id": 1, "v": 1})));
+        match r5 {
+            Ok(_) => panic!(
+                "案3 实锤：重复 PK ins(1,1) 被吞（行数={}）——insert 通道漏检",
+                e.storage.scan("ins").unwrap().len()
+            ),
+            Err(err) => assert!(
+                err.to_string().contains("Duplicate"),
+                "step5 应报 Duplicate 类错误，实际: {err}"
+            ),
+        }
+        assert_eq!(e.storage.scan("ins").unwrap().len(), 1, "原行保留");
+    })
+}
+
+/// 案3 变量缩小：delete 参与是否是漏检必要条件。
+/// A：ins(1)→del(1)→ins(1)（删后单次重插）—— 应成功（合法删除重插）
+/// B：ins(1)→del(1)→ins(1)→ins(1)（删后重插再插）—— 应拒绝（A 已实锤吞）
+/// C：ins(1)→ins(1)（无删双插）—— 应拒绝（既有 insert_duplicate_pk_rejected 已证）
+#[test]
+fn case3_pk_duplicate_variable_isolation() {
+    let e = executor();
+    as_admin(&e, |e| {
+        // A：删后单次重插（合法路径，必须继续成功）
+        assert!(e.execute(&ins_req(DsqpOperation::Insert, json!({"id": 1, "v": 60}))).is_ok());
+        let d = DsqpRequest {
+            operation: DsqpOperation::Delete,
+            table: "ins".into(),
+            via: HashMap::new(),
+            filters: json!({"id": 1}).as_object().map(|m| {
+                m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+            }).unwrap_or_default(),
+            ..Default::default()
+        };
+        assert!(e.execute(&d).is_ok());
+        let a = e.execute(&ins_req(DsqpOperation::Insert, json!({"id": 1, "v": 90})));
+        println!("[A] del→ins 成功? {}（必须 true）", a.is_ok());
+        assert!(a.is_ok(), "删后重插是合法序列，不能被误拒");
+        // B：紧接着再插同 key —— 应拒
+        let b = e.execute(&ins_req(DsqpOperation::Insert, json!({"id": 1, "v": 1})));
+        println!("[B] err={:?}", b.as_ref().err().map(|x| x.to_string()));
+        assert!(b.is_err(), "案3 漏检实锤点：B 应拒");
+        assert_eq!(e.storage.scan("ins").unwrap().len(), 1);
+    })
+}
+
+/// 案3 机理：B 步吞掉后，scan 出的行值是 90（覆盖写被拦/写失败静默）还是 1（新值覆盖旧行）？
+#[test]
+fn case3_pk_duplicate_mechanism_probe() {
+    let e = executor();
+    as_admin(&e, |e| {
+        assert!(e.execute(&ins_req(DsqpOperation::Insert, json!({"id": 1, "v": 60}))).is_ok());
+        let d = DsqpRequest {
+            operation: DsqpOperation::Delete,
+            table: "ins".into(),
+            via: HashMap::new(),
+            filters: json!({"id": 1}).as_object().map(|m| {
+                m.iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+            }).unwrap_or_default(),
+            ..Default::default()
+        };
+        assert!(e.execute(&d).is_ok());
+        // 删后直查 storage.get——ensure_pk_unique 同款调用
+        let g = e.storage.get("ins", 1);
+        let g_desc = g.ok().flatten().map(|arc| { let r = arc.as_ref(); (r.key, r.values.to_vec()) });
+        println!("[after-del] storage.get(1) = {:?}", g_desc);
+        assert!(e.execute(&ins_req(DsqpOperation::Insert, json!({"id": 1, "v": 90}))).is_ok());
+        let g2 = e.storage.get("ins", 1);
+        let g2_desc = g2.ok().flatten().map(|arc| { let r = arc.as_ref(); (r.key, r.values.to_vec()) });
+        println!("[after-reins] storage.get(1) = {:?}", g2_desc);
+        let b = e.execute(&ins_req(DsqpOperation::Insert, json!({"id": 1, "v": 1})));
+        // 案3 修复后：墓碑被直灌路径清理，get 恢复可见 → ensure_pk_unique 正确拒绝
+        assert!(b.is_err(), "案3 回归锚：删后重插再插同 key 必须拒绝");
+        assert!(b.err().map(|x| x.to_string().contains("Duplicate")).unwrap_or(false));
+        let rows = e.storage.scan("ins").unwrap();
+        println!("[B-after] scan len={} rows={:?}", rows.len(), rows.iter().map(|r| (r.key, r.values.to_vec())).collect::<Vec<_>>());
+        // get 同点位复测（ensure_pk_unique 的判定依据）
+        let g3 = e.storage.get("ins", 1);
+        let g3_desc = g3.ok().flatten().map(|arc| { let r = arc.as_ref(); (r.key, r.values.to_vec()) });
+        println!("[B-after] storage.get(1) = {:?}", g3_desc);
+    })
+}

@@ -220,6 +220,23 @@ impl BitcaskBackend {
         self.engine
             .insert_many(table, &pairs)
             ?;
+        // 案3 修复（2026-10-23）：Layer 5 墓碑清理补齐——本路径（自动提交 insert 的
+        // 二进制直灌）此前写完 engine 直接返回，不清 deleted_keys，与
+        // insert_rows_impl / insert_many_rows_with_txn_impl 的 Layer 5 语义不对称。
+        // 后果链：delete(key) 填墓碑 → 同 key 再 insert（本路径）数据进 engine 但墓碑
+        // 残留 → get_impl 第一层查墓碑直接返回 None → ensure_pk_unique 误判"键不存在"
+        // → 后续同 key insert 全部静默吞掉（executor 层 case3 探针实锤：ins→del→ins
+        // →ins 序列第 4 插不拒、scan 可见 get 不可见）。精准按批内 key 清理（不全表
+        // clear——避免误清并发事务对其他键的墓碑）。record_cache 不登记：直灌路径
+        // 手里是 CompactValue 列而非 Row，构造 Row 需 schema 反查不划算——get_impl
+        // 的 cache miss → engine.get → 反序列化 → 回填 cache 链路天然兜底。
+        {
+            let mut deleted = self.deleted_keys.write();
+            let tombstones = deleted.entry(table.to_string()).or_default();
+            for (key, _) in rows {
+                tombstones.remove(key);
+            }
+        }
         Ok(())
     }
 
