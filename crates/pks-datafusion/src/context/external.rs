@@ -267,6 +267,10 @@ impl PksSessionContext {
         ctx.register_udf(crate::sql_compat::tsvector_functions::to_tsvector_udf());
         ctx.register_udf(crate::sql_compat::tsvector_functions::json_to_tsvector_udf());
         ctx.register_udf(crate::sql_compat::tsvector_functions::jsonb_to_tsvector_udf());
+        // plan68 第二批：ts_headline 双名（json 紧凑 / jsonb 归一渲染口径，
+        // 改写层按输入列型选名）。
+        ctx.register_udf(crate::sql_compat::tsvector_functions::ts_headline_udf());
+        ctx.register_udf(crate::sql_compat::tsvector_functions::ts_headline_jsonb_udf());
         // plan63 批 I：jsonb 长尾标量件——contains 函数面（<@ 交换操作数）/
         // extract_path 族（json 同名 with_aliases）/delete 族/array_length/
         // build_array（零参合法，variadic_any 承载——D 批 build_object 零参

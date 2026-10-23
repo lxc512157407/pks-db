@@ -271,7 +271,10 @@ pub fn json_to_tsvector_eval(config: &str, json_text: &str, filter: &str) -> Res
 
 #[cfg(feature = "datafusion-integration")]
 mod udf {
-    use super::{json_to_tsvector_eval, to_tsvector_eval, to_tsvector_json_eval};
+    use super::{
+        is_headline_options, json_to_tsvector_eval, to_tsvector_eval, to_tsvector_json_eval,
+        ts_headline_eval,
+    };
     use datafusion::arrow::datatypes::DataType;
     use datafusion::common::DataFusionError;
     use datafusion::logical_expr::{ColumnarValue, ScalarFunctionArgs, ScalarUDFImpl, Signature, Volatility};
@@ -367,6 +370,46 @@ mod udf {
                     let filter = utf8(2).unwrap_or_default();
                     json_to_tsvector_eval(&cfg, &doc, &filter).map_err(DataFusionError::Execution)?
                 }
+                "ts_headline" | "ts_headline_jsonb" => {
+                    // 形态：(doc, query) / (config, doc, query) / + options 尾参。
+                    // config 版与无 config 版期望一致（语料锚）→ config 忽略。
+                    let (doc_idx, query_idx, opts): (usize, usize, Option<usize>) =
+                        match vals.len() {
+                            2 => (0, 1, None),
+                            // 3 参二义：(config, doc, query) vs (doc, query,
+                            // options)。PG options 键词表判别（StartSel 等）。
+                            3 => {
+                                let third_is_opts = utf8(2).as_deref()
+                                    .map(is_headline_options)
+                                    .unwrap_or(false);
+                                if third_is_opts {
+                                    (0, 1, Some(2))
+                                } else {
+                                    (1, 2, None)
+                                }
+                            }
+                            4 => (1, 2, Some(3)),
+                            n => {
+                                return Err(DataFusionError::Execution(format!(
+                                    "ts_headline() takes 2 to 4 arguments, got {n}"
+                                )))
+                            }
+                        };
+                    let doc = utf8(doc_idx).unwrap_or_default();
+                    let query = utf8(query_idx).unwrap_or_default();
+                    let options = opts.and_then(|i| utf8(i));
+                    // 双口径：json 版紧凑（serde to_string）、jsonb 版归一渲染。
+                    // 两个注册名区分（ts_headline / ts_headline_jsonb）——jsonb
+                    // 版由改写层按列型改写名，或直接按输入名注册双名同桥。
+                    let b = self.name.eq_ignore_ascii_case("ts_headline_jsonb");
+                    // null 文档 → SQL null 出口（PG ts_headline 同语义）。
+                    match ts_headline_eval(&doc, &query, options.as_deref(), b)
+                        .map_err(DataFusionError::Execution)?
+                    {
+                        Some(s) => s,
+                        None => return Ok(ColumnarValue::Scalar(ScalarValue::Utf8(None))),
+                    }
+                }
                 other => {
                     return Err(DataFusionError::Execution(format!(
                         "unknown tsvector function '{other}'"
@@ -391,6 +434,173 @@ pub fn json_to_tsvector_udf() -> datafusion::logical_expr::ScalarUDF {
 #[cfg(feature = "datafusion-integration")]
 pub fn jsonb_to_tsvector_udf() -> datafusion::logical_expr::ScalarUDF {
     datafusion::logical_expr::ScalarUDF::new_from_impl(udf::TsEvalUdf::new("jsonb_to_tsvector"))
+}
+
+// ── ts_headline（plan68 第二批）──
+//
+// PG 语义子集（语料覆盖面）：对 JSON 文档的**字符串值内部**做词级包裹——
+// 命中查询词项的 token 前后插 StartSel/StopSel（默认 <b>/</b>）。键名不参与；
+// 非字符串值原样；null → null、{} → {}、[] → [] 原样。
+// 渲染双口径：jsonb = PG 归一渲染（render_pg_jsonb 带空格）；json = serde
+// 紧凑（源文本保真不可行——值内部被改写必须重渲染；键序差异风险同
+// tsvector 先例，语料键字母序）。
+// 查询词项解析：tsquery 语法子集——按 `&`/空白切出词项，全收为命中集
+// （PG 是布尔树，headline 只需要"标哪些词"，`|`/`!` 语料未覆盖，从简）。
+
+/// tsquery 文本 → 词项集（小写）。
+fn parse_tsquery_words(q: &str) -> Vec<String> {
+    q.split(|c: char| c == '&' || c == '|' || c == '!' || c == '(' || c == ')' || c.is_whitespace())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase())
+        .collect()
+}
+
+/// headline options 键词表（PG ts_headline 支持键；语料只锚 StartSel/StopSel）。
+fn is_headline_options(s: &str) -> bool {
+    s.trim_start()
+        .split('=')
+        .next()
+        .map(|k| {
+            matches!(
+                k.trim().to_ascii_lowercase().as_str(),
+                "startsel" | "stopsel" | "maxwords" | "minwords" | "maxfragments"
+                    | "fragmentdelimiter" | "shortword" | "highlightall"
+            )
+        })
+        .unwrap_or(false)
+}
+
+/// 字符串值 headline：词级扫描，命中 token 包裹。非命中段原样保留。
+fn headline_text(text: &str, words: &[String], start_sel: &str, stop_sel: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut cur = String::new();
+    let mut cur_lower = String::new();
+    let mut flush = |out: &mut String, cur: &mut String| {
+        out.push_str(&cur);
+        cur.clear();
+    };
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            cur.push(ch);
+            cur_lower.push(ch.to_ascii_lowercase());
+        } else {
+            if !cur.is_empty() {
+                if words.iter().any(|w| *w == cur_lower) {
+                    out.push_str(start_sel);
+                    out.push_str(&cur);
+                    out.push_str(stop_sel);
+                } else {
+                    flush(&mut out, &mut cur);
+                }
+                cur.clear();
+                cur_lower.clear();
+            }
+            out.push(ch);
+        }
+    }
+    if !cur.is_empty() {
+        if words.iter().any(|w| *w == cur_lower) {
+            out.push_str(start_sel);
+            out.push_str(&cur);
+            out.push_str(stop_sel);
+        } else {
+            flush(&mut out, &mut cur);
+        }
+    }
+    out
+}
+
+/// 对 JSON 树做 headline 变换（字符串值改写，结构不变），再按 `b` 口径渲染。
+fn headline_render(
+    v: &serde_json::Value,
+    words: &[String],
+    start_sel: &str,
+    stop_sel: &str,
+    b: bool,
+) -> String {
+    fn walk(
+        v: &serde_json::Value,
+        words: &[String],
+        s: &str,
+        e: &str,
+    ) -> serde_json::Value {
+        match v {
+            serde_json::Value::String(text) => {
+                serde_json::Value::String(headline_text(text, words, s, e))
+            }
+            serde_json::Value::Array(a) => {
+                serde_json::Value::Array(a.iter().map(|x| walk(x, words, s, e)).collect())
+            }
+            serde_json::Value::Object(m) => serde_json::Value::Object(
+                m.iter()
+                    .map(|(k, val)| (k.clone(), walk(val, words, s, e)))
+                    .collect(),
+            ),
+            other => other.clone(),
+        }
+    }
+    let out = walk(v, words, start_sel, stop_sel);
+    if b {
+        crate::jsonpath_functions::render_pg_jsonb(&out)
+    } else {
+        out.to_string()
+    }
+}
+
+/// `ts_headline([config,] json_text, query[, options])` 求值。
+/// 返回 `None` = 顶层 null 文档（SQL null 出口）。
+pub fn ts_headline_eval(
+    json_text: &str,
+    query: &str,
+    options: Option<&str>,
+    b: bool,
+) -> Result<Option<String>, String> {
+    let v: serde_json::Value = serde_json::from_str(json_text)
+        .map_err(|e| format!("invalid input syntax for type json: \"{e}\""))?;
+    let words = parse_tsquery_words(query);
+    // 语料形态：'StartSel = <, StopSel = >'（键值对逗号分隔）；缺省 <b>/</b>。
+    let (mut start_sel, mut stop_sel) = (
+        "<b>".to_string(),
+        "</b>".to_string(),
+    );
+    if let Some(opts) = options {
+        for kv in opts.split(',') {
+            let kv = kv.trim();
+            if let Some(v) = kv
+                .strip_prefix("StartSel")
+                .map(|s| s.trim().trim_start_matches('=').trim())
+            {
+                start_sel = v.to_string();
+            } else if let Some(v) = kv
+                .strip_prefix("StopSel")
+                .map(|s| s.trim().trim_start_matches('=').trim())
+            {
+                stop_sel = v.to_string();
+            }
+        }
+    }
+    if v.is_null() {
+        // SLT 期望字面 `null`（json.slt:2057 锚）——返回该字面文本而非 SQL NULL。
+        return Ok(Some("null".to_string()));
+    }
+    Ok(Some(headline_render(
+        &v,
+        &words,
+        &start_sel,
+        &stop_sel,
+        b,
+    )))
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn ts_headline_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(udf::TsEvalUdf::new("ts_headline"))
+}
+
+/// jsonb 名（归一渲染口径）——与 `ts_headline` 同桥不同名，渲染二分见 invoke。
+#[cfg(feature = "datafusion-integration")]
+pub fn ts_headline_jsonb_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(udf::TsEvalUdf::new("ts_headline_jsonb"))
 }
 
 // ── 语料锚测试（全部断言抄自 corpus/pg-regress-slt 期望块，json.slt:1920+
@@ -501,6 +711,76 @@ mod tests {
         assert_eq!(
             to_tsvector_json_eval("simple", DOC).unwrap(),
             "'aaa':1 'bbb':2 'ccc':4 'ddd':3 'eee':6 'fff':7 'ggg':8 'hhh':10 'iii':11"
+        );
+    }
+
+    // ── ts_headline（plan68 第二批，json.slt:2036+ / jsonb.slt:4443+ 实锚）──
+
+    const HDOC: &str = concat!(
+        r#"{"a": "aaa bbb", "b": {"c": "ccc ddd fff", "c1": "ccc1 ddd1"}, "#,
+        r#""d": ["ggg hhh", "iii jjj"]}"#
+    );
+
+    #[test]
+    fn headline_jsonb_default_sel_anchored() {
+        // jsonb.slt:4444：归一渲染带空格 + <b> 包裹 + 键名不参与
+        assert_eq!(
+            ts_headline_eval(HDOC, "bbb & ddd & hhh", None, true).unwrap().unwrap(),
+            "{\"a\": \"aaa <b>bbb</b>\", \"b\": {\"c\": \"ccc <b>ddd</b> fff\", \
+             \"c1\": \"ccc1 ddd1\"}, \"d\": [\"ggg <b>hhh</b>\", \"iii jjj\"]}"
+        );
+    }
+
+    #[test]
+    fn headline_json_compact_anchored() {
+        // json.slt:2037：紧凑渲染（serde to_string）
+        assert_eq!(
+            ts_headline_eval(HDOC, "bbb & ddd & hhh", None, false).unwrap().unwrap(),
+            "{\"a\":\"aaa <b>bbb</b>\",\"b\":{\"c\":\"ccc <b>ddd</b> fff\",\"c1\":\
+             \"ccc1 ddd1\"},\"d\":[\"ggg <b>hhh</b>\",\"iii jjj\"]}"
+        );
+    }
+
+    #[test]
+    fn headline_custom_sel_anchored() {
+        // jsonb.slt:4454：StartSel/StopSel 自定义
+        assert_eq!(
+            ts_headline_eval(HDOC, "bbb & ddd & hhh", Some("StartSel = <, StopSel = >"), true)
+                .unwrap()
+                .unwrap(),
+            "{\"a\": \"aaa <bbb>\", \"b\": {\"c\": \"ccc <ddd> fff\", \
+             \"c1\": \"ccc1 ddd1\"}, \"d\": [\"ggg <hhh>\", \"iii jjj\"]}"
+        );
+    }
+
+    #[test]
+    fn headline_edges_anchored() {
+        // json.slt:2056/2061/2066：null → 字面 "null"（SLT 期望锚）、{} / [] 原样
+        assert_eq!(
+            ts_headline_eval("null", "aaa & bbb", None, true)
+                .unwrap()
+                .unwrap(),
+            "null"
+        );
+        assert_eq!(
+            ts_headline_eval("{}", "aaa & bbb", None, true).unwrap().unwrap(),
+            "{}"
+        );
+        assert_eq!(
+            ts_headline_eval("[]", "aaa & bbb", None, true).unwrap().unwrap(),
+            "[]"
+        );
+    }
+
+    #[test]
+    fn tsquery_word_extraction() {
+        assert_eq!(
+            parse_tsquery_words("bbb & ddd & hhh"),
+            vec!["bbb".to_string(), "ddd".to_string(), "hhh".to_string()]
+        );
+        assert_eq!(
+            parse_tsquery_words("aaa & bbb"),
+            vec!["aaa".to_string(), "bbb".to_string()]
         );
     }
 

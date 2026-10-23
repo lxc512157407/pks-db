@@ -27,10 +27,13 @@ use super::rewrite_partition::{matching_paren, split_top_level_commas};
 
 /// PG 全文检索包裹函数（剥离后取内部表达式/字面量）。
 /// plan68 起 `to_tsvector` 族不在名单——真 UDF 接管，独立调用透传。
+/// plan68 第二批：`tsquery` 入名单——headline UDF 收剥好的查询文本
+/// （'bbb & ddd & hhh'），词项解析在 tsvector_functions 侧。
 const TS_WRAPPERS: &[&str] = &[
     "to_tsquery",
     "plainto_tsquery",
     "phraseto_tsquery",
+    "tsquery",
 ];
 
 /// 文本层全文检索改写入口。
@@ -43,6 +46,7 @@ pub fn rewrite_pg_fulltext(sql: &str) -> String {
         && !u.contains("PLAINTO_TSQUERY")
         && !u.contains("PHRASETO_TSQUERY")
         && !u.contains("TS_RANK")
+        && !u.contains("TS_HEADLINE")
     {
         return sql.to_string();
     }
@@ -52,6 +56,9 @@ pub fn rewrite_pg_fulltext(sql: &str) -> String {
     s = rewrite_ts_match(&s);
     // ③ ts_rank / ts_rank_cd → match_against(left, right, false)。
     s = rewrite_ts_rank(&s);
+    // ④ plan68 第二批：ts_headline 按文档实参的 ::jsonb 后缀改名
+    //    ts_headline_jsonb（UDF 双名双渲染口径；json 版名保持）。
+    s = rewrite_ts_headline_name(&s);
     s
 }
 
@@ -362,6 +369,99 @@ fn extract_left_operand(sql: &str, at: usize) -> (String, usize) {
         j -= 1;
     }
     (sql[j..at].to_string(), j)
+}
+
+/// plan68 第二批：`ts_headline(<doc>…)` 首实参带 `::jsonb` → 改名
+/// `ts_headline_jsonb(`（归一渲染口径；`::json`/裸字面量保持 json 紧凑名）。
+/// 引号/注释感知同层内其它改写。
+fn rewrite_ts_headline_name(sql: &str) -> String {
+    let b = sql.as_bytes();
+    let n = b.len();
+    let mut out = String::with_capacity(sql.len());
+    let mut i = 0usize;
+    let (mut in_squote, mut in_dquote, mut in_line_comment, mut in_block_comment) =
+        (false, false, false, false);
+    while i < n {
+        let ch = b[i];
+        if !in_block_comment && !in_dquote && !in_squote {
+            if !in_line_comment && ch == b'-' && i + 1 < n && b[i + 1] == b'-' {
+                in_line_comment = true;
+                out.push(ch as char);
+                i += 1;
+                continue;
+            }
+            if !in_line_comment && ch == b'/' && i + 1 < n && b[i + 1] == b'*' {
+                in_block_comment = true;
+                out.push(ch as char);
+                i += 1;
+                continue;
+            }
+        }
+        if in_line_comment {
+            out.push(ch as char);
+            if ch == b'\n' {
+                in_line_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_block_comment {
+            out.push(ch as char);
+            if ch == b'*' && i + 1 < n && b[i + 1] == b'/' {
+                in_block_comment = false;
+                out.push(b[i + 1] as char);
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if !in_dquote && ch == b'\'' {
+            in_squote = !in_squote;
+            out.push(ch as char);
+            i += 1;
+            continue;
+        }
+        if !in_squote && ch == b'"' {
+            in_dquote = !in_dquote;
+            out.push(ch as char);
+            i += 1;
+            continue;
+        }
+        if in_squote || in_dquote {
+            let c = sql[i..].chars().next().unwrap();
+            out.push(c);
+            i += c.len_utf8();
+            continue;
+        }
+        // 词边界探测 ts_headline(。
+        let word_boundary = i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+        if word_boundary
+            && i + 12 <= n
+            && b[i..i + 12].eq_ignore_ascii_case(b"ts_headline(")
+        {
+            let open = i + 11; // '(' 下标
+            if let Some(close) = matching_paren(sql, open) {
+                let args = split_top_level_commas(&sql[open + 1..close]);
+                // config 也在实参里时 ::jsonb 在第二参（'english', doc::jsonb,…）
+                // ——判**任一实参**。
+                let has_jsonb = args
+                    .iter()
+                    .any(|a| a.to_ascii_lowercase().contains("::jsonb"));
+                if has_jsonb {
+                    out.push_str("ts_headline_jsonb(");
+                } else {
+                    out.push_str("ts_headline(");
+                }
+                i = open + 1; // 名字带 '('，跳到首参起点
+                continue;
+            }
+        }
+        let c = sql[i..].chars().next().unwrap();
+        out.push(c);
+        i += c.len_utf8();
+    }
+    out
 }
 
 /// 左操作数连接词（分隔兄弟表达式，边界停在此词之前）。
