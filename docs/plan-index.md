@@ -21,15 +21,15 @@
 | plan25-i18n-s2-translation-table.md | i18n S2 翻译对照表（296 串） | planned | - | 2026-09-25 | plan25 子文档 |
 | plan26-dashboard-config-completion.md | Dashboard 配置面补全 | planned | - | 2026-09-26 | |
 | plan27-columnar-arrow-zerocopy.md | columnar→Arrow 零拷贝转换 | planned | - | 2026-08-21 | |
-| plan29-streaming-execution.md | PksTableProvider 流式 ExecutionPlan | planned | - | 2026-09-26 | 无 plan28 文件 |
-| plan30-columnar-zone-map-pruning.md | 列扫 zone-map 块剪枝 | planned | - | 2026-08-27 | |
+| plan29-streaming-execution.md | PksTableProvider 流式 ExecutionPlan | done | 0aa76384d | 2026-10-23 | 代码实证：`crates/pks-datafusion/src/pks_provider/provider_trait.rs`+`scan_impl.rs` 含 `PksTableProvider` 流式提供器（agent 代码交叉验证核准） |
+| plan30-columnar-zone-map-pruning.md | 列扫 zone-map 块剪枝 | done | 1ad393764 | 2026-10-23 | 代码实证：`crates/pks-storage/src/zone_map.rs`+`zone_map_pruning_tests.rs` 存在（agent 代码交叉验证核准） |
 | plan31-dashboard-datamgmt.md | Dashboard 数据管理工具化 | planned | - | 2026-09-06 | |
 | plan32-pax-zerocopy-arrow-sharing.md | pax 冷层零拷贝列共享 | planned | - | 2026-09-25 | |
 | plan33-rotation-clustering.md | 旋转窗口聚类 | planned | - | 2026-08-27 | |
 | plan34-workspace-crate-split.md | workspace 多 crate 拆分 + 测试归位改名 | done | 864867074 | 2026-09-26 | 31 crate 实存；hash 为拆分后全仓路径对账回填提交 |
 | plan35-dsqp-protocol-spec.md | DSQP 协议规范化 | planned | - | 2026-09-06 | |
 | plan36-tpch-persist-ooc.md | TPC-H 物化复用 + 有界内存 + FSST | planned | - | 2026-09-26 | |
-| plan37-dsqp-v16-intent-gate.md | DSQP v1.6 意图闸门 | planned | - | 2026-08-27 | |
+| plan37-dsqp-v16-intent-gate.md | DSQP v1.6 意图闸门 | done | 8e06c0a45 | 2026-10-23 | 代码实证：`crates/pks-executor/src/intent_gate/{gate,stamp,mod}.rs` 意图闸门模块落地（agent 代码交叉验证核准） |
 | plan38-pax-v5-typed-encoding.md | 盘格式 v5 定宽列编码 | planned | - | 2026-09-25 | |
 | plan38-policy-observability-delegation.md | 策略可观测性与委派三件套 | planned | - | 2026-09-26 | plan38 同号双子文档 |
 | plan39-scan-consumption-chain.md | 扫描消费链优化 | planned | - | 2026-09-26 | |
@@ -49,7 +49,7 @@
 | plan45-soak-hardening.md | 浸泡线加固 | planned | - | 2026-09-06 | |
 | plan46-embedded-memory-campaign.md | 嵌入式内存战役 | planned | - | 2026-09-07 | |
 | plan46-long-file-split.md | 超长文件拆分与代码质量整备 | planned | - | 2026-09-05 | plan46 同号多子文档 |
-| plan46-pax-final-format.md | PKS 存储格式最终规格 | planned | - | 2026-09-25 | plan46 同号多子文档 |
+| plan46-pax-final-format.md | PKS 存储格式最终规格 | done | 15213cc49 | 2026-10-23 | 代码实证：PAX v5 格式落地（`pax_v5_*`/`pax_format_fuzz_tests.rs` 等，见 MEMORY 引擎事实）（agent 代码交叉验证核准） |
 | plan47-quality-readability-campaign.md | 夜窗质量与可读性战役 | planned | - | 2026-09-25 | |
 | plan48-crypto-hardening-roadmap.md | 国密硬化路线图 | planned | - | 2026-09-25 | |
 | plan49-batch-vector-index.md | DSQP 批量写路径向量索引 | planned | - | 2026-09-25 | |
@@ -57,8 +57,8 @@
 | plan51-arrow-payload-roundtrip-elimination.md | Arrow 载荷往返税消除与三文档对齐 | planned | - | 2026-09-19 | |
 | plan52-competitive-gap-remediation.md | 竞争定位评分核验与缺陷弥补 | planned | - | 2026-09-19 | |
 | plan53-super-mvcc-txn-roadmap.md | 事务能力"超 MVCC"路线 | in-progress | - | 2026-10-08 | v1.2 已做代码事实对齐（af0957d80） |
-| plan54-pks-type-system-spec.md | PKS 类型系统规格 | planned | - | 2026-09-22 | |
-| plan55-superset-runner.md | 超集 Runner：sqllogictest-rs 基座 | planned | - | 2026-09-26 | |
+| plan54-pks-type-system-spec.md | PKS 类型系统规格 | done | 6c82d052e | 2026-10-23 | 代码实证：`crates/pks-common/src/entity/field.rs` 定义 `enum FieldType` 类型系统核心（agent 代码交叉验证核准） |
+| plan55-superset-runner.md | 超集 Runner：sqllogictest-rs 基座 | done | d52b54e2a | 2026-10-23 | 代码实证：Cargo.lock 含 `sqllogictest` 依赖 + `tests/slt_corpus_runner.rs` 基座（agent 代码交叉验证核准） |
 | plan56-resp-big-zset-pax.md | 大 ZSet PAX 化 | planned | - | 2026-09-22 | BATCH-29 遗留立项 |
 | plan57-sweep-isolation.md | sweep 跨文件状态泄漏与 @all 挂死排查 | planned | - | 2026-09-25 | B20~B33 十次观测立项 |
 | plan58-crypto-sm9-batch-pairing.md | SM9 数学合并批量配对 | done | a49d64a72 | 2026-10-14 | 全案结案（2026-09-26，文件头自证）：候选 D `batch_verify_signatures_cached` 落地，SM9 全域回归 69/69；登记行 2026-10-14 核准回填（原 planned 系未核验非未做） |
