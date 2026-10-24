@@ -212,7 +212,8 @@ mod coverage_tests {
             id: 0, // VectorId = u64
             vector: vec![1.0, 2.0, 3.0, 4.0],
             pq_code: None,
-            neighbors: vec![vec![]],
+            neighbors_flat: vec![],
+            neighbor_offsets: vec![0, 0],
             level: 0,
             neighbors_compressed: false,
         };

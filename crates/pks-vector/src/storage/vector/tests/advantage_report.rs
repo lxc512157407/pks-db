@@ -144,8 +144,9 @@ fn sec3_id_compression(ctx: &AdvCtx) -> f64 {
     let (mut orig, mut comp, mut samples) = (0usize, 0usize, 0usize);
     for i in 0..ctx.n.min(1000) {
         if let Some(Some(node)) = ctx.index.nodes.get(i) {
-            for layer in &node.neighbors {
-                let ids = layer.as_slice();
+            for layer_idx in 0..=node.level {
+                let layer = node.layer_neighbors(layer_idx);
+                let ids = layer;
                 if ids.is_empty() {
                     continue;
                 }

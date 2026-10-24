@@ -145,8 +145,8 @@ impl VectorWatermark {
             .enumerate()
             .filter_map(|(nid, node_opt)| {
                 let node = node_opt.as_ref()?;
-                let bn = node.neighbors.last().map(|n| n.len()).unwrap_or(0);
-                if bn < 3 || node.neighbors.is_empty() {
+                let bn = node.layer_len(node.level);
+                if bn < 3 || node.neighbor_layer_count() == 0 {
                     return None;
                 }
                 let freq = self
@@ -197,7 +197,7 @@ impl VectorWatermark {
             }
 
             if let Some(Some(node)) = index.nodes.get_mut(nid as usize)
-                && let Some(bottom_layer) = node.neighbors.last_mut()
+                && let Some(bottom_layer) = node.mut_layer_neighbors(node.level)
             {
                 if bottom_layer.len() < 3 {
                     continue;
@@ -252,7 +252,7 @@ impl VectorWatermark {
                 break;
             }
             if let Some(Some(node)) = index.nodes.get(nid as usize)
-                && let Some(bl) = node.neighbors.last()
+                && let bl = node.layer_neighbors(node.level)
             {
                 if bl.len() < 3 {
                     continue;

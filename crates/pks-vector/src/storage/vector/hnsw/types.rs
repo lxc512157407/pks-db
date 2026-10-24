@@ -42,11 +42,100 @@ pub(crate) struct HnswNode {
     pub(crate) vector: Vec<f32>,
     /// PQ 压缩编码（enable_pq 后填充，m 字节/向量）
     pub(crate) pq_code: Option<Vec<u8>>,
-    /// 每层邻居: neighbors[layer] = Vec<NodeId>
-    pub(crate) neighbors: Vec<Vec<NodeId>>,
+    /// B-ANN(P0-3) CSR 邻居布局：neighbors_flat 连续存放所有层邻居，
+    /// neighbor_offsets[layer]..neighbor_offsets[layer+1] 为第 layer 层切片。
+    /// 层数 = level + 1，offsets 长度 = level + 2（offsets[0]=0）。
+    /// 未压缩搜索路径（neighbors_compressed=false）零拷贝借用切片；
+    /// 压缩路径走 compressed_neighbor_cache（B1 已改密集 Vec），不涉此字段。
+    pub(crate) neighbors_flat: Vec<NodeId>,
+    pub(crate) neighbor_offsets: Vec<u32>,
     pub(crate) level: usize,
-    /// 邻居列表是否已压缩（compress_all_neighbors 后为 true，此时 neighbors 已清空）
+    /// 邻居列表是否已压缩（compress_all_neighbors 后为 true，此时 neighbors_flat 已清空）
     pub(crate) neighbors_compressed: bool,
+}
+
+impl HnswNode {
+    /// CSR 层切片：第 `layer` 层邻居在 `neighbors_flat` 中的区间（零拷贝借用）。
+    #[inline]
+    pub(crate) fn layer_neighbors(&self, layer: usize) -> &[NodeId] {
+        let start = (*self.neighbor_offsets.get(layer).unwrap_or(&0)) as usize;
+        let end = (*self
+            .neighbor_offsets
+            .get(layer + 1)
+            .unwrap_or(&(self.neighbors_flat.len() as u32))) as usize;
+        if start <= end && end <= self.neighbors_flat.len() {
+            &self.neighbors_flat[start..end]
+        } else {
+            &[]
+        }
+    }
+
+    /// 第 `layer` 层邻居数
+    #[inline]
+    pub(crate) fn layer_len(&self, layer: usize) -> usize {
+        self.layer_neighbors(layer).len()
+    }
+
+    /// 可变层切片（水印/剪枝等就地修改底层邻居）
+    #[inline]
+    pub(crate) fn mut_layer_neighbors(&mut self, layer: usize) -> Option<&mut [NodeId]> {
+        let start = (*self.neighbor_offsets.get(layer)?) as usize;
+        let end = (*self.neighbor_offsets.get(layer + 1)?) as usize;
+        if start <= end && end <= self.neighbors_flat.len() {
+            Some(&mut self.neighbors_flat[start..end])
+        } else {
+            None
+        }
+    }
+
+    /// 层数（= level + 1）；offsets 长度 - 1。取代原 `!neighbors.is_empty()` 语义。
+    #[inline]
+    pub(crate) fn neighbor_layer_count(&self) -> usize {
+        self.neighbor_offsets.len().saturating_sub(1)
+    }
+
+    /// 用新邻居替换某一层（保持其它层不变）
+    pub(crate) fn set_layer_neighbors(&mut self, layer: usize, new_neighbors: &[NodeId]) {
+        let level = self.level as usize;
+        let mut new_flat: Vec<NodeId> = Vec::new();
+        let mut new_offsets: Vec<u32> = Vec::with_capacity(level + 2);
+        new_offsets.push(0);
+        for l in 0..=level {
+            if l == layer {
+                new_flat.extend_from_slice(new_neighbors);
+            } else {
+                new_flat.extend_from_slice(self.layer_neighbors(l));
+            }
+            new_offsets.push(new_flat.len() as u32);
+        }
+        self.neighbors_flat = new_flat;
+        self.neighbor_offsets = new_offsets;
+    }
+
+    /// 向某层追加一个邻居（其余层偏移 +1）
+    pub(crate) fn push_layer_neighbor(&mut self, layer: usize, nb: NodeId) {
+        let end = self.neighbor_offsets[layer + 1] as usize;
+        self.neighbors_flat.insert(end, nb);
+        for o in self.neighbor_offsets.iter_mut().skip(layer + 1) {
+            *o += 1;
+        }
+    }
+
+    /// 从某层删除一个邻居（swap_remove 语义：与层末尾交换后弹出该末尾元素）
+    pub(crate) fn swap_remove_layer_neighbor(&mut self, layer: usize, nb: NodeId) {
+        let end = self.neighbor_offsets[layer + 1] as usize;
+        let start = self.neighbor_offsets[layer] as usize;
+        if let Some(pos) = self.neighbors_flat[start..end]
+            .iter()
+            .position(|&x| x == nb)
+        {
+            self.neighbors_flat.swap(start + pos, end - 1);
+            self.neighbors_flat.remove(end - 1);
+            for o in self.neighbor_offsets.iter_mut().skip(layer + 1) {
+                *o -= 1;
+            }
+        }
+    }
 }
 
 /// HNSW 配置
@@ -97,8 +186,14 @@ pub struct HnswIndex {
     /// PQ 码本：pq_m 个子空间，每个子空间 256 个中心
     pub(crate) pq_codebooks: Option<Vec<Vec<Vec<f32>>>>,
     /// 压缩邻居列表缓存（ID 压缩优化，用于持久化和内存节省）
+    ///
+    /// B-ANN(P0-3): 原 `HashMap<NodeId, …>` 改为按 `node_id` 密集索引的
+    /// `Vec<Option<…>>`（`node_id` 与 `nodes` 槽位同索引）。搜索热路径每访问一个
+    /// 压缩节点原本要 `HashMap::get`（哈希+链式探测），改为 O(1) 数组下标，
+    /// 去掉热路径哈希开销。注意：本字段仅内存表示，persist.rs 不序列化图结构，
+    /// 故改动无需格式迁移。
     pub(crate) compressed_neighbor_cache:
-        Option<HashMap<NodeId, super::super::id_compression::CompressedNeighborList>>,
+        Option<Vec<Option<super::super::id_compression::CompressedNeighborList>>>,
     /// 自上次 optimize_revisiting_pg 以来的插入计数（每 N 次触发一次后置优化）
     pub(crate) insert_count_since_optimize: usize,
     /// B134: LEANN 外部向量加载器 — 当向量被驱逐后，rerank 阶段通过此回调按需加载
@@ -158,7 +253,7 @@ impl HnswIndex {
     pub(super) fn get_neighbors_layer(&self, node_id: NodeId, layer: usize) -> Option<Vec<u32>> {
         // 1. 尝试从压缩缓存解压
         if let Some(cache) = &self.compressed_neighbor_cache
-            && let Some(cnl) = cache.get(&node_id)
+            && let Some(Some(cnl)) = cache.get(node_id as usize)
         {
             let mut decompressed = cnl.decompress_layer(layer);
             // 惰性清理：过滤已删除节点的引用
@@ -170,13 +265,13 @@ impl HnswIndex {
             }
         }
 
-        // 2. 降级到原始 neighbors 字段
+        // 2. 降级到原始 neighbors 字段（CSR 切片）
         let node = self.nodes.get(node_id as usize)?.as_ref()?;
-        if layer < node.neighbors.len() {
+        if layer < node.neighbor_layer_count() {
             // 🔴-18.53 修复：原始邻居 fallback 也需过滤墓碑节点。
             // 原实现只压缩缓存路径 retain——fallback 路径返回已删节点，
             // 导致压缩缓存缺失时搜索看到不同邻居集。
-            let mut neighbors = node.neighbors[layer].clone();
+            let mut neighbors = node.layer_neighbors(layer).to_vec();
             if !self.tombstoned_nodes.is_empty() {
                 neighbors.retain(|x| !self.tombstoned_nodes.contains(x));
             }

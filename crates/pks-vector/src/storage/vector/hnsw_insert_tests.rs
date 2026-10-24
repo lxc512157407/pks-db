@@ -530,3 +530,165 @@ fn manual_compact_reduces_fragmentation() {
     assert!(frag_rate > 0.5, "碎片率应 > 0.5，实际 {}", frag_rate);
     assert_eq!(idx.len(), 10, "compact 后应剩 10 个节点");
 }
+
+// ═══════════════════════════════════════════════════════════════════════
+//  P0-1 回归：压缩索引走"新解码路径 + 复用缓冲"须与未压缩索引逐位一致
+// ═══════════════════════════════════════════════════════════════════════
+
+/// 验证 compress_all_neighbors() 后，搜索遍历（greedy_closest + search_layer 的
+/// 压缩分支 + 复用 scratch 缓冲 + decompress_neighbors_into）产出的 top-K 结果与
+/// 未压缩索引逐位一致（召回中性）。
+///
+/// 关键：B = A 的 clone 再 compress，确保 A/B 图结构完全相同（避免插入层随机性
+/// 致图不同），唯一变量是"是否走压缩解码路径"。若新解码/缓冲路径有 bug，结果会偏离。
+#[test]
+fn compressed_search_matches_uncompressed() {
+    let mut c = HnswConfig::default();
+    c.dim = 32;
+    c.m = 8;
+    c.m0 = 16;
+    c.ef_construction = 100;
+    c.ef_search = 50;
+    // metric 用默认 Cosine，无需额外导入
+
+    let mut a = HnswIndex::new(c.clone());
+
+    // 确定性 LCG（不依赖 rand crate），保证跨运行可复现
+    let mut s: u64 = 0x1234_5678_9abc_def0;
+    let mut rng = || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+
+    let n = 1500u64;
+    for i in 0..n {
+        let v: Vec<f32> = (0..32)
+            .map(|_| ((rng() % 10_000) as f32 / 10_000.0) - 0.5)
+            .collect();
+        a.insert(i, v);
+    }
+
+    // B 是 A 的克隆（相同图），再压缩 —— 仅触发压缩解码路径
+    let mut b = a.clone();
+    b.compress_all_neighbors();
+
+    let mut mismatches = 0usize;
+    for _ in 0..150u64 {
+        let q: Vec<f32> = (0..32)
+            .map(|_| ((rng() % 10_000) as f32 / 10_000.0) - 0.5)
+            .collect();
+        let ra = a.search(&q, 10);
+        let rb = b.search(&q, 10);
+        // 压缩索引必须返回非空结果（否则说明压缩路径整段失效）
+        assert!(
+            !rb.is_empty(),
+            "compressed index search returned empty result for query"
+        );
+        if ra != rb {
+            mismatches += 1;
+        }
+    }
+    assert_eq!(
+        mismatches, 0,
+        "compressed vs uncompressed search diverged in {mismatches} / 150 queries"
+    );
+}
+
+/// 量化 B1（密集 Vec 缓存）+ P0-1（无分配解码）在**压缩生产路径**上的真实开销。
+///
+/// 对照（两臂图拓扑完全相同，仅存储/读取形态不同 → 比值即「压缩解码税」）：
+/// - A = 未压缩 CSR 路径：搜索热路径 `get_layer_neighbors_scratch` 对
+///       `node.neighbors_flat` 切片**零拷贝**借用。
+/// - B = 压缩生产路径：clone 后 `compress_all_neighbors()`，热路径经 B1 密集
+///       `Vec<Option<…>>` 按下标直取 + P0-1 复用缓冲**无分配**解压。
+///
+/// 行为等价闸门：压缩臂 top-K 必须与未压缩臂逐位一致（召回中性锁死）。
+///
+/// `#[ignore]`：属 micro-bench，不进常规 CI；手动：
+/// `cargo test -p pks-vector --features vector-search --lib -- --ignored bench_compressed_vs_uncompressed_latency`
+#[test]
+#[ignore]
+fn bench_compressed_vs_uncompressed_latency() {
+    let mut c = HnswConfig::default();
+    c.dim = 32;
+    c.m = 8;
+    c.m0 = 16;
+    c.ef_construction = 100;
+    c.ef_search = 50;
+
+    // 确定性 LCG，跨运行可复现
+    let mut s: u64 = 0x1234_5678_9abc_def0;
+    let mut rng = || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+
+    let n = 1500u64;
+    let mut a = HnswIndex::new(c.clone());
+    for i in 0..n {
+        let v: Vec<f32> = (0..32)
+            .map(|_| ((rng() % 10_000) as f32 / 10_000.0) - 0.5)
+            .collect();
+        a.insert(i, v);
+    }
+    // B 是 A 的克隆（相同图），再压缩 —— 仅触发压缩解码路径
+    let mut b = a.clone();
+    b.compress_all_neighbors();
+
+    let queries: Vec<Vec<f32>> = (0..200u64)
+        .map(|_| {
+            (0..32)
+                .map(|_| ((rng() % 10_000) as f32 / 10_000.0) - 0.5)
+                .collect()
+        })
+        .collect();
+
+    // 预热（让缓存进入稳态，不计入统计）
+    for q in queries.iter().take(20) {
+        let _ = a.search(q, 10);
+        let _ = b.search(q, 10);
+    }
+
+    let time_arm = |idx: &HnswIndex, qs: &[Vec<f32>]| -> Vec<u128> {
+        let mut v = Vec::with_capacity(qs.len());
+        for q in qs {
+            let t = std::time::Instant::now();
+            let _ = idx.search(q, 10);
+            v.push(t.elapsed().as_micros());
+        }
+        v
+    };
+
+    let mut ua = time_arm(&a, &queries);
+    let mut cb = time_arm(&b, &queries);
+
+    // 行为等价闸门：压缩臂不得偏离未压缩臂（召回中性锁死）
+    let mut diverged = 0usize;
+    for q in &queries {
+        if a.search(q, 10) != b.search(q, 10) {
+            diverged += 1;
+        }
+    }
+    assert_eq!(diverged, 0, "压缩臂偏离未压缩臂 {diverged} 次");
+
+    fn pct(v: &mut Vec<u128>, p: usize) -> u128 {
+        v.sort_unstable();
+        v[(v.len() * p / 100).min(v.len() - 1)]
+    }
+    let u_p50 = pct(&mut ua, 50);
+    let u_p95 = pct(&mut ua, 95);
+    let c_p50 = pct(&mut cb, 50);
+    let c_p95 = pct(&mut cb, 95);
+    let ratio = c_p50 as f64 / u_p50.max(1) as f64;
+
+    eprintln!(
+        "\n[CSR-B1-BENCH] N={n} DIM=32 K=10 queries={} 未压缩(CSR零拷贝) p50={u_p50}µs p95={u_p95}µs\n\
+         [CSR-B1-BENCH] 压缩(B1密集Vec+P0-1无分配解码) p50={c_p50}µs p95={c_p95}µs\n\
+         [CSR-B1-BENCH] 压缩/未压缩 p50 比值={ratio:.3} （≈1 = B1+P0-1 几乎抹平解码税；>1 = 解码仍占成本）",
+        queries.len()
+    );
+}

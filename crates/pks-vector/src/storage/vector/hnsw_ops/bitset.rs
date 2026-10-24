@@ -2,11 +2,48 @@
 //!
 //! 包含 BitSet 位图实现和 HNSW 索引的贪心搜索、层搜索、邻居链接等核心算法。
 
-use std::borrow::Cow;
 use std::collections::BinaryHeap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Once;
 
 use super::super::distance::{DistNode, DistNodeMin, distance};
 use super::super::hnsw::{HnswIndex, NodeId};
+
+// ────────────────── HNSW 遍历软件预取 ──────────────────
+//
+// 归因（2026-10-24 引擎级优化立项）：`HnswNode.vector: Vec<f32>` 每个节点独立堆分配，
+// 跨节点访问是随机堆跳跃 + 冷缓存 miss（DIM=128 → 512B，20K 向量共 10MB ≫ L3）。
+// HW 流预取只覆盖「单分配内顺序访问」，跨分配（不同邻居的向量在不同堆块）必须由
+// 软件预取接管。在邻居循环里提前取「再后面 PREFETCH_DIST 个邻居」的向量首缓存行，
+// 隐藏内存延迟。预取不改变任何计算结果（召回中性）。
+const HNSW_PREFETCH_DIST: usize = 6;
+
+static PREFETCH_ENABLED: AtomicBool = AtomicBool::new(true);
+static PREFETCH_INIT: Once = Once::new();
+
+#[inline]
+fn prefetch_enabled() -> bool {
+    PREFETCH_INIT.call_once(|| {
+        if let Ok(v) = std::env::var("PKS_HNSW_PREFETCH") {
+            if v == "0" || v.eq_ignore_ascii_case("off") {
+                PREFETCH_ENABLED.store(false, Ordering::Relaxed);
+            }
+        }
+    });
+    PREFETCH_ENABLED.load(Ordering::Relaxed)
+}
+
+/// 预取一个 f32 指针指向的缓存行（x86_64 默认开；其他架构降级为 no-op）。
+#[inline]
+fn prefetch_f32_ptr(p: *const f32) {
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        // _mm_prefetch 仅需 SSE（x86_64 基线必有），非 SIMD 特性门控。
+        std::arch::x86_64::_mm_prefetch(p as *const i8, std::arch::x86_64::_MM_HINT_T0);
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = p;
+}
 
 // ────────────────── Bitset 替代 HashSet ──────────────────
 
@@ -51,6 +88,9 @@ impl HnswIndex {
         let mut best = entry;
         let mut best_dist = distance(query, self.get_vector(entry)?, self.config.metric);
         let mut changed = true;
+        // 压缩邻居解压复用缓冲：在循环外分配一次，每节点 clear+fill，消除 per-node malloc
+        let mut nb_deltas: Vec<u64> = Vec::new();
+        let mut nb_scratch: Vec<NodeId> = Vec::new();
         while changed {
             changed = false;
             let node = self.nodes.get(best as usize)?.as_ref()?;
@@ -58,19 +98,22 @@ impl HnswIndex {
                 return None;
             }
 
-            // 获取邻居：已压缩则从缓存解压，否则走原始路径
-            let decompressed;
-            let neighbors: &[NodeId] = if node.neighbors_compressed {
-                decompressed = self.decompress_neighbors(best, layer);
-                decompressed.as_slice()
-            } else {
-                node.neighbors
-                    .get(layer)
-                    .map(|v| v.as_slice())
-                    .unwrap_or(&[])
+            // 获取邻居：已压缩解压进复用缓冲（零分配），未压缩直接借用（零拷贝）
+            let neighbors = match self.get_layer_neighbors_scratch(
+                best,
+                layer,
+                &mut nb_deltas,
+                &mut nb_scratch,
+            ) {
+                Some(n) => n,
+                None => return None,
             };
 
-            for &nb in neighbors {
+            for (i, &nb) in neighbors.iter().enumerate() {
+                // 提前预取更后面若干个邻居的向量，隐藏随机堆访问延迟
+                if let Some(&nb_ahead) = neighbors.get(i + HNSW_PREFETCH_DIST) {
+                    self.prefetch_vector_of(nb_ahead);
+                }
                 if let Some(v) = self.get_vector(nb) {
                     let d = distance(query, v, self.config.metric);
                     if d < best_dist {
@@ -98,6 +141,9 @@ impl HnswIndex {
         layer: usize,
     ) -> BinaryHeap<DistNode> {
         let mut visited = BitSet::with_capacity(self.nodes.len().max(64));
+        // 压缩邻居解压复用缓冲：循环外分配一次，每节点 clear+fill，消除 per-node malloc
+        let mut nb_deltas: Vec<u64> = Vec::new();
+        let mut nb_scratch: Vec<NodeId> = Vec::new();
         let entry_dist = match self.get_vector(entry) {
             Some(v) => distance(query, v, self.config.metric),
             None => return BinaryHeap::new(),
@@ -122,12 +168,21 @@ impl HnswIndex {
                 break;
             }
 
-            let neighbors = match self.get_layer_neighbors(cand.node_id, layer) {
+            let neighbors = match self.get_layer_neighbors_scratch(
+                cand.node_id,
+                layer,
+                &mut nb_deltas,
+                &mut nb_scratch,
+            ) {
                 Some(n) => n,
                 None => continue,
             };
 
-            for &nb in neighbors.iter() {
+            for (i, &nb) in neighbors.iter().enumerate() {
+                // 提前预取更后面若干个邻居的向量，隐藏随机堆访问延迟
+                if let Some(&nb_ahead) = neighbors.get(i + HNSW_PREFETCH_DIST) {
+                    self.prefetch_vector_of(nb_ahead);
+                }
                 if visited.set(nb) {
                     continue;
                 }
@@ -137,24 +192,29 @@ impl HnswIndex {
         result
     }
 
-    /// 获取节点在指定层的邻居（自动处理压缩/未压缩存储，未压缩时零拷贝借用）
-    fn get_layer_neighbors<'a>(
+    /// 热路径邻居获取（自动处理压缩/未压缩存储）。
+    ///
+    /// - 压缩节点：解压进调用方提供的复用 `scratch` 缓冲（零分配，召回与原 `decompress_neighbors` 一致）。
+    /// - 未压缩节点：直接借用 `node.neighbors[layer]` 切片（零拷贝）。
+    ///
+    /// `deltas` 为解压中间差分缓冲，`scratch` 为结果缓冲，二者均在遍历循环外复用。
+    /// 返回切片生命周期绑定 `self`（未压缩）或 `scratch`（压缩），不延长其它借用。
+    fn get_layer_neighbors_scratch<'a>(
         &'a self,
         node_id: NodeId,
         layer: usize,
-    ) -> Option<Cow<'a, [NodeId]>> {
+        deltas: &'a mut Vec<u64>,
+        scratch: &'a mut Vec<NodeId>,
+    ) -> Option<&'a [NodeId]> {
         let node = self.nodes.get(node_id as usize)?.as_ref()?;
         if layer > node.level {
             return None;
         }
         if node.neighbors_compressed {
-            // 已压缩则从缓存解压（返回 owned）
-            Some(Cow::Owned(self.decompress_neighbors(node_id, layer)))
+            self.decompress_neighbors_into(node_id, layer, deltas, scratch);
+            Some(scratch.as_slice())
         } else {
-            // 未压缩直接借用现有切片，避免拷贝
-            node.neighbors
-                .get(layer)
-                .map(|n| Cow::Borrowed(n.as_slice()))
+            Some(node.layer_neighbors(layer))
         }
     }
 
@@ -210,14 +270,14 @@ impl HnswIndex {
                 self.nodes.get_mut(nb as usize).and_then(|opt| opt.as_mut())
                 && l <= nb_node.level
             {
-                nb_node.neighbors[l].push(nid);
+                nb_node.push_layer_neighbor(l, nid);
             }
 
             let neighbor_count = self
                 .nodes
                 .get(nb as usize)
                 .and_then(|opt| opt.as_ref())
-                .map(|n| n.neighbors[l].len())
+                .map(|n| n.layer_len(l))
                 .unwrap_or(0);
             if neighbor_count > max_conn {
                 let dists: Vec<DistNode> = {
@@ -226,7 +286,7 @@ impl HnswIndex {
                         None => continue,
                     };
                     let nb_vec = &nb_node.vector;
-                    nb_node.neighbors[l]
+                    nb_node.layer_neighbors(l)
                         .iter()
                         .filter_map(|&x| {
                             let v = self.get_vector(x)?;
@@ -241,7 +301,7 @@ impl HnswIndex {
                 if let Some(ref mut nb_node) =
                     self.nodes.get_mut(nb as usize).and_then(|opt| opt.as_mut())
                 {
-                    nb_node.neighbors[l] = pruned;
+                    nb_node.set_layer_neighbors(l, &pruned);
                 }
             }
         }
@@ -303,6 +363,17 @@ impl HnswIndex {
             .get(nid as usize)?
             .as_ref()
             .map(|n| n.vector.as_slice())
+    }
+
+    /// 预取某节点向量首缓存行（隐藏随机堆访问延迟）。节点不存在则跳过，安全。
+    #[inline]
+    fn prefetch_vector_of(&self, nid: NodeId) {
+        if !prefetch_enabled() {
+            return;
+        }
+        if let Some(node) = self.nodes.get(nid as usize).and_then(|o| o.as_ref()) {
+            prefetch_f32_ptr(node.vector.as_ptr());
+        }
     }
 }
 
@@ -399,8 +470,12 @@ mod coverage_tests {
             .map(|n| {
                 h.nodes.get(n as usize)
                     .and_then(|o| o.as_ref())
-                    .map(|node| node.neighbors.clone())
-                    .unwrap_or_default()
+                .map(|node| {
+                    (0..=node.level)
+                        .map(|l| node.layer_neighbors(l).to_vec())
+                        .collect::<Vec<Vec<u32>>>()
+                })
+                .unwrap_or_default()
             })
             .collect();
         h.link_neighbors(10, &[999, 1000], 0, 4); // 幽灵 nid 不存在
@@ -408,7 +483,11 @@ mod coverage_tests {
             .map(|n| {
                 h.nodes.get(n as usize)
                     .and_then(|o| o.as_ref())
-                    .map(|node| node.neighbors.clone())
+                    .map(|node| {
+                        (0..=node.level)
+                            .map(|l| node.layer_neighbors(l).to_vec())
+                            .collect::<Vec<Vec<u32>>>()
+                    })
                     .unwrap_or_default()
             })
             .collect();

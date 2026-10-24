@@ -40,7 +40,7 @@ impl HnswIndex {
                 Some(n) => n,
                 None => continue,
             };
-            for (layer_idx, layer) in node.neighbors.iter().enumerate() {
+            for (layer_idx, layer) in (0..=node.level).map(|l| (l, node.layer_neighbors(l))) {
                 // CR-2026-09-06-OrphanResurrection 幂等修复：判定阈值与
                 // apply_neighbor_pruning 同口径——layer 0 用 m0.max(m)
                 // （apply 侧 L138），否则首调用"收集剪了但写回被拒"
@@ -108,7 +108,7 @@ impl HnswIndex {
                 None => continue,
             };
             let node_vec = &node.vector;
-            for (layer_idx, layer) in node.neighbors.iter().enumerate() {
+            for (layer_idx, layer) in (0..=node.level).map(|l| (l, node.layer_neighbors(l))) {
                 // 与插入路径同口径：layer 0 用 m0（宽），上层用 m——
                 // 否则后置优化把 layer 0 的 32 邻居砍到 16，图导航能力减半
                 // （50K 均匀数据 recall@10 57%→80% 实证，2026-08-29）
@@ -142,7 +142,7 @@ impl HnswIndex {
         self.nodes
             .iter()
             .filter_map(|n| n.as_ref())
-            .map(|n| n.neighbors.iter().map(|l| l.len()).sum::<usize>())
+            .map(|n| (0..=n.level).map(|l| n.layer_len(l)).sum::<usize>())
             .sum()
     }
 
@@ -152,10 +152,10 @@ impl HnswIndex {
             // 与 optimize_revisiting_pg 主循环同口径：layer 0 用 m0 宽容量
             let layer_m = if layer_idx == 0 { self.config.m0.max(m) } else { m };
             if let Some(Some(node)) = self.nodes.get_mut(nid)
-                && let Some(layer) = node.neighbors.get_mut(layer_idx)
-                && layer.len() > layer_m
+                && node.neighbor_layer_count() > layer_idx
+                && node.layer_len(layer_idx) > layer_m
             {
-                *layer = new_neighbors;
+                node.set_layer_neighbors(layer_idx, &new_neighbors);
             }
         }
     }
@@ -249,12 +249,7 @@ impl HnswIndex {
         self.nodes
             .get(nb as usize)
             .and_then(|n| n.as_ref())
-            .map(|n| {
-                n.neighbors
-                    .get(layer_idx)
-                    .map(|l| l.contains(&nid))
-                    .unwrap_or(false)
-            })
+            .map(|n| n.layer_neighbors(layer_idx).contains(&nid))
             .unwrap_or(false)
     }
 

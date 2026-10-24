@@ -77,10 +77,10 @@ fn get_neighbors_layer_tombstone_filter_via_search_shg() {
     );
 }
 
-/// 降级路径：无 compress（cache=None），search_shg 走 L160-166 原始 neighbors。
+/// 降级路径：无 compress（cache=None），search_shg 走 L160-166 原始 neighbors（CSR 切片）。
 ///
 /// compressed_neighbor_cache 为 None 时，get_neighbors_layer 跳过压缩块，
-/// 直接读 node.neighbors[layer]。
+/// 直接读 node.layer_neighbors(layer)（CSR 切片）。
 #[test]
 fn get_neighbors_layer_fallback_no_cache_via_search_shg() {
     // Arrange — 建图但不压缩（cache=None）
@@ -93,10 +93,10 @@ fn get_neighbors_layer_fallback_no_cache_via_search_shg() {
     assert!(!results.is_empty(), "降级路径 search_shg 应返回非空结果");
 }
 
-/// 层越界降级：get_neighbors_layer 在 layer >= neighbors.len() 时返回 None（L163-165）。
+/// 层越界降级：get_neighbors_layer 在 layer >= node.neighbor_layer_count() 时返回 None。
 ///
 /// 当 max_level 较低时，search_shg 上层下降请求的 layer 可能越界，
-/// 触发 L161 的 `layer < node.neighbors.len()` 为 false → 返回 None。
+/// 触发 L161 的 `layer < node.neighbor_layer_count()` 为 false → 返回 None。
 #[test]
 fn get_neighbors_layer_returns_none_when_layer_out_of_range() {
     // Arrange — 仅插入 2 个向量（max_level 很可能为 0 或 1）

@@ -279,7 +279,8 @@ mod search_leann_tests {
                 id: vid,
                 vector: vec.clone(),
                 pq_code: Some(vec![0u8, 1u8]),
-                neighbors: vec![vec![]],
+                neighbors_flat: vec![],
+                neighbor_offsets: vec![0, 0],
                 level: 0,
                 neighbors_compressed: false,
             };
@@ -320,7 +321,8 @@ mod search_leann_tests {
             id: 9,
             vector: vec![2.0, 2.0, 2.0, 2.0],
             pq_code: None,
-            neighbors: vec![vec![]],
+            neighbors_flat: vec![],
+            neighbor_offsets: vec![0, 0],
             level: 0,
             neighbors_compressed: false,
         };

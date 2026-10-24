@@ -856,7 +856,7 @@ fn build_line_index(n: usize, m: usize) -> HnswIndex {
 fn overload_node0_layer0(idx: &mut HnswIndex) {
     let n = idx.len() as u32;
     let all: Vec<u32> = (1..n).collect();
-    idx.nodes[0].as_mut().unwrap().neighbors[0] = all;
+    idx.nodes[0].as_mut().unwrap().set_layer_neighbors(0, &all);
 }
 
 #[test]
@@ -870,7 +870,7 @@ fn revisiting_pg_prunes_overloaded_layer_and_counts_bidirectional() {
     // 剪后 node0 layer0 不超 cap
     let cap = idx.config.m0.max(idx.config.m);
     assert!(
-        idx.nodes[0].as_ref().unwrap().neighbors[0].len() <= cap,
+        idx.nodes[0].as_ref().unwrap().layer_len(0) <= cap,
         "剪后邻居 ≤ cap"
     );
     // 剪枝不破坏数轴最近邻（查询远离 node0 的位置）
@@ -932,7 +932,8 @@ fn fasthnsw_prune_preserves_m_upper_bound() {
     let m0 = idx.config.m0.max(m);
     for (nid, node) in idx.nodes.iter().enumerate() {
         if let Some(n) = node {
-            for (layer_idx, layer) in n.neighbors.iter().enumerate() {
+            for layer_idx in 0..=n.level {
+                let layer = n.layer_neighbors(layer_idx);
                 let cap = if layer_idx == 0 { m0 } else { m };
                 assert!(
                     layer.len() <= cap,

@@ -7,8 +7,6 @@
 
 use super::types::{HnswIndex, HnswNode, NodeId, VectorId};
 
-use std::collections::HashMap;
-
 impl HnswIndex {
     /// 插入向量
     ///
@@ -43,7 +41,8 @@ impl HnswIndex {
             id,
             vector,
             pq_code,
-            neighbors: (0..=level).map(|_| Vec::new()).collect(),
+            neighbors_flat: Vec::new(),
+            neighbor_offsets: (0..=(level + 1)).map(|_| 0u32).collect(),
             level,
             neighbors_compressed: false,
         };
@@ -116,9 +115,9 @@ impl HnswIndex {
             let cand_vec: Vec<_> = candidates.iter().copied().collect();
             let neighbors = self.select_neighbors_heuristic(&cand_vec, max_conn);
 
-            // 设置当前节点的邻居
+            // 设置当前节点的邻居（B-ANN P0-3 CSR）
             if let Some(ref mut node) = self.nodes[nid as usize] {
-                node.neighbors[l] = neighbors.clone();
+                node.set_layer_neighbors(l, &neighbors);
             }
 
             // 双向链接
@@ -159,15 +158,15 @@ impl HnswIndex {
 
         if let Some(node_opt) = self.nodes.get_mut(nid as usize)
             && let Some(node) = node_opt.take()
-            && !node.neighbors.is_empty()
+            && node.neighbor_layer_count() > 0
         {
             for l in 0..=node.level {
-                for &nb in &node.neighbors[l] {
+                for &nb in node.layer_neighbors(l) {
                     if let Some(Some(nb_node)) = self.nodes.get_mut(nb as usize)
                         && l <= nb_node.level
                     {
                         // P4.5: swap_remove 替代 retain（只删一个元素时 O(1) 移动 vs O(n) 移动）
-                        swap_remove_neighbor(&mut nb_node.neighbors[l], nid);
+                        nb_node.swap_remove_layer_neighbor(l, nid);
                     }
                 }
             }
@@ -175,8 +174,11 @@ impl HnswIndex {
 
         // B60: 清理压缩邻居缓存中的被删节点，将反向引用清理改为惰性方式
         // 通过 tombstoned_nodes 集合标记已删除节点，在解压时过滤
+        // B-ANN(P0-3): 密集 Vec 缓存，移除被删节点槽位（按 node_id 索引）
         if let Some(cache) = self.compressed_neighbor_cache.as_mut() {
-            cache.remove(&nid);
+            if (nid as usize) < cache.len() {
+                cache[nid as usize] = None;
+            }
         }
         // 标记为墓碑节点，get_neighbors_layer 解压时自动过滤
         self.tombstoned_nodes.insert(nid);
@@ -216,10 +218,10 @@ impl HnswIndex {
     /// 典型压缩比 5-7x（邻居 ID u32 → 平均 4-5 位）。
     /// 压缩完成后清空原始 neighbors 以释放内存，搜索路径从缓存解压。
     pub fn compress_all_neighbors(&mut self) -> usize {
-        let mut cache: HashMap<
-            super::types::NodeId,
-            super::super::id_compression::CompressedNeighborList,
-        > = HashMap::new();
+        // B-ANN(P0-3): 密集 Vec 缓存（按 node_id 索引），去掉搜索热路径的 HashMap 哈希
+        let mut cache: Vec<
+            Option<super::super::id_compression::CompressedNeighborList>,
+        > = vec![None; self.nodes.len()];
         let mut total_saved = 0usize;
 
         for (nid, node_opt) in self.nodes.iter_mut().enumerate() {
@@ -227,14 +229,12 @@ impl HnswIndex {
                 Some(n) => n,
                 None => continue,
             };
-            if node.neighbors.is_empty() {
+            if node.neighbor_layer_count() == 0 {
                 continue;
             }
-            let neighbor_refs: Vec<Vec<u32>> = node
-                .neighbors
-                .iter()
-                .map(|layer| {
-                    layer
+            let neighbor_refs: Vec<Vec<u32>> = (0..=node.level)
+                .map(|l| {
+                    node.layer_neighbors(l)
                         .iter()
                         .filter(|&&x| !self.tombstoned_nodes.contains(&x))
                         .copied()
@@ -255,9 +255,10 @@ impl HnswIndex {
             total_saved += compressed
                 .original_size()
                 .saturating_sub(compressed.compressed_size());
-            cache.insert(nid as super::types::NodeId, compressed);
-            // 压缩完成后清空原始 neighbors 以释放内存
-            node.neighbors = Vec::new();
+            cache[nid] = Some(compressed);
+            // 压缩完成后清空原始 neighbors 以释放内存（CSR：清空且置为 0 层）
+            node.neighbors_flat = Vec::new();
+            node.neighbor_offsets = vec![0];
             node.neighbors_compressed = true;
         }
 
@@ -269,11 +270,29 @@ impl HnswIndex {
 
     /// 解压指定节点的指定层邻居列表
     pub fn decompress_neighbors(&self, node_id: super::types::NodeId, layer: usize) -> Vec<u32> {
-        self.compressed_neighbor_cache
-            .as_ref()
-            .and_then(|cache| cache.get(&node_id))
-            .map(|cnl| cnl.decompress_layer(layer))
-            .unwrap_or_default()
+        let mut deltas = Vec::new();
+        let mut out = Vec::new();
+        self.decompress_neighbors_into(node_id, layer, &mut deltas, &mut out);
+        out
+    }
+
+    /// 热路径零分配变体：解压进调用方提供的复用缓冲。
+    ///
+    /// 行为与原 `decompress_neighbors` 完全一致（原实现已改为委托本函数）。HNSW
+    /// 遍历每访问一个压缩节点即调用一次，复用 `deltas`/`out` 可消除 per-node malloc。
+    pub(crate) fn decompress_neighbors_into(
+        &self,
+        node_id: super::types::NodeId,
+        layer: usize,
+        deltas: &mut Vec<u64>,
+        out: &mut Vec<u32>,
+    ) {
+        out.clear();
+        if let Some(cache) = self.compressed_neighbor_cache.as_ref() {
+            if let Some(Some(cnl)) = cache.get(node_id as usize) {
+                cnl.decompress_layer_into(layer, deltas, out);
+            }
+        }
     }
 
     /// 返回邻居压缩统计：(原始字节数, 压缩后字节数, 压缩比)
@@ -282,8 +301,8 @@ impl HnswIndex {
             Some(c) => c,
             None => return (0, 0, 1.0),
         };
-        let original: usize = cache.values().map(|c| c.original_size()).sum();
-        let compressed: usize = cache.values().map(|c| c.compressed_size()).sum();
+        let original: usize = cache.iter().flatten().map(|c| c.original_size()).sum();
+        let compressed: usize = cache.iter().flatten().map(|c| c.compressed_size()).sum();
         let ratio = if compressed > 0 {
             original as f64 / compressed as f64
         } else {
