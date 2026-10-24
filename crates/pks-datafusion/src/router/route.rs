@@ -5200,9 +5200,49 @@ impl PksSqlRouter {
             }
         }
 
+        // ══ ② 预过滤候选产生（2026-10-24，报告 §21.2）══
+        // 仅默认盲采路径适用（上方 GRAPH 默认关，走图路径分支）。mirror 开启且谓词可
+        // 整体分解为等值对、且不含向量列 → 先在内存 meta 反向选择出满足谓词的 id 集合，
+        // 再约束 ANN 仅在该集合内搜，把「候选产生 O(N/sel)」降为「meta 全扫 O(N) + 集合内
+        // ANN」，根除低选择性悬崖（1% sel 不再退化为全表扫）。不可施加 → `None` 落下方盲采。
+        let mut prefilter_set: Option<Vec<i64>> =
+            if super::knn_predicate::mirror_enabled() {
+                match super::knn_predicate::selection_eq_pairs(selection) {
+                    Some(eq_pairs)
+                        if !eq_pairs.keys().any(|c| c.eq_ignore_ascii_case(vector_col)) =>
+                    {
+                        self.db
+                            .executor
+                            .knn_meta_select_ids(table, vector_col, &eq_pairs)
+                            .ok()
+                            .flatten()
+                            .map(|s| s.into_iter().collect::<Vec<i64>>())
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+
+        // 预过滤集合为空 ⇒ 无任何行满足谓词 ⇒ 直接返回空结果（正确性等价于 DF 精确扫）。
+        if let Some(ref s) = prefilter_set {
+            if s.is_empty() {
+                let mut resp = DsqpResponse {
+                    status: "success".into(),
+                    data: vec![],
+                    table: table.to_string(),
+                    operation: "select".into(),
+                    ..Default::default()
+                };
+                resp.total = Some(0);
+                return Ok(Some(RouteResult::Dsqp(resp)));
+            }
+        }
+
         // `ann_k >= n`：候选覆盖全表 → 还得多付一次 ANN + `IN(...)` 列表开销，
-        // 相比全表精确扫**净亏**。小表直接走 DF 精确扫（也更稳）。
-        if ann_k0 >= n || ann_k0 <= k {
+        // 相比全表精确扫**净亏**；小表直接走 DF 精确扫（也更稳）。预过滤路径跳过本判定：
+        // 即使 sel 极低（ann_k0 >= n），ANN 也只在极小候选集合内搜，反而更优。
+        if prefilter_set.is_none() && (ann_k0 >= n || ann_k0 <= k) {
             return Ok(None);
         }
 
@@ -5217,28 +5257,50 @@ impl PksSqlRouter {
         // （退化为固定 ann_k0，便于复跑 sweep 的固定倍数对照点）。
         let adaptive = Self::knn_postfilter_adaptive_enabled();
         let mut ann_k = ann_k0;
-        let mut expanded = 0usize;
+        // 预过滤激活时把 MAX_EXPAND 前提，禁用自适应扩池：候选集合即天花板，
+        // 扩池恒返回 ≤ 集合大小，纯属浪费（且 O(N) meta 扫描已付过一次）。
         const MAX_EXPAND: usize = 5; // 最多 5 次翻倍，末次（第 6 次）拉满 n 保证精确
+        let mut expanded = if prefilter_set.is_some() {
+            MAX_EXPAND
+        } else {
+            0usize
+        };
 
         let mut ids: Vec<i64>;
         loop {
-            let req = DsqpRequest {
-                operation: DsqpOperation::VectorSearch,
-                table: table.to_string(),
-                vector: Some(query.clone()),
-                vector_field: Some(vector_col.to_string()),
-                top_k: Some(ann_k),
-                ..Default::default()
+            // ② 预过滤：ANN 仅在满足谓词的 id 集合内搜；否则走原盲采 VectorSearch。
+            let _pf_ann = knn_profile_scope("ann_candidate");
+            ids = if let Some(ref set) = prefilter_set {
+                let ann_k_eff = ann_k.min(set.len()).max(k);
+                match self
+                    .db
+                    .executor
+                    .knn_filtered_search_with_ids(table, vector_col, &query, ann_k_eff, set)
+                    .ok()
+                    .flatten()
+                {
+                    Some(ids) => ids,
+                    None => {
+                        // 预过滤不可用 ⇒ 关闭本查询的预过滤分支，下一轮走盲采。
+                        prefilter_set = None;
+                        continue;
+                    }
+                }
+            } else {
+                // 盲采：直连主引擎 `knn_search`（= `VectorStore::search`，与
+                // bench_pg_compare 641µs 快路径同源），消除 execute_async DSQP 往返胶水。
+                match self
+                    .db
+                    .executor
+                    .knn_search(table, vector_col, &query, ann_k)
+                    .ok()
+                    .flatten()
+                {
+                    Some(ids) => ids,
+                    None => return Ok(None),
+                }
             };
-            let resp = self.db.execute_async(req).await?;
-            if resp.status != "success" {
-                return Ok(None);
-            }
-            ids = resp
-                .data
-                .iter()
-                .filter_map(|r| r.get("_id").and_then(|v| v.as_i64()))
-                .collect();
+            drop(_pf_ann);
             if ids.is_empty() {
                 return Ok(None);
             }
@@ -5332,6 +5394,7 @@ impl PksSqlRouter {
             super::df_vectorop::rewrite_vectorop(&mut ast);
         }
         let final_sql = super::df_compat::sanitize_rendered_sql(&ast.to_string());
+        let _pf_sql = knn_profile_scope("sql_fallback");
         let batches = self.ctx.sql_dataframe(&final_sql).await?.collect().await?;
         Ok(Some(RouteResult::DataFusion(batches)))
     }
@@ -5360,6 +5423,8 @@ impl PksSqlRouter {
         query: &[f32],
         vector_col: &str,
     ) -> Option<Vec<HashMap<String, serde_json::Value>>> {
+        // ① profile 探针（§21.3）：本函数即默认路径第二阶段的「候选读 + 谓词求值 + 精确重排」整体。
+        let _pf_kf = knn_profile_scope("knn_filter");
         // ── 阶段 1：谓词过滤（认不出的形式 → 整句回落，不猜）──
         // **必须取整行**：WHERE 的列常常不在 SELECT 投影里（`SELECT id FROM t
         // WHERE cat = 3` 是最常见形状）——只读投影列会让谓词读不到 `cat`，
@@ -5384,6 +5449,42 @@ impl PksSqlRouter {
         };
 
         if let Some(cols) = pruned {
+            // A④（2026-10-24，报告 §21）：mirror 开启且谓词可整体分解为等值对时，
+            // 用向量 meta 内存判定取代「逐主键 storage.get 点查谓词列」——默认路径
+            // 第二阶段 ~200 次点查是主导成本，meta 命中即纯内存判定。缺键/非镜像行
+            // 由 row_fallback 逐候选读真实行兜底（与图路径同纪律），零行为变化。
+            if super::knn_predicate::mirror_enabled() {
+                if let Some(eq_pairs) = super::knn_predicate::selection_eq_pairs(selection) {
+                    if !eq_pairs.keys().any(|c| c.eq_ignore_ascii_case(vector_col)) {
+                        let row_fallback = |pk: i64| -> Option<bool> {
+                            let rows =
+                                db.executor.knn_fetch_rows(table, &[pk], Some(&cols)).ok();
+                            match rows {
+                                Some(ref rows) if rows.len() == 1 => {
+                                    super::knn_predicate::eval_selection(selection, &rows[0])
+                                }
+                                _ => None,
+                            }
+                        };
+                        if let Some(survivors) = db
+                            .executor
+                            .knn_meta_filter_ids(table, vector_col, ids, &eq_pairs, row_fallback)
+                            .ok()
+                            .flatten()
+                        {
+                            if survivors.is_empty() {
+                                return Some(Vec::new());
+                            }
+                            let rows =
+                                db.executor.knn_fetch_rows(table, &survivors, None).ok()?;
+                            return Self::knn_rank_rows(
+                                &rows, k, projection, metric, query, vector_col,
+                            );
+                        }
+                        // knn_meta_filter_ids 返回 None（无 store 等）→ 落下方既有窄读路径
+                    }
+                }
+            }
             let mut survivors: Vec<i64> = Vec::new();
             let mut unsupported = false;
             // 用 `knn_fetch_rows_until` 把主键一并交回，避免「跳过缺失 key ⇒
@@ -8074,4 +8175,71 @@ fn factor_table_name(tf: &sqlparser::ast::TableFactor) -> Option<String> {
         sqlparser::ast::TableFactor::Table { name, .. } => Some(leaf_name(name)),
         _ => None,
     }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// KNN 桥接 profile 探针（①，2026-10-24，报告 §21.3）
+// ─────────────────────────────────────────────────────────────────────────────
+// env-gated：默认零开销。`PKS_KNN_PROFILE=1|on|true` 时记录各阶段耗时，聚合由
+// `knn_profile_drain` 取回。全局 Mutex 累加器（跨 await 线程安全）；关闭时
+// `knn_profile_scope` 永不创建 guard → 零分配、零锁。
+//
+// 阶段：ann_candidate（ANN 候选产生）/ knn_filter（候选读+谓词求值+精确重排）/
+//       sql_fallback（回落 DF 精确路径）。用于把「原生 ANN vs SQL 桥接」的 502µs
+// 差拆到 router 具体阶段，定位 ②/③ 的投入点。
+static KN_PROFILE_ACC: std::sync::Mutex<
+    Option<std::collections::HashMap<String, Vec<std::time::Duration>>>,
+> = std::sync::Mutex::new(None);
+
+fn knn_profile_enabled() -> bool {
+    std::env::var("PKS_KNN_PROFILE")
+        .map(|v| v == "1" || v.eq_ignore_ascii_case("on") || v.eq_ignore_ascii_case("true"))
+        .unwrap_or(false)
+}
+
+fn knn_profile_reset() {
+    if knn_profile_enabled() {
+        if let Ok(mut g) = KN_PROFILE_ACC.lock() {
+            *g = Some(std::collections::HashMap::new());
+        }
+    }
+}
+
+fn knn_profile_record(stage: &str, d: std::time::Duration) {
+    if let Ok(mut g) = KN_PROFILE_ACC.lock() {
+        // 懒初始化：drain() 用 take() 取走后回到 None，下一次 record 仍能重建，
+        // 不需要调用方显式 reset。
+        g.get_or_insert_with(std::collections::HashMap::new)
+            .entry(stage.to_string())
+            .or_default()
+            .push(d);
+    }
+}
+
+struct KnProfileGuard {
+    stage: &'static str,
+    start: std::time::Instant,
+}
+
+impl Drop for KnProfileGuard {
+    fn drop(&mut self) {
+        knn_profile_record(self.stage, self.start.elapsed());
+    }
+}
+
+/// 进入一个阶段计时；env 关闭时返回 None（guard 不创建 → 零开销）。
+fn knn_profile_scope(stage: &'static str) -> Option<KnProfileGuard> {
+    if knn_profile_enabled() {
+        Some(KnProfileGuard {
+            stage,
+            start: std::time::Instant::now(),
+        })
+    } else {
+        None
+    }
+}
+
+/// 取回并清空累计；返回各阶段耗时样本列表（调用方算 p50/avg）。
+pub(crate) fn knn_profile_drain() -> std::collections::HashMap<String, Vec<std::time::Duration>> {
+    KN_PROFILE_ACC.lock().unwrap().take().unwrap_or_default()
 }
