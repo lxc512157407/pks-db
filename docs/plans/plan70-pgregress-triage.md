@@ -69,3 +69,53 @@ v2（2026-10-24 17:40）：三刀落地——①bool 强转（`3dbdd5c9e`，③�
 ②数组 `{}` 渲染（`8d1674db4`）③PKS_TIMEZONE=PST8PDT 注入（`847a990ac`，
 ②①环境对齐）；stddev NaN 降先级记档；长尾 exec_err 分桶补全（range 族
 617 条=最大簇，独立子系统级）。
+
+v3（2026-10-24 21:50）：②数组渲染**重写**（commit `b80bc5202`，parent
+`d90743e9d`）。`8d1674db4` 的 v1 有真 bug：`render_list` 对子数组只吐
+`fmt.value(0)` → `any_value(array['hello','world'])` 实测只回 `{hello}`
+（aggregates.slt:40 复现）；其 4 个单测夹具是 N 行×1 元素（列形态）恰好
+蒙对。重写 `arrow_conv/pg_array_text.rs`：`format_pg_array` 提单值契约
+（输入=单行 ListArray，多行列形态→None 交还 formatter 兜底）、`render_elements`
+递归——ListArray 按行递归、标量分支遍历**全部**元素、NULL→`NULL`；4 断言夹具
+改真形状（1 行 N 元素 / 空 `{}` / 嵌套 `{{1,2},{3,4}}` / 列形态出契约 None）。
+pgwire 出口 `encode.rs` 接线：List 列走 `format_pg_array` 出 PG 文本，None
+落回 ArrayFormatter 兜底（不静默空串），新增 `list_column_pg_array_text`。
+同时修 committed 态断链（CI `pks-datafusion` lib 默认特性目标此前红）：
+`pushdown_range.rs`+`pks_provider/mod.rs` 三个走 json UDF 面的测试模块加
+`#[cfg(all(test, feature="sql-compat"))]`（与 `external.rs` 惯例一致）；
+`handlers_impl.rs`/`pgwire-server.rs` 补 BATCH-137 漏字段 + pgwire 0.40.7
+API 位置（Authentication 在 startup 模块；ServerParameterProvider 实现于
+自身非 Arc）。**验证**：`cargo test -p pks-datafusion --lib --features
+vector-search,sql-compat` → 1062 passed / **3 failed**；我的 4 个
+`plan70_array_render_tests` + 10 个 `inverted_index_selection_tests` 全 ok；
+3 失败（`pushdown_filters::range_hint_date_tests`、`router::cost_routing_tests`、
+`router::domain_type_tests`）均在同事 WIP 域（router/pushdown），非本提交回归——
+根因是 `--features vector-search` 激活了 route.rs 的 `vector_meta_mirror`
+预过滤路径。注：`pks-datafusion` **默认特性**构建仍被同事 in-flight route.rs
+WIP 打断（`vector_meta_mirror_enabled` 无条件调用、`vector_ops` 门在
+`#[cfg(feature="vector-search")]`），CI 该目标红须同事给 route.rs 调用加
+feature 门或默认开 vector-search 才解；本验证用 vector-search flag 解锁。
+
+**端到端 corpus 复测（slt_corpus_runner `--features sql-full,vector-search`，
+runbook 口径 tf/shared_catalog/每批新 ledger）**：aggregates/arrays/json/jsonb
+四文件。关键结论——① `aggregates.slt:40` `any_value(array['hello','world'])`
+实测产出 `{hello,world}` 命中期望、**已通过**（v1 bug 彻底清偿）；② aggregates.slt
+40 个 mismatch **0 个属 array/any_value 渲染类**、arrays.slt 39 个 mismatch **0 个
+属 `exp={..} act=[..]` 渲染错位类** → 数组渲染类在 aggregates/arrays 两文件清零；
+③ **json/jsonb 水位 871/890=97.9%**，与修复前基线 `863+8/890` 完全一致 → 零回归
+（数组渲染路径与 json 通道正交）。残留 mismatch/exec_err 属 plan70 已分类项：
+aggregates 的 `tenk1/onek/aggtest not found`=语料跨文件建表基础设施、
+`stddev('nan')`=③NaN 语义；arrays 的 `Invalid function 'array'/'array_sample'`
+=①函数族缺口（plan70 §5 arrays 139 桶），均非本提交回归。
+
+v4（2026-10-25 00:30）：窗口修复 + 三刀回归收口（另一会话视角，与 v3 同作者
+并行窗口汇合）。①mirror 门控修复（`42cf25d3d`）：route.rs 两处
+`vector_meta_mirror_enabled()` 调用改走 knn_predicate::mirror_enabled()
+无门控转发（门控组合转发真开关，其余恒 false=镜像关，零行为变化）——
+sql-compat / +vector-search 双组合编译 0 错，v3 注记的"CI 默认特性红须同事
+解"**已由本刀解掉**。②三文件回归（PKS_TIMEZONE=PST8PDT，ledger
+`target/slt-ledger-plan70-b1`）：boolean 36→49 pass（mismatch 18→5，
+剩 5=booltbl4 三值逻辑 NULL 传播）；horology mismatch 41→29（剩 29=
+MET DST/Julian/allballs 字面量解析=①真缺口）；aggregates any_value 转
+绿（与 v3 e2e 互证）。三刀净 +26 pass。③pg_array_text 单测 4/4 绿
+（重写版）。探针件已清（诊断使命完成）。
