@@ -851,6 +851,24 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                         rows[base + i].push(cell);
                     }
                 }
+                // plan70 第二刀：PG 数组文本 `{a,b}`（Tf/PG 模式）——arrow
+                // ArrayFormatter 默认 `[a, b]`（方括号+空格）与 PG array_out
+                // 不符（aggregates.slt:40 expected {hello,world} 实锚）。
+                // 非 PG 口径（sqlite/mysql 语料）维持 formatter 原样。
+                DataType::List(_)
+                    if matches!(bool_style(), BoolStyle::Tf) =>
+                {
+                    for i in 0..col.len() {
+                        let cell = if col.is_null(i) {
+                            null_cell().to_string()
+                        } else {
+                            let v = col.slice(i, 1);
+                            pks_datafusion::arrow_conv::format_pg_array(v.as_ref())
+                                .unwrap_or_default()
+                        };
+                        rows[base + i].push(cell);
+                    }
+                }
                 DataType::Float32 | DataType::Float64 => {
                     use arrow_array::{
                         cast::as_primitive_array,

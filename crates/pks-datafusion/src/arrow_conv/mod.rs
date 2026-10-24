@@ -20,6 +20,8 @@ mod zero_copy;
 mod rows_batch;
 // Arrow → JSON/PKS 行输出（HTTP/外部响应）
 mod to_json;
+// PG 数组文本渲染（plan70 第二刀）：`{a,b}` 口径，runner/结果出口共享
+mod pg_array_text;
 
 pub use chunk_merge::*;
 pub use predicate::*;
@@ -27,6 +29,7 @@ pub use rows_batch::*;
 pub use schema::*;
 pub use to_json::*;
 pub use zero_copy::*;
+pub use pg_array_text::*;
 use builders_prim::*;
 use builders_var::*;
 
