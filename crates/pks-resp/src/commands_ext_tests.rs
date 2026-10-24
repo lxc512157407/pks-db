@@ -1768,7 +1768,8 @@ fn a20_server_info_config_time_client_command() {
     assert!(strc(&h.dispatch(&cmd(&["CLIENT", "ID"])).encode(), ":"));
     // COMMAND COUNT
     let r = h.dispatch(&cmd(&["COMMAND", "COUNT"])).encode();
-    assert_eq!(r, b":126\r\n");
+    // 计数随命令面增长（BATCH-139 复核 145；TOTAL_COMMANDS 同源）
+    assert_eq!(r, b":145\r\n");
 }
 
 /// A.20 复核回工：随机语义命令的**契约不变量**验证（Redis 只承诺"返回

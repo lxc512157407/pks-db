@@ -122,10 +122,12 @@ pub(crate) fn process_start() -> std::time::Instant {
     *PROCESS_START.get_or_init(std::time::Instant::now)
 }
 
-/// 本 server 实现的命令总数（COMMAND COUNT；A.20 盘点 126 = 原生 7 +
-/// dispatch 表 119，含 SUBSTR/HMSET 别名与 WATCH/UNWATCH 显式报错位）。
-/// 新增命令批次时用 dispatch 表 unique 计数复核。
-pub(crate) const TOTAL_COMMANDS: usize = 126;
+/// 本 server 实现的命令总数（COMMAND COUNT；BATCH-139 复核 = dispatch 表
+/// 141 unique 臂 + handlers 原生 4（ping/echo/command/quit；set/exists/select
+/// 在 handlers 先匹配不重复计）= **145**。含 SUBSTR/HMSET 别名与
+/// WATCH/UNWATCH 显式报错位。新增命令批次时用 dispatch 表 unique 计数复核
+///（A.20 时点 126 之后 BATCH-129~132/138/139 均漏更新——计数声称回归的又一实例）。
+pub(crate) const TOTAL_COMMANDS: usize = 145;
 
 /// 用户键计数（INFO keyspace 用；口径与 DBSIZE/user_visible_keys 一致——
 /// 结构键去重合并、TAG_TTL 内部键不计。record_count 数原始引擎键会把

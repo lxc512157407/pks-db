@@ -77,7 +77,7 @@
 | plan68-fts-tsvector-headline.md | PG 全文检索 SQL 面：tsvector 求值族 + ts_headline | in-progress | 31c29405f | 2026-10-24 | v9 系统目录三件落地（`a95d6ee3a`+`5e3116a7d`+`31c29405f`）——pg_class 自身行/pg_stats/regnamespace/pg_my_temp_schema 恒 NULL 四件，水位 806→**862+8=97.8%**；残量 18+2 全锚定解锁条件（byte-span UDF 接口结构性/whole-row/分组键归一/count(distinct) 架构挂账，均不可认可=真实语义差距）；纯函数求值面补全，不动索引架构——代登记（照抄同事文档 v9 追账）；**v10（10-24 午）标准口径复测逐位确认零回归**（862+8/890 一致，ledger-20261024-noon）+ 12 项渲染空格同根收拢为 FieldType 仅 Json 一处挂账；**v11（10-24 晚）byte-span 1 条清偿**（json.slt:1555：json_build_array 拆别名注册 PG json 口径 UDF，863+8/890=97.9%，`8aa425373`） |
 | plan-engine-ann-traversal-opt.md | 引擎级 ANN 遍历优化：SIMD 距离 + HNSW 调优（原生 641µs → ≤449µs 追平 PG 简版） | planned | - | 2026-10-24 | 同事 WIP 立项草案（§21.6 用户选 A 方向）；仅为登记册完整性代登记，实施归属原作者 |
 | plan70-pgregress-triage.md | pg-regress 全量存量三分类清偿（同事 WIP，前哨定性完成待探针） | in-progress | - | 2026-10-24 | 登记册完整性代登记（BATCH-139 提交时出现）；实施归属原作者 |
-| plan70-redis-cluster-lua-streams.md | Redis 企业面三件立项：Cluster / Lua 脚本 / Streams | in-progress | (本批) | 2026-10-24 | 2026-10-24 用户拍板"都可以做"；Phase A Streams **done**（BATCH-138：+7 命令）+ Phase A+ 消费者组 **done**（BATCH-139：XGROUP/XREADGROUP+BLOCK/XACK/XPENDING，+6 命令 143 总，对拍 ALL PASS 176/0，DEL/RENAME 级联补，245/245 绿）；Phase B Lua（resp-lua feature）/ Phase C Cluster（依赖 pks-distributed 窗口）未开工 |
+| plan70-redis-cluster-lua-streams.md | Redis 企业面三件立项：Cluster / Lua 脚本 / Streams | in-progress | (本批) | 2026-10-24 | 2026-10-24 用户拍板"都可以做"；Phase A Streams **done**（BATCH-138：+7 命令）+ Phase A+ 消费者组 **done**（BATCH-139：XGROUP/XREADGROUP+BLOCK/XACK/XPENDING，+4 命令 145 总（TOTAL_COMMANDS 复核 126→145，A.20 后漏更一并补），对拍 ALL PASS 176/0，DEL/RENAME 级联补，245/245 绿）；Phase B Lua（resp-lua feature）/ Phase C Cluster（依赖 pks-distributed 窗口）未开工 |
 
 ## 状态分布速记（2026-10-08 首建时点）
 
