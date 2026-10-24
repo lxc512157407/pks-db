@@ -1,6 +1,7 @@
 # plan70 — Redis 企业面三件立项：Cluster / Lua 脚本 / Streams
 
-> 状态：**Phase A done（BATCH-138，2026-10-24）**；Phase B/C 立项未开工。
+> 状态：**Phase A done（BATCH-138）+ Phase A+ 消费者组 done（BATCH-139，
+> 2026-10-24，差分对拍 ALL PASS 176/0）**；Phase B/C 立项未开工。
 > 交叉验证基线（2026-10-23，BATCH-129~132 同窗口）：全仓零基础——无 CRC16/
 > hash-slot/MOVED-ASK 协议、无 lua/mlua 依赖、无 XADD/XREAD 结构；三者各是
 > 独立工程，非会话级补丁，故立项分批而非一次性落地。

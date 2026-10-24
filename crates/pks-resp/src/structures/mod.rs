@@ -19,6 +19,8 @@ pub(crate) const TAG_ZSET: u8 = 0x04;
 pub(crate) const TAG_TTL: u8 = 0x05;
 /// BATCH-138：Stream 结构 tag（plan70 Phase A）。
 pub(crate) const TAG_STREAM: u8 = 0x06;
+/// BATCH-139：消费者组元数据键前缀（key = stream 名，值 = StreamGroups）
+pub(crate) const TAG_SGROUP: u8 = 0x07;
 
 /// 内部键构造：TAG + user_key
 pub(crate) fn internal_key(tag: u8, key: &[u8]) -> Vec<u8> {
@@ -30,7 +32,7 @@ pub(crate) fn internal_key(tag: u8, key: &[u8]) -> Vec<u8> {
 
 /// 用户键是否以保留控制字节开头（禁止——防伪造内部键）
 pub(crate) fn is_reserved_key(key: &[u8]) -> bool {
-    key.first().is_some_and(|b| (0x01..=0x05).contains(b))
+    key.first().is_some_and(|b| (0x01..=0x07).contains(b))
 }
 
 // ============ TLV 编解码 ============
@@ -111,6 +113,7 @@ mod zset_io;
 mod key_ops;
 // BATCH-138：Stream 结构存取（plan70 Phase A）
 mod stream_io;
+mod sgroup_io;
 
 pub(crate) use codec::*;
 pub(crate) use chunking::*;
@@ -119,6 +122,7 @@ pub(crate) use io_core::*;
 pub(crate) use io_registry::*;
 pub(crate) use key_ops::*;
 pub(crate) use stream_io::*;
+pub(crate) use sgroup_io::*;
 pub(crate) use pax_persist::*;
 pub(crate) use zset_io::*;
 pub(crate) use zset_tree::*;

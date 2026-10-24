@@ -295,7 +295,7 @@ pub(crate) fn cmd_move(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
         let _ = h.engine.insert(dst_ns, key, &v);
         let _ = h.engine.remove(src_ns, key);
     }
-    for tag in [stru::TAG_HASH, stru::TAG_LIST, stru::TAG_SET, stru::TAG_ZSET, stru::TAG_TTL] {
+    for tag in [stru::TAG_HASH, stru::TAG_LIST, stru::TAG_SET, stru::TAG_ZSET, stru::TAG_TTL, stru::TAG_STREAM, stru::TAG_SGROUP] {
         if let Some(b) = sio.load(tag, key) {
             let _ = dio.store(tag, key, Some(&b));
             let _ = sio.store(tag, key, None);

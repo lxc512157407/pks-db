@@ -18,7 +18,7 @@ impl<'a> StructureIo<'a> {
         // plan47 W3：member key + 计数器也在清除面内（Hash/ZSet 混合存储）
         let h_fields: Vec<Vec<u8>> = self.hash_load(key).iter().map(|(f, _)| f.clone()).collect();
         let z_members: Vec<Vec<u8>> = self.zset_load(key).iter().map(|(_, m)| m.clone()).collect();
-        for tag in [TAG_HASH, TAG_LIST, TAG_SET, TAG_ZSET, TAG_TTL] {
+        for tag in [TAG_HASH, TAG_LIST, TAG_SET, TAG_ZSET, TAG_TTL, TAG_STREAM, TAG_SGROUP] {
             let _ = self.shard_remove(tag, key);
         }
         self.purge_user_key(TAG_HASH, key, &h_fields);

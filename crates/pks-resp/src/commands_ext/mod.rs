@@ -236,9 +236,12 @@ mod bitmap_cmds;
 mod hll_cmds;
 // BATCH-138（plan70 Phase A）：Stream 命令面
 mod stream_cmds;
+// BATCH-139（plan70 Phase A+）：消费者组命令面
+mod xgroup_cmds;
 
 pub(crate) use bitmap_cmds::*;
 pub(crate) use stream_cmds::*;
+pub(crate) use xgroup_cmds::*;
 pub(crate) use dispatch::*;
 pub(crate) use expire_cmds::*;
 pub(crate) use hash_cmds::*;

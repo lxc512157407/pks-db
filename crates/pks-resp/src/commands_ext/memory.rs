@@ -429,7 +429,7 @@ pub(crate) fn touched_keys<'a>(name: &str, rest: &'a [Vec<u8>]) -> Vec<&'a [u8]>
         rest.iter().map(|k| k.as_slice()).collect()
     } else if TWO_KEYS.contains(&name) {
         rest.iter().take(2).map(|k| k.as_slice()).collect()
-    } else if name == "xread" {
+    } else if name == "xread" || name == "xreadgroup" {
         // XREAD：STREAMS 关键字之后前半段是 key 列表（后半段是对应 ID）
         match rest.iter().position(|a| a.eq_ignore_ascii_case(b"streams")) {
             Some(p) => {

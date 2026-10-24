@@ -163,6 +163,15 @@ impl StructureIo<'_> {
         Ok(())
     }
 
+    /// MKSTREAM 语义：确保空流键存在（0 条 entry 的头键——exists()=true，
+    /// stream_len=0）。区别于 store(&[])：那是删键。
+    pub(crate) fn stream_ensure_empty(&self, key: &[u8]) -> Result<(), String> {
+        if self.exists(TAG_STREAM, key) {
+            return Ok(());
+        }
+        self.shard_store(TAG_STREAM, key, &[], stream_encode)
+    }
+
     pub(crate) fn stream_len(&self, key: &[u8]) -> u64 {
         self.counter_get(TAG_STREAM, key)
     }

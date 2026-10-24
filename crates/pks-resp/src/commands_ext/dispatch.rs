@@ -81,6 +81,11 @@ pub fn dispatch(h: &crate::handlers::RespHandler, name: &str, rest: &[Vec<u8>]) 
         "xread" => Some(cmd_xread(h, rest)),
         "xdel" => Some(cmd_xdel(h, rest)),
         "xtrim" => Some(cmd_xtrim(h, rest)),
+        // 消费者组（BATCH-139 / plan70 Phase A+；XREADGROUP BLOCK 由 serve 层拦截）
+        "xgroup" => Some(cmd_xgroup(h, rest)),
+        "xreadgroup" => Some(cmd_xreadgroup(h, rest)),
+        "xack" => Some(cmd_xack(h, rest)),
+        "xpending" => Some(cmd_xpending(h, rest)),
         "linsert" => Some(cmd_linsert(h, rest)),
         "lrem" => Some(cmd_lrem(h, rest)),
         "rpoplpush" => Some(cmd_rpoplpush(h, rest)),

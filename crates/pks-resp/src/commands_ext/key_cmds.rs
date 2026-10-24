@@ -19,6 +19,9 @@ pub(crate) fn cmd_type(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
     if io(h).exists(stru::TAG_ZSET, key) {
         return Reply::Simple("zset".into());
     }
+    if io(h).exists(stru::TAG_STREAM, key) {
+        return Reply::Simple("stream".into());
+    }
     Reply::Simple("none".into())
 }
 
@@ -75,7 +78,7 @@ pub(crate) fn cmd_del_ttl_aware(h: &crate::handlers::RespHandler, rest: &[Vec<u8
         }
         // 级联：结构键 + TTL 键 + 索引项（DEL 语义 = key 整体消失）
         let io = io(h);
-        for tag in [stru::TAG_HASH, stru::TAG_LIST, stru::TAG_SET, stru::TAG_ZSET, stru::TAG_TTL] {
+        for tag in [stru::TAG_HASH, stru::TAG_LIST, stru::TAG_SET, stru::TAG_ZSET, stru::TAG_TTL, stru::TAG_STREAM, stru::TAG_SGROUP] {
             if io.exists(tag, key) {
                 let _ = io.store(tag, key, None);
                 deleted += 1;
@@ -168,6 +171,15 @@ pub(crate) fn user_visible_keys(h: &crate::handlers::RespHandler) -> Vec<Vec<u8>
                     set.insert(k[1..].to_vec());
                 }
                 Some(&0x05) => {} // TTL 内部键，不计入 user 可见键集合
+                Some(&0x06) => {
+                    // BATCH-139 补：stream 结构键折叠成 user key（BATCH-138
+                    // 遗漏——stream 键在 KEYS 里不可见）。chunk 尾片拦 CHUNK_SEP
+                    if k.iter().skip(1).any(|&b| b == stru::MEMBER_SEP || b == stru::CHUNK_SEP) {
+                        continue;
+                    }
+                    set.insert(k[1..].to_vec());
+                }
+                Some(&0x07) => {} // BATCH-139：消费者组元数据内部键，不可见
                 _ => {
                     // string 主键 / 普通 key
                     set.insert(k);

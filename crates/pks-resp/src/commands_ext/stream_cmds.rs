@@ -24,7 +24,7 @@ fn entry_id_string(ms: u64, seq: u64) -> Vec<u8> {
 }
 
 /// 单条 entry 的 RESP 形：`*2 [id, [f v f v ...]]`。
-fn entry_reply(e: &StreamEntry) -> Reply {
+pub(crate) fn entry_reply(e: &StreamEntry) -> Reply {
     let flat: Vec<Reply> = e
         .fields
         .iter()
@@ -125,7 +125,7 @@ pub(crate) fn cmd_xadd(h: &RespHandler, rest: &[Vec<u8>]) -> Reply {
         Some(v) => v,
         None => {
             return Reply::err(
-                "The ID specified in XADD is equal or smaller than the target stream top ID",
+                "The ID specified in XADD is equal or smaller than the target stream top item",
             )
         }
     };
@@ -155,7 +155,10 @@ pub(crate) fn cmd_xlen(h: &RespHandler, rest: &[Vec<u8>]) -> Reply {
 
 /// XRANGE key start end [COUNT n] / XREVRANGE key end start [COUNT n]（rev 时参数序对调）。
 pub(crate) fn cmd_xrange(h: &RespHandler, rest: &[Vec<u8>], rev: bool) -> Reply {
-    if rest.len() < 3 || rest.len() > 4 {
+    // 形态：key start end [COUNT n]（COUNT 组必须齐 2 参）
+    let argc_ok = rest.len() == 3
+        || (rest.len() == 5 && rest[3].eq_ignore_ascii_case(b"count"));
+    if !argc_ok {
         return Reply::err(if rev {
             "wrong number of arguments for 'xrevrange'"
         } else {
@@ -174,7 +177,7 @@ pub(crate) fn cmd_xrange(h: &RespHandler, rest: &[Vec<u8>], rev: bool) -> Reply 
         Some(v) => v,
         None => return Reply::err("Invalid stream ID specified as stream command argument"),
     };
-    let count = match rest.get(3) {
+    let count = match rest.get(4) {
         Some(c) => match String::from_utf8_lossy(c).parse::<usize>() {
             Ok(n) => Some(n),
             Err(_) => return Reply::err("value is not an integer or out of range"),

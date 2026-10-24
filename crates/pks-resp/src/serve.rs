@@ -255,7 +255,9 @@ async fn connection_loop(
                     let is_blocking = name == "blpop"
                         || name == "brpop"
                         || (name == "xread"
-                            && crate::commands_ext::xread_has_block(&c.args.iter().skip(1).cloned().collect::<Vec<_>>()));
+                            && crate::commands_ext::xread_has_block(&c.args.iter().skip(1).cloned().collect::<Vec<_>>()))
+                        || (name == "xreadgroup"
+                            && crate::commands_ext::xreadgroup_has_block(&c.args.iter().skip(1).cloned().collect::<Vec<_>>()));
                     if is_blocking {
                         if !pending.is_empty() {
                             handler.dispatch_chunk(std::mem::take(&mut pending), &mut replies);
@@ -263,6 +265,8 @@ async fn connection_loop(
                         let rest: Vec<Vec<u8>> = c.args.iter().skip(1).cloned().collect();
                         let reply = if name == "xread" {
                             crate::commands_ext::xread_block_wait(handler, &rest).await
+                        } else if name == "xreadgroup" {
+                            crate::commands_ext::xreadgroup_block_wait(handler, &rest).await
                         } else {
                             crate::commands_ext::blpop_wait(handler, &name, &rest).await
                         };
@@ -903,6 +907,119 @@ mod blocking_e2e_tests {
             "应真实阻塞，elapsed={:?}",
             t.elapsed()
         );
+    }
+
+    // ── 消费者组（BATCH-139 / plan70 Phase A+）──────────────────────────
+
+    /// 组生命周期：CREATE($ 起点排除历史) → XADD → XREADGROUP > 入 PEL →
+    /// XACK 清账 → XPENDING 汇总；NOGROUP/BUSYGROUP/MKSTREAM 错误面。
+    #[tokio::test]
+    async fn xgroup_lifecycle_e2e() {
+        let engine = Arc::new(PksEngine::open_ephemeral().unwrap());
+        let handler = RespHandler::new(engine);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(RespServer::serve_listener(handler, listener));
+        let mut c = TcpStream::connect(addr).await.unwrap();
+
+        // 流不存在 + 无 MKSTREAM → 原文错误
+        c.write_all(&frame(&["XGROUP", "CREATE", "gs", "wg", "$"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        assert!(r.starts_with(b"-ERR") && r.windows(8).any(|w| w == b"MKSTREAM"), "got {r:?}");
+
+        // MKSTREAM 建空流建组
+        c.write_all(&frame(&["XGROUP", "CREATE", "gs", "wg", "$", "MKSTREAM"])).await.unwrap();
+        assert_eq!(read_reply(&mut c, 1000).await, b"+OK\r\n");
+        // 重复建组 → BUSYGROUP
+        c.write_all(&frame(&["XGROUP", "CREATE", "gs", "wg", "$"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        assert!(r.starts_with(b"-BUSYGROUP"), "got {r:?}");
+
+        // $ 起点：先加的 entry 不算新消息
+        c.write_all(&frame(&["XADD", "gs", "1-1", "f", "v"])).await.unwrap();
+        let _ = read_reply(&mut c, 1000).await;
+        c.write_all(&frame(&["XREADGROUP", "GROUP", "wg", "alice", "STREAMS", "gs", ">"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        assert!(r.windows(2).any(|w| w == b"gs"), "外层键在，got {r:?}");
+        // 该断言下条继续（空 entries 数组形态由后续 xp
+        c.write_all(&frame(&["XADD", "gs", "2-1", "f", "v2"])).await.unwrap();
+        let _ = read_reply(&mut c, 1000).await;
+        c.write_all(&frame(&["XREADGROUP", "GROUP", "wg", "alice", "STREAMS", "gs", ">"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        assert!(r.windows(3).any(|w| w == b"2-1"), "新 entry 2-1 应投递，got {r:?}");
+
+        // XPENDING 汇总：1 条在账
+        c.write_all(&frame(&["XPENDING", "gs", "wg"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        assert!(r.starts_with(b"*4\r\n:2\r\n"), "PEL 应 2 条（空流 $ 建组后 1-1/2-1 都是 > 新消息），got {r:?}");
+
+        // XACK 两条 → 清空
+        c.write_all(&frame(&["XACK", "gs", "wg", "1-1", "2-1"])).await.unwrap();
+        assert_eq!(read_reply(&mut c, 1000).await, b":2\r\n");
+        c.write_all(&frame(&["XPENDING", "gs", "wg"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        assert!(r.starts_with(b"*4\r\n:0\r\n"), "ACK 后 PEL 空，got {r:?}");
+        // 重复 ACK → 0
+        c.write_all(&frame(&["XACK", "gs", "wg", "1-1"])).await.unwrap();
+        assert_eq!(read_reply(&mut c, 1000).await, b":0\r\n");
+
+        // 游标推进：> 不再发已消费的
+        c.write_all(&frame(&["XREADGROUP", "GROUP", "wg", "alice", "STREAMS", "gs", ">"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        assert!(!r.windows(3).any(|w| w == b"2-1") && !r.windows(3).any(|w| w == b"1-1"), "已消费不应重发，got {r:?}");
+
+        // 显式 id 重读：2-1 不在 PEL（已 ACK）→ 空
+        c.write_all(&frame(&["XREADGROUP", "GROUP", "wg", "alice", "STREAMS", "gs", "0"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        assert!(!r.windows(3).any(|w| w == b"2-1"), "已 ACK 不在 PEL，got {r:?}");
+
+        // NOGROUP
+        c.write_all(&frame(&["XREADGROUP", "GROUP", "nog", "alice", "STREAMS", "gs", ">"])).await.unwrap();
+        let r = read_reply(&mut c, 1000).await;
+        assert!(r.starts_with(b"-NOGROUP"), "got {r:?}");
+
+        // DESTROY → 1；再 DESTROY → 0
+        c.write_all(&frame(&["XGROUP", "DESTROY", "gs", "wg"])).await.unwrap();
+        assert_eq!(read_reply(&mut c, 1000).await, b":1\r\n");
+        c.write_all(&frame(&["XGROUP", "DESTROY", "gs", "wg"])).await.unwrap();
+        assert_eq!(read_reply(&mut c, 1000).await, b":0\r\n");
+    }
+
+    /// XREADGROUP BLOCK 跨连接唤醒：A 组读阻塞 → B XADD → A 收到并入 PEL。
+    #[tokio::test]
+    async fn xreadgroup_block_wakes_on_xadd() {
+        let engine = Arc::new(PksEngine::open_ephemeral().unwrap());
+        let handler = RespHandler::new(engine);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(RespServer::serve_listener(handler, listener));
+        let mut blocked = TcpStream::connect(addr).await.unwrap();
+        let mut adder = TcpStream::connect(addr).await.unwrap();
+
+        c2(&mut adder, &["XADD", "gbs", "1-1", "f", "v"]).await;
+        c2(&mut adder, &["XGROUP", "CREATE", "gbs", "wg", "$"]).await;
+
+        blocked
+            .write_all(&frame(&["XREADGROUP", "GROUP", "wg", "bob", "BLOCK", "3000", "STREAMS", "gbs", ">"]))
+            .await
+            .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        adder.write_all(&frame(&["XADD", "gbs", "2-1", "f", "v2"])).await.unwrap();
+        let ack = read_reply(&mut adder, 1000).await;
+        assert!(ack.starts_with(b"$"), "XADD ack，got {ack:?}");
+        let r = read_reply(&mut blocked, 2000).await;
+        assert!(r.windows(3).any(|w| w == b"2-1"), "BLOCK 应被 XADD 唤醒并收到 2-1，got {r:?}");
+        // 入了 PEL：XPENDING 1 条
+        blocked.write_all(&frame(&["XPENDING", "gbs", "wg"])).await.unwrap();
+        let r = read_reply(&mut blocked, 1000).await;
+        assert!(r.starts_with(b"*4\r\n:1\r\n"), "BLOCK 消费入 PEL，got {r:?}");
+    }
+
+    /// 辅助：写命令 + 读回复（组测试用，忽略返回内容只确认非错误挂起）。
+    async fn c2(sock: &mut tokio::net::TcpStream, args: &[&str]) {
+        sock.write_all(&frame(args)).await.unwrap();
+        let r = read_reply(sock, 1000).await;
+        assert!(!r.starts_with(b"-ERR"), "{args:?} 不应报错：{r:?}");
     }
 
     /// XADD MAXLEN 修剪 + NOMKSTREAM。

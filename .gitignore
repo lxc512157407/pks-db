@@ -206,6 +206,9 @@ mutants.out.*/
 # 手工保真转换——**无转换器脚本，删除即失传**，btree.slt 修复史只活在文件里；
 # 2026-10-09 入库。运行通道见 plan60 §9.3.8 / scripts/probe_sqlcompat_window.sh）
 !/corpus/pgvector-slt/
+# BATCH-139：RESP 差分对拍 harness（行为契约，双端 redis-cli 逐条对拍；
+# 无生成器，删除即失传——场景含 Streams/消费者组 42 条）
+!/corpus/resp/
 
 # E3 A/B 数据集（SF=0.5 字典帧重物化，1.28GB，不入库；用 benches/tpch_gen_e3.sh 重建）
 /benches/tpch_data_e3/

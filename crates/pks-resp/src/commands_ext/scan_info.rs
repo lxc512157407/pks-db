@@ -140,6 +140,15 @@ pub(crate) fn user_key_count(h: &crate::handlers::RespHandler, ns: &str) -> usiz
                     set.insert(k[1..].to_vec());
                 }
                 Some(&0x05) => {}
+                Some(&0x06) => {
+                    // BATCH-139 补：stream 计入 user key（chunk 尾片拦 CHUNK_SEP；
+                    // 与 user_visible_keys 同口径，INFO keyspace 与 DBSIZE 一致）
+                    if k.iter().skip(1).any(|&b| b == stru::MEMBER_SEP || b == stru::CHUNK_SEP) {
+                        continue;
+                    }
+                    set.insert(k[1..].to_vec());
+                }
+                Some(&0x07) => {} // 消费者组内部键
                 _ => {
                     set.insert(k);
                 }

@@ -387,7 +387,8 @@ impl RespHandler {
                 present = _io.exists(crate::structures::TAG_HASH, key)
                     || _io.exists(crate::structures::TAG_LIST, key)
                     || _io.exists(crate::structures::TAG_SET, key)
-                    || _io.exists(crate::structures::TAG_ZSET, key);
+                    || _io.exists(crate::structures::TAG_ZSET, key)
+                    || _io.exists(crate::structures::TAG_STREAM, key);
             }
             if present {
                 count += 1;

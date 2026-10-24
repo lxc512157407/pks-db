@@ -294,6 +294,12 @@ impl Reply {
     pub fn err(msg: impl Into<String>) -> Self {
         Reply::Error(format!("ERR {}", msg.into()))
     }
+
+    /// 原生错误码形（不带 ERR 前缀）：BUSYGROUP / NOGROUP 等连字错误码在
+    /// Redis 协议里是独立 error word，加 ERR 会破坏客户端按错误码分派。
+    pub fn raw_err(msg: impl Into<String>) -> Self {
+        Reply::Error(msg.into())
+    }
 }
 
 /// 写响应并 flush
