@@ -32,6 +32,9 @@ pub use insert_upsert::*;
 mod insert_deep_tests;
 
 #[cfg(test)]
+mod plan70_bool_coerce_tests;
+
+#[cfg(test)]
 mod insert_upsert_deep_tests;
 
 #[cfg(test)]

@@ -429,6 +429,33 @@ impl DsqpExecutor {
         // （serde_json Number 不承载非有限浮点）——所以这里只转**有限值**；
         // 非有限形态（INF/-INF/NaN）保留字符串，由 hashmap_to_row 的类型感知
         // 分支直产 CompactValue::F64(±inf)（绕开 JSON 中转）。
+        // plan70（2026-10-24）：Bool 列同款矫正——`bool 'True'` 经翻译层以
+        // 文本 'True' 进 Bool 列，此前无强转段静默落 NULL 假行
+        // （boolean.slt:198 BOOLTBL1 三行全 NULL 实锚）。PG cast 全谱：
+        // true/false 大小写任意 + t/f/true/false 缩写 + y/n/yes/no/on/off +
+        // 1/0；非法文本报错拒行（对齐 F64 刀法，不给静默 NULL 机会）。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if field.field_type == crate::entity::field::FieldType::Bool
+                    && let Some(Value::String(s)) = values.get(&field.name)
+                {
+                    match s.trim().to_ascii_lowercase().as_str() {
+                        "true" | "t" | "yes" | "y" | "on" | "1" => {
+                            values.insert(field.name.clone(), json!(true));
+                        }
+                        "false" | "f" | "no" | "n" | "off" | "0" => {
+                            values.insert(field.name.clone(), json!(false));
+                        }
+                        _ => {
+                            return Err(PksError::ValidationError(format!(
+                                "invalid input syntax for type boolean: \"{s}\" ({}.{}",
+                                req.table, field.name
+                            )));
+                        }
+                    }
+                }
+            }
+        }
         if let Some(entity) = self.get_entity(&req.table) {
             for field in &entity.fields {
                 if field.field_type == crate::entity::field::FieldType::F64 {
