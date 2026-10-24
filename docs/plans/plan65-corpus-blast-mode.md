@@ -1,7 +1,10 @@
 # Plan 65 — 通用数据库语料「爆破模式」：时区渲染会话化与跨语料解锁
 
-> 状态：**in-progress**（2026-10-20 立项；2026-10-22 改——S1~S19 十九批已落地，段号跨
-> 本窗口与同事窗口。最新单项水位见文末「json/jsonb 水位快照」：505→**698/890**）
+> 状态：**in-progress**（2026-10-20 立项；2026-10-24 午改——S1~S25 二十五批已落地
+> （双窗口并发；json lane 独立面已收官，S25 声明见文末）。最新单项水位：505→
+> **862 pass + 8 认可 / 890 = 97.8%**（2026-10-24 午标准口径复测确认，零回归；
+> 复测节见文末《2026-10-24 午间复测》，S13–S21 历史累计快照见「json/jsonb
+> 水位快照」节）
 > 立项依据：2026-10-20 语料定位复盘会——SQLite 域 99.91% 已到守成线、MySQL/TiDB 63-92%、
 > pg-regress 17.81%（v16 定基）。方法论从「逐文件扫楼」切换为「按一次根修解锁量排产」
 > （爆破模式）：优先做架构级单点（时区渲染/会话变量/函数族），不做低产出的逐文件磨。
@@ -1969,6 +1972,6 @@ per-file：json.slt 208/251（mismatch 18 / exec_err 25）、jsonb.slt 580/639�
 
 **复测**（runbook 标准口径：`SLT_BOOL_STYLE=tf` + `SLT_SHARED_CATALOG=1` + `SLT_MAX_ENTRIES_PER_FILE=400` + 新 ledger `target/slt-ledger-pgjson-20261024-noon`；构建与运行解耦——先 `cargo test --no-run` 建 exe 再直跑，规避同事 pks-resp 实时编辑撞构建）：queries 890 | pass 862 | mismatch 18 | 认可 8 | exec_err 2 = **97.8%**，与 plan68 v9 文档水位逐位一致。
 
-**残量全分类**（详见 plan68 §3 v10 收拢条）：渲染空格 12 项同根（FieldType 仅 Json 列型双语义缺失，须 route.rs 列型镜像解锁）+ count 894↔895 3 项（2616/2624/2635，语料 .data 行数差：jsonb.data 实 1012 行含多行 JSON 续行，PKS 解析 895 vs PG 894，非 bug）+ LATERAL/SRF populate_recordset 2（1459/2038，DF 上游限制）+ pg_stats histogram 1（217，ANALYZE 域）+ exec_err 2（529 Correlated scalar subquery / 2586 Dot access on jsonb_each，DF 物理计划限制）。
+**残量全分类**（详见 plan68 §3 v10 收拢条）：渲染空格 12 项同症状、修法分叉（列型镜像 11 = plan67 台账 json.slt 5 + jsonb.slt 6，根因 FieldType 仅 Json 列型双语义缺失，须 route.rs 列型镜像解锁；+ byte-span 字面量 1 = json.slt:1555 `json_build_array` 内 `json '…'` 经 UDF 标量接口剥壳，修法 = 改写层常量折叠）+ count 894↔895 3 项（2616/2624/2635，语料 .data 行数差：jsonb.data 实 1012 行含多行 JSON 续行，PKS 解析 895 vs PG 894，非 bug）+ LATERAL/SRF populate_recordset 2（1459/2038，DF 上游限制）+ pg_stats histogram 1（217，ANALYZE 域）+ exec_err 2（529 Correlated scalar subquery / 2586 Dot access on jsonb_each，DF 物理计划限制）。
 
 **环境注记**：本窗口实证全树 6134 个 tracked 文件呈纯行尾翻转（工作树全 CRLF vs HEAD 全 LF；第三次事故，前两次单文件误吞 `a95d6ee3a`/`4c6a32589` 各由 chore 归一）——禁全树修行尾（重写会冲掉同事 WIP 真实差异层），提交以 plumbing 精确 blob 控制；本文件已顺带归一为 LF。

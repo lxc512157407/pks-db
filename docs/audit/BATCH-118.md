@@ -127,6 +127,15 @@ sqlparser 的 `TableAlias` 只收列名标识符、不收类型 → `AS (` 落
 > 与 B3 比较族已清，剩 FTS 架构挂账（§A，~52 含诚实显形）、列型镜像 14
 > （route.rs 序列批落库后解锁）、语料行数差等低优先项。json lane 独立面
 > 官方收官声明见 plan65 S25 段。
+>
+> **2026-10-24 回访四（午间标准口径复测，ledger `slt-ledger-pgjson-20261024-noon`）**：
+> 水位 808 → **862 pass + 8 认可 / 890 = 97.8%**（增量全在 plan68 v6–v9 同事
+> 窗口；json lane 独立件零回归零进步）。回访三“列型镜像 14”系 plan65 转述：
+> plan67 台账亲数 11（json.slt 5 + jsonb.slt 6），v10 复测另收拢
+> json.slt:1555 字面量形态（byte-span，修法 = 改写层常量折叠，不入列型镜像
+> 面）→ 渲染空格共 12 项同症状、修法分叉（plan68 §3 v10）；count(*) 语料
+> 行数差 3（:2616/:2624/:2635）维持挂账；FTS 族余量以 plan68 §3 残量归属
+> 为准（`json[b]_to_tsvector` 三参形态 stmt_error 8 + `jsonb_pretty` 3 已认可）。
 
 | 指纹 | 条数 |
 |---|---|

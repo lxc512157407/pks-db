@@ -117,15 +117,22 @@ PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
   （json.slt:463，json 型**裸列** `->` 的 raw 分派缺失——left_is_json_typed
   只认字面 cast，裸列型需 schema 感知改写（5 处手术且 route.rs 同事活跃
   WIP），byte-span 同根挂账）+ 其它——独立锚定。
-- **【v10 复测收拢】渲染空格 12 项同根实证**（2026-10-24 午，ledger
-  `target/slt-ledger-pgjson-20261024-noon`）：上述"列型镜像 11 + 负下标 1"
-  经逐条 expected/got 对拍实为**同一根因的两侧**——jsonb.slt:2991/2996/3001/
-  3013/3018/3023 六项 PKS 输出紧凑（`{"a":[[…`）而 PG jsonb 归一化带空格
-  （`{"a": [[…`）；json.slt:463/482/487/497/502/1555 六项（`->`/`->>`/
-  json_build_array 路径）PKS 带空格而 PG json 保真紧凑。**两侧期望相反，
-  统一序列化格式只能修一侧** → 真修 = FieldType 列级 json/jsonb 型区分
-  （route.rs 列型镜像）；归因从"byte-span / 列型镜像两处"收拢为一处建筑
-  挂账，解锁条件不变。
+- **【v10 复测收拢】渲染空格 12 项同症状、修法分叉实证**（2026-10-24 午，ledger
+  `target/slt-ledger-pgjson-20261024-noon`，逐条 expected/got 对拍）：18 条
+  result_mismatch = 渲染空格 12 + count 3 + populate_recordset 2 + pg_stats 1
+  （whole-row json.slt:288 系 stmt_error 入账，不计入 18 条 mismatch）。渲染
+  空格 12 项同一症状族——**引擎无 json/jsonb 型别**（列级 `FieldType` 仅
+  Json；值级 `TypedString(JSON)` 经 UDF 标量接口剥壳后与 text 不可区分）
+  致读出口渲染二义：jsonb.slt:2991/2996/3001/3013/3018/3023 六项
+  （`nestjsonb` 整行）PKS 紧凑透传而 PG jsonb 归一带空格；json.slt:463/
+  482/487/497/502/1555 六项（`->`/`->>`/`json_build_array`）PKS 带空格而
+  PG json 保真紧凑。**v10 勘误**：上文“列型镜像 11 + 负下标 1”系同条目
+  重复引用——负下标形态（:463 `test_json -> -1`）本就在 plan67 的 11 条内，
+  真正的第 12 条是 byte-span 的 json.slt:1555。**修法分叉**：11 条 = plan67
+  列型镜像（列级型别保真，route.rs 列型管道解锁）；1 条（json.slt:1555，
+  `json '…'` 字面量经 UDF 接口剥壳）= 改写层常量折叠/标量接口保型
+  （byte-span 挂账，原锚不动）——列型镜像**不覆盖**字面量形态，两侧期望
+  相反亦无统一序列化格式解。
 
 ## 4. 版本行
 
