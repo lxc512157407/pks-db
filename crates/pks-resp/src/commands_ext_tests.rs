@@ -2573,3 +2573,39 @@ fn a32_watch_edges_and_flush_invalidation() {
         "FLUSHDB 后 EXEC 应放弃"
     );
 }
+
+
+/// TOTAL_COMMANDS 对账（BATCH-139 防复发锚）：dispatch 表 unique 臂名数 +
+/// handlers 原生 4（ping/echo/command/quit）必须等于 `TOTAL_COMMANDS`。
+/// BATCH-129~132/138 五批漏更 126 的教训——新批次加命令不改计数即红。
+/// 提取：include_str! 编译期内嵌 dispatch.rs，手写扫描 `"name" => Some(cmd`
+/// 形臂（臂名唯一化；参数位重复出现的命令名不计）。
+#[test]
+fn total_commands_matches_dispatch_arms() {
+    let src = include_str!("commands_ext/dispatch.rs");
+    let needle = " => Some(cmd_";
+    let mut names: std::collections::BTreeSet<&str> = Default::default();
+    let mut rest = src;
+    let mut base = 0usize; // rest 起点的绝对偏移
+    while let Some(p) = rest.find(needle) {
+        // needle 绝对偏移 = base + p；臂名在 needle 同一行的前半段
+        let consumed = base + p;
+        let arm_zone = &src[..consumed];
+        let line_start = arm_zone.rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let line = &arm_zone[line_start..];
+        if let Some(q1) = line.find('"') {
+            if let Some(q2) = line[q1 + 1..].find('"').map(|i| i + q1 + 1) {
+                names.insert(&line[q1 + 1..q2]);
+            }
+        }
+        rest = &rest[p + needle.len()..];
+        base = consumed + needle.len();
+    }
+    // dispatch 臂 + handlers 原生 4 = TOTAL_COMMANDS
+    assert_eq!(
+        names.len() + 4,
+        super::commands_ext::TOTAL_COMMANDS,
+        "TOTAL_COMMANDS 漂移：dispatch unique {} + 原生 4 != 声称值——新批次加命令须同步 scan_info.rs 计数（dispatch 表实测名单可打印 names）",
+        names.len()
+    );
+}
