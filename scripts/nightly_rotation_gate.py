@@ -141,7 +141,13 @@ def list_corpus(root, ext):
 def suite_slt(which, count, dry):
     roots = {
         "sqlite-slt": [("../pks-corpus/external/sqlite-slt", ".test", {})],
-        "pg-regress": [("corpus/pg-regress-slt", ".slt", {"SLT_BOOL_STYLE": "tf"})],
+        "pg-regress": [("corpus/pg-regress-slt", ".slt",
+                        {"SLT_BOOL_STYLE": "tf",
+                         # plan70（2026-10-24）：pg_regress 标准环境硬编码
+                         # PST8PDT（语料 expected 的缩写/asctime 由此而来，
+                         # horology 41 条实锚）——跑批对齐 PG harness 的
+                         # PGTZ 惯例，非引擎改动。
+                         "PKS_TIMEZONE": "PST8PDT"})],
         # tidb 双路按奇偶日交替（单次只调一路 runner——双路连跑会互相覆盖
         # slt-ledger-latest.json，census 产物只剩后一路）。
         # ⚠️ 必须用仓内转换产物（corpus/tidb-mtr-*-slt-norm），不是外部原始 .test
