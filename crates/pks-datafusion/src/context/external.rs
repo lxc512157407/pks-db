@@ -312,11 +312,19 @@ impl PksSessionContext {
         ctx.register_udf(
             crate::sql_compat::jsonb_functions::pg_column_size_udf(),
         );
-        {
-            let aliased = crate::sql_compat::jsonb_functions::jsonb_build_array_udf()
-                .with_aliases(["json_build_array"]);
-            ctx.register_udf(aliased);
-        }
+        ctx.register_udf(
+            crate::sql_compat::jsonb_functions::jsonb_build_array_udf(),
+        );
+        // plan70 byte-span 清偿（json.slt:1555 实锚）：`json_build_array` 是
+        // PG **json** 类型口径（合法 JSON 文本原样透传 + `", "` 分隔），与
+        // `jsonb_build_array`（解析 + 归一重渲染加空格）是两种类型语义——
+        // 此前以 with_aliases 复用 jsonb 实现，json 型字面量被 jsonb 归一
+        // 加空格（`{"x": 3, "y": [1,2,3]}` → `{"x": 3, "y": [1, 2, 3]}`，
+        // 即 plan68 §3 byte-span 挂账）。仿 plan63 批 F json_build_object
+        // 的独立口径实现（jsonpath_functions.rs）。
+        ctx.register_udf(
+            crate::sql_compat::jsonpath_functions::json_build_array_udf(),
+        );
         // plan63 批 J：jsonb cast 规范化（`'...'::jsonb` 字面量折叠出口——
         // PG jsonb 存储语义 parse+渲染，json 型透传不受影响）。
         ctx.register_udf(

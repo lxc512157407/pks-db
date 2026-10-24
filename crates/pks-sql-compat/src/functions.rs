@@ -489,6 +489,14 @@ pub fn create_json_build_object_udf() -> Result<ScalarUDF, String> {
     Ok(jsonpath_functions::json_build_object_udf())
 }
 
+/// `json_build_array`（plan70 byte-span 清偿，json.slt:1555）：PG json 类型
+/// 口径（合法 JSON 文本原样透传 + `", "` 分隔），与 jsonb_build_array 两种
+/// 类型语义不可别名复用（拆分的另一半在 external.rs 注册面）。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_json_build_array_udf() -> Result<ScalarUDF, String> {
+    Ok(jsonpath_functions::json_build_array_udf())
+}
+
 /// 批 G+：json/jsonb 标量函数族七件（typeof/to_json(b)/strip_nulls(b)/
 /// object(b)/pretty，json/jsonb.slt ~70 条）。
 #[cfg(feature = "datafusion-integration")]

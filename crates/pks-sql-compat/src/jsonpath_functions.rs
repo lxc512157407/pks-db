@@ -3704,6 +3704,94 @@ pub fn json_build_object_udf() -> datafusion::logical_expr::ScalarUDF {
     ))
 }
 
+/// `json_build_array`（plan70 byte-span 清偿，json.slt:1555 实锚）：
+/// PG **json**（非 jsonb）类型口径——与 `jsonb_build_array`
+/// （`scalar_lit_to_json` 解析 + `render_value_pg` 归一重渲染：
+/// `{"x": 3, "y": [1,2,3]}` → `{"x": 3, "y": [1, 2, 3]}`）是两种类型
+/// 语义，**不可别名复用**（此前 external.rs 以 `with_aliases` 复用 jsonb
+/// 实现，json 型字面量被 jsonb 归一加空格 = byte-span 挂账的直接根因）。
+/// 口径仿批 F `json_build_object`（合法 JSON 文本原样透传）：
+/// - 合法 JSON 文本**原样透传**（保原文空白/键序——`json '{"x": 3, …}'`
+///   经 UDF 标量接口剥壳为 Utf8 后与普通文本不可区分，按同族探测透传）；
+/// - 非 JSON 文本 → 字符串字面量（PG `to_json(text)` 语义）；
+/// - 数值/布尔原生承载；NULL → null；List → 紧凑数组文本（批 K 同口径）；
+/// - 数组按 `", "` 分隔（PG `json_build_array` 输出口径，:1556 期望实锚）；
+/// - 零参 → `[]`（PG 合法，与 jsonb 版同款 Nullary 双态签名承载）。
+pub fn json_build_array_text(items: &[Option<&str>]) -> Result<String, String> {
+    let mut parts: Vec<String> = Vec::with_capacity(items.len());
+    for it in items {
+        let val = match it {
+            None => "null".to_string(),
+            Some(text) => match serde_json::from_str::<serde_json::Value>(text) {
+                // 合法 JSON（对象/数组/标量字面量）：原样透传，不解析重渲染。
+                Ok(_) => text.to_string(),
+                // 非法 JSON：字符串字面量（PG 语义 to_json(text)）。
+                Err(_) => serde_json::to_string(text)
+                    .unwrap_or_else(|_| format!("\"{text}\"")),
+            },
+        };
+        parts.push(val);
+    }
+    Ok(format!("[{}]", parts.join(", ")))
+}
+
+#[cfg(feature = "datafusion-integration")]
+fn json_build_array_impl(
+    args: &[datafusion::scalar::ScalarValue],
+) -> Result<datafusion::scalar::ScalarValue, datafusion::common::DataFusionError> {
+    use datafusion::scalar::ScalarValue;
+    let mut items: Vec<Option<String>> = Vec::with_capacity(args.len());
+    for a in args {
+        let t = match a {
+            ScalarValue::Utf8(Some(s))
+            | ScalarValue::LargeUtf8(Some(s))
+            | ScalarValue::Utf8View(Some(s)) => Some(s.clone()),
+            ScalarValue::Int64(Some(i)) => Some(i.to_string()),
+            ScalarValue::Int32(Some(i)) => Some(i.to_string()),
+            ScalarValue::Float64(Some(f)) => Some(format!("{f}")),
+            ScalarValue::Boolean(Some(b)) => Some(b.to_string()),
+            // plan65 S10 同款：无类型/带类型 NULL 都渲染 JSON null。
+            ScalarValue::Null
+            | ScalarValue::Utf8(None)
+            | ScalarValue::LargeUtf8(None)
+            | ScalarValue::Utf8View(None)
+            | ScalarValue::Int64(None)
+            | ScalarValue::Int32(None)
+            | ScalarValue::Float64(None)
+            | ScalarValue::Boolean(None) => None,
+            // BATCH-121 同款：数组元素合法，紧凑 JSON 数组文本透传。
+            ScalarValue::List(arr) => Some(list_scalar_to_json_text(arr)?),
+            other => {
+                return Err(udf_impl::exec_error(format!(
+                    "json_build_array element must be text/number/boolean/array (got {other:?})"
+                )))
+            }
+        };
+        items.push(t);
+    }
+    let refs: Vec<Option<&str>> = items.iter().map(|o| o.as_deref()).collect();
+    json_build_array_text(&refs)
+        .map(|o| ScalarValue::Utf8(Some(o)))
+        .map_err(udf_impl::exec_error)
+}
+
+/// `json_build_array` UDF（plan70）：PG json 类型口径。签名与 jsonb 版同款
+/// （`one_of([Nullary, VariadicAny])`——零参合法，DF54 VariadicAny 不认零参）。
+#[cfg(feature = "datafusion-integration")]
+pub fn json_build_array_udf() -> datafusion::logical_expr::ScalarUDF {
+    datafusion::logical_expr::ScalarUDF::new_from_impl(udf_impl::JsonPathUdf::new(
+        "json_build_array",
+        json_build_array_impl,
+        datafusion::logical_expr::Signature::one_of(
+            vec![
+                datafusion::logical_expr::TypeSignature::Nullary,
+                datafusion::logical_expr::TypeSignature::VariadicAny,
+            ],
+            datafusion::logical_expr::Volatility::Immutable,
+        ),
+    ))
+}
+
 // ═══════════════ 7b. jsonb_path_query 表函数（PG SRF 形态，门控） ═══════════════
 //
 // PG 的 `jsonb_path_query` 是 set-returning function：`SELECT * FROM
@@ -4231,6 +4319,81 @@ mod tests {
             panic!("utf8 expected: {j:?}")
         };
         assert_eq!(tj, "{\"x\" : [9,8,7]}");
+    }
+
+    /// plan70 byte-span 清偿（json.slt:1555 实锚）：`json_build_array` 的
+    /// PG **json** 类型口径——合法 JSON 文本原样透传（不加空格），与
+    /// `jsonb_build_array`（解析 + 归一重渲染）行为分叉。
+    #[test]
+    fn json_build_array_json_type_passthrough() {
+        use datafusion::scalar::ScalarValue;
+        // json.slt:1555：json 型字面量透传保原文（PG 期望无空格）。
+        let j = json_build_array_impl(&[
+            ScalarValue::Utf8(Some("a".into())),
+            ScalarValue::Int64(Some(1)),
+            ScalarValue::Utf8(Some("b".into())),
+            ScalarValue::Float64(Some(1.2)),
+            ScalarValue::Utf8(Some("c".into())),
+            ScalarValue::Boolean(Some(true)),
+            ScalarValue::Utf8(Some("d".into())),
+            ScalarValue::Null,
+            ScalarValue::Utf8(Some("e".into())),
+            ScalarValue::Utf8(Some(r#"{"x": 3, "y": [1,2,3]}"#.into())),
+        ])
+        .unwrap();
+        let ScalarValue::Utf8(Some(tj)) = &j else {
+            panic!("utf8 expected: {j:?}")
+        };
+        assert_eq!(
+            tj,
+            r#"["a", 1, "b", 1.2, "c", true, "d", null, "e", {"x": 3, "y": [1,2,3]}]"#
+        );
+        // jsonb 版对照：同一输入归一重渲染加空格（jsonb.slt:1046 期望口径）。
+        let b = crate::jsonb_functions::jsonb_build_array_impl(&[
+            ScalarValue::Utf8(Some("a".into())),
+            ScalarValue::Int64(Some(1)),
+            ScalarValue::Utf8(Some("b".into())),
+            ScalarValue::Float64(Some(1.2)),
+            ScalarValue::Utf8(Some("c".into())),
+            ScalarValue::Boolean(Some(true)),
+            ScalarValue::Utf8(Some("d".into())),
+            ScalarValue::Null,
+            ScalarValue::Utf8(Some("e".into())),
+            ScalarValue::Utf8(Some(r#"{"x": 3, "y": [1,2,3]}"#.into())),
+        ])
+        .unwrap();
+        let ScalarValue::Utf8(Some(tb)) = &b else {
+            panic!("utf8 expected: {b:?}")
+        };
+        assert_eq!(
+            tb,
+            r#"["a", 1, "b", 1.2, "c", true, "d", null, "e", {"x": 3, "y": [1, 2, 3]}]"#
+        );
+    }
+
+    /// json_build_array 边界：零参 → `[]`（PG 合法）；NULL 元素 → null；
+    /// 非 JSON 文本 → 字符串字面量（PG to_json(text) 语义）。
+    #[test]
+    fn json_build_array_edges() {
+        use datafusion::scalar::ScalarValue;
+        let empty = json_build_array_impl(&[]).unwrap();
+        let ScalarValue::Utf8(Some(te)) = &empty else {
+            panic!("utf8 expected: {empty:?}")
+        };
+        assert_eq!(te, "[]");
+        // json.slt:1561 实锚：`json_build_array('a', NULL)` → `["a", null]`。
+        let an = json_build_array_impl(&[
+            ScalarValue::Utf8(Some("a".into())),
+            ScalarValue::Null,
+        ])
+        .unwrap();
+        let ScalarValue::Utf8(Some(ta)) = &an else {
+            panic!("utf8 expected: {an:?}")
+        };
+        assert_eq!(ta, r#"["a", null]"#);
+        // 非 JSON 文本引号化（PG 把 text 参数当字符串值）。
+        let q = json_build_array_text(&[Some("plain text"), Some("[1,2]"), None]).unwrap();
+        assert_eq!(q, r#"["plain text", [1,2], null]"#);
     }
 
     #[test]
