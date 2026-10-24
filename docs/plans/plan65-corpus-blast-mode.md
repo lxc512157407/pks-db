@@ -1962,3 +1962,13 @@ per-file：json.slt 208/251（mismatch 18 / exec_err 25）、jsonb.slt 580/639�
 **验证**：corpus **802 → 808/890（90.79%）**，fixed 7 / new 0（object_keys 2 本批 + strip_nulls 4 + SET 下标 1 系 BATCH-125 撞批生效，合账口径）。`pks-sql-compat --lib` 142 过 / 2 败（S23 set_path 存量，归属不变）；df_jsonop 35/35（+1 object_keys 改写单测）。
 
 **json lane 独立面收官声明**：exec_err 剩 43 中 FTS 族 38（ts_headline 14 + to/jsonb_to_tsvector 24，架构级挂账）+ fixture/路由面 4；mm 剩 39 中 col-typed 14（列型镜像，route.rs 序列批落库后解锁）、write-side 7（S23/S25 面同事收口中）、其余长尾。**不依赖他人施工面的独立件至此全部清偿**——本窗口累计 S22/S24a/S25 三件套 + object_keys，json/jsonb 自 S21 末 735 推至 808（+73）。
+
+## 2026-10-24 午间复测：标准口径确认 862+8/890=97.8%（零回归，收官态未动）
+
+**背景**：S25 收官（808/890=90.79%）后 json lane 独立件未再动；同事窗口续推 plan68 v6→v9（json_agg 分隔符 / array_to_json pretty / 系统目录三件）把水位带到 862+8=97.8%。10-24 上午 A① `vector_meta_mirror_enabled`（`index_ops.rs:224`，`PKS_VECTOR_META_MIRROR` 总开关默认关）未实现致 route.rs 2 处编译错误、挡住语料测量 6 小时；同事 12:14 前实现后两道编译门槛全绿。
+
+**复测**（runbook 标准口径：`SLT_BOOL_STYLE=tf` + `SLT_SHARED_CATALOG=1` + `SLT_MAX_ENTRIES_PER_FILE=400` + 新 ledger `target/slt-ledger-pgjson-20261024-noon`；构建与运行解耦——先 `cargo test --no-run` 建 exe 再直跑，规避同事 pks-resp 实时编辑撞构建）：queries 890 | pass 862 | mismatch 18 | 认可 8 | exec_err 2 = **97.8%**，与 plan68 v9 文档水位逐位一致。
+
+**残量全分类**（详见 plan68 §3 v10 收拢条）：渲染空格 12 项同根（FieldType 仅 Json 列型双语义缺失，须 route.rs 列型镜像解锁）+ count 894↔895 3 项（2616/2624/2635，语料 .data 行数差：jsonb.data 实 1012 行含多行 JSON 续行，PKS 解析 895 vs PG 894，非 bug）+ LATERAL/SRF populate_recordset 2（1459/2038，DF 上游限制）+ pg_stats histogram 1（217，ANALYZE 域）+ exec_err 2（529 Correlated scalar subquery / 2586 Dot access on jsonb_each，DF 物理计划限制）。
+
+**环境注记**：本窗口实证全树 6134 个 tracked 文件呈纯行尾翻转（工作树全 CRLF vs HEAD 全 LF；第三次事故，前两次单文件误吞 `a95d6ee3a`/`4c6a32589` 各由 chore 归一）——禁全树修行尾（重写会冲掉同事 WIP 真实差异层），提交以 plumbing 精确 blob 控制；本文件已顺带归一为 LF。

@@ -117,6 +117,15 @@ PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
   （json.slt:463，json 型**裸列** `->` 的 raw 分派缺失——left_is_json_typed
   只认字面 cast，裸列型需 schema 感知改写（5 处手术且 route.rs 同事活跃
   WIP），byte-span 同根挂账）+ 其它——独立锚定。
+- **【v10 复测收拢】渲染空格 12 项同根实证**（2026-10-24 午，ledger
+  `target/slt-ledger-pgjson-20261024-noon`）：上述"列型镜像 11 + 负下标 1"
+  经逐条 expected/got 对拍实为**同一根因的两侧**——jsonb.slt:2991/2996/3001/
+  3013/3018/3023 六项 PKS 输出紧凑（`{"a":[[…`）而 PG jsonb 归一化带空格
+  （`{"a": [[…`）；json.slt:463/482/487/497/502/1555 六项（`->`/`->>`/
+  json_build_array 路径）PKS 带空格而 PG json 保真紧凑。**两侧期望相反，
+  统一序列化格式只能修一侧** → 真修 = FieldType 列级 json/jsonb 型区分
+  （route.rs 列型镜像）；归因从"byte-span / 列型镜像两处"收拢为一处建筑
+  挂账，解锁条件不变。
 
 ## 4. 版本行
 
@@ -139,3 +148,12 @@ PG 原文推翻的翻案实录 + cargo 竞态教训（跑批与编译必须串�
 v9（2026-10-24）：系统目录三件落地（`a95d6ee3a`+`5e3116a7d`）→ **862+8=97.8%**
 ——pg_class 自身行/pg_stats/regnamespace/pg_my_temp_schema 恒 NULL 四件；
 b11→b14 四轮迭代（含同事 WIP 自愈窗口实录、误吞 type_map 修复的审注回退方案）。
+v10（2026-10-24 午）：**标准口径复测逐位确认零回归**——A①
+`vector_meta_mirror_enabled` 编译断裂（挡语料测量 6 小时）由同事实现解除，
+两道门槛全绿（`cargo check --features sql-compat` 32s / `--test
+slt_corpus_runner --features sql-full` 18.5s）；以 runbook 标准口径
+（`SLT_BOOL_STYLE=tf` + `SLT_SHARED_CATALOG=1` + 新 ledger +
+`SLT_MAX_ENTRIES_PER_FILE=400`，构建与运行解耦）复跑 json.slt,jsonb.slt
+9.0s：**862 pass + 8 认可 / 890 = 97.8%**，与 v9 逐位一致（v9 以来提交
+全在 resp/auth/sequence/vector 面，json lane 零回归零进步）；残量 12 项
+渲染空格同根收拢见 §3。
