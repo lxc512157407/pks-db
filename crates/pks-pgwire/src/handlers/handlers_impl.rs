@@ -107,7 +107,7 @@ impl PksPgWireHandlers {
             users: users.clone(),
             cert_users: cert_users.clone(),
             client_auth,
-            parameter_provider,
+            parameter_provider: Arc::clone(&parameter_provider),
         });
         let ctx = Arc::new(PksSessionContext::new(&db));
         // G-15：绑定连接级会话 id，使 `CREATE TEMPORARY TABLE` 在本连接内可用、
@@ -133,6 +133,7 @@ impl PksPgWireHandlers {
             users,
             cert_users,
             client_auth,
+            parameter_provider,
         }
     }
 }
@@ -754,6 +755,9 @@ pub(crate) struct PksStartupHandler {
     cert_users: Option<Arc<std::collections::HashMap<String, String>>>,
     /// BATCH-133：Required 闸门（startup 阶段查 client_certificates）
     client_auth: crate::serve::ClientCertAuth,
+    /// BATCH-137：finish 序列的参数 provider（registry 分支复用——
+    /// `registry_cleartext_startup` 的 `finish_authentication` 实参）。
+    parameter_provider: std::sync::Arc<PksParameterProvider>,
 }
 
 #[async_trait]
@@ -917,7 +921,7 @@ impl PksStartupHandler {
     {
         use futures::SinkExt;
         use pgwire::api::PgWireConnectionState;
-        use pgwire::messages::response::Authentication;
+        use pgwire::messages::startup::Authentication;
 
         match message {
             pgwire::messages::PgWireFrontendMessage::Startup(ref startup) => {
@@ -925,7 +929,7 @@ impl PksStartupHandler {
                 pgwire::api::auth::save_startup_parameters_to_metadata(client, startup);
                 client.set_state(PgWireConnectionState::AuthenticationInProgress);
                 client
-                    .send(PgWireBackendMessage::Authentication(
+                    .send(pgwire::messages::PgWireBackendMessage::Authentication(
                         Authentication::CleartextPassword,
                     ))
                     .await?;
@@ -958,7 +962,7 @@ impl PksStartupHandler {
                         client.set_state(PgWireConnectionState::ReadyForQuery);
                         pgwire::api::auth::finish_authentication(
                             client,
-                            &self.parameter_provider,
+                            &*self.parameter_provider,
                         )
                         .await?;
                         Ok(())

@@ -467,7 +467,7 @@ pub(crate) fn build_scan_predicates(
     out
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "sql-compat"))]
 mod inverted_index_selection_tests {
     use super::*;
     use crate::entity::field::{FieldDef, FieldType};

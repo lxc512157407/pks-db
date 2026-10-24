@@ -293,7 +293,7 @@ mod provider_range_hints_tests;
 mod provider_trait_dml_tests;
 #[cfg(test)]
 mod pk_ordering_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "sql-compat"))]
 mod gin_prune_metrics_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "sql-compat"))]
 mod prune_aliveness_probes;

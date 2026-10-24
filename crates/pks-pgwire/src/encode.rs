@@ -128,6 +128,25 @@ pub(crate) fn value_to_text(array: &dyn Array, dt: &DataType, row: usize) -> Str
             .as_any()
             .downcast_ref::<LargeStringArray>()
             .map(|a| a.value(row).to_string()),
+        // plan70 第二刀（2026-10-24）：数组列 PG 文本口径 `{a,b}`（花括号/
+        // 逗号无空格/元素引号规则）——arrow ArrayFormatter 默认 `[a, b]` 与
+        // PG array_out 不符（aggregates.slt:40 expected {hello,world} 实锚；
+        // SLT runner 侧同款分派见 tests/slt_corpus_runner.rs 的 BoolStyle::Tf
+        // 分支，两侧共用 pks-datafusion::arrow_conv::format_pg_array）。
+        // 非 ListArray 形态（切不出 PG 数组文本）落回 formatter 兜底，
+        // 不静默空串。FixedSizeList（向量列）不在本分支——PG vector 类型
+        // 文本即 `[1,2,3]`，formatter 原样正确。
+        DataType::List(_) => {
+            let sliced = array.slice(row, 1);
+            pks_datafusion::arrow_conv::format_pg_array(sliced.as_ref()).or_else(|| {
+                arrow::util::display::ArrayFormatter::try_new(
+                    array,
+                    &arrow::util::display::FormatOptions::default(),
+                )
+                .ok()
+                .map(|f| f.value(row).to_string())
+            })
+        }
         // 其余类型（时间/二进制/嵌套容器）统一走 arrow 的显示格式化兜底：
         // ArrayFormatter 对所有类型可用，输出与 DataFusion 打印一致
         _ => arrow::util::display::ArrayFormatter::try_new(
@@ -578,6 +597,22 @@ mod encode_proptests {
         let arr = BooleanArray::from(vec![Some(true), Some(false)]);
         assert_eq!(value_to_text(&arr, &DataType::Boolean, 0), "t");
         assert_eq!(value_to_text(&arr, &DataType::Boolean, 1), "f");
+    }
+
+    /// plan70 第二刀：数组列 PG 文本口径 `{hello,world}`（非 arrow 默认
+    /// `[hello, world]`；aggregates.slt:40 实锚）——与 runner 侧
+    /// （BoolStyle::Tf 分支）共用 format_pg_array，两侧口径一致。
+    #[test]
+    fn list_column_pg_array_text() {
+        use arrow::array::builder::ListBuilder;
+        use arrow::array::StringBuilder;
+        let mut b = ListBuilder::new(StringBuilder::new());
+        b.values().append_value("hello");
+        b.values().append_value("world");
+        b.append(true);
+        let arr = b.finish();
+        let dt = DataType::List(Arc::new(Field::new("item", DataType::Utf8, true)));
+        assert_eq!(value_to_text(&arr, &dt, 0), "{hello,world}");
     }
 
     /// NULL 行编码不 panic 且行数正确（NULL → PG NULL 短路路径）

@@ -72,6 +72,12 @@ async fn main() {
             Some(pks_db::pgwire::serve::PgWireTlsMaterial {
                 cert_pem: args.get(ci + 1)?.clone(),
                 key_pem: args.get(ki + 1)?.clone(),
+                // BATCH-133/135：命令行未暴露客户端证书/CRL 参数——
+                // 不要求客户端证书（v1 行为）、无 CRL（未覆盖即保守拒）。
+                client_ca_pem: None,
+                client_auth: pks_db::pgwire::serve::ClientCertAuth::None,
+                client_crl_pem: None,
+                crl_unknown_policy: pks_db::pgwire::serve::CrlUnknownPolicy::Deny,
             })
         });
     if args.iter().any(|a| a == "--scram") {
