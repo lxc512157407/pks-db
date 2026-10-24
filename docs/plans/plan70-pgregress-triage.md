@@ -45,8 +45,27 @@
    PG 惯例，runner 层落 SET 语义即可解 41 条）。
 5. 长尾聚类（exec_err Invalid function 族按函数名分桶，逐桶修 UDF 面）。
 
+## 5. 长尾 exec_err 分桶（2026-10-24 17:40 实测补全，分文件表口径）
+
+exec_err 共 ~4091（明细 md 只列 topN，分文件表才是全量）。桶分布：
+
+| 桶 | 条数 | 定性 |
+|---|---|---|
+| **range/multirange 类型族** | **617**（multirange428+range186+函数族5） | ①最大簇：int4range/numrange/nummultirange 等构造函数 + `<` ParserError（区间比较语法）——PG range 是完整类型子系统（构造/运算符/函数/索引），一个域解锁 600+，独立子系统级工程 |
+| 时间族（horology/tstypes） | 297 | ②①：PKS_TIMEZONE 注入已落（第三刀），177 条 horology 中相当部分应随窗口验证转绿 |
+| numeric | 167 | ①：numeric 精度/函数面 |
+| strings | 164 | ①：字符串函数族（含 55 条 `Expected: expression found: <` 解析器拒收形态） |
+| geometry | 141 | ①：PostGIS 面（spatial crate 域） |
+| arrays | 139 | ①：数组函数/构造族（与第二刀渲染互补的函数面） |
+| window | 120 | ①：窗口函数族（rank 等 Invalid function） |
+| 其余长尾 | ~2000 | 待逐桶 |
+
 ## 版本行
 
 v1（2026-10-24）：立项 + 前哨三分类定性（horology 41=②①、boolean 18=③
 静默 NULL、aggregates 38=③②混合、长尾 ~4900=①待聚类）；三案根因静态
 定案；探针件就位等窗口。
+v2（2026-10-24 17:40）：三刀落地——①bool 强转（`3dbdd5c9e`，③类首修）
+②数组 `{}` 渲染（`8d1674db4`）③PKS_TIMEZONE=PST8PDT 注入（`847a990ac`，
+②①环境对齐）；stddev NaN 降先级记档；长尾 exec_err 分桶补全（range 族
+617 条=最大簇，独立子系统级）。
