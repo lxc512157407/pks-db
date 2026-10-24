@@ -1,6 +1,6 @@
 # plan68 — PG 全文检索 SQL 面：tsvector 求值族 + ts_headline
 
-> 状态：**两批完成 + 八簇跟清**。水位 806 → **862 pass + 8 认可 = 97.8%**
+> 状态：**两批完成 + 八簇跟清**。水位 806 → **863 pass + 8 认可 = 97.9%**（byte-span 1 条 v11 清偿后）
 > （锚 `target/slt-ledger-plan68-b14/`）。
 > v9（2026-10-24）：系统目录三件落地（`a95d6ee3a`+`5e3116a7d`）——pg_class
 > 补 CATALOG_SELF 8 张自身行、pg_stats 入名单+诚实空表 arm、regnamespace
@@ -100,8 +100,10 @@ PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
   895 vs PG 894——1007 `{"age":25}` / 1008 `{"age":25.0}` PG numeric 等值
   但引擎 DISTINCT 按 Utf8 原文分组。真修需 Distinct/GroupBy jsonb 列包
   数值等值类分组键 UDF（AST 手术面大）；
-- **json 型 byte-span 缺口 1**（json.slt:1555 build_array）：json 型 TypedString
-  剥壳后与 text 在 UDF 标量接口不可区分，需改写层常量折叠手术，挂账；
+- **json 型 byte-span 缺口 1【v11 已清偿】**（json.slt:1555 build_array）：json 型
+  TypedString 剥壳后与 text 在 UDF 标量接口不可区分——**修法落地为独立 UDF 而非
+  改写层折叠**：`json_build_array` 拆去 jsonb 别名、注册 PG json 口径实现（合法
+  JSON 文本原样透传），json 型字面量保原文（`8aa425373`，863+8/890=97.9%）；
 - **系统目录残量 2**：json.slt:297/1603/1092 已转绿（v9）；jsonb.slt:217
   `to_jsonb(histogram_bounds)` 期望 2 行真实统计（PG 铁证 analyze rows 后
   x:[1,2,3]/y:[txt…]）——需存储层行数据接入 catalog build（ANALYZE 域
@@ -130,9 +132,10 @@ PG options 键词表（StartSel/StopSel/MaxWords/…）起手动态判别。
   重复引用——负下标形态（:463 `test_json -> -1`）本就在 plan67 的 11 条内，
   真正的第 12 条是 byte-span 的 json.slt:1555。**修法分叉**：11 条 = plan67
   列型镜像（列级型别保真，route.rs 列型管道解锁）；1 条（json.slt:1555，
-  `json '…'` 字面量经 UDF 接口剥壳）= 改写层常量折叠/标量接口保型
-  （byte-span 挂账，原锚不动）——列型镜像**不覆盖**字面量形态，两侧期望
-  相反亦无统一序列化格式解。
+  `json '…'` 字面量经 UDF 接口剥壳）——**v11 已清偿**（`8aa425373`）：
+  拆去 `json_build_array` 的 jsonb 别名、注册 PG json 口径独立 UDF（合法
+  JSON 文本原样透传），字面量保原文；列型镜像**不覆盖**字面量形态，
+  修法分叉两处各自落地（镜像 11 条仍挂账，见 plan67）。
 
 ## 4. 版本行
 
@@ -164,3 +167,8 @@ slt_corpus_runner --features sql-full` 18.5s）；以 runbook 标准口径
 9.0s：**862 pass + 8 认可 / 890 = 97.8%**，与 v9 逐位一致（v9 以来提交
 全在 resp/auth/sequence/vector 面，json lane 零回归零进步）；残量 12 项
 渲染空格同根收拢见 §3。
+v11（2026-10-24 晚）：byte-span 1 条清偿（`8aa425373`）——`json_build_array` 拆去
+jsonb 别名、注册 PG json 口径独立 UDF（合法 JSON 文本原样透传，仿 plan63 批 F
+json_build_object 模式），json.slt:1555 翻转：**863 pass + 8 认可 / 890 =
+97.9%**（mismatch 18→17 纯 -1 零新伤，ledger `slt-ledger-pgjson-20261024-1555fix`）；
+残量收敛为列型镜像 11（plan67 面）+ count 3 + populate_recordset 2 + pg_stats 1。

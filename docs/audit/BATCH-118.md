@@ -136,6 +136,13 @@ sqlparser 的 `TableAlias` 只收列名标识符、不收类型 → `AS (` 落
 > 面）→ 渲染空格共 12 项同症状、修法分叉（plan68 §3 v10）；count(*) 语料
 > 行数差 3（:2616/:2624/:2635）维持挂账；FTS 族余量以 plan68 §3 残量归属
 > 为准（`json[b]_to_tsvector` 三参形态 stmt_error 8 + `jsonb_pretty` 3 已认可）。
+>
+> **2026-10-24 回访五（晚，byte-span 清偿，`8aa425373`）**：json.slt:1555
+> （`json_build_array` 内 `json '…'` 字面量被 jsonb 归一加空格）翻转——
+> `json_build_array` 拆去 jsonb 别名、注册 PG json 口径独立 UDF（合法 JSON
+> 文本原样透传，仿 plan63 批 F json_build_object）；水位 862+8 →
+> **863+8/890=97.9%**（mismatch 18→17 纯 -1 零新伤，ledger
+> `slt-ledger-pgjson-20261024-1555fix`）。列型镜像 11 条（plan67 面）不变。
 
 | 指纹 | 条数 |
 |---|---|
