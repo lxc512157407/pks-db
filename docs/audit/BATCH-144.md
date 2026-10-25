@@ -1,0 +1,57 @@
+# BATCH-144：plan71 立项册——plan70 未修项分级排队（range 子系统居首）
+
+> 2026-10-26。plan70 三分类清理的可挖面已系统性穷尽（v1–v11），剩余
+> 挂账全部定性完毕；本册按"单簇体量 × 工程量"分级立项，供排期取舍。
+> 所有数字口径：target/slt-ledger-plan70-full6（前台真口径，2617 pass）。
+
+## 一、P0 候选：range/multirange 类型子系统（单簇 617 条，独立子系统级）
+
+- 体量：rangetypes.slt 206q（18 pass）+ multirangetypes.slt 436q（2 pass）。
+- 现状（plan70 v9 试探实证，commit 未留——净负回退）：基建大半已在——
+  numrange/int4range/textrange 等 UDF 构造器已注册（external.rs）、type_map
+  DDL 路径 String 承载已通；**真拒点** = DF planner 的 `::range` cast
+  （Unsupported SQL type，58+ 条）。
+- 已证死路：cast 剥壳恒等（`'[a,z)'::textrange`→裸串）后 exec_err −52 但
+  mismatch +152——剥壳只除拒点，暴露**值渲染规范化差**（界外括号/empty/
+  引号形态）与**运算语义缺口**（@> <@ && |- 等谓词族）。
+- 工程分解建议：
+  1. range 值渲染规范化（PG 文本协议口径：`(a,b]`/`empty`/界引号）；
+  2. 谓词 UDF 族（@>/&&/contains/contained_by/adjacent/overlap——
+     Invalid function range_adjacent 等实锚）；
+  3. 运算函数（range_minus/lower_inc/upper_inc/lower/upper）；
+  4. multirange 容器（`{[1,2],[5,6)}` 文本同构）。
+- 验收锚：rangetypes 18→80+、multirangetypes 2→200+ 可行（语料本体难度）。
+
+## 二、P1 候选：约束执行三族（行数膨胀定性，散量合计 ~60 条）
+
+plan70 v11 定性三侧面，均无批量面、逐族小工程：
+1. **超域 INSERT 静默收**：float4 `10e70`（>3.4e38）应报 out of range——
+   隐式 coercion 域检查（float4.slt 8mm 主因）；
+2. **bit 域约束**同族（bit.slt 9）；
+3. **外键未强制**：cluster.slt clstr_tst_con 引用不存在 b 静默收
+   （外键执行是独立横切面，建议评估做成 PksHook 插件——符合仓库
+   插件优先范式）。
+
+## 三、P2 候选：字面量/渲染长尾
+
+1. horology 残留 25mm：MET DST 命名区/Julian/allballs 字面量解析
+   （horology 56/258 已修大半，余为深水字面量）；
+2. timestamptz 72mm 五族（v8 聚类在档）：date_part/to_char 18、历法
+   边界 16（4714BC/294276AD 超 chrono 年域）、d1 过滤装载差 8、
+   date_trunc 会话时区域截断 6（ctor.rs 固定 UTC 为设计+同事脏文件，
+   改写层方案待议）、count/now 2；
+3. stddev NaN 10 条（DF kernel 截断 NaN；UDAF 包装 ~100 行 ROI 不足，
+   随本批带做）。
+
+## 四、P3：长尾散点（strings 164/numeric 167 err 等）
+
+18 条 Invalid function 各 1–6 条、无同型簇——逐条小修批，不立项，
+随夜巡轮换消化。
+
+## 五、纪律备忘（plan70 沉淀，立项后沿用）
+
+- 全量口径一律**前台跑批**（后台丢 env 前缀）；
+- 净负不提交（对照实验先行，如 range 剥壳/全局 NULL 两例）；
+- 台账 expected 值数=norm 折叠口径，行数对账回语料原文；
+- 三分类（③我方 bug / ②语料伤 / ①真缺口）先定性后动刀；
+- 否定性断言（"X 没做"）先过五处穷尽搜索门（range UDF 已存在即教训）。
