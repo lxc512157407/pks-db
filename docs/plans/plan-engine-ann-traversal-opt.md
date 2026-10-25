@@ -423,3 +423,18 @@ CU-20k-d128-ef50*  r=0.418       r=0.033       2.17x   (*cosine 未归一化，�
 4. **D(SoA) 维持最低优先级**：PQ 已实现却因召回不可用，SoA 仅在「8-bit SIMD 仍带宽瓶颈」时才有边际价值；先解决召回安全 + SQ 评估。
 
 **待办（下一批，需用户拍板）**：(a) auto-PQ 守卫 plumbing 修复；(b) SQ 作为召回安全量化件的评估 bench；(c) 仍可选 L4 SoA（仅当 (a)(b) 后向量冷取仍主导且召回达标）。两个诊断 bench（sweep + PQ-eval v3）随本记录 plumbing 提交（隔离于全树 CRLF 翻转）。
+
+### 8.11 auto-PQ 守卫落地（2026-10-25，P0 生产安全修复，已提交）
+
+**动作（plumbing 提交，隔离于全树 CRLF 翻转）**：把 §8.10 结论 (2) 落实为代码。
+- `adaptive.rs`：`RouterConfig` 新增 `pq_auto_enabled: bool`（**默认 false，安全默认**）+ `pq_auto_recall_gate: f32`（默认 0.90）。
+- `router_core.rs::insert`：跨 `auto_pq_threshold` 时**不再无条件 `enable_pq`**；仅在 `pq_auto_enabled` 或 env `PKS_VECTOR_PQ_AUTO=1` 开启时，且 `pq_recall_gate_ok(pq_m)` 召回自检通过（克隆副本 `enable_pq` + 抽样 100 节点比对 `search_with_rerank` vs 精确 `search_with_budget` 的 top-K 重叠率，≥95% 样本达标才启用）才启用；否则 `tracing::warn` 并留在精确 HNSW。
+- `router_search.rs::run_engine_search`：新增 env `PKS_VECTOR_PQ_DISABLED=1` **即时熔断**——即使 PQ 已启用也强制回退精确 HNSW，无需重编译。
+- 新增遥测：`pq_routed` / `exact_routed` 两个 `AtomicU64` 计数 + `pq_telemetry()` 读取，可观测自动 PQ 是否生效。
+
+**决策依据（修正上帝视角）**：`distance_simd.rs` 仅有 **f32 的 AVX2/FMA + NEON** 距离实现，**无 int8/SQ 距离路径**。故 `sq.rs::asymmetric_distance` = 解码回 f32 再走同一套 f32 SIMD 距离——**SQ 是内存杠杆（4:1 压缩），不是延迟杠杆**。由此修正 §8.10 结论 (3)(4)：
+- **真正延迟杠杆 = 减少距离计算次数 = 图质量(B/P0-5) + ef 调优**（减少贪心游走访问节点数）。spike 显示延迟 ∝ log(N)×DIM，正是「访问节点数 × DIM」的形态 → 降访问节点数直接降延迟常数因子。
+- **SQ 仅作内存杠杆**（保真度远高于 PQ、召回损失极小），不作为延迟收益点。
+- **D(SoA) 仍低优先级**：f32 距离已 SIMD 化，SoA 的带宽收益有限且改动巨大；仅在图质量 + ef + SQ 内存优化后仍不达 <449µs 才议。
+
+**行为变更提示**：默认 `pq_auto_enabled=false` → 生产跨 5 万向量**不再静默进入低召回 PQ 路径**，留在精确 HNSW（召回高、略慢）。需显式 `pq_auto_enabled=true` 或 `PKS_VECTOR_PQ_AUTO=1` 并经召回自检才启用；operator 可用 `PKS_VECTOR_PQ_DISABLED=1` 即时回退。既有 `RouterConfig { ..Default::default() }` 字面量均兼容（新字段进 Default，编译验证全绿）。

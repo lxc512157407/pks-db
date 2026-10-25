@@ -53,6 +53,11 @@ pub struct VectorEngineRouter {
     /// 与 `optimization_delta_log` 对称：insert delta 重放插入，
     /// tombstone 重放删除——防止快照（旧版本）中被删的向量"复活"。
     pub(crate) optimization_tombstone_log: Vec<VectorId>,
+    /// P0-SAFETY (plan §8.10): PQ 导航召回塌陷 3-6x，默认不自动启用。
+    /// 此处累加经 PQ 导航 / 精确 HNSW 路径的查询计数，便于观测自动 PQ 是否生效。
+    pub(crate) pq_routed: std::sync::atomic::AtomicU64,
+    /// 精确 HNSW（search_with_budget）路径查询计数。
+    pub(crate) exact_routed: std::sync::atomic::AtomicU64,
 }
 
 impl VectorEngineRouter {
@@ -101,6 +106,8 @@ impl VectorEngineRouter {
             pending_optimization: Mutex::new(None),
             optimization_delta_log: Vec::new(),
             optimization_tombstone_log: Vec::new(),
+            pq_routed: std::sync::atomic::AtomicU64::new(0),
+            exact_routed: std::sync::atomic::AtomicU64::new(0),
         }
     }
 
@@ -144,8 +151,23 @@ impl VectorEngineRouter {
             && total >= self.config.auto_pq_threshold
             && !self.hnsw.is_pq_enabled()
         {
-            let pq_m = (self.config.dim / 16).clamp(4, 32);
-            self.hnsw.enable_pq(pq_m);
+            // P0-SAFETY (plan §8.10): PQ 导航召回塌陷 3-6x，默认不自动启用。
+            // 仅当显式开启 pq_auto_enabled 或 env PKS_VECTOR_PQ_AUTO=1 才考虑启用，
+            // 且须通过 pq_recall_gate_ok 召回自检（避免生产静默进入低召回路径）。
+            let env_auto = std::env::var_os("PKS_VECTOR_PQ_AUTO")
+                .map_or(false, |v| v == "1" || v == "on" || v == "true");
+            if self.config.pq_auto_enabled || env_auto {
+                let pq_m = (self.config.dim / 16).clamp(4, 32);
+                if self.pq_recall_gate_ok(pq_m) {
+                    self.hnsw.enable_pq(pq_m);
+                } else {
+                    tracing::warn!(
+                        dim = self.config.dim,
+                        pq_m,
+                        "PQ auto-enable skipped: recall gate failed; staying exact-HNSW"
+                    );
+                }
+            }
         }
         if self.ivf_pq_trained
             && let Some(ref mut ivf) = self.ivf_pq
@@ -159,6 +181,56 @@ impl VectorEngineRouter {
         // ER2 修复：异步后台优化（不再阻塞 insert 路径）
         self.maybe_trigger_optimization(total);
         true
+    }
+
+    /// P0-SAFETY (plan §8.10): PQ 导航召回自检。
+    ///
+    /// 在跨 `auto_pq_threshold` 且显式开启 `pq_auto_enabled` / env PKS_VECTOR_PQ_AUTO 时，
+    /// 先克隆索引在副本上 `enable_pq`，抽样若干已插入向量比对 `search_with_rerank`
+    /// 与精确 `search_with_budget` 的 top-K 重叠率；若达标样本比例 < 0.95 视为召回塌陷，
+    /// 返回 false（不启用 PQ，留在精确 HNSW）。一次性成本，仅跨阈值时触发一次。
+    fn pq_recall_gate_ok(&self, pq_m: usize) -> bool {
+        let gate = self.config.pq_auto_recall_gate.clamp(0.0, 1.0);
+        let mut probe = self.hnsw.clone();
+        probe.enable_pq(pq_m);
+        if !probe.is_pq_enabled() {
+            return false;
+        }
+        let k = 10usize;
+        let sample: Vec<VectorId> = self
+            .hnsw
+            .nodes
+            .iter()
+            .filter_map(|o| o.as_ref().map(|n| n.id))
+            .take(100)
+            .collect();
+        if sample.len() < 20 {
+            return false;
+        }
+        let mut passed = 0usize;
+        for id in &sample {
+            let Some(q) = self.hnsw.get(*id) else {
+                continue;
+            };
+            let pq_res = probe.search_with_rerank(q, k);
+            let ex_res = self.hnsw.search_with_budget(q, k, None);
+            let ex_ids: std::collections::HashSet<VectorId> =
+                ex_res.iter().map(|(id, _)| *id).collect();
+            let overlap = pq_res.iter().filter(|(id, _)| ex_ids.contains(id)).count();
+            if overlap as f32 / k as f32 >= gate {
+                passed += 1;
+            }
+        }
+        passed as f32 / sample.len() as f32 >= 0.95
+    }
+
+    /// P0-SAFETY 遥测：返回 (pq_routed, exact_routed) 查询计数，
+    /// 用于观测自动 PQ 是否生效（与 env PKS_VECTOR_PQ_DISABLED 对照）。
+    pub fn pq_telemetry(&self) -> (u64, u64) {
+        (
+            self.pq_routed.load(std::sync::atomic::Ordering::Relaxed),
+            self.exact_routed.load(std::sync::atomic::Ordering::Relaxed),
+        )
     }
 
     /// ER2: 根据插入数量触发后台异步图优化

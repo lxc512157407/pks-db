@@ -30,6 +30,12 @@ pub struct RouterConfig {
     pub gpu_batch_threshold: usize,
     /// 自动启用 PQ 压缩的数据量阈值（0 = 不自动）
     pub auto_pq_threshold: usize,
+    /// 是否允许跨 `auto_pq_threshold` 时自动启用 PQ 导航。
+    /// 默认 false（安全默认）：v3 实测 PQ 导航召回塌陷 3-6x（plan §8.10），
+    /// 故默认不自动启用；需显式置 true 或 env PKS_VECTOR_PQ_AUTO=1 才启用。
+    pub pq_auto_enabled: bool,
+    /// PQ 自动启用前的召回自检门槛（0..1）；用于启用前自检逻辑（见 router_core）。
+    pub pq_auto_recall_gate: f32,
     /// 自动切换 FAVOR 过滤搜索的数据量阈值
     pub favor_threshold: usize,
     /// IVF-PQ 配置
@@ -46,6 +52,8 @@ impl Default for RouterConfig {
             ivf_pq_threshold: 100_000,
             gpu_batch_threshold: 32,
             auto_pq_threshold: 50_000,
+            pq_auto_enabled: false,
+            pq_auto_recall_gate: 0.90,
             favor_threshold: 20_000,
             ivf_pq_config: IvfPqConfig {
                 nlist: 256,

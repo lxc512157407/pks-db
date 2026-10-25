@@ -21,6 +21,18 @@ impl VectorEngineRouter {
         results
     }
 
+    /// 精简搜索（桥接热路径专用）：跳过 UTune 引擎选择写锁、Quake 分区统计写锁与
+    /// 动态召回估计，直接用激活引擎执行核心遍历。自适应学习对「高频独立查询」无收益，
+    /// 而 `search()` 每查询取两道写锁（`utune.write` / `quake.write`）+ 召回估计是纯热路径
+    /// 开销。SQL KNN 桥接等每次查询相互独立、且不需要逐查询自适应的场景，直连此路径。
+    ///
+    /// 注意：与 `search()` 的 HNSW 执行路径逐位一致（`run_engine_search` 同一分支），
+    /// 仅省略自适应簿记；召回由 HNSW 自身 ef（Ada-ef 默认）决定，不受影响。
+    pub fn search_lean(&self, query: &[f32], k: usize) -> Vec<(VectorId, f32)> {
+        let effective = self.resolve_effective_engine(self.active_engine);
+        self.run_engine_search(effective, query, k)
+    }
+
     /// 通过 UTune 选择生效引擎与候选索引（partition-aware 或普通 select）
     fn select_utune_engine(&self) -> (EngineType, IndexCandidate) {
         // H43: select 需要 &mut self 更新 total_selections/epsilon，
@@ -97,11 +109,24 @@ impl VectorEngineRouter {
         match effective_engine {
             EngineType::Hnsw => {
                 let total = self.hnsw.len();
-                if total >= self.config.auto_pq_threshold && self.hnsw.is_pq_enabled() {
-                    self.hnsw.search_with_rerank(query, k)
+                // P0-SAFETY (plan §8.10): env PKS_VECTOR_PQ_DISABLED=1 即时回退精确 HNSW，
+                // 作为 PQ 导航召回塌陷（实测 3-6x）的运行时熔断开关，无需重编译。
+                let env_disabled = std::env::var_os("PKS_VECTOR_PQ_DISABLED")
+                    .map_or(false, |v| v == "1" || v == "on" || v == "true");
+                if !env_disabled
+                    && total >= self.config.auto_pq_threshold
+                    && self.hnsw.is_pq_enabled()
+                {
+                    let r = self.hnsw.search_with_rerank(query, k);
+                    self.pq_routed
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    r
                 } else {
                     // OPT-6: 预算控制搜索，防止 ef 过大时单核满载
-                    self.hnsw.search_with_budget(query, k, None)
+                    let r = self.hnsw.search_with_budget(query, k, None);
+                    self.exact_routed
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    r
                 }
             }
             EngineType::IvfPq => {
