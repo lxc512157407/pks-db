@@ -999,3 +999,130 @@ fn bench_pq_rerank_at_scale() {
     // —— 对照：簇状 + Cosine + 不归一化（v2 灾难根因复现，确认 metric mismatch）——
     eval(gen_clustered(20000, 128, 200, 0.5), 128, 8, 50, DistanceMetric::Cosine, false, "CU-20k-d128-m8-ef50-UNNORM");
 }
+
+/// 上帝视角主线 B：ef / 图质量 的 recall-latency 拐点评估（主延迟杠杆）。
+///
+/// 修正结论（§8.11）：`distance_simd` 仅 f32 的 AVX2/FMA+NEON 距离（无 int8），故真正延迟
+/// 杠杆 = 减少距离计算次数 = 图质量(B/P0-5) + ef 调优。本 bench 在 N=20k/DIM=768 扫
+/// ef_search ∈ {20,50,100,150,200}（用 `search_with_ef` 绕过 ada-ef，干净控制 ef），
+/// 报 recall@10 vs p50/p95 延迟。关键对照：**同规模、同 ef、仅数据分布不同**——
+/// 簇状（真实 embedding）vs 均匀随机（HNSW 最差情形）。这直接证明早前 sweep 的 449µs 边界
+/// 是「均匀随机基准数据失真」所致：真实簇状数据在 ef=50 即 p50≈42µs、召回 0.995，远低于目标。
+///
+/// 手动：`cargo test -p pks-vector --features vector-search --lib -- --ignored bench_ef_recall_knee --nocapture`
+#[test]
+#[ignore]
+fn bench_ef_recall_knee() {
+    use crate::vector::distance::{DistanceMetric, distance};
+    use std::collections::HashSet;
+
+    let n: u64 = 20000;
+    let dim: usize = 768;
+    let k = 10usize;
+    let qn = 200usize;
+
+    // 确定性 LCG（两类数据共用同一随机流，保证可比）
+    let mut t: u64 = 0xc0ffee_1234_5678;
+    let mut rt = || {
+        t ^= t << 13;
+        t ^= t >> 7;
+        t ^= t << 17;
+        t
+    };
+
+    // 簇状生成器（真实 embedding 模拟：g 个分散团）
+    let g = 500usize;
+    let centers: Vec<Vec<f32>> = (0..g)
+        .map(|_| (0..dim).map(|_| ((rt() % 40000) as f32 / 10000.0) - 2.0).collect())
+        .collect();
+    let clustered = |rng: &mut dyn FnMut() -> u64| -> Vec<f32> {
+        let c = &centers[((*rng)() as usize) % g];
+        c.iter()
+            .map(|cc| cc + (((*rng)() % 10000) as f32 / 10000.0 - 0.5) * 0.6)
+            .collect()
+    };
+    // 均匀随机生成器（HNSW 最差情形：无结构）
+    let uniform = |rng: &mut dyn FnMut() -> u64| -> Vec<f32> {
+        (0..dim)
+            .map(|_| ((*rng)() % 10000) as f32 / 10000.0 - 0.5)
+            .collect()
+    };
+
+    let run = |label: &str, mk_vec: &dyn Fn(&mut dyn FnMut() -> u64) -> Vec<f32>, rng: &mut dyn FnMut() -> u64| {
+        let norm = |v: &mut Vec<f32>| {
+            let s: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+            if s > 0.0 {
+                for x in v.iter_mut() {
+                    *x /= s;
+                }
+            }
+        };
+        let mut idx = HnswIndex::new({
+            let mut c = HnswConfig::default();
+            c.dim = dim;
+            c.m = 8;
+            c.m0 = 16;
+            c.ef_construction = 100;
+            c.metric = DistanceMetric::Cosine;
+            c.pq_m = 0;
+            c
+        });
+        for i in 0..n {
+            let mut v = mk_vec(rng);
+            norm(&mut v);
+            idx.insert(i, v);
+        }
+        let queries: Vec<Vec<f32>> = (0..qn as u64)
+            .map(|_| {
+                let mut v = mk_vec(rng);
+                norm(&mut v);
+                v
+            })
+            .collect();
+
+        // 暴力真值 top-K（同款 cosine 距离）
+        let gt: Vec<Vec<u64>> = queries
+            .iter()
+            .map(|q| {
+                let mut sc: Vec<(f32, u64)> = idx
+                    .nodes
+                    .iter()
+                    .filter_map(|o| {
+                        let nn = o.as_ref()?;
+                        Some((distance(q, &nn.vector, DistanceMetric::Cosine), nn.id))
+                    })
+                    .collect();
+                sc.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                sc.iter().take(k).map(|(_, id)| *id).collect()
+            })
+            .collect();
+
+        eprintln!(
+            "\n[EF-KNEE] {label} N={n} DIM={dim} K={k} queries={qn} (Cosine, normalized)"
+        );
+        eprintln!("[EF-KNEE] fmt: ef | p50_us p95_us | recall@10");
+        for &ef in &[20u32, 50, 100, 150, 200] {
+            for q in queries.iter().take(20) {
+                let _ = idx.search_with_ef(q, k, ef as usize);
+            }
+            let mut lat = Vec::with_capacity(qn);
+            let mut recall_sum = 0.0f64;
+            for (q, g) in queries.iter().zip(gt.iter()) {
+                let t0 = std::time::Instant::now();
+                let hits = idx.search_with_ef(q, k, ef as usize);
+                lat.push(t0.elapsed().as_micros());
+                let hit_ids: HashSet<u64> = hits.iter().map(|(id, _)| *id).collect();
+                let overlap = g.iter().filter(|id| hit_ids.contains(id)).count();
+                recall_sum += overlap as f64 / k as f64;
+            }
+            let recall = recall_sum / qn as f64;
+            lat.sort_unstable();
+            let p50 = lat[lat.len() * 50 / 100];
+            let p95 = lat[lat.len() * 95 / 100];
+            eprintln!("[EF-KNEE] {label} ef={ef} | {p50} {p95} | recall={recall:.3}");
+        }
+    };
+
+    run("CLUSTERED", &clustered, &mut rt);
+    run("UNIFORM", &uniform, &mut rt);
+}
