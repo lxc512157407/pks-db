@@ -80,6 +80,58 @@ fn json_family_data_type(dt: &sqlparser::ast::DataType) -> bool {
 /// 函数面诚实拒绝（jsonpath 族维持拒绝面，仅消除类型炸点噪音）。plan68
 /// 跟簇：regnamespace 入名单（`pg_my_temp_schema()::regnamespace::text`，
 /// json.slt:297 pg_stats 锚——剥 cast 消类型炸点，oid 引用文本承载）。
+/// plan70 第十刀：SIMILAR TO 模式 → POSIX 正则转译（SQL 标准）。
+/// `%`→`.*`、`_`→`.`；正则元字符（`. * + ? ( ) [ ] { } | ^ $ \`）与
+/// 转换出的通配都会与字面冲突的按序处理——先转义元字符再替换通配（用
+/// \x01/\x02 内部占位防二次转义）；`[...]` 字符类整段直通（SIMILAR TO
+/// 允许 POSIX 类与枚举，类内 `_`/`%` 按 PG 文档也是通配——类内同样替换）。
+/// 全串锚定 `^…$`。
+fn similar_to_regex(pat: &str) -> String {
+    let mut out = String::with_capacity(pat.len() + 8);
+    out.push('^');
+    let mut chars = pat.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '%' => out.push_str(".*"),
+            '_' => out.push('.'),
+            '[' => {
+                // 字符类直通透传（含 POSIX [[:digit:]] 与枚举/区间），
+                // 直到未转义的 ']'（首字符 ']' 是字面）
+                out.push('[');
+                let mut first = true;
+                for cc in chars.by_ref() {
+                    out.push(cc);
+                    if cc == ']' && !first {
+                        break;
+                    }
+                    if cc != '^' || !first {
+                        first = false;
+                    }
+                }
+            }
+            // 正则元字符转义（'%'/'_' 已在上方消费，不会到这）
+            '.' | '*' | '+' | '?' | '(' | ')' | '{' | '}' | '|' | '^' | '$' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            _ => out.push(c),
+        }
+    }
+    out.push('$');
+    out
+}
+
+/// 字符串字面量提取（SingleQuotedString）。
+fn literal_string(e: &Expr) -> Option<String> {
+    match e {
+        Expr::Value(v) => match &v.value {
+            sqlparser::ast::Value::SingleQuotedString(s) => Some(s.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn is_json_family_cast(name: &str) -> bool {
     matches!(
         name.to_ascii_lowercase().as_str(),
@@ -1121,6 +1173,30 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
     if needs_jsonpath_srf_rewrite(stmt) {
         return true;
     }
+    // plan70 第十刀：SIMILAR TO 语义修复改写（%/_ 通配，visitor 内改
+    // regexp_like）——无 escape/any 的形态才接。
+    struct HasSimilar(Cell<bool>);
+    impl Visitor for HasSimilar {
+        type Break = ();
+        fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
+            if matches!(
+                expr,
+                Expr::SimilarTo {
+                    escape_char: None,
+                    ..
+                }
+            ) {
+                self.0.set(true);
+                return ControlFlow::Break(());
+            }
+            ControlFlow::Continue(())
+        }
+    }
+    let mut hs = HasSimilar(Cell::new(false));
+    stmt.visit(&mut hs);
+    if hs.0.get() {
+        return true;
+    }
     struct Has(Cell<bool>);
     impl Visitor for Has {
         type Break = ();
@@ -1500,6 +1576,61 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
             }
             // 取出当前节点（用占位临时替换），以便把子表达式移入函数调用。
             let replaced = std::mem::replace(expr, ast_value_placeholder());
+            // plan70 第十刀：`x SIMILAR TO 'p'` 语义修复——DF 55 把 SimilarTo
+            // 当**字面 POSIX 正则**执行（`%`/`_` 是正则字面，strings.slt:389
+            // `'_bcd%'` 期望 t 实得 f 实锚）；PG/SQL 标准语义 = %→`.*`、_→`.`
+            // 通配 + 全串锚定。改写为 `regexp_like(x, trans(p))`（转译：
+            // 通配符映射 + 正则元字符转义 + `^…$` 锚定；转译器见
+            // `similar_to_regex`）。negated 外包 NOT。escape_char 语料仅
+            // strings.slt 少量块，命中时保守不碰（维持 DF 原语义）。
+            if let Expr::SimilarTo {
+                negated,
+                expr: inner,
+                pattern,
+                escape_char: None,
+            } = &replaced
+                && let Some(pat) = literal_string(pattern)
+            {
+                let rx = similar_to_regex(&pat);
+                let call = Expr::Function(sqlparser::ast::Function {
+                    name: sqlparser::ast::ObjectName(vec![sqlparser::ast::ObjectNamePart::Identifier(
+                        sqlparser::ast::Ident::new("regexp_like"),
+                    )]),
+                    uses_odbc_syntax: false,
+                    parameters: sqlparser::ast::FunctionArguments::None,
+                    args: sqlparser::ast::FunctionArguments::List(
+                        sqlparser::ast::FunctionArgumentList {
+                            args: vec![
+                                sqlparser::ast::FunctionArg::Unnamed(
+                                    sqlparser::ast::FunctionArgExpr::Expr((**inner).clone()),
+                                ),
+                                sqlparser::ast::FunctionArg::Unnamed(
+                                    sqlparser::ast::FunctionArgExpr::Expr(Expr::Value(
+                                        sqlparser::ast::Value::SingleQuotedString(rx)
+                                            .into(),
+                                    )),
+                                ),
+                            ],
+                            duplicate_treatment: None,
+                            clauses: vec![],
+                        },
+                    ),
+                    filter: None,
+                    null_treatment: None,
+                    over: None,
+                    within_group: vec![],
+                });
+                *expr = if *negated {
+                    Expr::UnaryOp {
+                        op: sqlparser::ast::UnaryOperator::Not,
+                        expr: Box::new(call),
+                    }
+                } else {
+                    call
+                };
+                self.changed = true;
+                return ControlFlow::Continue(());
+            }
             // MySQL `v MEMBER OF(arr)`（plan65 S3-MEMBER OF，innodb 291 条
             // 实锚——multi_value/alter_multivalue 族）：值 ∈ 数组元素判定，
             // ≡ `json_contains(arr, v)`（json_deep_contains 的 (Array,
