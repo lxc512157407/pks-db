@@ -355,6 +355,10 @@ impl AsyncDB for PksSltDb {
                         }
                         let fw = t.split_whitespace().next().unwrap_or("").to_ascii_uppercase();
                         let pu = t.to_ascii_uppercase();
+                        // plan70 第六刀：extra_float_digits 吞前捕获（会话态）
+                        if pu.contains("EXTRA_FLOAT_DIGITS") {
+                            capture_extra_float_digits(t);
+                        }
                         let vec_guc = pu.contains("HNSW.") || pu.contains("IVFFLAT.");
                         // plan65 S1b：PG 会话时区语句不吞（真送 router 落态）
                         let tz_stmt = is_pg_timezone_stmt(t);
@@ -390,6 +394,10 @@ impl AsyncDB for PksSltDb {
         // plan65 S1b：PG 会话时区 SET/RESET 必须真送 router 落态（其余
         // SET/RESET 仍短路——引擎无对应产物，接受即声明面）。
         let tz_stmt = is_pg_timezone_stmt(sql);
+        // plan70 第六刀：单语句形态的 extra_float_digits 吞前捕获
+        if up.contains("EXTRA_FLOAT_DIGITS") {
+            capture_extra_float_digits(sql);
+        }
         if ((first_word == "SET" && !up.contains(" TRANSACTION") && !is_vector_guc)
             && !tz_stmt
             || (first_word == "RESET" && !tz_stmt)
@@ -587,6 +595,42 @@ fn bool_style() -> BoolStyle {
     }
 }
 
+/// plan70 第六刀（2026-10-25）：PG `extra_float_digits` 会话态——PG regress
+/// 语料惯例 `SET extra_float_digits = 0`（aggregates/float8/geometry 等
+/// 8+ 文件）把浮点输出退到历史定态（float4 %.6g / float8 %.15g），
+/// aggregates.slt:70 `431.773` 即此口径（f32 语义和 %.6g）。此前吞口只吞
+/// 不记——渲染层无从感知，f64 full repr 成片 mismatch。静态值随跑批进程
+/// 走（单进程串行，与 PKS_TIMEZONE 会话态同粒度）；RESET 回 PG 默认 1。
+static EXTRA_FLOAT_DIGITS: std::sync::atomic::AtomicI8 = std::sync::atomic::AtomicI8::new(1);
+
+fn capture_extra_float_digits(stmt: &str) {
+    // 逐行扫描（plan70 第六刀修正）：PG regress 的 SET 常与 psql 元命令
+    // 注释行同块连体（`# psql-cmd: \getenv…\nSET extra_float_digits = 0;`
+    // 整块进 run()）——首词判定对连体形态失效，须按行识别。
+    for line in stmt.lines() {
+        let t = line.trim();
+        let u = t.to_ascii_uppercase();
+        if u.starts_with("SET ") {
+            if let Some(eq) = u.find('=') {
+                if u[..eq].trim() == "SET EXTRA_FLOAT_DIGITS" {
+                    let val = t[eq + 1..].trim().trim_end_matches(';').trim();
+                    let n = val.parse::<i8>().unwrap_or(1);
+                    EXTRA_FLOAT_DIGITS.store(n.clamp(-15, 3), std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        } else if u.starts_with("RESET") {
+            if u.contains("EXTRA_FLOAT_DIGITS") || u.contains("ALL") {
+                EXTRA_FLOAT_DIGITS.store(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+/// extra_float_digits 当前会话态（渲染分流判据）。
+fn extra_float_digits() -> i8 {
+    EXTRA_FLOAT_DIGITS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// NULL 单元格文本：SQLite/SLT 标准为字面 `NULL`；PG regress pinned 的
 /// psql 文本输出把 NULL 打印成空串——`tf`（PG 口径开关）下跟空串。
 /// 产品侧仍返回 SQL NULL（语义不变），只改 harness 渲染口径。
@@ -676,6 +720,42 @@ fn json_cell(null_display: &str, v: &serde_json::Value) -> String {
     }
 }
 
+/// plan70 第六刀：PG `extra_float_digits=0` 历史定态渲染。PG 语义按列宽
+/// 分流：**float4 → %.6g**（aggregates.slt:70 `431.773` 铁锚）、
+/// **float8 → %.15g**（:330 `7000000000006` 15 位保真——砍到 6 位会把
+/// 大整数 float8 聚合误伤成 7e+12）。%g 规则：指数 < -4 或 >= 精度 →
+/// 科学计数 `d.dde±NN`（指数两位补零），否则定点 N 位有效。
+fn pg_efd0_fmt(x: f64, digits: usize) -> String {
+    if x == 0.0 {
+        return if x.is_sign_negative() { "-0".into() } else { "0".into() };
+    }
+    let exp = x.abs().log10().floor() as i32;
+    if exp < -4 || exp >= digits as i32 {
+        // %e N 位有效 → PG e±NN 两补零形
+        let s = format!("{:.*e}", digits - 1, x);
+        let (m, e) = s.split_once('e').expect("必有 e");
+        let exp: i32 = e.parse().expect("指数整数");
+        let m = m.trim_end_matches('0').trim_end_matches('.');
+        let sign = if exp < 0 { '-' } else { '+' };
+        return format!("{m}e{sign}{:02}", exp.abs());
+    }
+    // 定点域：小数位数 = digits - 1 - exp（首数字已占 1 位）
+    let decimals = (digits as i32 - 1 - exp).max(0) as usize;
+    let r = format!("{:.*}", decimals, x);
+    let r = r.trim_end_matches('0').trim_end_matches('.');
+    if r == "-0" { "0".into() } else { r.to_string() }
+}
+
+/// float4 定态（%.6g）。
+fn pg_g6_fmt(x: f64) -> String {
+    pg_efd0_fmt(x, 6)
+}
+
+/// float8 定态（%.15g）。
+fn pg_g15_fmt(x: f64) -> String {
+    pg_efd0_fmt(x, 15)
+}
+
 /// PG float4out 元素口径（vector 文本元素）：整值无小数点（`0`/`1`/`-0`）、
 /// shortest round-trip（`0.60009766`）、科学计数 e±NN（`5e+37`/`1.5e+38`）。
 fn pg_vec_elem_fmt(v: f32) -> String {
@@ -711,6 +791,41 @@ fn sqlite_real_fmt(x: f64) -> String {
     }
     if x.is_infinite() {
         return if x > 0.0 { "Inf" } else { "-Inf" }.to_string();
+    }
+    // plan70 第六刀：PG extra_float_digits 会话态分流——=0 时 PG 浮点输出
+    // 退历史定态（float4 %.6g / float8 %.15g），>0（默认 1）为 shortest
+    // round-trip。Tf（PG）口径才适用；SQLite/01 口径维持既有 %.15g 仿真。
+    if matches!(bool_style(), BoolStyle::Tf) {
+        let efd = extra_float_digits();
+        if efd <= 0 {
+            let digits: usize = if efd < 0 {
+                // -1 及以下 = min 位（PG 文档：Adaptive，取能区分的最短）——
+                // 实务按 shortest（Display 即 shortest）渲染
+                1
+            } else {
+                6 // PG 定态 float4 %.6g（float8 由 %.15g 分支兜底，见下）
+            };
+            let _ = digits;
+            // %.6g 判域渲染（float4 定态）：指数 < -4 或 >= 6 → 科学计数
+            let sci = format!("{:.5e}", x);
+            let (mant, exp_str) = sci.split_once('e').expect("必有 e");
+            let exp: i32 = exp_str.parse().expect("指数整数");
+            if exp < -4 || exp >= 6 {
+                let (sign, m) = match mant.strip_prefix('-') {
+                    Some(r) => ("-", r),
+                    None => ("", mant),
+                };
+                let m = m.trim_end_matches('0').trim_end_matches('.');
+                return format!("{}{}e{}{:02}", sign, m, if exp < 0 { '-' } else { '+' }, exp.abs());
+            }
+            // 定点域 %.6g：6 位有效数字四舍五入（PG float4out 定态语义）
+            let rounded = format!("{:.*}", (6 - 1 - exp.max(0)) as usize, x);
+            let r = rounded
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_string();
+            return if r == "-0" { "0".into() } else { r };
+        }
     }
     // 15 位有效数字的科学计数法底盘："[-]d.dddddddddddddde±XX"
     let sci = format!("{:.14e}", x);
@@ -922,9 +1037,22 @@ fn render_batches(batches: &[RecordBatch], null_display: &str) -> (Vec<Vec<Strin
                         // 期望 "5e+37"——%.15g 给 15 位 ≠ PG 6 位 shortest）。
                         // Sqlite 口径维持 %.15g（既有 sqlite 语料对拍零扰动）。
                         let pg_style = matches!(bool_style(), BoolStyle::Tf);
+                        // plan70 第六刀：extra_float_digits 会话态——=0 时
+                        // PG 输出退历史定态 float4 %.6g（PG regress 惯例，
+                        // aggregates.slt:70 431.773 实锚），>0 维持 shortest。
+                        let efd_zero = pg_style && extra_float_digits() <= 0;
                         for i in 0..arr.len() {
                             let cell = if arr.is_null(i) {
                                 null_cell(null_display)
+                            } else if efd_zero {
+                                let v = arr.value(i);
+                                if v.is_nan() {
+                                    "NaN".to_string()
+                                } else if v.is_infinite() {
+                                    if v > 0.0 { "Infinity" } else { "-Infinity" }.to_string()
+                                } else {
+                                    pg_g6_fmt(v as f64)
+                                }
                             } else if pg_style {
                                 let v = arr.value(i);
                                 if v == 0.0 {
@@ -954,13 +1082,23 @@ fn render_batches(batches: &[RecordBatch], null_display: &str) -> (Vec<Vec<Strin
                         //   （尾数无小数点、指数未归一）；纯 {:e} 又把 -1004.3
                         //   渲染成 -1.0043e+3（PG 对短数用定点）。
                         let pg_style = matches!(bool_style(), BoolStyle::Tf);
+                        // plan70 第六刀：extra_float_digits=0 定态（PG 惯例）
+                        let efd_zero = pg_style && extra_float_digits() <= 0;
                         for i in 0..arr.len() {
                             let cell = if arr.is_null(i) {
                                 null_cell(null_display)
+                            } else if efd_zero {
+                                let v = arr.value(i);
+                                if v.is_nan() {
+                                    "NaN".to_string()
+                                } else if v.is_infinite() {
+                                    if v > 0.0 { "Infinity" } else { "-Infinity" }.to_string()
+                                } else {
+                                    pg_g15_fmt(v)
+                                }
                             } else if pg_style {
                                 let v = arr.value(i);
                                 if v.is_nan() {
-                                    // PG 口径 NaN（sqlite_real_fmt Tf 分支同款）
                                     "NaN".to_string()
                                 } else if v.is_infinite() {
                                     if v > 0.0 { "Infinity" } else { "-Infinity" }.to_string()
