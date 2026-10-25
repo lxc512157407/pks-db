@@ -692,3 +692,310 @@ fn bench_compressed_vs_uncompressed_latency() {
         queries.len()
     );
 }
+
+/// 上帝视角 profile spike：scale×dim 延迟矩阵，定位 449µs 真凶的成本类别。
+///
+/// 复用既有「A=未压缩 CSR 零拷贝 / B=压缩」对照，但把 N 与 DIM 参数化，跑矩阵
+/// N∈{2000,20000} × DIM∈{32,128,768}。从缩放特征推断主导成本：
+/// - 延迟 ∝ DIM 强（同 N 下 DIM 翻倍延迟近翻倍）→ 距离计算 / 向量带宽主导 → SoA + 量化赢
+/// - 延迟 ∝ log N 强、对 DIM 弱 → 图游走（延迟受限指针追逐）主导 → P0-5 图质量 + ef 调优赢
+///   （SoA 打不到图游走）
+/// 每格同时报压缩/未压缩比值，确认「解码税在尺度下仍≈免费」（与 N=1500 一致）。
+///
+/// 手动：`cargo test -p pks-vector --features vector-search --lib -- --ignored bench_scale_dim_sweep --nocapture`
+#[test]
+#[ignore]
+fn bench_scale_dim_sweep() {
+    let matrix: [(u64, usize); 6] = [
+        (2000, 32),
+        (2000, 128),
+        (2000, 768),
+        (20000, 32),
+        (20000, 128),
+        (20000, 768),
+    ];
+    let k = 10usize;
+    let qn = 200usize;
+
+    // 确定性 LCG，跨运行可复现
+    let mut s: u64 = 0x1234_5678_9abc_def0;
+    let mut rng = || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s
+    };
+
+    eprintln!(
+        "\n[SWEEP] scale×dim latency matrix (K={k}, queries={qn}, ef_search=50, metric=Cosine)"
+    );
+    eprintln!("[SWEEP] fmt: N DIM | u_p50 u_p95 | c_p50 c_p95 | ratio(c/u)");
+    for &(n, dim) in matrix.iter() {
+        let mut c = HnswConfig::default();
+        c.dim = dim;
+        c.m = 8;
+        c.m0 = 16;
+        c.ef_construction = 100;
+        c.ef_search = 50;
+
+        let mut a = HnswIndex::new(c.clone());
+        for i in 0..n {
+            let v: Vec<f32> = (0..dim)
+                .map(|_| ((rng() % 10_000) as f32 / 10_000.0) - 0.5)
+                .collect();
+            a.insert(i, v);
+        }
+        // B 是 A 的克隆（相同图），再压缩 —— 仅触发压缩解码路径
+        let mut b = a.clone();
+        b.compress_all_neighbors();
+
+        let queries: Vec<Vec<f32>> = (0..qn as u64)
+            .map(|_| {
+                (0..dim)
+                    .map(|_| ((rng() % 10_000) as f32 / 10_000.0) - 0.5)
+                    .collect()
+            })
+            .collect();
+
+        // 预热（缓存进入稳态，不计入统计）
+        for q in queries.iter().take(20) {
+            let _ = a.search(q, k);
+            let _ = b.search(q, k);
+        }
+
+        let time_arm = |idx: &HnswIndex, qs: &[Vec<f32>]| -> Vec<u128> {
+            let mut v = Vec::with_capacity(qs.len());
+            for q in qs {
+                let t = std::time::Instant::now();
+                let _ = idx.search(q, k);
+                v.push(t.elapsed().as_micros());
+            }
+            v
+        };
+
+        let mut ua = time_arm(&a, &queries);
+        let mut cb = time_arm(&b, &queries);
+
+        // 行为等价闸门：压缩臂不得偏离未压缩臂（召回中性锁死）
+        let mut diverged = 0usize;
+        for q in &queries {
+            if a.search(q, k) != b.search(q, k) {
+                diverged += 1;
+            }
+        }
+        assert_eq!(
+            diverged, 0,
+            "sweep cell N={n} DIM={dim} diverged {diverged} (compressed path broke)"
+        );
+
+        fn pct(v: &mut Vec<u128>, p: usize) -> u128 {
+            v.sort_unstable();
+            v[(v.len() * p / 100).min(v.len() - 1)]
+        }
+        let u_p50 = pct(&mut ua, 50);
+        let u_p95 = pct(&mut ua, 95);
+        let c_p50 = pct(&mut cb, 50);
+        let c_p95 = pct(&mut cb, 95);
+        let ratio = c_p50 as f64 / u_p50.max(1) as f64;
+        eprintln!("[SWEEP] {n} {dim} | u {u_p50}/{u_p95} | c {c_p50}/{c_p95} | {ratio:.3}");
+    }
+}
+
+/// 上帝视角主线 C：量化（PQ ADC+rerank）在尺度下的真实收益与召回代价评估。
+///
+/// sweep 已证明主导成本是「距离计算 / 向量带宽（∝DIM）」，而代码库已存在成熟的两阶段
+/// `search_with_rerank`（hnsw/pq.rs，[Full]）：① PQ 查表距离做图遍历（每节点 m 次查表
+/// 而非 dim 次乘法）② 对候选集用原始 f32 精确 rerank 取 top-K。本 bench 直接评测该**既有**
+/// 路径，不新建设施（复用铁律）。
+///
+/// 关键修正（v3，决定级证据）：v2 得到 recall@10≈0.05 的灾难数字，**根因是 harness 错配**——
+/// `enable_pq` 的码本训练与 `pq_distance` 用**原始子空间平方 L2**，而索引 metric 是
+/// Cosine（引擎内部归一化）。PQ-ADC 导航用的 L2 距离与建图/rerank 的 cosine 不一致 →
+/// beam search 被导航到错误区域 → 召回崩。修复：向量 **L2 归一化**后 cosine≡L2（单调性一致），
+/// 或改用 L2 metric（构造上一致）。本版两种路径都测，并加 **plain recall 基线**确认图本身
+/// 召回高，从而干净分离「PQ 路径对不对」与「图本身」。
+///
+/// 每配置报告：plain latency / pq latency / speedup / recall@10(plain) / recall@10(pq)。
+///
+/// 手动：`cargo test -p pks-vector --features vector-search --lib -- --ignored bench_pq_rerank_at_scale --nocapture`
+#[test]
+#[ignore]
+fn bench_pq_rerank_at_scale() {
+    use crate::vector::distance::{DistanceMetric, distance, normalize};
+    use std::collections::HashSet;
+
+    let k = 10usize;
+    let qn = 200usize;
+
+    // 簇状数据（模拟真实 embedding：G 个分散团）—— PQ 在结构化数据上才有效；
+    // 均匀随机是 PQ 最坏情况（无簇可聚，k-means 质心捕捉不到结构，ADC 距离近乎噪声）。
+    let gen_clustered = |n: u64, dim: usize, g: usize, spread: f32| -> Vec<(u64, Vec<f32>)> {
+        let mut t: u64 = 0xdead_beef_cafe_babe;
+        let mut rt = || {
+            t ^= t << 13;
+            t ^= t >> 7;
+            t ^= t << 17;
+            t
+        };
+        let centers: Vec<Vec<f32>> = (0..g)
+            .map(|_| (0..dim).map(|_| ((rt() % 40000) as f32 / 10000.0) - 2.0).collect())
+            .collect();
+        (0..n)
+            .map(|i| {
+                let c = &centers[(rt() as usize) % g];
+                let v: Vec<f32> = c
+                    .iter()
+                    .map(|cc| cc + (((rt() % 10000) as f32 / 10000.0) - 0.5) * spread)
+                    .collect();
+                (i, v)
+            })
+            .collect()
+    };
+
+    // 均匀随机（PQ 最坏情况，作为参照）
+    let gen_uniform = |n: u64, dim: usize| -> Vec<(u64, Vec<f32>)> {
+        let mut t: u64 = 0x0123_4567_89ab_cdef;
+        let mut rt = || {
+            t ^= t << 13;
+            t ^= t >> 7;
+            t ^= t << 17;
+            t
+        };
+        (0..n)
+            .map(|i| {
+                (i, (0..dim).map(|_| ((rt() % 10000) as f32 / 10000.0) - 0.5).collect())
+            })
+            .collect()
+    };
+
+    // 评估单配置。
+    // - do_norm: 插入前/查询前 L2 归一化（cosine≡L2，PQ-ADC 与建图度量一致）
+    // - metric: 建图度量（Cosine 或 L2）—— L2 构造上即与 PQ-ADC 一致
+    // 同时报 plain recall 基线（确认图本身召回高）与 pq recall（PQ 路径质量）。
+    let eval = |data: Vec<(u64, Vec<f32>)>, dim: usize, pq_m: usize, ef: usize,
+                metric: DistanceMetric, do_norm: bool, label: &str| {
+        let mut c = HnswConfig::default();
+        c.dim = dim;
+        c.m = 8;
+        c.m0 = 16;
+        c.ef_construction = 100;
+        c.ef_search = ef;
+        c.metric = metric;
+
+        let mut idx = HnswIndex::new(c.clone());
+        for (id, mut v) in data.into_iter() {
+            if do_norm {
+                normalize(&mut v);
+            }
+            idx.insert(id, v);
+        }
+        idx.enable_pq(pq_m);
+        if !idx.is_pq_enabled() {
+            eprintln!("[PQ-EVAL] {label} PQ-ENABLE-FAILED (m={pq_m} dim={dim})");
+            return;
+        }
+
+        // 查询（独立确定性流）
+        let mut qs: u64 = 0xfeed_f00d_1357_9bdf;
+        let mut qrg = || {
+            qs ^= qs << 13;
+            qs ^= qs >> 7;
+            qs ^= qs << 17;
+            qs
+        };
+        let mut queries: Vec<Vec<f32>> = (0..qn as u64)
+            .map(|_| (0..dim).map(|_| ((qrg() % 10000) as f32 / 10000.0) - 0.5).collect())
+            .collect();
+        if do_norm {
+            for q in queries.iter_mut() {
+                normalize(q);
+            }
+        }
+
+        // 暴力真值 top-K（同款度量）
+        let gt: Vec<Vec<u64>> = queries
+            .iter()
+            .map(|q| {
+                let mut sc: Vec<(f32, u64)> = idx
+                    .nodes
+                    .iter()
+                    .filter_map(|o| {
+                        let n = o.as_ref()?;
+                        Some((distance(q, &n.vector, metric), n.id))
+                    })
+                    .collect();
+                sc.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                sc.iter().take(k).map(|(_, id)| *id).collect()
+            })
+            .collect();
+
+        // 预热（让缓存进入稳态，不计入统计）
+        for q in queries.iter().take(20) {
+            let _ = idx.search(q, k);
+            let _ = idx.search_with_rerank(q, k);
+        }
+
+        let time_plain = |qs: &[Vec<f32>]| -> Vec<u128> {
+            let mut v = Vec::with_capacity(qs.len());
+            for q in qs {
+                let t = std::time::Instant::now();
+                let _ = idx.search(q, k);
+                v.push(t.elapsed().as_micros());
+            }
+            v
+        };
+        let time_pq = |qs: &[Vec<f32>]| -> Vec<u128> {
+            let mut v = Vec::with_capacity(qs.len());
+            for q in qs {
+                let t = std::time::Instant::now();
+                let _ = idx.search_with_rerank(q, k);
+                v.push(t.elapsed().as_micros());
+            }
+            v
+        };
+
+        let mut pa = time_plain(&queries);
+        let mut qa = time_pq(&queries);
+
+        // recall@10：plain 与 pq 分别 vs 暴力真值（ID 集合重叠，顺序无关）
+        let mut r_plain = 0.0f64;
+        let mut r_pq = 0.0f64;
+        for (q, g) in queries.iter().zip(gt.iter()) {
+            let phits: HashSet<u64> = idx.search(q, k).iter().map(|(id, _)| *id).collect();
+            let qhits: HashSet<u64> = idx.search_with_rerank(q, k).iter().map(|(id, _)| *id).collect();
+            r_plain += g.iter().filter(|id| phits.contains(id)).count() as f64 / k as f64;
+            r_pq += g.iter().filter(|id| qhits.contains(id)).count() as f64 / k as f64;
+        }
+        let r_plain = r_plain / qn as f64;
+        let r_pq = r_pq / qn as f64;
+
+        fn pct(v: &mut Vec<u128>, p: usize) -> u128 {
+            v.sort_unstable();
+            v[(v.len() * p / 100).min(v.len() - 1)]
+        }
+        let p_p50 = pct(&mut pa, 50);
+        let p_p95 = pct(&mut pa, 95);
+        let q_p50 = pct(&mut qa, 50);
+        let q_p95 = pct(&mut qa, 95);
+        let speedup = p_p50 as f64 / q_p50.max(1) as f64;
+        eprintln!(
+            "[PQ-EVAL] {label} | plain {p_p50}/{p_p95} r={r_plain:.3} | pq {q_p50}/{q_p95} r={r_pq:.3} | {speedup:.2}x"
+        );
+    };
+
+    eprintln!("\n[PQ-EVAL] metric-consistent PQ eval (L2-normalized Cosine OR L2 metric)");
+    eprintln!("[PQ-EVAL] pq_m = production-faithful (dim/16 clamp [4,32]); K={k} queries={qn}");
+
+    // —— 簇状 + Cosine + 归一化（metric-consistent，真实生产姿势）——
+    eval(gen_clustered(20000, 128, 200, 0.5), 128, 8, 50, DistanceMetric::Cosine, true, "CN-20k-d128-m8-ef50");
+    eval(gen_clustered(20000, 128, 200, 0.5), 128, 8, 150, DistanceMetric::Cosine, true, "CN-20k-d128-m8-ef150");
+    eval(gen_clustered(8000, 768, 400, 0.6), 768, 32, 50, DistanceMetric::Cosine, true, "CN-8k-d768-m32-ef50");
+    eval(gen_clustered(8000, 768, 400, 0.6), 768, 32, 150, DistanceMetric::Cosine, true, "CN-8k-d768-m32-ef150");
+
+    // —— 簇状 + L2 metric（构造上一致，隔离 cosine 归一化变量）——
+    eval(gen_clustered(20000, 128, 200, 0.5), 128, 8, 50, DistanceMetric::L2, false, "LN-20k-d128-m8-ef50");
+    eval(gen_clustered(8000, 768, 400, 0.6), 768, 32, 50, DistanceMetric::L2, false, "LN-8k-d768-m32-ef50");
+
+    // —— 对照：簇状 + Cosine + 不归一化（v2 灾难根因复现，确认 metric mismatch）——
+    eval(gen_clustered(20000, 128, 200, 0.5), 128, 8, 50, DistanceMetric::Cosine, false, "CU-20k-d128-m8-ef50-UNNORM");
+}
