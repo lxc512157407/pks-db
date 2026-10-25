@@ -1269,12 +1269,20 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
                     // plan71（BATCH-144 P0）：range 谓词触发（@>/<@/&& 且任一
                     // 操作数 range 形态——&& 的 AST 是 And（PGOverlap 只在
                     // 跨方言文本直透时出现），And 需**两侧都** range 形态
-                    // 才触发（单侧=真逻辑与，不误伤）。
-                    || ((matches!(op, BinaryOperator::PGOverlap)
-                        && (is_range_ish_expr(&**left) || is_range_ish_expr(&**right)))
-                        || (matches!(op, BinaryOperator::And)
-                            && is_range_ish_expr(&**left)
-                            && is_range_ish_expr(&**right)))
+                    // 才触发（单侧=真逻辑与，不误伤）。P0-②扩面：+/*/-/<<
+                    // 双侧 range 形态同样触发（集合运算/比较）。
+                    || ((matches!(
+                        op,
+                        BinaryOperator::PGOverlap
+                            | BinaryOperator::And
+                            | BinaryOperator::Plus
+                            | BinaryOperator::Minus
+                            | BinaryOperator::Multiply
+                            | BinaryOperator::PGBitwiseShiftLeft
+                    ) && is_range_ish_expr(&**left)
+                        && is_range_ish_expr(&**right))
+                        || (matches!(op, BinaryOperator::PGOverlap)
+                            && (is_range_ish_expr(&**left) || is_range_ish_expr(&**right))))
                     // plan65 S9：jsonb `||` / `-`（仅确定 JSON 操作数时触发）。
                     || (matches!(op, BinaryOperator::StringConcat)
                         && (is_jsonish_expr(left) || is_jsonish_expr(right)))
@@ -1806,12 +1814,25 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                     // **&& 的 AST 是 BinaryOperator::And**（PksDialect 词法
                     // 映射逻辑与，AST 探针实锚）——And 且**两侧都 range
                     // 形态**才改写（单侧 range 的 And 仍是逻辑与，不误伤）。
+                    // plan71 P0-②（同批扩面）：**双侧 range 形态**的集合/
+                    // 比较算符——`+`→range_union、`*`→range_intersect、
+                    // `-`→range_minus、`<<`（PGBitwiseShiftLeft，PG 方言
+                    // 形态）→range_strictly_left（bounds 比较）。单侧形态
+                    // 的普通算术/移位不动（零误伤纪律）。
                     BinaryOperator::AtArrow
                         | BinaryOperator::ArrowAt
                         | BinaryOperator::PGOverlap
                         | BinaryOperator::And
+                        | BinaryOperator::Plus
+                        | BinaryOperator::Minus
+                        | BinaryOperator::Multiply
+                        | BinaryOperator::PGBitwiseShiftLeft
                         if match op {
-                            BinaryOperator::And => {
+                            BinaryOperator::And
+                            | BinaryOperator::Plus
+                            | BinaryOperator::Minus
+                            | BinaryOperator::Multiply
+                            | BinaryOperator::PGBitwiseShiftLeft => {
                                 is_range_ish_expr(&left) && is_range_ish_expr(&right)
                             }
                             BinaryOperator::AtArrow | BinaryOperator::ArrowAt => {
@@ -1828,6 +1849,10 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                             match op {
                                 BinaryOperator::PGOverlap | BinaryOperator::And => "range_overlaps",
                                 BinaryOperator::ArrowAt => "range_contained_by",
+                                BinaryOperator::Plus => "range_union",
+                                BinaryOperator::Multiply => "range_intersect",
+                                BinaryOperator::Minus => "range_minus",
+                                BinaryOperator::PGBitwiseShiftLeft => "range_strictly_left",
                                 _ => "range_contains",
                             },
                             vec![l, r],
@@ -2685,4 +2710,193 @@ mod batch_k_tests {
             "二维列应编两层 []（此前降维 int4[]），got: {out}"
         );
     }
+}
+
+/// plan71 P0-②（BATCH-144）：range 无 token 运算符的**文本级预改写**——
+/// `&<` `&>` `-|-` `|<<` `>>` 在 sqlparser 0.62 无 Token（ParserError 拦在
+/// parse 前，AST 层无从改写），在 route 入口把**含这些符号的 SQL** 做
+/// 引号/注释感知的符号替换为函数调用形态（操作数原样保留、符号改写——
+/// `a &< b` → `a __pks_rnl b`，由下方 `rewrite_range_text_ops` 包成
+/// `range_not_extend_right(a, b)` 的**中缀占位形态**再进 parse：占位符
+/// `__pks_rnl` 等被 sqlparser 当作普通自定义中缀算符解析吗？——不，
+/// 稳妥路径：直接替换为**逗号并包**不可行（操作数边界），故采用
+/// `__pks_RANGE_OP_<name>__(a, b)` 的**前缀调用占位**：文本级做操作数
+/// 边界扫描（BATCH-142 operand 边界同款回溯/前吞），把中缀式整体改写
+/// 为函数调用。无符号命中返回 None（零开销）。
+pub(crate) fn rewrite_range_text_ops(sql: &str) -> Option<String> {
+    const OPS: [(&str, &str); 5] = [
+        ("&<", "range_not_extend_right"),
+        ("&>", "range_not_extend_left"),
+        ("-|-", "range_adjacent"),
+        ("|<<", "range_strictly_left"),
+        (">>", "range_strictly_right"),
+    ];
+    if !OPS.iter().any(|(sym, _)| sql.contains(sym)) {
+        return None;
+    }
+    // 逐符号扫描（引号/注释感知跳过），中缀 → f(left, right) 前缀化。
+    // 操作数左界：回溯配对（括号/引号串/标识符链/函数调用组）；
+    // 右界：对称前吞。简单形态（语料面）足够。
+    let mut out: Option<String> = None;
+    let mut work = sql.to_string();
+    for (sym, fname) in OPS {
+        loop {
+            let Some(pos) = find_outside_quotes(&work, sym) else { break };
+            let Some(lstart) = scan_operand_left(&work, pos) else { break };
+            let Some(rend) = scan_operand_right(&work, pos + sym.len()) else { break };
+            let left = work[lstart..pos].trim().to_string();
+            let right = work[pos + sym.len()..rend].trim().to_string();
+            let replaced = format!("{fname}({left}, {right})");
+            work = format!("{}{}{}", &work[..lstart], replaced, &work[rend..]);
+            out = Some(work.clone());
+        }
+    }
+    out
+}
+
+/// 引号（'/"/`）与行注释（--）外的首个 sym 位置。
+fn find_outside_quotes(s: &str, sym: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    let mut quote: Option<u8> = None;
+    while i < b.len() {
+        match quote {
+            Some(q) => {
+                if b[i] == q {
+                    quote = None;
+                }
+            }
+            None => {
+                match b[i] {
+                    b'\'' | b'"' | b'`' => quote = Some(b[i]),
+                    b'-' if i + 1 < b.len() && b[i + 1] == b'-' => {
+                        // 行注释：跳到行尾
+                        while i < b.len() && b[i] != b'\n' {
+                            i += 1;
+                        }
+                    }
+                    _ => {
+                        if s[i..].starts_with(sym) {
+                            return Some(i);
+                        }
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// 操作数左界（BATCH-142 operand_left 同款：括号配对/串整体/词链回吞）。
+fn scan_operand_left(s: &str, op_pos: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut j = op_pos;
+    while j > 0 && (b[j - 1] as char).is_ascii_whitespace() {
+        j -= 1;
+    }
+    if j == 0 {
+        return None;
+    }
+    if b[j - 1] == b')' {
+        let mut depth = 0i32;
+        let mut k = j;
+        while k > 0 {
+            k -= 1;
+            match b[k] {
+                b')' => depth += 1,
+                b'(' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        // 函数名吸附：f( 形态时继续回吞词
+                        let mut m = k;
+                        while m > 0 && (b[m - 1].is_ascii_alphanumeric() || b[m - 1] == b'_') {
+                            m -= 1;
+                        }
+                        return Some(m);
+                    }
+                }
+                _ => {}
+            }
+        }
+        return None;
+    }
+    // 词/点链/串
+    let mut m = j;
+    if b[m - 1] == b'\'' || b[m - 1] == b'"' {
+        let q = b[m - 1];
+        m -= 1;
+        while m > 0 && b[m - 1] != q {
+            m -= 1;
+        }
+        return Some(m.saturating_sub(1));
+    }
+    while m > 0 && (b[m - 1].is_ascii_alphanumeric() || b[m - 1] == b'_' || b[m - 1] == b'.') {
+        m -= 1;
+    }
+    Some(m)
+}
+
+/// 操作数右界（对称：括号配对/串整体/词链前吞）。
+fn scan_operand_right(s: &str, start: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut j = start;
+    while j < b.len() && (b[j] as char).is_ascii_whitespace() {
+        j += 1;
+    }
+    if j >= b.len() {
+        return None;
+    }
+    if b[j] == b'(' {
+        let mut depth = 0i32;
+        let mut k = j;
+        while k < b.len() {
+            match b[k] {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(k + 1);
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        return None;
+    }
+    if b[j] == b'\'' || b[j] == b'"' {
+        let q = b[j];
+        let mut k = j + 1;
+        while k < b.len() && b[k] != q {
+            k += 1;
+        }
+        return Some((k + 1).min(b.len()));
+    }
+    let mut k = j;
+    while k < b.len() && (b[k].is_ascii_alphanumeric() || b[k] == b'_' || b[k] == b'.') {
+        k += 1;
+    }
+    // plan71 修正：`numrange(3.0, 70.0)` 是"词+括号组"一体——词链吞完后
+    // 紧随非空字符若是 `(` 继续配对（否则截成 `numrange)`，插桩实锚）。
+    while k < b.len() && (b[k] as char).is_ascii_whitespace() {
+        k += 1;
+    }
+    if k < b.len() && b[k] == b'(' {
+        let mut depth = 0i32;
+        while k < b.len() {
+            match b[k] {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(k + 1);
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+    }
+    Some(k)
 }

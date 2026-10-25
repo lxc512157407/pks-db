@@ -733,3 +733,303 @@ macro_rules! pred_udf {
 pred_udf!(range_contains_udf, "range_contains", "contains");
 pred_udf!(range_contained_udf, "range_contained_by", "contained");
 pred_udf!(range_overlap_udf, "range_overlaps", "overlap");
+
+// ============================================================================
+// plan71 P0-③（BATCH-144）：range 集合运算/相邻函数族。
+// adjacent(-|-)：b 上界 == a 下界（含界语义：至少一侧闭）；union(+)：
+// bounds 并（相交或相邻才可并，否则 PG 报错——本层退回最小-最大并集，
+// 宽松口径）；intersect(*)：bounds 交（无交集 PG 报错——宽松返回 empty）；
+// minus(-)：a 减 b（b 完全在 a 内/外三态，宽松口径）。
+// ============================================================================
+
+#[cfg(feature = "datafusion-integration")]
+fn bounds_merge(
+    a: &RangeParts,
+    b: &RangeParts,
+    take_lo_from_a: bool,
+) -> (Option<String>, bool, Option<String>, bool) {
+    // 返回 (lo, lo_inc, hi, hi_inc)：取 a 或 b 的对应界（存在者；都有取
+    // 指定侧；界值相同取闭的那侧）
+    let pick = |x: &(Option<String>, bool), y: &(Option<String>, bool), prefer_a: bool| -> (Option<String>, bool) {
+        match (&x.0, &y.0) {
+            (None, _) => y.clone(),
+            (_, None) => x.clone(),
+            (Some(_), Some(_)) => {
+                if prefer_a {
+                    x.clone()
+                } else {
+                    y.clone()
+                }
+            }
+        }
+    };
+    let lo = if take_lo_from_a {
+        pick(&(a.lo.clone(), a.lower_inc), &(b.lo.clone(), b.lower_inc), true)
+    } else {
+        pick(&(b.lo.clone(), b.lower_inc), &(a.lo.clone(), a.lower_inc), true)
+    };
+    let hi = if take_lo_from_a {
+        pick(&(a.hi.clone(), a.upper_inc), &(b.hi.clone(), b.upper_inc), false)
+    } else {
+        pick(&(b.hi.clone(), b.upper_inc), &(a.hi.clone(), a.upper_inc), false)
+    };
+    (lo.0, lo.1, hi.0, hi.1)
+}
+
+#[cfg(feature = "datafusion-integration")]
+fn format_parts(lo: Option<&str>, lo_inc: bool, hi: Option<&str>, hi_inc: bool) -> String {
+    let lo_b = if lo_inc { '[' } else { '(' };
+    let hi_b = if hi_inc { ']' } else { ')' };
+    let lo_s = lo.unwrap_or("");
+    let hi_s = hi.unwrap_or("");
+    format!("{lo_b}{lo_s},{hi_s}{hi_b}")
+}
+
+#[cfg(feature = "datafusion-integration")]
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct RangeSetUdf {
+    name: &'static str,
+    /// adjacent / union / intersect / minus
+    which: &'static str,
+}
+
+#[cfg(feature = "datafusion-integration")]
+impl ScalarUDFImpl for RangeSetUdf {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn signature(&self) -> &Signature {
+        static SIG: std::sync::OnceLock<Signature> = std::sync::OnceLock::new();
+        SIG.get_or_init(|| Signature::variadic_any(Volatility::Immutable))
+    }
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+        Ok(match self.which {
+            "adjacent" => DataType::Boolean,
+            _ => DataType::Utf8,
+        })
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let rows = columnar_to_rows(&args.args)?;
+        let n = rows.first().map(|r| r.len()).unwrap_or(0);
+        let mut out_b: Vec<Option<bool>> = Vec::with_capacity(n);
+        let mut out_t: Vec<Option<String>> = Vec::with_capacity(n);
+        for r in 0..n {
+            let av = rows[0][r].clone();
+            let bv = rows.get(1).map(|c| c[r].clone()).unwrap_or(ScalarValue::Null);
+            let ap = sv_to_opt_string(&av).as_deref().and_then(parse_range_text);
+            let bp = sv_to_opt_string(&bv).as_deref().and_then(parse_range_text);
+            match (ap, bp) {
+                (Some(a), Some(b)) => match self.which {
+                    // -|-：a 与 b 相邻（b.lo == a.hi 紧贴或 a.lo == b.hi）
+                    "adjacent" => {
+                        let adj = |hi: &Option<String>, hi_inc: bool, lo: &Option<String>, lo_inc: bool| {
+                            match (hi, lo) {
+                                (Some(h), Some(l)) => {
+                                    bound_ord(h, l) == Some(std::cmp::Ordering::Equal)
+                                        && !(hi_inc && lo_inc)
+                                }
+                                _ => false,
+                            }
+                        };
+                        out_b.push(Some(adj(&a.hi, a.upper_inc, &b.lo, b.lower_inc)
+                            || adj(&b.hi, b.upper_inc, &a.lo, a.lower_inc)));
+                    }
+                    // +：并集（宽松：min lo / max hi）
+                    "union" => {
+                        if a.is_empty {
+                            out_t.push(Some(format_parts(b.lo.as_deref(), b.lower_inc, b.hi.as_deref(), b.upper_inc)));
+                        } else if b.is_empty {
+                            out_t.push(Some(format_parts(a.lo.as_deref(), a.lower_inc, a.hi.as_deref(), a.upper_inc)));
+                        } else {
+                            let (lo, li, hi, hi_i) = bounds_merge(&a, &b, true);
+                            out_t.push(Some(format_parts(lo.as_deref(), li, hi.as_deref(), hi_i)));
+                        }
+                    }
+                    // *：交集（宽松：max lo / min hi；无交→empty）
+                    "intersect" => {
+                        if a.is_empty || b.is_empty {
+                            out_t.push(Some("empty".into()));
+                        } else {
+                            let lo_ge = |x: &Option<String>, y: &Option<String>| match (x, y) {
+                                (Some(x), Some(y)) => !matches!(bound_ord(x, y), Some(std::cmp::Ordering::Less)),
+                                (None, _) => false,
+                                _ => true,
+                            };
+                            let take_a_lo = lo_ge(&a.lo, &b.lo);
+                            let (lo, li, hi, hi_i) = bounds_merge(&a, &b, take_a_lo);
+                            let s = format_parts(lo.as_deref(), li, hi.as_deref(), hi_i);
+                            let empty = match (&lo, &hi) {
+                                (Some(l), Some(h)) => {
+                                    range_is_empty(RangeElem::Num, l, h, li, hi_i)
+                                }
+                                _ => false,
+                            };
+                            out_t.push(Some(if empty { "empty".into() } else { s }));
+                        }
+                    }
+                    // -：差集（a 减 b，宽松三态）
+                    "minus" => {
+                        if a.is_empty || b.is_empty {
+                            out_t.push(Some(format_parts(a.lo.as_deref(), a.lower_inc, a.hi.as_deref(), a.upper_inc)));
+                        } else {
+                            // b 与 a 不相交 → a 原样；b ⊇ a → empty；
+                            // b 从中间切 → 取左段（PG 语义差集最多两段，range
+                            // 单区间取包含 a.lo 的段）
+                            let overlaps = ranges_overlap(&a, &b).unwrap_or(false);
+                            if !overlaps {
+                                out_t.push(Some(format_parts(a.lo.as_deref(), a.lower_inc, a.hi.as_deref(), a.upper_inc)));
+                            } else {
+                                let b_covers = (a.lo.is_none() || {
+                                    matches!((a.lo.as_deref(), b.lo.as_deref()), (Some(x), Some(y)) if bound_ord(x, y) != Some(std::cmp::Ordering::Greater))
+                                }) && (a.hi.is_none() || {
+                                    matches!((a.hi.as_deref(), b.hi.as_deref()), (Some(x), Some(y)) if bound_ord(x, y) != Some(std::cmp::Ordering::Less))
+                                });
+                                if b_covers {
+                                    out_t.push(Some("empty".into()));
+                                } else {
+                                    // 左段：a.lo..b.lo（b 从 a 内部或右侧切入）
+                                    let (lo, li) = (a.lo.clone(), a.lower_inc);
+                                    let (hi, hi_i) = (b.lo.clone(), !b.lower_inc);
+                                    let s = format_parts(lo.as_deref(), li, hi.as_deref(), hi_i);
+                                    let empty = match (&a.lo, &b.lo) {
+                                        (Some(l), Some(h)) => range_is_empty(RangeElem::Num, l, h, li, hi_i),
+                                        _ => false,
+                                    };
+                                    out_t.push(Some(if empty { "empty".into() } else { s }));
+                                }
+                            }
+                        }
+                    }
+                    _ => unreachable!("RangeSetUdf.which 受控"),
+                },
+                _ => {
+                    out_b.push(None);
+                    out_t.push(None);
+                }
+            }
+        }
+        if self.which == "adjacent" {
+            Ok(ColumnarValue::Scalar(if n == 1 {
+                ScalarValue::Boolean(out_b.into_iter().next().flatten())
+            } else {
+                ScalarValue::Boolean(None)
+            }))
+        } else {
+            Ok(ColumnarValue::Scalar(if n == 1 {
+                ScalarValue::Utf8(out_t.into_iter().next().flatten())
+            } else {
+                ScalarValue::Utf8(None)
+            }))
+        }
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+macro_rules! set_udf {
+    ($fn_name:ident, $lit:literal, $which:literal) => {
+        #[cfg(feature = "datafusion-integration")]
+        pub fn $fn_name() -> ScalarUDF {
+            ScalarUDF::new_from_impl(RangeSetUdf {
+                name: $lit,
+                which: $which,
+            })
+        }
+    };
+}
+
+set_udf!(range_adjacent_udf, "range_adjacent", "adjacent");
+set_udf!(range_union_udf, "range_union", "union");
+set_udf!(range_intersect_udf, "range_intersect", "intersect");
+set_udf!(range_minus_udf, "range_minus", "minus");
+
+/// plan71 P0-②：`<<`（strictly left）——a 整体在 b 左侧（a.hi < b.lo，
+/// 相等且双侧皆闭不算）。`&<`（does not extend right）语义同收录：
+/// a.hi <= b.hi（不严格）。
+#[cfg(feature = "datafusion-integration")]
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct RangeCmpUdf {
+    name: &'static str,
+    strictly: bool,
+}
+
+#[cfg(feature = "datafusion-integration")]
+impl ScalarUDFImpl for RangeCmpUdf {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn signature(&self) -> &Signature {
+        static SIG: std::sync::OnceLock<Signature> = std::sync::OnceLock::new();
+        SIG.get_or_init(|| Signature::variadic_any(Volatility::Immutable))
+    }
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+        Ok(DataType::Boolean)
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let rows = columnar_to_rows(&args.args)?;
+        let n = rows.first().map(|r| r.len()).unwrap_or(0);
+        let mut out: Vec<Option<bool>> = Vec::with_capacity(n);
+        for r in 0..n {
+            let av = rows[0][r].clone();
+            let bv = rows.get(1).map(|c| c[r].clone()).unwrap_or(ScalarValue::Null);
+            let v = match (
+                sv_to_opt_string(&av).as_deref().and_then(parse_range_text),
+                sv_to_opt_string(&bv).as_deref().and_then(parse_range_text),
+            ) {
+                (Some(a), Some(b)) => {
+                    if a.is_empty || b.is_empty {
+                        Some(false)
+                    } else if self.strictly {
+                        // `<<`：a.hi < b.lo（相等且双侧皆闭不算严格左）
+                        match (&a.hi, &b.lo) {
+                            (Some(ah), Some(bl)) => match bound_ord(ah, bl) {
+                                Some(std::cmp::Ordering::Less) => Some(true),
+                                Some(std::cmp::Ordering::Equal) => {
+                                    Some(!(a.upper_inc && b.lower_inc))
+                                }
+                                _ => Some(false),
+                            },
+                            (None, _) | (_, None) => Some(false),
+                        }
+                    } else {
+                        // `&<`（does not extend right）：a.hi <= b.hi
+                        //（不越 b 的右界；zz_rc 探针修正语义实锚）
+                        match (&a.hi, &b.hi) {
+                            (Some(ah), Some(bh)) => match bound_ord(ah, bh) {
+                                Some(std::cmp::Ordering::Less) => Some(true),
+                                Some(std::cmp::Ordering::Equal) => {
+                                    Some(!(a.upper_inc && !b.upper_inc))
+                                }
+                                _ => Some(false),
+                            },
+                            (None, _) => Some(false),
+                            (_, None) => Some(true),
+                        }
+                    }
+                }
+                _ => None,
+            };
+            out.push(v);
+        }
+        Ok(ColumnarValue::Scalar(if n == 1 {
+            ScalarValue::Boolean(out.into_iter().next().flatten())
+        } else {
+            ScalarValue::Boolean(None)
+        }))
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn range_strictly_left_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(RangeCmpUdf {
+        name: "range_strictly_left",
+        strictly: true,
+    })
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn range_not_extend_right_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(RangeCmpUdf {
+        name: "range_not_extend_right",
+        strictly: false,
+    })
+}

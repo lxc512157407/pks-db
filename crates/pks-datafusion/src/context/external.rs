@@ -108,6 +108,13 @@ impl PksSessionContext {
         ctx.register_udf(create_range_contains_udf().expect("range_contains_udf"));
         ctx.register_udf(create_range_contained_udf().expect("range_contained_udf"));
         ctx.register_udf(create_range_overlap_udf().expect("range_overlap_udf"));
+        // plan71 P0-③：集合运算/相邻函数族
+        ctx.register_udf(create_range_adjacent_udf().expect("range_adjacent_udf"));
+        ctx.register_udf(create_range_union_udf().expect("range_union_udf"));
+        ctx.register_udf(create_range_intersect_udf().expect("range_intersect_udf"));
+        ctx.register_udf(create_range_minus_udf().expect("range_minus_udf"));
+        ctx.register_udf(create_range_strictly_left_udf().expect("range_strictly_left_udf"));
+        ctx.register_udf(create_range_not_extend_right_udf().expect("range_not_extend_right_udf"));
         // if（MySQL 口径：if(cond, then, else)；BATCH-13 第二批）
         ctx.register_udf(create_if_udf().expect("if_udf"));
         // truncate（MySQL 口径：truncate(x, d)；BATCH-13 第二批）

@@ -1115,6 +1115,15 @@ impl PksSqlRouter {
         stmt: Option<&sqlparser::ast::Statement>,
     ) -> Result<RouteResult, RouterError> {
         use sqlparser::ast::Statement;
+        // plan71 P0-②（BATCH-144）：range 无 token 运算符（&< &> -|- |<<
+        // >>）的文本级预改写——sqlparser 无这些 Token，parse 前在 route
+        // 入口替换为函数调用（引号/注释感知扫描，无命中零分配）。stmt 参数
+        // 为 None 形态时由调用方按新文本重 parse（改写仅发生在文本层）。
+        let range_op_buf: Option<String> = super::df_jsonop::rewrite_range_text_ops(sql);
+        let sql: &str = match &range_op_buf {
+            Some(s) => s.as_str(),
+            None => sql,
+        };
         // 会话启动一次性重注册持久化视图（CREATE VIEW 持久化 #19）：首次 route 调用
         // 触发，据 PksDb.views 把磁盘上的视图定义重注册进当前 DF catalog（跨重启可见可查）。
         // 内部 AtomicBool 守卫，整个会话生命周期只跑一次。
@@ -1823,15 +1832,34 @@ impl PksSqlRouter {
             // 语料 `SET …; …; RESET timezone;` 段边界失效。
             if let Statement::Reset(reset) = stmt {
                 use sqlparser::ast::Reset;
+                // plan70 ③（2026-10-25）：sqlparser 对 `RESET TIME ZONE` 两词
+                // 形态解析为 ConfigurationParameter(ObjectName(["TIME","ZONE"]))
+                // ——此前只取 last() 得 "zone"，匹配不上 "timezone"，拦截落空 →
+                // 落 DF 兜底 → DF 原生 reset 把 execution.time_zone 打落 None
+                // → 其后 ::timestamptz cast 退化为 naive ns → BC/远年日期
+                // i64 溢出（horology.slt L2137 实锤：RESET 后 BC 查询
+                // `Cannot cast Date32 value -2440588 to Timestamp(ns)`，
+                // 全新会话对照却正常）。改为全段点 join（与 DF 侧 "time.zone"
+                // 判定同构），覆盖 RESET timezone / RESET TIME ZONE /
+                // RESET time.zone 全形态。拦截后 DF 配置不动（恒 Some("+00:00")
+                // 初值），::timestamptz cast 保持带 tz，由
+                // TimestamptzMicrosCastRule 改 µs 容纳 BC 年。
                 let name = match &reset.reset {
                     Reset::ALL => Some("all".to_string()),
-                    Reset::ConfigurationParameter(n) => n
-                        .0
-                        .last()
-                        .and_then(|p| p.as_ident())
-                        .map(|i| i.value.to_ascii_lowercase()),
+                    Reset::ConfigurationParameter(n) => {
+                        let joined = n
+                            .0
+                            .iter()
+                            .filter_map(|p| p.as_ident().map(|i| i.value.to_ascii_lowercase()))
+                            .collect::<Vec<_>>()
+                            .join(".");
+                        (!joined.is_empty()).then_some(joined)
+                    }
                 };
-                if matches!(name.as_deref(), Some("timezone") | Some("all")) {
+                if matches!(
+                    name.as_deref(),
+                    Some("timezone") | Some("time.zone") | Some("all")
+                ) {
                     pks_common::entity::extended_types::reset_session_timezone();
                     tracing::debug!(sql, "RESET timezone 生效（回服务器默认）");
                     return Ok(RouteResult::DataFusion(vec![]));

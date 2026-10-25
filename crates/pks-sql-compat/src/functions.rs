@@ -481,6 +481,31 @@ pub fn create_range_contained_udf() -> Result<ScalarUDF, String> {
 pub fn create_range_overlap_udf() -> Result<ScalarUDF, String> {
     Ok(crate::math_functions::range_overlap_udf())
 }
+// plan71 P0-③：集合运算/相邻函数族
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_adjacent_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_adjacent_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_union_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_union_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_intersect_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_intersect_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_minus_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_minus_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_strictly_left_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_strictly_left_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_not_extend_right_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_not_extend_right_udf())
+}
 
 #[cfg(feature = "datafusion-integration")]
 pub fn create_is_valid_enum_udf() -> Result<ScalarUDF, String> {
