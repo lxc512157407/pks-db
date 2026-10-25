@@ -295,3 +295,15 @@ PG `int4range(1,4)`/`numrange`/`daterange`/`int4multirange('{...}')`/`range_merg
   只入 range_constructors.rs(新件 LF)/mod.rs(external.rs 已为 LF 翻转文件，工作树
   LF 匹配父树 CR=0)/functions.rs(父树即 CRLF，工作树 CR=920 匹配父树 861，差值即
   新增 59 行)/plan70 文档 5 文件，避开全树 CRLF 翻转 10861 文件。
+
+v7（2026-10-25 傍晚）：第七刀文件界会话态隔离（`9a1d2dad4`）+ 全量真收官
+**pass 2616**（2582→2616，+34）。根因：PG harness 每 regress 文件独立
+psql 会话，我方共享进程——event_trigger.slt:512 `set timezone to
+'Europe/London'`（小写 set+TO 形态入白名单真落态）无 RESET，污染 @all
+全后续（horology/timestamptz 的 timestamptz 渲染全体 GMT/伦敦）。二分
+五轮（74→34→17→8→4→1）+tz-render 插桩锁死。修：run_file 开跑前
+reset_session_timezone + efd 回默认（文件界=PG harness 会话语义）。
+**方法论新教训两条**：①Git Bash 后台任务丢 env 前缀（full2 的 2582 是
+假低分，全量口径必须前台跑）；②"文件单跑绿+连跑红"≠flaky，先查会话态
+跨文件残留。horology 残留 25mm=MET DST/Julian/allballs 字面量（①），
+timestamptz 72mm 待聚类。
