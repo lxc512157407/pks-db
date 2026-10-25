@@ -336,3 +336,19 @@ count/now 2——全深水，逐族记档待批。
 重写，符合禁 reset 纪律）。结论：丢行修复须**转换器级批修**（空行→
 pset sentinel 的机械变换），手修不可持续。populate_record 3 列 vs 期望
 1 列（:2642 族）同为转换器列投影损伤。
+
+v9（2026-10-25 深夜）：第九刀 jsonb elements_text 全链落地（`21d65d9c3`）
++ range 簇试探回退记档。
+**第九刀三层修**：UDTF null→NULL_SENTINEL（each 族同款）、one_col_table
+哨兵→真 NULL、runner 裸 sentinel 剥行（尾空格被 trim 吃掉后 strip 不命中
+→ParserError 实锚）；jsonb.slt 两块期望按 PG 源 out 补 7 行（\pset null
+NULL sentinel 表达 NULL 行）。jsonb 622→624，json 零回归。探索副产品：
+全局翻 NULL 渲染被 BATCH-95 证伪（pg_input_error_info detail/hint 空列
+按空串口径转换）——块级 sentinel 是唯一通道。
+**range 簇试探（回退）**：现状远超预期（numrange/int4range UDF、type_map
+DDL String 承载全在）；真拒点=DF planner 的 `::range` cast（58+ 条
+Unsupported SQL type）。cast 剥壳恒等落地后 exec_err −52 但 mismatch
++152（净负）：剥壳只除拒点，暴露 range 值渲染规范化差（界外括号/empty/
+引号形态）+ 运算语义缺口——最小可用面未达，**按净负不提交纪律回退**
+（git show 重写）。range 簇升级为"渲染规范化+运算语义"双工程，预估
+子系统级，排 plan71 候选首题。
