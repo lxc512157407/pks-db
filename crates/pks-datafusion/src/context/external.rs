@@ -142,18 +142,11 @@ impl PksSessionContext {
             ctx.register_udaf(aliased);
         }
         // plan62 F-02③ 聚合别名批量（Invalid function 指纹 std 53 / variance 15）：
-        // MySQL `STD(x)` = stddev_samp、`VARIANCE(x)` = var_samp——DF 55 内置
-        // stddev/var_samp 同语义聚合挂别名零包装（group_concat 同款模式）。
-        {
-            use datafusion::functions_aggregate::stddev::stddev_udaf;
-            let aliased = stddev_udaf().as_ref().clone().with_aliases(["std"]);
-            ctx.register_udaf(aliased);
-        }
-        {
-            use datafusion::functions_aggregate::variance::var_samp_udaf;
-            let aliased = var_samp_udaf().as_ref().clone().with_aliases(["variance"]);
-            ctx.register_udaf(aliased);
-        }
+        // MySQL `STD(x)` = stddev_samp、`VARIANCE(x)` = var_samp——但 DF 55 内置
+        // stddev/variance 对 NaN/Inf 输入返 0（PG 返 NaN），plan70 清偿以自定义
+        // UDAF 覆盖（NaN/Inf → NaN，Welford 累积；见 variance_nan.rs）。
+        crate::datafusion::mysql_type_bridge::variance_nan::register_var_std_nan(ctx);
+        crate::datafusion::mysql_type_bridge::variance_nan::register_var_std_aliases(ctx);
         // regexp_matches（pg-regress v5 指纹 19 处，2026-10-09）：PG 复数形
         // 别名 = DF 55 内置单数形 regexp_match 标量 UDF（with_aliases 零包装，
         // group_concat 同款模式）。PG 语义上 matches 返回 setof text[]，但语料

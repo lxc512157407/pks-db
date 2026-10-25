@@ -41,12 +41,9 @@ async fn numeric_infinity_end_to_end() {
     let c = batch.column(2).as_any().downcast_ref::<Float64Array>().unwrap();
     assert!(c.value(0).is_nan(), "NaN 应解析为 NaN");
 
-    // 2. 方差族的 inf 行为（DF 上游现状，2026-10-03 实测钉死）：
-    // sum/avg/min/max(inf)=inf 正确；var_pop/var_samp/stddev = 0.0——DF 的
-    // sum-of-squares 公式对单值 inf 算出 0（未按 PG 的 NaN 传播处理）。
-    // PG 期望 NaN，差距**在 DF 上游聚合实现**，非本仓链路；pg-regress 中
-    // variance×inf 组合仅个位数条目，精确对齐需自定义聚合（挂账：等语义
-    // 条目量证明值得）。此处断言如实记录上游现状。
+    // 2. 方差族的 inf/nan 行为（plan70 清偿，2026-10-25）：自定义 UDAF 覆盖
+    // DF 内置 var_pop/var_samp/stddev_*，捕获 NaN/Inf 哨兵 → 结果 NaN（对齐
+    // PG）。DF 上游对单值 inf 算 0 的缺陷已修补。
     let b2 = ctx
         .sql("SELECT var_pop('inf'::double precision) v")
         .await
@@ -55,8 +52,8 @@ async fn numeric_infinity_end_to_end() {
         .await
         .unwrap();
     let v = b2[0].column(0).as_any().downcast_ref::<Float64Array>().unwrap().value(0);
-    println!("[inf-e2e] var_pop(inf) = {v}（DF 上游 = 0.0；PG = NaN，挂账）");
-    assert_eq!(v, 0.0, "DF 上游 var_pop(inf)=0 现状锚点（PG 对齐挂账）");
+    println!("[inf-e2e] var_pop(inf) = {v}（plan70 修复后 = NaN，对齐 PG）");
+    assert!(v.is_nan(), "var_pop(inf) 应返 NaN（PG 语义，plan70 已清偿）");
 
     // 3. 文本渲染：inf/nan 经 arrow_conv 输出 PG 文本（不再变 NULL）
     let rows = pks_datafusion::arrow_conv::record_batches_to_rows(&b);

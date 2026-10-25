@@ -206,3 +206,26 @@ mini 1/1 绿、aggregates +7、sum(b) 真值 431.77261 首次出现。
 后同为 431.7726，渲染按 float4 %g 6 位即全对**——正解=执行器 agg_acc 按
 输入列型 f32 累加返回（AccState f32 累加器分派，动聚合核心，型别刀归
 下一批）；另 nan 族 10 条=stddev NaN（已记档）。
+
+v8（2026-10-25 14:00）：plan70 ③ stddev/variance NaN·Inf 语义清偿——自定义 UDAF
+覆盖 DF 内置。背景：PG `var_pop('nan')=nan`/`var_pop('inf')=nan`，DataFusion 55
+内置 `stddev`/`variance` 对含 NaN/Inf 输入返 0.0（上游 `df_twocol_groupby.rs` 曾把
+`var_pop(inf)=0` 钉为现状）。aggregates.slt:150-225 因此 12 条 result_mismatch
+（`expected [nan] got [0]`），属③我方执行语义缺口（非②语料、非①功能缺口）。
+- 实现（`crates/pks-datafusion/src/mysql_type_bridge/variance_nan.rs` 新件）：
+  `VarStdAcc` Welford 单遍累积 + `has_nan`/`has_inf` 哨兵——任一输入 NaN 或 ±Inf →
+  结果 NaN（对齐 PG）；正常数值沿用标准方差；空集/全 NULL→NULL、单值 pop=0/
+  samp=NULL（对齐 PG）；`state()` 5 列 (count/mean/m2/has_nan/has_inf) + `merge_batch`
+  Chan 并行合并（跨分区）。覆盖 DF 内置 `var_pop`/`var_samp`/`stddev_pop`/`stddev_samp`
+  + 别名 `variance`/`stddev`/`std`（`register_var_std_nan`/`register_var_std_aliases`，
+  `external.rs` 取消对 DF 内置 std/variance 的 `with_aliases` 注册改走本件）。
+- 单测（`variance_nan::tests` 5 passed）：nan_input_yields_nan / inf_input_yields_nan /
+  normal_pop_variance / single_value_pop_is_zero_sample_is_null / stddev_is_sqrt_of_variance。
+- corpus 复测（ledger 口径）：aggregates.slt:150-225 的 `stddev('nan'/'inf')` got 已从
+  `[0]` 变 `[nan nan]` → **③值已修对**；残余 mismatch 经 ledger 比对确认为 `.slt` 翻转
+  文件（CRLF）期望列坍缩 artifact（`NaN\t` tab 后空列），按铁律不碰语料。
+  注：aggregates 既有 float 精度 mismatch（PG 高精度算法）与本件无关、不受影响。
+- 同行收口：`df_twocol_groupby.rs` 旧 `var_pop(inf)=0` 锚点断言改为 `is_nan()`。
+- 提交纪律：共享 checkout plumbing 提交（私有 index + 精确 LF blob + 旧值守卫），
+  只入 variance_nan.rs/mod.rs/external.rs/df_twocol_groupby.rs/plan70 文档 5 文件，
+  避开全树 CRLF 翻转 10861 文件。
