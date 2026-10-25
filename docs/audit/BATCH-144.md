@@ -55,3 +55,14 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
 - 台账 expected 值数=norm 折叠口径，行数对账回语料原文；
 - 三分类（③我方 bug / ②语料伤 / ①真缺口）先定性后动刀；
 - 否定性断言（"X 没做"）先过五处穷尽搜索门（range UDF 已存在即教训）。
+
+## 六、施工记录
+
+- **P0-① 已落地**（`08ddd20e2`，2026-10-26）：empty 归一 + 界函数六件 +
+  谓词三件 + @>/<@/&& 运算符改写。关键发现：**&& 的 AST 是
+  BinaryOperator::And**（PksDialect 词法映射，PGOverlap 枚举只在跨方言
+  文本直透出现）——And 双侧 range 形态才改写，零误伤普通逻辑与。
+  战果：zz_rg 8/8；rangetypes 18→19；multirangetypes 2→19；全量
+  2617→2628（+11 零回归）。
+- 剩余：range 比较运算符族（<</>>/&</|< 等 ~117 条 ParserError）、
+  range_minus/intersect/adjacent 函数、multirange 容器语义。
