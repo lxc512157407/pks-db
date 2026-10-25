@@ -487,6 +487,40 @@ impl DsqpExecutor {
                 }
             }
         }
+        // plan71 P1-①（BATCH-144）：窄浮点域检查——float4/real 列（DDL 侧
+        // narrow_float 置位）的值超 f32 域报 PG 同款 out of range 拒行，
+        // 不再静默收（float4.slt:23 `10e70` 实锚：PG 拒、17 行 vs 期望 5）。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if field.narrow_float {
+                    if let Some(v) = values.get(&field.name) {
+                        let as_f64 = match v {
+                            Value::Number(n) => n.as_f64(),
+                            Value::String(s) => s.trim().parse::<f64>().ok().filter(|f| f.is_finite()),
+                            _ => None,
+                        };
+                        // PG real 域 = ±3.4e38 内**且**非零绝对值 ≥
+                        // f32::MIN_POSITIVE（1.17e-38）——两端越域都报 out
+                        // of range（float4.slt 语料 20 条 statement error：
+                        // 10e70 超上 + 10e-70 超下对称）。0 与 f32 正常值
+                        // /非数值文本（后者交由 F64 段原路径）直通。
+                        let in_range = match as_f64 {
+                            None => true,
+                            Some(f) if f == 0.0 => true,
+                            Some(f) => {
+                                f.abs() <= f32::MAX as f64 && f.abs() >= f32::MIN_POSITIVE as f64
+                            }
+                        };
+                        if !in_range {
+                            return Err(PksError::ValidationError(format!(
+                                "\"{v}\" is out of range for type real ({}.{}",
+                                req.table, field.name
+                            )));
+                        }
+                    }
+                }
+            }
+        }
         // plan64 时钟基建（挂账矿，plan63 timestamptz 17 条交接）：Timestamp 列
         // 的 PG 特殊字面量矫正——today/yesterday/tomorrow/now/epoch 在 iso_ts
         // 解析前被拦（None → 脏值 null 位），±infinity 则直接产 i64 哨兵

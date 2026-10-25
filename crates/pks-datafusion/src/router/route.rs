@@ -3081,6 +3081,13 @@ impl PksSqlRouter {
                             )));
                         }
                     };
+                    // plan71 P1-①（BATCH-144）：窄浮点标记——float4/real 列
+                    // type_map 折 F64 存储，此位保真窄域事实，INSERT 域检查
+                    //（超 f32 报 out of range for type real）在 insert_main。
+                    let narrow_float = matches!(
+                        &resolved.base,
+                        sqlparser::ast::DataType::Float4 | sqlparser::ast::DataType::Real
+                    );
                     // 裸标识符折叠小写（对齐 DF enable_ident_normalization），
                     // 带引号保留原样——见 router_utils::normalize_ident 注释
                     let col_name = super::super::router_utils::normalize_ident(&col.name);
@@ -3272,6 +3279,7 @@ impl PksSqlRouter {
                         }),
                         default_expr: default_expr_text,
                         auto_increment,
+                        narrow_float,
                         ..Default::default()
                     });
                 }

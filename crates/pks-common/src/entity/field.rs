@@ -216,6 +216,13 @@ pub struct FieldDef {
     /// 加在字段尾部 + serde(default)，理由同 auto_increment。
     #[serde(default)]
     pub default_expr: Option<String>,
+    /// 源 DDL 的窄浮点标记（plan71 P1-①，BATCH-144）：`float4/real` 列
+    /// type_map 折 F64 存储，此位保留窄域事实——INSERT 值超 f32 域时报
+    /// PG 同款 `out of range for type real`（float4.slt:23 `10e70` 应拒
+    /// 而非静默收，17 行 vs 期望 5 实锚）。加在字段尾部 + serde(default)，
+    /// 理由同 auto_increment。
+    #[serde(default)]
+    pub narrow_float: bool,
 }
 
 impl Default for FieldDef {
@@ -235,6 +242,7 @@ impl Default for FieldDef {
             max_length: None,
             auto_increment: false,
             default_expr: None,
+            narrow_float: false,
         }
     }
 }
@@ -436,6 +444,7 @@ mod tests {
             embed: false,
             max_length: Some(11),
             auto_increment: false,
+            narrow_float: false,
         };
         let v = serde_json::to_value(&f).unwrap();
         let back: FieldDef = serde_json::from_value(v).unwrap();

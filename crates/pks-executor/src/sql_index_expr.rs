@@ -65,6 +65,9 @@ fn eval_expr_value(expr: &Expr, resolve: &ColumnResolver<'_>) -> Option<Value> {
             let last = ids.last()?;
             match last {
                 sqlparser::ast::Ident { value, .. } => resolve(value),
+                // 单变体枚举（sqlparser Ident），`_` 仅作防御占位——
+                // unreachable-patterns deny 下的最小修（plan71 P1-① 触发暴露）
+                #[allow(unreachable_patterns)]
                 _ => None,
             }
         }
