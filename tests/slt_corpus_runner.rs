@@ -2831,6 +2831,13 @@ async fn run_file(
     caps: &FileCaps,
     shared_db: Option<&Arc<PksDb>>,
 ) {
+    // plan70 第七刀（2026-10-25）：文件界会话态隔离——PG harness 每个
+    // regress 测试文件起**独立 psql 会话**，会话态（timezone 等）不跨文件；
+    // 我们共享进程，前文件 SET timezone 未 RESET（event_trigger.slt:512
+    // `set timezone to 'Europe/London'` 实锚）会污染 @all 全后续文件的
+    // timestamptz 渲染（horology 52mm 中 ~24 条由此）。文件开跑前回默认。
+    pks_common::entity::extended_types::reset_session_timezone();
+    EXTRA_FLOAT_DIGITS.store(1, std::sync::atomic::Ordering::Relaxed);
     let bytes = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     let mut stats = FileStats {
         file: rel.to_string(),
