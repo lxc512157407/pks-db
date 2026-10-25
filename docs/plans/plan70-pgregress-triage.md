@@ -119,3 +119,18 @@ sql-compat / +vector-search 双组合编译 0 错，v3 注记的"CI 默认特性
 MET DST/Julian/allballs 字面量解析=①真缺口）；aggregates any_value 转
 绿（与 v3 e2e 互证）。三刀净 +26 pass。③pg_array_text 单测 4/4 绿
 （重写版）。探针件已清（诊断使命完成）。
+
+v5（2026-10-25 09:30）：boolean 5 残留 mismatch **重新定性**（纠正 v4 误判）。
+实跑 boolean.slt（`slt-ledger-bool20261025b`）确认 5 条全为 `booltbl4` 结果为
+NULL 的查询（`istrue AND istrue AND isnul`/`isfalse OR isnul OR isfalse` 等），
+而结果为 f/t 的 6 条**全过** → **三值逻辑（3VL）本身正确**，v4 记的"③三值逻辑
+NULL 传播"系误判。真根因=**② runner 不识别语料 `\pset null '(null)'`**（PG psql
+会话级指令，仅影响其后查询）：runner tf 模式按 psql 默认把 NULL 渲空串，语料期望
+`(null)` → 5 条 NULL 结果 mismatch（产品侧正确返回 NULL，ledger detail
+`expected [(null)] got []`）。试修 `slt_corpus_runner.rs`（`preprocess_script` 捕获
+`\pset null`→覆盖 `null_cell()`），但 `\pset` 是**会话级状态**（只影响其后查询），
+全局覆盖会把 L114 `pg_input_error_info`（在 pset 指令之前、期望空串）的 NULL 也
+渲成 `(null)` 造成回归 → **回退**。正确修法=会话级：渲染层按查询行号查 pset 指令
+位置（`render_batches` 持 record 行号传入 `null_cell`，或执行期遇
+`# psql-cmd: \pset null` 注释即更新会话态），属② runner 重构，标记 follow-up
+（不碰，runner 域；L114 在 pset 前、NULL 须渲空串，验证点）。
