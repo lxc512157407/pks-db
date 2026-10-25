@@ -307,3 +307,17 @@ reset_session_timezone + efd 回默认（文件界=PG harness 会话语义）。
 假低分，全量口径必须前台跑）；②"文件单跑绿+连跑红"≠flaky，先查会话态
 跨文件残留。horology 残留 25mm=MET DST/Julian/allballs 字面量（①），
 timestamptz 72mm 待聚类。
+
+v11（2026-10-25 晚间）：plan70 ① horology 残留三件收口——allballs UTC 午夜 / Julian 亚秒保真 / BC 年号解析（commit `9dfee2c10`）。
+- 背景（v9 记 horology 剩 25mm = MET DST/Julian/allballs 字面量 + BC 日期解析 = ①真缺口；MET DST 已在 v9 结清）：本刀攻余下三件。v9 当时把 allballs/Julian 亚秒/BC 判为①缺口，因值确错；本刀修值后这些①结清，残余 mismatch 改归③显示保真。
+- 实现（`crates/pks-common/src/entity/extended_types/value.rs` 4 处编辑 + `tests.rs` 3 新单测 + `rewrite_temporal_special.rs` 移除陈旧断言 `1999.008`）：
+  - `resolve_pg_timestamptz_literal_at`：allballs 强制 UTC 午夜（PG `2001-12-27 allballs`=UTC 00:00:00=Dec 26 16:00 PST），朴素 `2001-12-27 00:00:00` 仍走会话时区；
+  - `normalize_julian_timestamp`：亚秒 `.f` 进位保真（`naive.nanosecond()` 进位，避整数除吞 `.789`）+ 紧贴数字时区偏移 `J...T040506.789±HH`（`parse_tz_offset_appended`）；
+  - `parse_bc_date_to_iso`：`4714-11-24 BC`→`-4713-11-24`（PG 天文记年 `-(y-1)`），`date` 语境接入（`normalize_pg_timestamp_text` Julian 块之后）。
+- 单元验证：pks-common `extended_types::tests` 16 passed（含 3 新：julian_timestamp_subsecond_preserved / allballs_timestamptz_is_utc_midnight / bc_date_year_conversion）；rewriter `rewrite_temporal_special` 25 passed（含 `date_ambiguous_forms_left_alone` 移除 `1999.008` 陈旧断言——`%Y.%j` 有序日期合法解析非歧义）。
+- corpus 验证（ledger `target/slt-ledger-horology-r1`，tf/shared_catalog）：**L69(allballs)/L121/L126(Julian 亚秒) 值已正确**——got `Thu Dec 27 00:00:00 2001 UTC` / `Wed Dec 26 20:05:06.789 UTC` / `Thu Dec 27 12:05:06.789 UTC`，与 PG 期望 `(Dec 26 16:00 PST)/(Dec 26 12:05:06.789 PST)/(Dec 27 04:05:06.789 PST)` 为同一瞬间（时区折算一致，值对）。
+  - 残留 result_mismatch 全部归 **③ 显示保真**：timestamptz 渲染走 UTC（带 `UTC` 后缀 + weekday）而非会话 TZ（PST + 缩写），同一瞬间不同渲染 → mismatch。**非①功能缺口**，与 v9 已列③（小数秒尾零 L73-86/L275-320、`time with time zone` 偏移显示 L169-320）同族；
+  - L2137(`4714-11-24 BC`::date::timestamptz)：BC 解析①已对（Date32 `-2440610`=年-4713），下游 `date→timestamptz` arrow cast 超 i64 ns 域 = **③ arrow 范围限制**（PG 扩展历可表示 BC），登记挂账；
+  - L470-480(`Jan 1, 4713 BC` + 巨型 interval)：月名 BC 形态本刀不受理（chrono 262143 天上限溢出），属③渲染深坑，维持挂账。
+- 结论：horology ① 三件（allballs UTC / Julian 亚秒 / BC 解析）已结清；残余 mismatch 全为③显示/范围保真，按 plan70 三分类不修源码（用户已选攻①、③挂账）。arrays 139 函数族仍缓。
+- 提交纪律：plumbing 提交（私有 index + 精确 blob + 旧值守卫，PARENT=12717a1a3→NEW=9dfee2c10），3 文件均 LF 匹配父树（CR=0），避开全树 CRLF 翻转 10861 文件。
