@@ -193,3 +193,16 @@ boolean.slt 残留 3 错中 2 个 `stmt_err`（`WHERE booleq(bool 'false', f1)` 
   重生（语料重生铁律，当前禁），或单行 `statement ok`→`statement error` 语料修正
   （该 `.slt` 属全树 CRLF 翻转文件，本轮不碰以免引入行尾噪声）。boolean.slt 功能面
   已 100% PKS 正确。
+
+v5（2026-10-25 凌晨）：全量回归 + 第四刀 + 第五刀定性收档。
+①全量：pass 2492→2549（+57，PKS_TIMEZONE 收益远超三文件口径 +26）。
+②第四刀（`1ebb4c7b7`，③类）：实路径 COPY（变量链物化产物）无消费通道
+直落 DF planner 报 Column count——**pg-regress 数据装载链从收编第一天
+就是断的**（mini 三步复现锁定）；同 stdin 展开修（读文件→INSERT VALUES），
+mini 1/1 绿、aggregates +7、sum(b) 真值 431.77261 首次出现。
+③第五刀定性（未修，归档）：aggregates 剩 33 条 = **sum/avg(float4) 型别
+语义缺口**——PG sum(real)=real（f32 累加，float4out %g 6 位 → 431.773），
+我方 f64 累加 full repr（431.77260999999993）；关键洞察：**两口径 f32 化
+后同为 431.7726，渲染按 float4 %g 6 位即全对**——正解=执行器 agg_acc 按
+输入列型 f32 累加返回（AccState f32 累加器分派，动聚合核心，型别刀归
+下一批）；另 nan 族 10 条=stddev NaN（已记档）。
