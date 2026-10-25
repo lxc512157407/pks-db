@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use super::super::distance::DistanceMetric;
 
@@ -27,6 +27,11 @@ pub fn effective_ef_search(configured: usize) -> usize {
     let runtime = EF_SEARCH_RUNTIME.load(Ordering::Relaxed);
     if runtime > 0 { runtime } else { configured }
 }
+
+/// P0-2 解码缓存失效键计数器：每次邻居结构改动领一个新全局唯一 epoch，
+/// 作为线程本地解码缓存（`bitset.rs::DECODE_CACHE`）的失效键。见
+/// `HnswIndex::bump_neighbor_epoch` 与 `bitset.rs::DECODE_CACHE`。
+pub static NEIGHBOR_EPOCH_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// 外部向量 ID
 pub type VectorId = u64;
@@ -203,6 +208,9 @@ pub struct HnswIndex {
     /// 已删除节点的墓碑集合（惰性清理：remove 时不扫描 compressed_neighbor_cache，
     /// 而是在解压邻居列表时过滤；compress_all_neighbors 时统一清理）
     pub(crate) tombstoned_nodes: HashSet<NodeId>,
+    /// P0-2 解码缓存失效键：每次邻居结构改动（`bump_neighbor_epoch`）领全局唯一新值，
+    /// 线程本地解码缓存据此整体失效。详见 `bitset.rs::DECODE_CACHE`。
+    pub(crate) neighbor_epoch: u64,
 }
 
 impl HnswIndex {
@@ -221,7 +229,18 @@ impl HnswIndex {
             vector_loader: None,
             leann_evicted_count: 0,
             tombstoned_nodes: HashSet::new(),
+            neighbor_epoch: NEIGHBOR_EPOCH_COUNTER.fetch_add(1, Ordering::Relaxed),
         }
+    }
+
+    /// P0-2：邻居结构改动后使线程本地解码缓存失效。
+    ///
+    /// 采用全局唯一 epoch（每次改动领新值）作为 `bitset.rs::DECODE_CACHE` 的失效键。
+    /// 比 instance_id+gen 简洁且无 clone 毒化边角：clone 共享 epoch，但任一方改动即领新
+    /// 唯一 epoch，绝不与兄弟 clone 的（epoch,data）碰撞。
+    #[inline]
+    pub(crate) fn bump_neighbor_epoch(&mut self) {
+        self.neighbor_epoch = NEIGHBOR_EPOCH_COUNTER.fetch_add(1, Ordering::Relaxed);
     }
 
     /// 返回索引中向量数量

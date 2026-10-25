@@ -340,3 +340,38 @@ P0-3 = 盲区 A（邻居散存：`Vec<Vec<NodeId>>` 每节点每层的 `Vec` 头
 - 此 bench 的**比值**是有效信号；绝对值（23/25µs）因规模小不代表生产 N=20K。要拿生产级绝对值，须把同口径 micro-bench 扩到 N≥20K 跑（与 §9 recall bench 同口径），但那会把压缩路径的稀疏性/缓存效应放大，需另立 bench，非本次范围。
 - B1 的「HashMap→密集 Vec」绝对收益未被直接对拍旧二进制（代码已迁移，无旧路径可切），属**结构性确定**（数组下标 O(1) 无哈希/分摊无分配 vs HashMap 哈希+可能 rehash）；micro-bench 以「压缩≈未压缩」间接证实该结构收益已被兑现，而非凭空声称。
 - 行为等价闸门同步锁死：压缩臂 200 条查询 top-K 与未压缩臂**逐位一致**（diverged=0）。
+
+### 8.9 P0-2 实验记录（2026-10-25，实测持平 → 保留 + 运行时开关，默认关）
+
+**设想**：解码 read-through 缓存——同一（邻居已压缩的）节点在「跨查询」与「过滤搜索重跑 beam search」被反复解压，缓存解压产物避免重复解码算术，预期压缩生产路径小幅提速。
+
+**实现（已落地，隔离 target dir 编译 + 不变性测试均通过；gated by `PKS_HNSW_DECODE_CACHE`，默认关）**：
+- 线程本地 `DECODE_CACHE`（`RefCell<HashMap<(node_id,layer),Vec<u32>>>`），按 `neighbor_epoch` 失效；epoch 为全局唯一计数器，每次邻居结构改动领新值 → 跨索引/克隆天然隔离（任一方改动即领新唯一 epoch，绝无 clone 毒化）。
+- 命中走 memcpy 进复用 `scratch`（零分配），未命中解压后存 owned 副本；6 处邻居改动入口 `bump_neighbor_epoch`（`connect`/`remove`/`compress_all_neighbors`/`apply_neighbor_pruning`/`link_neighbors`/`embed`）。
+- 召回中性：`compressed_search_matches_uncompressed` 通过（diverged=0）。
+
+**实测（同 §8.8 口径 N=1500/DIM=32/K=10/200q，隔离 target 重跑）**：
+```
+P0-2 优化版: 未压缩 p50=24µs / 压缩 p50=26µs / 比值=1.083
+无 P0-2 基线: 比值=1.087   （§8.8 原测）
+```
+- 初版命中路径 `cache.map.get(&key).cloned()` **每次命中堆分配 Vec**（把 P0-1 刚消除的 per-node malloc 又引回）→ 比值 1.125（回归）。修掉该缺陷（命中零分配、仅 miss 分配）后回落至 1.083 ≈ 基线。
+
+**结论（诚实）**：P0-2 在 N=1500／低度节点下**持平**——缓存固定开销（TLS `with` + `RefCell` + `HashMap` 探测）≈ 它省下的解码算术。其真实收益仅存在于「重复解压」场景：过滤搜索 beam search 重跑、大规模高度数 hub 跨查询；本次 micro-bench（未过滤、单图、每节点每层每查询仅展开一次）测不到。鉴于**实测持平 + 引入线程本地缓存/epoch 失效的复杂度 + 立项 §8.5 已预判 P0 快赢被 P0-1 吃完**，P0-2 **不作为性能收益点**——但代码已保留并 gated by `PKS_HNSW_DECODE_CACHE`（默认关），待后续过滤/大规模 path 实证真赢再开。
+
+**最终处置（2026-10-25 收口，已 plumbing 提交）**：按「保留 + 运行时开关、默认关」落地。开关基础设施仿 `PKS_HNSW_PREFETCH`（`Once` + `AtomicBool`，`PKS_HNSW_DECODE_CACHE=1/on` 启用）。收口前在隔离 target dir（`pks-iso-target-p02`）重跑两态验证：
+
+```
+=== 不变性（cache OFF 默认）===  compressed_search_matches_uncompressed ... ok  (diverged=0)
+=== 不变性（cache ON）===        compressed_search_matches_uncompressed ... ok  (diverged=0)
+=== BENCH（cache OFF 默认）===   压缩/未压缩 p50 比值 = 1.042   （≈基线 → 开关脚手架零开销）
+=== BENCH（cache ON）===         压缩/未压缩 p50 比值 = 1.083   （持平 → 缓存中性，无回归）
+```
+
+- **默认 OFF = 1.042**：相对无 P0-2 基线（§8.8 1.087）无回归 → 开关脚手架在禁用态**零开销**，生产默认不受影响。
+- **显式 ON = 1.083**：相对 OFF 态持平 → 缓存在该 micro-bench 下中性（微增来自 TLS/RefCell/HashMap 探测固定开销），**确无真实收益、亦无回归**。
+- 召回中性双态锁死（diverged=0），`cargo check -p pks-vector --features vector-search --tests` 通过（仅既有 diskann/vamana/sq 模块 dead_code 警告，无 error）。
+
+**收口含义**：P0 快赢菜单（§8.3）已实质穷尽——P0-1（去 per-node malloc，✅）、P0-3（CSR+密集缓存，✅）、P0-4（ef 早停/自适应/预算，代码本就具备）、P0-2（持平，保留默认关）、P0-5（图质量 gptuner，半自动）。要把 ANN 遍历 p50 真正压到 <449µs（§8.2 目标），唯一剩余杠杆是 **L4 列式向量存储 SoA**（需先 profile 确认向量冷取主导 + 隔离 branch + 全回归），不再有「免费」遍历层优化可挖。
+
+**下一步**：P0 菜单已穷尽——P0-1/3 已交付、P0-4（ef 早停+自适应 ef+预算）本就在代码、P0-2 持平、P0-5（图质量/M/ef_construction/robust-prune）半自动（gptuner 已按数据量建议）。要追 <449µs 只剩 **L4 列式向量存储（SoA，高风险大杠杆）**：`HnswNode.vector` 抽连续 `Vec<f32>`、邻居向量顺序访问+批量预取，需先 profile 确认向量冷取（C）主导，且需隔离 branch + 全回归——这是立项 §8.5 唯一能 <449µs 的杠杆。

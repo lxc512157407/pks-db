@@ -94,6 +94,8 @@ impl HnswIndex {
 
     /// 从 min(level, max_level) 到第 0 层逐层建立邻居连接（搜索候选 + 启发式选邻 + 双向链接）
     fn connect_node_at_layers(&mut self, nid: NodeId, mut curr_ep: NodeId, level: usize) {
+        // P0-2：本方法改写邻居结构（set_layer_neighbors + link_neighbors），使解码缓存失效。
+        self.bump_neighbor_epoch();
         if self.nodes[nid as usize].is_none() {
             return;
         }
@@ -151,6 +153,8 @@ impl HnswIndex {
     /// 移除节点并清理所有邻居引用。如果删除的是入口点，
     /// 自动寻找新的入口点。
     pub fn remove(&mut self, id: VectorId) -> bool {
+        // P0-2：删除改写邻居结构（反向引用清理 + 墓碑 + 可能触发 compress），使解码缓存失效。
+        self.bump_neighbor_epoch();
         let nid = match self.id_map.remove(&id) {
             Some(n) => n,
             None => return false,
@@ -218,6 +222,8 @@ impl HnswIndex {
     /// 典型压缩比 5-7x（邻居 ID u32 → 平均 4-5 位）。
     /// 压缩完成后清空原始 neighbors 以释放内存，搜索路径从缓存解压。
     pub fn compress_all_neighbors(&mut self) -> usize {
+        // P0-2：重建压缩缓存 + 清空原始 neighbors，邻居结构整体改写，使解码缓存失效。
+        self.bump_neighbor_epoch();
         // B-ANN(P0-3): 密集 Vec 缓存（按 node_id 索引），去掉搜索热路径的 HashMap 哈希
         let mut cache: Vec<
             Option<super::super::id_compression::CompressedNeighborList>,

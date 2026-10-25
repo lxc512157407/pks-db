@@ -169,7 +169,9 @@ impl VectorWatermark {
     /// - 偶排列 = bit 0
     /// - 奇排列 = bit 1
     pub fn embed(&mut self, index: &mut HnswIndex, data: &[u8]) -> Result<usize, String> {
-        if data.is_empty() {
+        // P0-2：嵌入改写 index 邻居排列，使线程本地解码缓存失效。
+        index.bump_neighbor_epoch();
+if data.is_empty() {
             return Err("watermark data must not be empty".to_string());
         }
 

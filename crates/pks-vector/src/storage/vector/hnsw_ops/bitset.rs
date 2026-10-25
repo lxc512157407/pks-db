@@ -33,6 +33,27 @@ fn prefetch_enabled() -> bool {
     PREFETCH_ENABLED.load(Ordering::Relaxed)
 }
 
+// ────────────────── P0-2 解码缓存开关 ──────────────────
+//
+// 默认关：P0-2 解码 read-through 缓存在 N=1500/低度节点下实测持平（缓存固定开销 ≈ 省下
+// 的解码算术，见 plan §8.9），故默认不启用，避免给常规路径增加 TLS+RefCell+HashMap 开销。
+// 仅对「重复解压」场景（过滤搜索 beam search 重跑、大规模高度数 hub 跨查询）经
+// `PKS_HNSW_DECODE_CACHE=1` 显式开启。
+static DECODE_CACHE_ENABLED: AtomicBool = AtomicBool::new(false);
+static DECODE_CACHE_INIT: Once = Once::new();
+
+#[inline]
+fn decode_cache_enabled() -> bool {
+    DECODE_CACHE_INIT.call_once(|| {
+        if let Ok(v) = std::env::var("PKS_HNSW_DECODE_CACHE") {
+            if v == "1" || v.eq_ignore_ascii_case("on") {
+                DECODE_CACHE_ENABLED.store(true, Ordering::Relaxed);
+            }
+        }
+    });
+    DECODE_CACHE_ENABLED.load(Ordering::Relaxed)
+}
+
 /// 预取一个 f32 指针指向的缓存行（x86_64 默认开；其他架构降级为 no-op）。
 #[inline]
 fn prefetch_f32_ptr(p: *const f32) {
@@ -43,6 +64,32 @@ fn prefetch_f32_ptr(p: *const f32) {
     }
     #[cfg(not(target_arch = "x86_64"))]
     let _ = p;
+}
+
+// ────────────────── P0-2 解码 read-through 缓存 ──────────────────
+//
+// 归因：压缩稳态路径每访问一个压缩节点都要位解包+差分重建邻居列表（P0-1 已消除 per-node
+// malloc，但解码算术仍在）。同一 hub 节点在「跨查询」（热区千次查询）与「过滤搜索」（低选择性
+// 下 beam search 重跑多次）被反复解压。本缓存把解压结果按 (neighbor_epoch, node_id, layer)
+// 记忆，命中走 memcpy 进复用 scratch 取代解码算术，召回中性（缓存内容=原始解压产物）。
+//
+// 失效：以 `HnswIndex::neighbor_epoch` 为键——任一邻居结构改动调用 `bump_neighbor_epoch`
+// 领全局唯一新值，缓存 epoch 不符即整体清空。线程本地 → 无需 `&mut self`、无锁串行化；
+// 跨索引/克隆由 epoch 全局唯一性天然隔离（绝无 clone 毒化边角）。
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+thread_local! {
+    static DECODE_CACHE: RefCell<DecodeCache> = RefCell::new(DecodeCache {
+        epoch: 0,
+        map: HashMap::new(),
+    });
+}
+
+struct DecodeCache {
+    epoch: u64,
+    /// (node_id, layer) -> 解压后的邻居列表（与 `decompress_neighbors_into` 产物逐位一致）
+    map: HashMap<(u32, usize), Vec<u32>>,
 }
 
 // ────────────────── Bitset 替代 HashSet ──────────────────
@@ -211,7 +258,38 @@ impl HnswIndex {
             return None;
         }
         if node.neighbors_compressed {
-            self.decompress_neighbors_into(node_id, layer, deltas, scratch);
+            if decode_cache_enabled() {
+                // P0-2（运行时开关，默认关）：解码 read-through 缓存。命中走 memcpy 取代解码算术；
+                // 未命中解压后存 owned 副本。缓存内容 = `decompress_neighbors_into` 产物（含墓碑过滤
+                // 语义，与原热路径一致）→ 召回逐位中性。命中零分配（仅 miss 分配）。失效由
+                // `neighbor_epoch`（全局唯一，每次邻居改动领新值）经 `DECODE_CACHE.epoch` 整体清空。
+                let key = (node_id, layer);
+                let epoch = self.neighbor_epoch;
+                let hit: bool = DECODE_CACHE.with(|c| {
+                    let mut cache = c.borrow_mut();
+                    if cache.epoch != epoch {
+                        cache.epoch = epoch;
+                        cache.map.clear();
+                        false
+                    } else if let Some(cached) = cache.map.get(&key) {
+                        scratch.clear();
+                        scratch.extend_from_slice(cached);
+                        true
+                    } else {
+                        false
+                    }
+                });
+                if !hit {
+                    self.decompress_neighbors_into(node_id, layer, deltas, scratch);
+                    let owned: Vec<u32> = scratch.clone();
+                    DECODE_CACHE.with(|c| {
+                        let mut cache = c.borrow_mut();
+                        cache.map.insert(key, owned);
+                    });
+                }
+            } else {
+                self.decompress_neighbors_into(node_id, layer, deltas, scratch);
+            }
             Some(scratch.as_slice())
         } else {
             Some(node.layer_neighbors(layer))
@@ -251,6 +329,8 @@ impl HnswIndex {
         l: usize,
         max_conn: usize,
     ) {
+        // P0-2：本方法改写邻居结构（push/set_layer_neighbors），使线程本地解码缓存失效。
+        self.bump_neighbor_epoch();
         for &nb in neighbors {
             {
                 let nb_node = match self.nodes.get(nb as usize).and_then(|opt| opt.as_ref()) {

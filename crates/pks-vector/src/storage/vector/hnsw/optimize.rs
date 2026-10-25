@@ -148,6 +148,8 @@ impl HnswIndex {
 
     /// 将收集好的剪枝决策写回各节点的邻居列表（仅当该层仍超 M 时替换）
     fn apply_neighbor_pruning(&mut self, pruning: Vec<(usize, usize, Vec<NodeId>)>, m: usize) {
+        // P0-2：剪枝写回邻居结构，使解码缓存失效。
+        self.bump_neighbor_epoch();
         for (nid, layer_idx, new_neighbors) in pruning {
             // 与 optimize_revisiting_pg 主循环同口径：layer 0 用 m0 宽容量
             let layer_m = if layer_idx == 0 { self.config.m0.max(m) } else { m };
