@@ -717,3 +717,68 @@ time_travel 1）= **7 用例**；协议直连 `$ne` 面 select_route 10 +
 select_deep 8 + compound_filter_proptest 6 = **24 用例**。至此 Ne 修复的
 消费面（行级 eval ×3、PAX SIMD、协议直连、SQL translator、DSQP 驱动、
 场景双通道）全部有绿测覆盖。
+
+### S10 修复的第三次独立复跑 + 夜巡门禁口径缺陷（本窗口 2026-10-25 18:2x–18:4x 实跑）
+
+**动机**：上两节的坐实均在 2026-10-23。此后共享检出又前进 22 个提交
+（HEAD `6047050b2`，plan70/plan65 多刀 + BATCH-142 mywire），需确认
+**S10/BATCH-123 §一 修复在两天后的新树上无回归**。跑法同前（分目录小批、
+`CARGO_TARGET_DIR=E:\pks-s5-build`、`TEMP/TMP=E:\pks-s5-tmp`）；本轮无 cargo
+锁竞争（工友批次已退潮，空闲内存 29.9GB）。
+
+**本窗口实测（2026-10-25 树）**：
+
+| 项 | 结果 | 判定 |
+|---|---|---|
+| `pks-executor --lib compound` | **52/52** | ✅ 补上 §六 对账表末格（此前"在跑"） |
+| sweep differential（七族 912） | **896/912 = 98.25%**，16 mismatch 全在 `diff_decimal.slt` | ✅ 与 10-23 逐位一致 |
+| ├ 六族（bool/date/float/int/text/timestamp） | **782/782 = 100%**，exec_err 0 | ✅ 无回归 |
+| └ `diff_decimal.slt` | 114/130，16 红（L131–358 ne/not-in fail-open、L850–1009 not-between fail-closed、L1081–1128 or/is-not-null） | ⏳ BATCH-123 §二 挂账 |
+| sweep scenario（22） | **19/22**，3 红全在 `vector_hybrid.slt`（L110/L117/L123） | ✅ 与 S7 补遗登记自洽 |
+
+**结论**：S10/BATCH-123 §一 的 Ne 语义修复在 10-25 树上**零回归**；
+`diff_timestamp` 由 10-23 的 2 exec_err 转为 **0 红 0 err**（'2300'→'2199'
+域修正稳定生效）。两条独立路径（本窗口 02:33 首撞 + 10-23 第三窗口复跑 +
+本窗口 10-25 第三次）得到同一数字 ⇒ 定案。
+
+**⚠️ 本窗口新发现：夜巡 `slt_pks_native` 门禁口径缺陷（实名登记，未修）**
+
+`benches/tasks.json` 里两个 pks-native 任务的语料口径**不一致**，且宽的那个
+挂了硬门禁：
+
+| 任务 | `SLT_FILES` | 门禁 | 当前实测 |
+|---|---|---|---|
+| `slt_pks_native_diff` | 显式五族（int/text/date/bool/float，**已排除 decimal**） | MISMATCH=1 / RATE=100.0 | 660/660 ✅ |
+| `slt_pks_native` | **`@all`**（`collect_tests` 递归、无排除清单 ⇒ 含 `differential/` 七族 + `scenario/`） | MISMATCH=1 / RATE=100.0 | **19 红 ⇒ 必挂** |
+
+三条证据链：
+1. `collect_tests`（`tests/slt_corpus_runner.rs:7044`）纯递归 `read_dir`，
+   `.slt`/`.test` 全收，**无排除机制**——S10 收窄 `slt_pks_native_diff`
+   为五族时，`@all` 侧的 `diff_decimal.slt` 并未同步排除；
+2. 门禁语义 `SLT_GATE_MISMATCH=1` → `assert_eq!(g.queries_mismatch, 0)`
+   （`slt_corpus_runner.rs:7868`），**任何 1 条 mismatch 即 panic**，
+   叠加 `SLT_GATE_PASS_RATE=100.0`；
+3. 本窗口实测 `@all` 分母内的红：`diff_decimal` 16 + `vector_hybrid` 3 =
+   **19 条**（variant/dsqp/pax/integration/txn/probe/basis 实测全绿），
+   全量 pass_rate ≈ **98.39%** < 100.0。
+
+⇒ **`slt_pks_native` 夜巡每夜必红、必进 failures 台账**，把真实回归淹没在
+两条已知挂账里（decimals 的 BATCH-123 §二 属同事 bitcask 域，最近 40 提交
+无相关修复；vector_hybrid 3 红的修复仍在 `knn-fastpath-20261022` 分支未合
+master）。
+
+**修复选项（待定，本窗口未擅自改门禁）**：① `@all` 改显式目录列表并排除
+`diff_decimal.slt` / `scenario/vector_hybrid.slt`，恢复时机挂钩 BATCH-123
+§二 与 knn-fastpath 合入；② 给 runner 增加"已知挂账豁免清单"（file+line
+锚定，沿用 SQLite 语料 `corpus_error_verified` 同款机制，不进 mismatch
+计数但留台账）；③ 门禁降级为"红数不增长"（对比上一夜台账）。本窗口推荐
+②——①会让 `@all` 失去"新语料自动纳入"的价值，③丢失绝对基线。
+
+**⚠️ 当前阻断（诚实登记）**：共享检出此刻**编译断裂**——
+`crates/pks-datafusion/src/timestamptz_micros_cast.rs`（未跟踪新文件，
+另一窗口 18:33 活跃编辑中）已挂进 `lib.rs:92` 且**无 cfg 门**，5 个 error
+（`Transformed` / `LogicalPlan` unresolved import、`Expr::Cast` 元组变体误写
+为结构体变体）。受此影响，本窗口的**两项待办未跑成**：① 我的 S5 场景驱动
+四套在 10-25 树上的回归复跑；② `@all` 单次门禁的**决定性实测**（上表 19 红
+系分目录实测加总推定，非 `@all` 单跑）。按纪律不碰他人 WIP，待其恢复后补跑
+回填本节。
