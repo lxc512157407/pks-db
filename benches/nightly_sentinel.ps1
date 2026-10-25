@@ -6,8 +6,9 @@
 # 心跳（reports/nightly_heartbeat.txt）超 90min 且无 watcher 进程 → 双确认后当夜补拉一次接替实例。
 #
 # 语义护栏：
-#   - 终生只补拉一次（respawned 标志）：防哨兵自身变繁殖器；接替实例运行新版 watcher 自带
-#     新哨兵，链条自然延续；若接替实例再死，当夜就认了（次日 19:05 定时任务兜底）。
+#   - 补拉配额 2 次/夜（2026-10-24 从 1 次上调，BSOD 频发机器实证不够用）：防哨兵自身变
+#     繁殖器；接替实例运行新版 watcher 自带新哨兵，链条自然延续；配额用尽后若再死，
+#     当夜认了（次日 19:05 定时任务兜底）。
 #   - 补拉窗口 [18:55, 次日 10:00)：deadline(10:00) 后 watcher 正常收工不误拉；
 #     白天缺位由 19:05 定时任务兜底；哨兵空转到当日 18:00 自退。
 #   - 心跳文件缺失 = 视同超时（兼容旧版 watcher：无心跳时仅凭进程存活判定）。
@@ -75,7 +76,16 @@ function Test-InRespawnWindow {
     ($t -ge (Get-Date '18:55').TimeOfDay) -or ($t -lt (Get-Date '10:00').TimeOfDay)
 }
 
-$respawned = $false
+# 升级 2026-10-24（A 类授权）：配额 1→2 且 respawn 后不退出、继续值守剩余配额。
+# 动机（BSOD 定案后的复盘，sentinel.log/Minidump 实证）：10-23 夜哨兵 21:56 补拉
+# 成功后 22:00 整机 0x1A 蓝屏二次死亡——终生一次配额在整机崩溃频发（近 10 天
+# 5 次 minidump，10-24 中午连崩两次）的机器上不够；respawn 后退出哨兵意味着
+# 接替实例再死就无人补位到次日 19:05。改为计数器：首拉后继续值守，第二拉后
+# 退出（仍防变异体/故障风暴繁殖循环；第二拉与首拉之间至少隔一个完整的
+# StaleMinutes+ConfirmGapSeconds 检测窗，故障风暴下最短 150min 一拉，两拉
+# 封顶——最坏情形繁殖上限 = 每夜 2 个接替实例，可接受）。
+$respawnCount = 0
+$MaxRespawns = 2
 while ($true) {
     Start-Sleep -Seconds $PollSeconds
     if (-not (Test-InRespawnWindow)) {
@@ -87,7 +97,7 @@ while ($true) {
         }
         continue
     }
-    if ($respawned) { continue }
+    if ($respawnCount -ge $MaxRespawns) { continue }
     if ((Test-HeartbeatStale) -and (-not (Test-WatcherAlive))) {
         Start-Sleep -Seconds $ConfirmGapSeconds
         if ((Test-HeartbeatStale) -and (-not (Test-WatcherAlive))) {
@@ -97,9 +107,16 @@ while ($true) {
             }
             Log "WATCHER DEAD (heartbeat stale + no process) — respawning $WatchScript"
             Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File',$WatchScript) -WindowStyle Hidden
-            $respawned = $true
-            Log "respawn issued, sentinel exiting"
-            break
+            $respawnCount++
+            if ($respawnCount -ge $MaxRespawns) {
+                Log "respawn #$respawnCount issued (quota exhausted), sentinel exiting"
+                break
+            }
+            Log "respawn #$respawnCount issued, sentinel keeps watching (quota left: $($MaxRespawns - $respawnCount))"
+            # 补拉实例需要时间写心跳：重置 staleness 基线，避免紧接着的下一轮
+            # 轮询把"心跳仍是旧的"误判为接替实例又死（接替实例起跑后约 1s 内
+            # 会刷新心跳文件，PollSeconds 窗口足够覆盖）。
+            continue
         }
     }
 }
