@@ -419,20 +419,40 @@ btree_index 等。
   "corpus_root": "corpus/pks-native",
   "files_spec": "@all",
   "elapsed_secs": 12.3,
-  "pass_rate": 97.8,            // (queries_pass + queries_corpus_error) / queries × 100
+  "pass_rate": 97.8,            // (queries_pass + queries_corpus_error + queries_known_defect) / queries × 100
   "global": { /* FileStats，全 corpus 汇总 */ },
   "kind_counts": { "result_mismatch": 2, "ext_loops_expanded": 5 },
   "fingerprints": { "query_exec_error|Schema error...": 123 },  // 错误指纹→次数
   "files": [ /* FileStats 逐文件 */ ],
-  "entries": [ /* LedgerEntry 失败明细，result_mismatch/corpus_error_verified 排前 */ ]
+  "entries": [ /* LedgerEntry 失败明细，result_mismatch/known_defect_waiver/corpus_error_verified 排前 */ ]
 }
 ```
 
-`FileStats`：`file / bytes / stmts / stmts_ok / stmts_err / queries / queries_pass / queries_mismatch / queries_corpus_error / queries_exec_err / queries_skipped / queries_poisoned / poisoned_at / parse_error`。
+`FileStats`：`file / bytes / stmts / stmts_ok / stmts_err / queries / queries_pass / queries_mismatch / queries_corpus_error / queries_known_defect / queries_exec_err / queries_skipped / queries_poisoned / poisoned_at / parse_error`。
+
+> `queries_known_defect` 字段带 `#[serde(default)]`：RESUME 会反序列化上一轮 partial 台账，
+> 改动前生成的台账无此字段，缺它 serde 硬失败（不是降级），RESUME 整条崩。新增同类字段须同样处理。
 
 `LedgerEntry`：`file / line / kind / sql（截断160字）/ detail（截断200字）`。
 
-`kind` 词表（写语料时对照排查，`slt_corpus_runner.rs` 全量 grep 字符串字面量实证 2026-09-20）：`file_parse_error / file_too_large / skip_include / skip_ext_require / stmt_error / stmt_error_text_mismatch / expected_error_not_raised / stmt_count_mismatch / stmt_timeout / query_timeout / query_exec_error / query_got_statement / result_mismatch / corpus_error_verified / oom_guard_skip / oom_guard_halt / watchdog_halt / skip_planner_ddl / oom_test_skipped / ext_directive_dropped / ext_loops_expanded / ext_includes_resolved / ext_unknown_directive`。其中 `query_timeout` 与 `stmt_timeout` 同源双口径（60s 超时熔断，statement/query 两分支各自入账，防无限递归 CTE 毒语句）。
+`kind` 词表（写语料时对照排查，`slt_corpus_runner.rs` 全量 grep 字符串字面量实证 2026-09-20）：`file_parse_error / file_too_large / skip_include / skip_ext_require / stmt_error / stmt_error_text_mismatch / expected_error_not_raised / stmt_count_mismatch / stmt_timeout / query_timeout / query_exec_error / query_got_statement / result_mismatch / corpus_error_verified / known_defect_waiver / oom_guard_skip / oom_guard_halt / watchdog_halt / skip_planner_ddl / oom_test_skipped / ext_directive_dropped / ext_loops_expanded / ext_includes_resolved / ext_unknown_directive`。其中 `query_timeout` 与 `stmt_timeout` 同源双口径（60s 超时熔断，statement/query 两分支各自入账，防无限递归 CTE 毒语句）。
+
+**两个豁免 kind 语义相反、不可混用**（2026-10-25 新增 `known_defect_waiver`）：
+
+| kind | 根因归属 | 判定依据 | 门禁 | 台账证据 |
+|---|---|---|---|---|
+| `corpus_error_verified` | **语料错、引擎对** | pinned 期望经 SQLite 3.49.1 实跑复核与 SQLite 自身输出不符 | 不阻断，计入通过率分子 | `VERIFIED_CORPUS_ERRORS` 清单（file+line 锚定） |
+| `known_defect_waiver` | **引擎错、语料对** | 缺陷台账已定位到 file:line 级，且有人认领 | 不阻断，计入通过率分子 | `KNOWN_DEFECT_WAIVERS` 清单（file+line + 缺陷台账指针） |
+
+混用后果：把引擎缺陷塞进 `corpus_error_verified` 会让"待修缺陷"被误读成"语料问题"，
+缺陷台账指针丢失，修复后无人摘除条目 ⇒ 真回归静默变绿。
+
+`known_defect_waiver` 准入三条（缺一不可）：① 根因已定位到 file:line 级；② 有明确归属
+（同事域 / 分支待合 / 排期），非无人认领；③ 修复合入 master 后**必须**摘除条目。
+
+行号漂移处理：本清单锚定**本仓自有语料**（会随引擎演进重生成），与锚定只读外部语料的
+`VERIFIED_CORPUS_ERRORS` 不同。行号漂移时命中数下降、退化成 mismatch 令门禁变红——这是
+**期望行为**，逼迫重新确认缺陷是否仍存在，而非静默豁免。漂移后须同步更新行号并复核台账指针。
 
 注意：`ext_loops_expanded` 是**源级循环构造数**（嵌套内层不随外层展开重复计），不是展开后记录数。
 

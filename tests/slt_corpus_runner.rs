@@ -17,6 +17,10 @@
 //! - `result_mismatch`    执行成功但与 pinned 期望结果不符（**正确性信号，最高优先排查**）
 //! - `corpus_error_verified`  mismatch 中经 SQLite 实跑复核确认 pinned 期望本身有误的
 //!   （语料生成器错误，见 `VERIFIED_CORPUS_ERRORS` 清单）——单列留证据，不阻断门禁，计入通过率
+//! - `known_defect_waiver`    mismatch 中**引擎侧已知缺陷**、已挂账待修的（根因在引擎不在
+//!   语料，见 `KNOWN_DEFECT_WAIVERS` 清单）——单列留证据（含缺陷台账指针），不阻断门禁，
+//!   计入通过率。与 `corpus_error_verified` 语义**相反**：后者是"语料错引擎对"，本类是
+//!   "引擎错已挂账"。两者都豁免门禁，但分类不可混——混了会让"待修缺陷"被误读成"语料问题"。
 //! - `skip_ext_require`   扩展指令预处理层（slt_ext）文件级跳过：require 依赖不满足
 //!   （DuckDB SkipTest 同款语义，见 tests/slt_ext/mod.rs）
 //! - `ext_*`              扩展指令预处理统计（directive_dropped/loops_expanded/
@@ -1433,6 +1437,13 @@ struct FileStats {
     queries_mismatch: u64,
     /// 经 SQLite 实跑复核确认的语料错误（pinned 期望有误），不阻断门禁
     queries_corpus_error: u64,
+    /// 引擎侧已知缺陷、已挂账待修（根因在引擎），不阻断门禁。
+    ///
+    /// `#[serde(default)]` 是 RESUME 向前兼容的必需项：`ResumeLedger` 会反序列化
+    /// 上一轮的 partial 台账，而改动前生成的台账没有本字段——缺它 serde 会直接
+    /// 反序列化失败，令 RESUME 路径整条崩掉（不是降级，是硬失败）。
+    #[serde(default)]
+    queries_known_defect: u64,
     queries_exec_err: u64,
     queries_skipped: u64,
     queries_poisoned: u64,
@@ -3484,15 +3495,25 @@ async fn run_file(
                                                 .join(" | "),
                                             preview_cap,
                                         );
-                                        // 认可清单分流：SQLite 实跑复核确认 pinned 期望
-                                        // 本身有误（语料生成器错误）→ 单列类别留证据，
-                                        // 不进 result_mismatch / 不阻断门禁（见清单注释）。
+                                        // 豁免清单分流（两类，语义相反，不可混用）：
+                                        // ① corpus_error_verified —— SQLite 实跑复核确认
+                                        //    pinned 期望本身有误（语料错、引擎对）；
+                                        // ② known_defect_waiver  —— 引擎侧已知缺陷已挂账
+                                        //    待修（引擎错、语料对），带缺陷台账指针。
+                                        // 两者都单列类别留证据、不进 result_mismatch /
+                                        // 不阻断门禁（见各自清单注释）。
                                         let (kind, detail) =
                                             if let Some(evidence) = verified_corpus_error(rel, loc.line()) {
                                                 stats.queries_corpus_error += 1;
                                                 (
                                                     "corpus_error_verified",
                                                     format!("{diff}; 认可: pinned 期望经 SQLite 实跑复核有误（{evidence}）; got {} rows: {got_preview}", rows.len()),
+                                                )
+                                            } else if let Some(evidence) = known_defect_waiver(rel, loc.line()) {
+                                                stats.queries_known_defect += 1;
+                                                (
+                                                    "known_defect_waiver",
+                                                    format!("{diff}; 豁免: 引擎侧已知缺陷已挂账待修（{evidence}）; got {} rows: {got_preview}", rows.len()),
                                                 )
                                             } else {
                                                 stats.queries_mismatch += 1;
@@ -7040,6 +7061,62 @@ fn verified_corpus_error(file: &str, line: u32) -> Option<&'static str> {
         .map(|(_, _, ev)| *ev)
 }
 
+/// 引擎侧已知缺陷豁免清单（known defect waiver list）。
+///
+/// 与 `VERIFIED_CORPUS_ERRORS` **语义相反、互为镜像**：
+/// - `VERIFIED_CORPUS_ERRORS` = pinned 期望有误，**引擎对、语料错**（经 SQLite 复核）；
+/// - 本清单 = 引擎实现有缺陷，**引擎错、语料对**（经缺陷台账定位，待修）。
+///
+/// 豁免语义：单列 `known_defect_waiver` 类别（不进 `result_mismatch`、不阻断
+/// `SLT_GATE_MISMATCH` 门禁），但台账留明细 + 缺陷台账指针，可审计可复验。
+/// 计入通过率分子（与语料错误同口径）——否则已知挂账会把 pass_rate 压到 100% 以下，
+/// 令 `SLT_GATE_PASS_RATE` 夜夜阻断，真实回归被已知噪声淹没。
+///
+/// **纪律**：本清单是"已确诊并挂账"的入口，不是垃圾桶。每条必须带 (file, line)
+/// 精确锚定 + 缺陷台账指针（BATCH-xxx / 分支名），且满足：
+/// 1. 根因已在缺陷台账中定位到 file:line 级；
+/// 2. 有明确归属（同事域 / 分支待合 / 排期），不是无人认领；
+/// 3. 修复合入 master 后**必须**把对应条目从本清单摘除——残留会让真回归静默变绿。
+///
+/// 行号稳定性：与语料错误清单不同，本清单锚定的语料是**本仓自有语料**（会随引擎
+/// 演进而重生成）。行号漂移时命中数会下降（退化成 mismatch，门禁变红），这是**期望
+/// 行为**——逼迫重新确认该缺陷是否仍存在，而非静默豁免。漂移后须同步更新本清单行号
+/// 并复核缺陷台账指针仍然有效。
+const KNOWN_DEFECT_WAIVERS: &[(&str, u32, &str)] = &[
+    // ---- bitcask DECIMAL 列布局错位（BATCH-123 §二 挂账，同事 bitcask 域）----
+    // 根因：DECIMAL 写侧按值类型编码、读侧按 schema 解码，布局错位。
+    // 三种外显形态：① 谓词 fail-open（返回全表）② 谓词 fail-closed（恒 0 行）
+    // ③ 值渲染为空串。
+    ("differential/diff_decimal.slt", 131, "① fail-open: `<>` 谓词被静默丢弃 got 7 行（含 NULL 与等值行），expected 5 行 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 152, "① fail-open + ③ 值渲染空: got 7 行且值全空串，expected 6 值 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 175, "① fail-open: got 7 行，expected 6 行 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 198, "① fail-open + ③ 值渲染空: got 7 行且值全空串，expected 6 值 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 221, "① fail-open: got 7 行，expected 6 行 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 244, "① fail-open + ③ 值渲染空: got 7 行且值全空串，expected 6 值 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 267, "③ 值渲染空: got [1] 第二列空，expected [1 0.25] | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 337, "① fail-open: `NOT IN` 谓词被静默丢弃 got 7 行，expected 5 行 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 358, "① fail-open + ③ 值渲染空: got 7 行且值全空串，expected 4 值 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 850, "② fail-closed: `NOT BETWEEN` 恒 0 行，expected 3 值 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 903, "② fail-closed: `NOT BETWEEN` 恒 0 行，expected 4 值 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 956, "② fail-closed: `NOT BETWEEN` 恒 0 行，expected 4 值 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 1009, "② fail-closed: `NOT BETWEEN` 恒 0 行，expected 4 值 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 1081, "② fail-closed: 多分支 `OR` 恒 0 行，expected 3 值 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 1098, "② fail-closed: 多分支 `OR` 恒 0 行，expected 3 值 | BATCH-123 §二"),
+    ("differential/diff_decimal.slt", 1128, "③ 值渲染空: `IS NOT NULL` 投影行 expected [0.25] got [] | BATCH-123 §二"),
+    // ---- 向量混合场景三缺陷（BATCH-117 登记；修复在 knn-fastpath-20261022 分支，未合 master）----
+    ("scenario/vector_hybrid.slt", 110, "向量+SQL 混合聚合污染: expected 2 值 got 9 值（3 行），聚合分组被向量谓词打散 | BATCH-117 / knn-fastpath-20261022"),
+    ("scenario/vector_hybrid.slt", 117, "距离谓词误命中 NULL 行: expected 3 got 4，NULL 向量行被计入距离谓词结果 | BATCH-117 / knn-fastpath-20261022"),
+    ("scenario/vector_hybrid.slt", 123, "NULL 向量距离算出 0.0: expected NULL got 0.0（应 propagate NULL 而非落 0） | BATCH-117 / knn-fastpath-20261022"),
+];
+
+/// 查 (file, line) 是否在已知缺陷豁免清单，命中返回证据摘要。
+fn known_defect_waiver(file: &str, line: u32) -> Option<&'static str> {
+    KNOWN_DEFECT_WAIVERS
+        .iter()
+        .find(|(f, l, _)| *l == line && file.ends_with(f))
+        .map(|(_, _, ev)| *ev)
+}
+
 /// 递归收集目录下全部 .test 文件。
 fn collect_tests(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -7219,6 +7296,7 @@ fn fold_global(files: &[FileStats]) -> FileStats {
         acc.queries_pass += s.queries_pass;
         acc.queries_mismatch += s.queries_mismatch;
         acc.queries_corpus_error += s.queries_corpus_error;
+        acc.queries_known_defect += s.queries_known_defect;
         acc.queries_exec_err += s.queries_exec_err;
         acc.queries_skipped += s.queries_skipped;
         acc.queries_poisoned += s.queries_poisoned;
@@ -7226,11 +7304,17 @@ fn fold_global(files: &[FileStats]) -> FileStats {
     })
 }
 
-/// 认可语料错误也算"通过"（与收尾汇总同口径）：经 SQLite 实跑复核确认
-/// pinned 期望本身有误的条目，根因在语料不在引擎。
+/// 两类豁免都算"通过"（与收尾汇总同口径）：
+/// - 语料错误：经 SQLite 实跑复核确认 pinned 期望本身有误，根因在语料不在引擎；
+/// - 已知缺陷：引擎侧缺陷已挂账待修，根因已知且有人认领（见 `KNOWN_DEFECT_WAIVERS`）。
+///
+/// 二者若不进分子，已知挂账会把 pass_rate 压到 100% 以下，令 `SLT_GATE_PASS_RATE`
+/// 夜夜阻断，真实回归被已知噪声淹没——那才是门禁失去意义。
 fn pass_rate_of(g: &FileStats) -> f64 {
     if g.queries > 0 {
-        (g.queries_pass + g.queries_corpus_error) as f64 / g.queries as f64 * 100.0
+        (g.queries_pass + g.queries_corpus_error + g.queries_known_defect) as f64
+            / g.queries as f64
+            * 100.0
     } else {
         0.0
     }
@@ -7294,11 +7378,12 @@ impl LedgerJson<'_> {
         let g = self.global;
         md.push_str("## 总览\n\n");
         md.push_str(&format!(
-            "| 口径 | 数值 |\n|---|---|\n| queries 总数 | {} |\n| pass | {} |\n| **result_mismatch** | {} |\n| 语料错误（已认可） | {} |\n| query_exec_error | {} |\n| 条件跳过 | {} |\n| 毒化跳过 | {} |\n| statements 总数 | {} |\n| stmt ok / err | {} / {} |\n| **查询通过率（(pass+认可)/总）** | {:.1}% |\n\n",
+            "| 口径 | 数值 |\n|---|---|\n| queries 总数 | {} |\n| pass | {} |\n| **result_mismatch** | {} |\n| 语料错误（已认可） | {} |\n| 已知缺陷（已挂账豁免） | {} |\n| query_exec_error | {} |\n| 条件跳过 | {} |\n| 毒化跳过 | {} |\n| statements 总数 | {} |\n| stmt ok / err | {} / {} |\n| **查询通过率（(pass+豁免)/总）** | {:.1}% |\n\n",
             g.queries,
             g.queries_pass,
             g.queries_mismatch,
             g.queries_corpus_error,
+            g.queries_known_defect,
             g.queries_exec_err,
             g.queries_skipped,
             g.queries_poisoned,
@@ -7318,16 +7403,17 @@ impl LedgerJson<'_> {
             md.push('\n');
         }
         md.push_str(
-            "## 每文件结果\n\n| 文件 | q总 | pass | mismatch | 语料错误 | exec_err | 条件跳 | 毒化跳 | stmt err | 毒化于 |\n|---|---|---|---|---|---|---|---|---|---|---|\n",
+            "## 每文件结果\n\n| 文件 | q总 | pass | mismatch | 语料错误 | 已知缺陷 | exec_err | 条件跳 | 毒化跳 | stmt err | 毒化于 |\n|---|---|---|---|---|---|---|---|---|---|---|\n",
         );
         for f in self.files {
             md.push_str(&format!(
-                "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
+                "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |\n",
                 f.file,
                 f.queries,
                 f.queries_pass,
                 f.queries_mismatch,
                 f.queries_corpus_error,
+                f.queries_known_defect,
                 f.queries_exec_err,
                 f.queries_skipped,
                 f.queries_poisoned,
@@ -7337,9 +7423,17 @@ impl LedgerJson<'_> {
                     .unwrap_or_else(|| "-".into())
             ));
         }
-        md.push_str("\n## 明细（result_mismatch / corpus_error_verified 优先，全部类别见 JSON）\n\n");
+        md.push_str("\n## 明细（result_mismatch / known_defect_waiver / corpus_error_verified 优先，全部类别见 JSON）\n\n");
         let mut ordered: Vec<&LedgerEntry> = self.entries.iter().collect();
-        ordered.sort_by_key(|e| (e.kind != "result_mismatch" && e.kind != "corpus_error_verified", e.file.clone(), e.line));
+        ordered.sort_by_key(|e| {
+            (
+                e.kind != "result_mismatch"
+                    && e.kind != "known_defect_waiver"
+                    && e.kind != "corpus_error_verified",
+                e.file.clone(),
+                e.line,
+            )
+        });
         for e in ordered.iter().take(200) {
             md.push_str(&format!(
                 "- **{}** `{}:{}` SQL `{}` → {}\n",
@@ -7795,11 +7889,12 @@ async fn slt_corpus_sweep() {
         }
     );
     println!(
-        "[slt-corpus] queries: 总 {} | pass {} | mismatch {} | 语料错误 {} | exec_err {} | 条件跳过 {} | 毒化跳过 {}",
+        "[slt-corpus] queries: 总 {} | pass {} | mismatch {} | 语料错误 {} | 已知缺陷豁免 {} | exec_err {} | 条件跳过 {} | 毒化跳过 {}",
         g.queries,
         g.queries_pass,
         g.queries_mismatch,
         g.queries_corpus_error,
+        g.queries_known_defect,
         g.queries_exec_err,
         g.queries_skipped,
         g.queries_poisoned

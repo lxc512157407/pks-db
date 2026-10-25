@@ -782,3 +782,121 @@ master）。
 四套在 10-25 树上的回归复跑；② `@all` 单次门禁的**决定性实测**（上表 19 红
 系分目录实测加总推定，非 `@all` 单跑）。按纪律不碰他人 WIP，待其恢复后补跑
 回填本节。
+
+---
+
+### S11：门禁豁免机制落地 —— `known_defect_waiver`（2026-10-25，用户授权方案 ②）
+
+上节三个选项，用户授权 **② runner 侧豁免清单**。落地时做了一个**关键设计调整**：
+没有直接复用 `corpus_error_verified`，而是新增**语义相反的平行类别**。
+
+#### 为什么不复用 `corpus_error_verified`
+
+复用是最小改动，但会把两个相反的根因混为一类：
+
+| | `corpus_error_verified` | 本次 19 条红 |
+|---|---|---|
+| 根因 | **语料错、引擎对**（pinned 期望经 SQLite 3.49.1 实跑复核与 SQLite 自身输出不符） | **引擎错、语料对**（bitcask DECIMAL 布局错位 / 向量 NULL 距离） |
+| 台账证据 | SQLite 复核结论 | 缺陷台账指针（BATCH-xxx / 分支名） |
+
+混用的真实代价：引擎缺陷被记成"语料问题" ⇒ 缺陷台账指针丢失 ⇒ **修复合入后
+无人回来摘除条目** ⇒ 真回归被静默豁免成绿。这比夜巡红更危险，故单列一类。
+
+#### 落地内容（`tests/slt_corpus_runner.rs`）
+
+新增 `known_defect_waiver` 类别，与 `corpus_error_verified` **同为豁免**（不进
+`result_mismatch`、不阻断 `SLT_GATE_MISMATCH`、计入 pass_rate 分子），但分类独立。
+接线 8 处：头注释类别表 / `FileStats` 计数字段 / `KNOWN_DEFECT_WAIVERS` 常量表 /
+`known_defect_waiver()` 查询函数 / mismatch 分流三分支 / `fold_global` 累加 /
+`pass_rate_of` 分子 / 台账总览·每文件表·明细排序·控制台输出。
+
+**豁免条目 19 条**（file+line 精确锚定，全部带缺陷台账指针）：
+- `differential/diff_decimal.slt` **16 条** → BATCH-123 §二（同事 bitcask 域）。
+  三种外显形态：① 谓词 **fail-open**（`<>` / `NOT IN` 被静默丢弃，返回全 7 行、
+  含 NULL 与等值行）；② 谓词 **fail-closed**（`NOT BETWEEN` / 多分支 `OR` 恒 0 行）；
+  ③ DECIMAL **值渲染空串**（写侧按值类型编码 / 读侧按 schema 解码，布局错位）。
+- `scenario/vector_hybrid.slt` **3 条** → BATCH-117 / `knn-fastpath-20261022`
+  （修复在该分支未合 master）：聚合被向量谓词打散、距离谓词误命中 NULL 行、
+  NULL 向量距离算出 0.0（应 propagate NULL 而非落 0）。
+
+#### 落地中发现的三个坑（复用者必读）
+
+1. **RESUME 反序列化硬失败**：`ResumeLedger` 会反序列化上一轮 partial 台账的
+   `FileStats`，改动前生成的台账没有新字段。serde 缺字段是**硬失败不是降级**，
+   会让 RESUME 整条崩。新字段必须带 `#[serde(default)]`。
+2. **`FileStats` 字面量构造**：`run_file` 里有一处 `FileStats { file, bytes, ..Default::default() }`
+   字面量——所幸用了 `..Default::default()`，新增字段自动补 0，未编译失败。
+   若哪天改成全字段显式构造，新增字段会被漏掉。
+3. **行号漂移是设计的一部分**：`VERIFIED_CORPUS_ERRORS` 锚定只读外部语料（行号
+   天然稳定）；`KNOWN_DEFECT_WAIVERS` 锚定**本仓自有语料**（会随引擎演进重生成）。
+   漂移时命中数下降、退化成 mismatch 令门禁变红——**这是期望行为**，逼迫重新确认
+   缺陷是否仍存在，而非静默豁免。漂移后须同步更新行号并复核台账指针仍有效。
+
+#### 准入与退出纪律（写入 `KNOWN_DEFECT_WAIVERS` 注释）
+
+**准入三条（缺一不可）**：① 根因已定位到 file:line 级；② 有明确归属（同事域 /
+分支待合 / 排期），非无人认领；③ 缺陷台账指针可复验。
+**退出**：修复合入 master 后**必须**摘除对应条目——残留会让真回归静默变绿。
+
+**未做（需你定）**：`slt_pks_native_diff` 的 `SLT_FILES` 仍收窄五族（S10 时为绕开
+decimal 红而收窄）。豁免生效后七族可恢复，但那会让 diff 任务依赖豁免清单生效，
+行号漂移即红。当前 @all 侧靠豁免通过、diff 侧保持五族，功能上都不红；是否恢复
+七族待你确认。
+
+#### ⚠️ 验证期间发现：HEAD 存在多处"提交不完整"断裂（协作风险，非本改动引入）
+
+为在不碰他人 WIP 的前提下验证，本窗口用 `git worktree` 拉了一份干净 HEAD
+（`bd5f784e6`）副本。**该 HEAD 编译不过，且断裂不止一处**：
+
+| 断裂点 | 现象 | 性质 |
+|---|---|---|
+| `pks-vector` `hnsw/insert.rs:299` | 调用 `decompress_layer_into`，但该方法只存在于**主树未提交的** `ans.rs:51` | 调用点与方法定义未同批提交 |
+| `pks-sql-compat` `parser/mod.rs:10` | `mod rewrite_sequence_options;` 已提交，但**文件本身未提交**（主树有该未跟踪文件） | mod 声明与文件未同批提交 |
+| `pks-sql-compat` `range_constructors.rs:510/650` | `fn signature()` 缺 `&`（21:03 已自行修复） | 编辑中途态 |
+
+共同模式：**一个逻辑改动被拆成多次提交，中间态落到 master**。任一时刻 `git pull`
+的人拿到的都是编译不过的树；CI 若在此窗口触发也会红。
+
+**本窗口的处理**：未改动任何他人文件。验证改在**主树工作树**进行（它含全部未提交
+修复，是唯一自洽的树）；worktree 副本里只对 `pks-vector` 那一处做了等价临时修补
+（脚本在 `E:\pks-s5-build\patch_wt.py`，仅作用于一次性副本，不回流不提交），
+随后发现第二处断裂即放弃副本路线。
+
+**建议（待你决策）**：提交前跑一次 `cargo check --all-targets`（或至少
+`--workspace`）作为提交自检；多文件联改动用**单提交**承载，别把"加调用"和"加定义"
+拆成两笔。
+
+#### ⚠️ 附带发现：`variant/pairs_v2.slt` UPPER/LOWER 谓词回归 3 条（同事域，未定位到人）
+
+豁免落地后 `@all` 门禁的**剩余 3 红**不在挂账清单里，是新出现的真回归：
+
+```
+variant/pairs_v2.slt:236  SELECT code FROM hetero_t WHERE UPPER(tag) = 'X'    → got 0 行（expected 1）
+variant/pairs_v2.slt:270  SELECT id FROM users WHERE UPPER(name) = 'ALICE'    → got 0 行（expected 1）
+variant/pairs_v2.slt:276  SELECT id FROM users WHERE LOWER(name) = 'bob'      → got 0 行（expected 1）
+```
+
+**事实链（本窗口实跑，非推断）**：
+- 10-23 / 10-25 02:33 本窗口两次复跑 variant 目录均为 **173/173 = 100%**；
+- 10-25 21:33 复跑（`@all` 与 `variant` 单跑两种口径都验过）为 **170/173**，
+  3 红全在 UPPER/LOWER 谓词 ⇒ **回归落在 02:33 之后**；
+- 非本窗口改动引入：本次改动只改 mismatch 的**分类**，不触碰引擎执行路径；
+- 三处共同形态：谓词里对**列**套 UPPER/LOWER 后与字面量比较，结果恒 0 行
+  （疑似表达式谓词被静默丢弃 = fail-closed，与 BATCH-123 ② 同族外显）。
+
+**已排除**（各花一次 grep 实证，不重复排查）：
+- `b4a1a6bf8`（BATCH-142 §五 Utf8 列隐转）：`rewrite_string_numeric_coercion`
+  对 `UPPER(tag)='X'` 的左段判 `lhs_plain=true` → 走 `continue` **不改写**；
+- `333ce32a4 / 7698b2fb6`（SIMILAR TO router 修复）：未触及谓词翻译路径。
+
+**待办（本窗口不做，属同事域）**：定位 02:33 之后哪个提交动了标量函数谓词的
+下推/求路径。复现命令（约 1 分钟，需工作树可编译）：
+
+```powershell
+$env:SLT_CORPUS_DIR='corpus/pks-native'; $env:SLT_FILES='variant'
+$env:SLT_LEDGER_DIR='target/slt-ledger-variant-recheck'
+cargo test --test slt_corpus_runner --features sql-full -- --test-threads=1
+```
+
+注：夜巡 `slt_pks_native`（`@all` + `MISMATCH=1`）会因这 3 条**继续红**，
+豁免清单只吃掉了已挂账的 19 条。回归修复前，门禁不会全绿。
