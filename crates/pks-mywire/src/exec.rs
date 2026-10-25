@@ -167,7 +167,14 @@ pub(crate) async fn execute(
     // BATCH-140 缺口清偿：MySQL 方言文本改写（相邻字面量拼接/EXTRACT→函数/
     // DIV→TRUNCATE/比较链→CAST/LENGTH→octet_length）。pgwire/embedded 不经
     // 此处，双前端同 SQL 双语义由前端各自保证
-    let trimmed = &crate::dialect_rewrite::rewrite_mysql_dialect(trimmed);
+    let rewritten = crate::dialect_rewrite::rewrite_mysql_dialect(trimmed);
+    // BATCH-142 §四另批：Utf8 列隐转——String 列参与算术/比较时数值化
+    // （catalog 感知，BIT 桥同款语句级消歧：FROM 表的 FieldType::String 列）。
+    // 需要连接态 catalog，进不了全局链；无 catalog 命中即零动作透传。
+    let trimmed = &crate::dialect_rewrite::rewrite_string_column_coercion(
+        &rewritten,
+        &string_cols_for_sql(exec, &rewritten),
+    );
     // ── CREATE/DROP DATABASE（schema）：单库引擎语义。
     //    CREATE = 接受即 OK；DROP = 清空所有用户表（`__` 前缀系统表保留）——
     //    mysqlslap 迭代间只发 DROP/CREATE SCHEMA 清场、从不 DROP TABLE
@@ -183,6 +190,115 @@ pub(crate) async fn execute(
         return exec_txn_command(exec, trimmed).await;
     }
     route_sql(exec, trimmed, max_rows).await
+}
+
+/// 本语句 FROM 表的 String 列集（BATCH-142 §四另批列级隐转的 catalog 面）。
+/// 三步消歧镜像 pks-datafusion `rewrite_bit_arith_text`（ctor.rs）：
+/// ① 全库表 → (String 列集, 非 String 列集)；② 文本层提 FROM 表名（近似：
+/// 全部 FROM 后首词，反引号剥离，`dual` 剔除）；③ 引用表的 String 列并集
+/// − 非 String 列；无引用表/表不在 catalog → 回退全库消歧口径。
+/// 每列同时给 `col` 与 `表.col` 双形态（限定名改写用）。
+fn string_cols_for_sql(exec: &ConnExec, sql: &str) -> Vec<String> {
+    // ① 全库列型映射
+    let graph = exec.db().entity_graph();
+    let mut table_cols: std::collections::HashMap<String, (Vec<String>, Vec<String>)> =
+        std::collections::HashMap::new();
+    for e in graph.iter() {
+        let entry = table_cols
+            .entry(e.key().to_ascii_lowercase())
+            .or_insert_with(|| (Vec::new(), Vec::new()));
+        for f in e.value().fields.iter() {
+            if matches!(f.field_type, pks_engine::entity::FieldType::String) {
+                entry.0.push(f.name.clone());
+            } else {
+                entry.1.push(f.name.clone());
+            }
+        }
+    }
+    // ② 语句 FROM 表名提取
+    let mut tables: Vec<String> = Vec::new();
+    let bytes = sql.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
+    while i + 4 <= n {
+        if bytes[i..i + 4].eq_ignore_ascii_case(b"from ") {
+            let before_ok = i == 0
+                || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            if before_ok {
+                let mut j = i + 4;
+                while j < n && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                let s = j;
+                while j < n
+                    && (bytes[j].is_ascii_alphanumeric()
+                        || bytes[j] == b'_'
+                        || bytes[j] == b'`')
+                {
+                    j += 1;
+                }
+                if j > s {
+                    let t = sql[s..j].trim_matches('`').to_ascii_lowercase();
+                    if !t.is_empty() && t != "dual" {
+                        tables.push(t);
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    // ③ 语句级列集（双形态展开），回退全库口径
+    let expand = |cols: &[String], tables: &[String]| -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for c in cols {
+            out.push(c.clone());
+            for t in tables {
+                out.push(format!("{t}.{c}"));
+            }
+        }
+        out
+    };
+    if tables.is_empty() {
+        // 全库消歧：String 列并集 − 非 String 列（同名跨表冲突列剔除）
+        let mut all: Vec<String> = Vec::new();
+        let mut non_all: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for (b, nb) in table_cols.values() {
+            all.extend(b.iter().cloned());
+            non_all.extend(nb.iter().cloned());
+        }
+        all.retain(|c| !non_all.contains(c));
+        all.sort();
+        all.dedup();
+        expand(&all, &tables)
+    } else {
+        let mut str_all: Vec<String> = Vec::new();
+        let mut non_all: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut known = false;
+        for t in &tables {
+            if let Some((b, nb)) = table_cols.get(t) {
+                known = true;
+                str_all.extend(b.iter().cloned());
+                non_all.extend(nb.iter().cloned());
+            }
+        }
+        if !known {
+            let mut all: Vec<String> = Vec::new();
+            let mut non_all: std::collections::HashSet<String> = std::collections::HashSet::new();
+            for (b, nb) in table_cols.values() {
+                all.extend(b.iter().cloned());
+                non_all.extend(nb.iter().cloned());
+            }
+            all.retain(|c| !non_all.contains(c));
+            all.sort();
+            all.dedup();
+            expand(&all, &tables)
+        } else {
+            str_all.retain(|c| !non_all.contains(c));
+            str_all.sort();
+            str_all.dedup();
+            expand(&str_all, &tables)
+        }
+    }
 }
 
 /// SQL 分型（镜像 pgwire `classify_sql` + `route_and_execute`）。

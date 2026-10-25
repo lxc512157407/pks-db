@@ -10,11 +10,31 @@
 //!   `OCTET_LENGTH('中文')=6 / CHAR_LENGTH('中文')=2` 双对。PG 侧 length
 //!   保持字符语义不动——双前端同 SQL 双语义，恰是文本桥存在的理由）
 //!
-//! 待收录（BATCH-140 分类账）：DIV 运算符、比较链拆解、字符串隐转。
+//! 待收录（BATCH-140 分类账）：无（A 类五缺口 + 列级隐转另批已全清，
+//! 见 BATCH-142 §四）。
 //!
 //! 实现注意：透传一律按**字节区间**搬运（`&sql[range]`），禁止逐字节
 //! `push(c as char)`——UTF-8 多字节会被拆成 Latin-1 垃圾（首版实测
 //! '中文' → 'ä¸æ'，单测抓出）。
+
+/// 引号区整体跳过：i 处于开启引号（'/"三型），返回闭合引号后的下标。
+/// 反斜杠转义对 ' 与 " 生效，反引号标识符内反斜杠是字面量。
+fn skip_quoted(sql: &str, mut i: usize) -> usize {
+    let b = sql.as_bytes();
+    let q = b[i];
+    i += 1;
+    while i < b.len() {
+        if b[i] == b'\\' && q != b'`' {
+            i += 2;
+            continue;
+        }
+        if b[i] == q {
+            return i + 1;
+        }
+        i += 1;
+    }
+    i
+}
 
 /// 词法安全改写：字符串字面量与注释外的 `length` 函数名 → `octet_length`。
 ///
@@ -365,6 +385,11 @@ mod tests {
         );
         // 标识符含 div 不误伤
         assert_eq!(super::rewrite_div_operator("SELECT division"), "SELECT division");
+        // 小数左操作数（operand_left 点续吞修正：此前左操作数误取 5）
+        assert_eq!(
+            super::rewrite_div_operator("SELECT 10.5 DIV 2"),
+            "SELECT TRUNCATE(10.5 / 2, 0)"
+        );
     }
 
     #[test]
@@ -402,6 +427,120 @@ mod tests {
         );
     }
 
+    // ── BATCH-142 §四另批：Utf8 列隐转 ──
+    fn ct_name() -> Vec<String> {
+        vec!["name".to_string()]
+    }
+
+    #[test]
+    fn string_column_arith_coerced() {
+        // 三探针之 name+0（真 MySQL：行1 '75'→75，行2 'abc'→0）
+        assert_eq!(
+            super::rewrite_string_column_coercion("SELECT name+0 FROM ct", &ct_name()),
+            "SELECT COALESCE(TRY_CAST(name AS DOUBLE),0)+0 FROM ct"
+        );
+        // 右侧列：0+name
+        assert_eq!(
+            super::rewrite_string_column_coercion("SELECT 0+name FROM ct", &ct_name()),
+            "SELECT 0+COALESCE(TRY_CAST(name AS DOUBLE),0) FROM ct"
+        );
+        // 空白容忍 + >= 形态（包裹吞操作数尾空白，产物合法）
+        assert_eq!(
+            super::rewrite_string_column_coercion("SELECT name >= 70 FROM ct", &ct_name()),
+            "SELECT COALESCE(TRY_CAST(name AS DOUBLE),0)>= 70 FROM ct"
+        );
+        // 表.列 限定名
+        assert_eq!(
+            super::rewrite_string_column_coercion("SELECT t.name+0 FROM ct t", &["t.name".to_string()]),
+            "SELECT COALESCE(TRY_CAST(t.name AS DOUBLE),0)+0 FROM ct t"
+        );
+    }
+
+    #[test]
+    fn string_column_compare_lit_untouched() {
+        // 列 vs 串字面量：Utf8 字典序类型化比较（MySQL 同 DF），双规则都不动
+        assert_eq!(
+            super::rewrite_string_column_coercion("SELECT * FROM ct WHERE name='abc'", &ct_name()),
+            "SELECT * FROM ct WHERE name='abc'"
+        );
+        // 非列名（id 不在 str_cols）零动作
+        assert_eq!(
+            super::rewrite_string_column_coercion("SELECT id+0 FROM ct", &ct_name()),
+            "SELECT id+0 FROM ct"
+        );
+        // 双引号串窄门（MySQL 默认 sql_mode 双引号即串；首版漏判致列侧
+        // 误包 → DF "coalesce should have been simplified to case"——
+        // 对拍 stash 对照实锤，回归锚）
+        assert_eq!(
+            super::rewrite_string_column_coercion("SELECT id FROM ct WHERE name = \"abc\"", &ct_name()),
+            "SELECT id FROM ct WHERE name = \"abc\""
+        );
+        // 空列集零动作
+        assert_eq!(
+            super::rewrite_string_column_coercion("SELECT name+0 FROM ct", &[]),
+            "SELECT name+0 FROM ct"
+        );
+    }
+
+    #[test]
+    fn string_column_set_zone_untouched() {
+        // UPDATE SET 赋值区的 = 非比较：透传
+        assert_eq!(
+            super::rewrite_string_column_coercion(
+                "UPDATE ct SET name = 'x' WHERE id = 1",
+                &ct_name()
+            ),
+            "UPDATE ct SET name = 'x' WHERE id = 1"
+        );
+        // WHERE 区的列比较仍改写（SET 透传只限赋值区）
+        assert_eq!(
+            super::rewrite_string_column_coercion(
+                "UPDATE ct SET name = 'x' WHERE name = 75",
+                &ct_name()
+            ),
+            "UPDATE ct SET name = 'x' WHERE COALESCE(TRY_CAST(name AS DOUBLE),0)= 75"
+        );
+    }
+
+    #[test]
+    fn literal_rule_yields_to_typed_compare() {
+        // 窄门回归：非串标识符 op 串字面量的比较不再包字面量侧
+        // （WHERE name='abc' / d='2020-01-01' 的列值语义门）
+        assert_eq!(
+            super::rewrite_string_numeric_coercion("SELECT * FROM t WHERE name='abc'"),
+            "SELECT * FROM t WHERE name='abc'"
+        );
+        assert_eq!(
+            super::rewrite_string_numeric_coercion("SELECT * FROM t WHERE d='2020-01-01'"),
+            "SELECT * FROM t WHERE d='2020-01-01'"
+        );
+        // 原有语义保持：串字面量在算术上下文仍数值化；串=数值仍包
+        assert_eq!(
+            super::rewrite_string_numeric_coercion("SELECT '5'+'4'"),
+            "SELECT COALESCE(TRY_CAST('5' AS DOUBLE),0)+COALESCE(TRY_CAST('4' AS DOUBLE),0)"
+        );
+        assert_eq!(
+            super::rewrite_string_numeric_coercion("SELECT '5'=5"),
+            "SELECT COALESCE(TRY_CAST('5' AS DOUBLE),0)=5"
+        );
+        // 函数调用 op 串字面量（非标识符）不改——函数返回类型语境未定
+        assert_eq!(
+            super::rewrite_string_numeric_coercion("SELECT concat('a','b')='x'"),
+            "SELECT concat('a','b')='x'"
+        );
+    }
+
+    #[test]
+    fn column_coercion_multibyte_safe() {
+        // 串/注释透传区 UTF-8 字节区间搬运（BATCH-142 坑记档回归）
+        assert_eq!(
+            super::rewrite_string_column_coercion(
+                "SELECT name+0, '中文' FROM ct -- 注释 name+0",
+                &ct_name()
+            ),
+            "SELECT COALESCE(TRY_CAST(name AS DOUBLE),0)+0, '中文' FROM ct -- 注释 name+0"
+        );
+    }
 }
 
 
@@ -462,8 +601,20 @@ fn operand_left(sql: &str, pos: usize) -> Option<usize> {
         }
         c if c.is_ascii_alphanumeric() || c == b'_' => {
             let mut k = j;
-            while k > 0 && (b[k - 1].is_ascii_alphanumeric() || b[k - 1] == b'_') {
-                k -= 1;
+            loop {
+                while k > 0 && (b[k - 1].is_ascii_alphanumeric() || b[k - 1] == b'_') {
+                    k -= 1;
+                }
+                // 限定名/小数：`.` 前是词字符则吞点续吞（`t.col` 限定名、
+                // `1.5` 小数同为单操作数——此前 `10.5 DIV 2` 左操作数取错成 5）
+                if k > 1
+                    && b[k - 1] == b'.'
+                    && (b[k - 2].is_ascii_alphanumeric() || b[k - 2] == b'_')
+                {
+                    k -= 1;
+                } else {
+                    break;
+                }
             }
             Some(k)
         }
@@ -547,8 +698,13 @@ fn operand_right(sql: &str, pos: usize) -> Option<(usize, usize)> {
         while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
             j += 1;
         }
-        // 数字字面量 1.5 / 1e-3：吞 . e E 与符号
-        if j < b.len() && b[j] == b'.' && j + 1 < b.len() && b[j + 1].is_ascii_digit() {
+        // 限定名/数字字面量续吞：`t.col`（点前是词字符）、`1.5`/`1e-3`——
+        // 与 operand_left 的点规则对称，限定名是单操作数
+        while j + 1 < b.len()
+            && b[j] == b'.'
+            && (b[j - 1].is_ascii_alphanumeric() || b[j - 1] == b'_')
+            && (b[j + 1].is_ascii_alphanumeric() || b[j + 1] == b'_')
+        {
             j += 1;
             while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
                 j += 1;
@@ -560,7 +716,7 @@ fn operand_right(sql: &str, pos: usize) -> Option<(usize, usize)> {
             k += 1;
         }
         if k < b.len() && b[k] == b'(' {
-            let (s2, e2) = operand_right(sql, k)?;
+            let (_s2, e2) = operand_right(sql, k)?;
             return Some((start, e2.max(j)));
         }
         return Some((start, j));
@@ -572,7 +728,6 @@ fn operand_right(sql: &str, pos: usize) -> Option<(usize, usize)> {
 /// 实测 `-7/2 → -3` 对齐）。左优先级处理：`a DIV b DIV c` 从左到右逐层
 /// 括号化（TRUNCATE 嵌套即左结合语义）。
 pub(crate) fn rewrite_div_operator(sql: &str) -> String {
-    let b = sql.as_bytes();
     let is_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     let mut work = sql.to_string();
     // 循环扫描：找到首个词边界 DIV（非串非注释区）即改写，重建串后重来
@@ -641,7 +796,6 @@ pub(crate) fn rewrite_div_operator(sql: &str) -> String {
 /// 只处理**第二个**比较操作符：把其左侧"已完成的第一级比较"括号化。
 /// 串/注释透传；< > <= >= 同规则；<<>> 位移（DF 无）不在此层。
 pub(crate) fn rewrite_comparison_chain(sql: &str) -> String {
-    let b = sql.as_bytes();
     let is_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     let mut work = sql.to_string();
     loop {
@@ -869,27 +1023,35 @@ pub(crate) fn rewrite_string_numeric_coercion(sql: &str) -> String {
                     continue;
                 }
             }
-            // 任一侧串字面量 → 该侧包 CAST
-            let try_side = |start: usize, end: usize| -> Option<String> {
-                let seg = work[start..end].trim();
-                if seg.starts_with('\'') {
-                    Some(format!("COALESCE(TRY_CAST({} AS DOUBLE),0)", seg))
-                } else {
-                    None
-                }
-            };
-            let _ = try_side;
             // 两侧形态：串+串 的比较是字典序（MySQL 同），不动；
-            // 只有"串 vs 非串"或算术上下文中的串才数值化
-            let left_is_str = operand_left(&work, i)
-                .map(|l| work[l..i].trim().starts_with('\''))
-                .unwrap_or(false);
-            let right_is_str = operand_right(&work, i + olen)
-                .map(|(rs, re)| work[rs..re].trim().starts_with('\''))
-                .unwrap_or(false);
+            // 只有"串 vs 非串"或算术上下文中的串才数值化。
+            // 窄门（另批列级隐转配套）："非串标识符 op 串字面量"的比较
+            // 是列值语义门（`WHERE name='abc'` Utf8 列、`d='2020-01-01'`
+            // 日期列——真 MySQL 走类型化比较/日期解析，不走数值化），
+            // 本层不包字面量侧，交 catalog 感知的列级规则按列型裁决。
+            let left_seg = operand_left(&work, i).map(|l| work[l..i].trim().to_string());
+            let right_seg = operand_right(&work, i + olen)
+                .map(|(rs, re)| work[rs..re].trim().to_string());
+            let starts_str = |s: &Option<String>| {
+                s.as_deref().map(|t| t.starts_with('\'')).unwrap_or(false)
+            };
+            let left_is_str = starts_str(&left_seg);
+            let right_is_str = starts_str(&right_seg);
             if left_is_str && right_is_str && !is_arith {
                 i += olen;
                 continue;
+            }
+            if !left_is_str && right_is_str && !is_arith {
+                let lhs_plain = left_seg
+                    .as_deref()
+                    .map(|t| {
+                        t != "*" && t.rsplit('.').next().map(|w| !w.eq_ignore_ascii_case("*")).unwrap_or(true)
+                    })
+                    .unwrap_or(false);
+                if lhs_plain {
+                    i += olen;
+                    continue;
+                }
             }
             // 左侧
             if left_is_str {
@@ -903,6 +1065,194 @@ pub(crate) fn rewrite_string_numeric_coercion(sql: &str) -> String {
             // 右侧
             if right_is_str {
                 let (rs, re) = operand_right(&work, i + olen).unwrap();
+                let seg = work[rs..re].trim();
+                let newr = format!("COALESCE(TRY_CAST({} AS DOUBLE),0)", seg);
+                work = format!("{}{}{}", &work[..rs], newr, &work[re..]);
+                replaced = true;
+                break;
+            }
+            i += olen;
+        }
+        if !replaced {
+            return work;
+        }
+    }
+}
+
+// ── Utf8 列隐转（BATCH-142 §四"另批"——列级数值化）────────────────────
+// MySQL：字符串列参与算术/比较先数值化（前缀解析，非数值→0）——
+// `name+0` → 75/0、`WHERE name=75`、`name>70` 命中数值匹配行。
+// DF 报 `Cannot coerce Utf8 + Int64` 拒收。改写：算术(+ - * / %)与
+// 比较(= <> != < <= > >=)操作符邻接的 str_cols 列名包
+// `COALESCE(TRY_CAST(col AS DOUBLE),0)`（真 MySQL 8.0.46 WSL 实测基线：
+// name+0 → 75/0；name=75 → 命中 id=1；name>70 → 命中 id=1）。
+//
+// 形态匹配沿用 operand_left/operand_right 操作数边界（词/串/括号组/函数
+// 调用全形态），**非正则词边界**——`t.col` 限定名/函数调用紧邻
+// (`concat(a,b)+0`) 同得到包裹。窄门三处：
+// - `WHERE name='abc'` 列 vs 串字面量：真 MySQL 走 Utf8 字典序类型化
+//   比较，**不改**（上游字面量规则已让位，见其"窄门"注记）；
+// - UPDATE ... SET 列赋值区透传（`SET name='x'` 的 = 是赋值非比较）；
+// - 列对列（Utf8 vs Utf8）不动——DF 同型比较本就通。
+
+/// Utf8 列数值化改写（词法层，操作符驱动 + 列名集感知）。
+/// `str_cols`：本语句 FROM 表的 String 列集（exec 侧从 entity_graph catalog
+/// 收集，含 `表.列` 双形态展开；空集零动作）。
+pub(crate) fn rewrite_string_column_coercion(sql: &str, str_cols: &[String]) -> String {
+    if str_cols.is_empty() {
+        return sql.to_string();
+    }
+    // UPDATE 透传：SET 赋值区的 = 非比较。词法定位 " set " 词到句尾/ WHERE
+    // 前（MySQL UPDATE 单 SET 子句，近似足够）。
+    let b0 = sql.as_bytes();
+    let mut set_zone: Option<(usize, usize)> = None;
+    {
+        let lower = sql.to_ascii_lowercase();
+        let lb = lower.as_bytes();
+        let is_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+        let mut i = 0usize;
+        while lb[i..].starts_with(b"update ") == false {
+            i += 1;
+            if i >= lb.len() {
+                break;
+            }
+        }
+        if i + 7 <= lb.len() {
+            // UPDATE 后找独立词 set（跳过引号区），SET 区到 WHERE/末尾
+            let mut j = i + 7;
+            while j + 3 <= lb.len() {
+                if b0[j] == b'\'' || b0[j] == b'"' || b0[j] == b'`' {
+                    j = skip_quoted(sql, j);
+                    continue;
+                }
+                let word_start = j == 0 || !is_word(lb[j - 1]);
+                let word_end = j + 3 >= lb.len() || !is_word(lb[j + 3]);
+                if word_start && word_end && lb[j..j + 3] == *b"set" {
+                    break;
+                }
+                j += 1;
+            }
+            if j + 3 <= lb.len() {
+                let mut k = j + 3;
+                while k < lb.len() {
+                    if b0[k] == b'\'' || b0[k] == b'"' || b0[k] == b'`' {
+                        k = skip_quoted(sql, k);
+                        continue;
+                    }
+                    if lb[k..].starts_with(b" where ") {
+                        break;
+                    }
+                    k += 1;
+                }
+                set_zone = Some((j, k));
+            }
+        }
+    }
+    let in_set_zone = |pos: usize| -> bool {
+        set_zone.map(|(s, e)| pos >= s && pos < e).unwrap_or(false)
+    };
+
+    let mut work = sql.to_string();
+    loop {
+        let wb = work.as_bytes();
+        let mut i = 0usize;
+        let mut replaced = false;
+        while i < wb.len() {
+            let c = wb[i];
+            // 串/反引号/双引号区透传
+            if c == b'\'' || c == b'"' || c == b'`' {
+                i = skip_quoted(&work, i);
+                continue;
+            }
+            if c == b'-' && i + 1 < wb.len() && wb[i + 1] == b'-' {
+                while i < wb.len() && wb[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            // 算术/比较操作符（形态判定与字面量规则同款）
+            let olen: usize = match c {
+                b'+' | b'-' if i > 0 => 1,
+                b'*' | b'/' | b'%' => 1,
+                b'=' => 1,
+                b'<' => {
+                    if i + 1 < wb.len() && (wb[i + 1] == b'>' || wb[i + 1] == b'=') {
+                        2
+                    } else if i + 1 < wb.len() && wb[i + 1] == b'<' {
+                        i += 2;
+                        continue; // << 位移
+                    } else {
+                        1
+                    }
+                }
+                b'>' => {
+                    if i + 1 < wb.len() && (wb[i + 1] == b'=' || wb[i + 1] == b'>') {
+                        2
+                    } else {
+                        1
+                    }
+                }
+                b'!' if i + 1 < wb.len() && wb[i + 1] == b'=' => 2,
+                _ => {
+                    i += 1;
+                    continue;
+                }
+            };
+            // 一元 ± 判定（前一非空白是操作数结尾 → 二元）
+            if c == b'+' || c == b'-' {
+                let mut m = i;
+                while m > 0 && (wb[m - 1] as char).is_ascii_whitespace() {
+                    m -= 1;
+                }
+                let prev_is_operand = m > 0
+                    && (wb[m - 1].is_ascii_alphanumeric()
+                        || wb[m - 1] == b'_'
+                        || wb[m - 1] == b')'
+                        || wb[m - 1] == b'\''
+                        || wb[m - 1] == b'"'
+                        || wb[m - 1] == b'`');
+                if !prev_is_operand {
+                    i += olen;
+                    continue;
+                }
+            }
+            // SET 赋值区透传
+            if in_set_zone(i) {
+                i += olen;
+                continue;
+            }
+            // 两侧操作数是否 str_cols 列（裸名或 表.列）
+            let is_str_col = |seg: &str| -> bool {
+                let t = seg.trim();
+                str_cols.iter().any(|c| c.eq_ignore_ascii_case(t))
+            };
+            let l = operand_left(&work, i);
+            let r = operand_right(&work, i + olen);
+            let left_col = l.map(|s| is_str_col(&work[s..i]));
+            let right_col = r.map(|(rs, re)| is_str_col(&work[rs..re]));
+            // 列 vs 串字面量：Utf8 字典序类型化比较（MySQL 同 DF），不改。
+            // 串字面量含 ' 与 " 双形态（MySQL 默认 sql_mode 双引号即串；
+            // `name="abc"` 若误包列侧，DF 对 COALESCE+该操作数组合炸
+            // "coalesce should have been simplified to case"——对拍实锤）
+            let starts_lit = |t: &str| t.starts_with('\'') || t.starts_with('"');
+            let right_is_lit = r
+                .map(|(rs, re)| starts_lit(work[rs..re].trim()))
+                .unwrap_or(false);
+            let left_is_lit = l
+                .map(|s| starts_lit(work[s..i].trim()))
+                .unwrap_or(false);
+            // 左侧列
+            if left_col == Some(true) && !right_is_lit {
+                let l = l.unwrap();
+                let seg = work[l..i].trim();
+                let newl = format!("COALESCE(TRY_CAST({} AS DOUBLE),0)", seg);
+                work = format!("{}{}{}", &work[..l], newl, &work[i..]);
+                replaced = true;
+                break;
+            }
+            // 右侧列
+            if right_col == Some(true) && !left_is_lit {
+                let (rs, re) = r.unwrap();
                 let seg = work[rs..re].trim();
                 let newr = format!("COALESCE(TRY_CAST({} AS DOUBLE),0)", seg);
                 work = format!("{}{}{}", &work[..rs], newr, &work[re..]);

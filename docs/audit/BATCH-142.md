@@ -47,3 +47,32 @@
 - 比较链仅处理裸链 `a<b<c`（嵌套在括号组内的链随组改写，深嵌套形态
   未穷举）。
 - `10/4` 的 DECIMAL 口径、sql_mode 语义不在文本层。
+
+## 五、另批收讫：Utf8 列隐转（2026-10-25 同日补做）
+
+§四第 1 条"另批"当日清偿。新增 `rewrite_string_column_coercion(sql, str_cols)`
+（dialect_rewrite.rs）：算术/比较操作符邻接的 catalog String 列包
+`COALESCE(TRY_CAST(col AS DOUBLE),0)`；挂 `exec::execute()`（全局链之后，
+连接态 catalog 感知——镜像 BIT 桥 `rewrite_bit_arith_text` 三步消歧：
+FROM 表提取 → FieldType::String 列并集 − 非 String 列 → `col`/`表.col`
+双形态展开，无引用表回退全库口径）。
+
+- **对拍实锚（WSL 8.0.46 基线，全对齐）**：`name+0` → 75/0；
+  `WHERE name=75` → id=1；`name>70` → id=1；`name=75.0` → 1（DOUBLE 全比较）；
+  `name<>"75"`/`name="abc"` → 2（字典序）；`d="2020-01-01"` 日期列 → 1；
+  UPDATE SET 赋值区透传（WHERE 区仍改写）。
+- **配套修正三件**：
+  1. 字面量规则窄门：非串标识符 op 串字面量的比较不再包字面量侧
+     （`WHERE name='abc'` 是列值语义门，非数值化面）——修正 BATCH-142
+     主批把 `x='str'` 误包致 DF 拒收的潜在病灶；
+  2. `operand_left/operand_right` 限定名/小数吞点：`t.col` 此前被拆成
+     `t` 与 `col` 两个操作数、`10.5 DIV 2` 左操作数误取 `5`——补点续吞
+     （DIV/比较链/列隐转三规则共享此修正）；
+  3. 双引号串窄门：`name="abc"` 首版漏判 `"` 形态 → 列侧误包 → DF
+     "coalesce should have been simplified to case" 内部错误（stash 对照
+     实锤基线正常、本批引入，当即修复：串字面量判定含 `'` 与 `"` 双形态）。
+- **单测**：dialect 组 13/13（新增列隐转 5 测：算术/比较、窄门、SET 透传、
+  限定名、多字节回归）；mywire lib 65/65 全绿（含此前移交的
+  stmt_prepare_execute_select，本次实测已过——同事域已修，如实记录）。
+- 边界：列对列（Utf8 vs Utf8）不动（DF 同型比较本通）；UPDATE SET 双引号
+  形态报 non-constant 是 DSQP 域已知限制（单引号通），非本批。
