@@ -173,3 +173,23 @@ PG psql 会话级 `\pset null '(null)'`，把 5 条 NULL 结果渲成空串 vs �
   不变 → 零回归。改动文件 `tests/slt_corpus_runner.rs` 单文件，待 plumbing 提交
   （共享 checkout 纪律：私有 index + 精确 blob + 旧值守卫，避免夹带全树
   行尾翻转 10863 文件）。
+
+v7（2026-10-25 12:50）：plan70 ① boolean 函数缺口清偿——`booleq`/`boolne` 落地。
+boolean.slt 残留 3 错中 2 个 `stmt_err`（`WHERE booleq(bool 'false', f1)` L226 /
+`WHERE boolne(...)` L284）是 PG 内置布尔等值/不等值函数（本为支撑 `=`/`<>` 的
+底层函数）经 SQL 函数形式直接调用，PKS 此前未注册 → Invalid function。
+- 实现（`crates/pks-sql-compat`）：新增 `math_functions/boolean_functions.rs`
+  （`BoolCmpUdf` 薄 UDF，`Signature::exact([Boolean,Boolean])`，含 NULL 三值传播：
+  任一参 NULL→NULL）；`functions.rs` 加 `create_booleq_udf`/`create_boolne_udf`
+  薄包装；`pks-datafusion/src/context/external.rs` `ctx.register_udf` 注册。
+- 单测：`bool_cmp_tests` 4 passed（booleq/boolne 基础 + NULL 传播 + 标量×数组广播）。
+- corpus 验证（ledger `target/slt-ledger-bool-booleqfix`，tf/shared_catalog 口径）：
+  **queries 55 / pass 55 / mismatch 0 / exec_err 0**，PKS 正确行为 100% 通过；
+  原 2 `stmt_err` 全清零，零回归。
+- 残留 1 `stmt_error`（`bool 'XXX'` L251-253 INSERT）**定性为②语料转换 artifact**：
+  PG 同样报 `invalid input syntax for type boolean: "XXX"`（boolean.sql 该 INSERT
+  是 negative test，`-- should fail`），SLT 转换把"应失败"期望丢了、错标 `statement ok`；
+  PKS 报错文案与 PG 一致 → **PKS 正确，不修源码**。修复路径=上游 `.out` 源对齐后
+  重生（语料重生铁律，当前禁），或单行 `statement ok`→`statement error` 语料修正
+  （该 `.slt` 属全树 CRLF 翻转文件，本轮不碰以免引入行尾噪声）。boolean.slt 功能面
+  已 100% PKS 正确。

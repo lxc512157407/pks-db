@@ -378,6 +378,17 @@ pub fn create_mod_udf() -> Result<ScalarUDF, String> {
     Ok(crate::math_functions::mod_udf())
 }
 
+// plan70 ①：PG 内置布尔等值/不等值函数（boolean.slt 直接调用，支撑 `=`/`<>`）
+#[cfg(feature = "datafusion-integration")]
+pub fn create_booleq_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::booleq_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_boolne_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::boolne_udf())
+}
+
 #[cfg(feature = "datafusion-integration")]
 pub fn create_is_valid_enum_udf() -> Result<ScalarUDF, String> {
     Ok(array_enum_uuid_functions::is_valid_enum_udf())

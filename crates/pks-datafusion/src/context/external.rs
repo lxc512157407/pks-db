@@ -80,6 +80,8 @@ impl PksSessionContext {
         ctx.register_udf(create_locate_udf().expect("locate_udf"));
         // mod（MySQL 口径：mod(a, b)；BATCH-13 第一批）
         ctx.register_udf(create_mod_udf().expect("mod_udf"));
+        ctx.register_udf(create_booleq_udf().expect("booleq_udf"));
+        ctx.register_udf(create_boolne_udf().expect("boolne_udf"));
         // if（MySQL 口径：if(cond, then, else)；BATCH-13 第二批）
         ctx.register_udf(create_if_udf().expect("if_udf"));
         // truncate（MySQL 口径：truncate(x, d)；BATCH-13 第二批）
