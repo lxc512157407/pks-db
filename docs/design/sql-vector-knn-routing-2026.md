@@ -122,16 +122,16 @@ ORDER BY <vec_col> <op> <const|bind>   -- 唯一 ORDER BY，且为向量距离�
 > 附带修正：初稿称支持 `price > 100 AND price < 200` → `range(100,200)`。
 > 事实是 `match_binary_meta` **只有标量等值 + `{"$in":[...]}` 两种语义，根本无 range 能力**。
 
-## 4.2 建议方案：post-filter + 候选过采样（待评审）
+## 4.2 已实现（2026-10-22）：post-filter + 候选过采样
 
 要让带过滤的 KNN 吃到 ANN 且**保持语义精确**，正确做法是**后置精确过滤**而非塞进 metadata：
 
 1. 命中 KNN 形态后，向 `VectorSearch` 取 **过采样候选池** `top_k_ann = min(N, max(k * F, 底数))`
-   （F 建议 10~20；`N`=store 行数，全表小于候选池时等价全量）。
-2. `knn_fetch_rows` 回读候选行（含 WHERE 涉及的列 + 投影列）。
-3. **在回读结果上执行 SQL 谓词的精确求值**（须复用 DSQP `execute_select` 已有的谓词求值实现，
-   不另写第二套——复用铁律）。
-4. 按 ANN 距离序稳定保留前 k 条返回。
+   （`OVERSAMPLE=20`、`MIN_CANDIDATES=200`；`N`=store 行数，全表小于候选池时等价全量）。
+2. `knn_fetch_rows` 回读候选行（整行——WHERE 列与向量列常不在投影里）。
+3. 在候选行上执行 SQL 谓词的**精确求值**（实现见 §4.3）。
+4. 在候选行上 **Rust 侧重算精确距离**（与 SQL UDF 同一实现体）升序排序，
+   保留前 k 条返回。
 
 **诚实边界（必须对外声明）**：ANN 是近似召回，若候选池内满足谓词的行 < k，
 则返回少于 k 行，而 DataFusion 精确扫会返回满 k 行。
@@ -141,7 +141,117 @@ ORDER BY <vec_col> <op> <const|bind>   -- 唯一 ORDER BY，且为向量距离�
 
 取舍：
 - 好处：带过滤 KNN 从 O(N) 精确扫降到 ANN 对数级 + 候选线性过滤，是本 docs §0.1 唯一的真实收益点。
-- 代价：新增谓词求值接线 + 近似性语义引入 + 回填/编解码复杂度。**需评审后再实施。**
+- 代价：新增谓词求值接线 + 近似性语义引入。已由显式开关 `PKS_SQL_KNN_POSTFILTER=0|off`
+  （关 = 永远精确全扫）兜住，业务可显式在「性能」与「绝对召回」间取舍。
+
+### 4.3 Stage 2 的形态修正：候选直读，而非 SQL 二次查（2026-10-22 同日）
+
+首版实现的 Stage 2 是「把候选 id 拼成 `pk IN (...)`，交 DataFusion 二次执行」。
+**实测（代码核实）该形态拿不到第二阶段应有的收益**：
+
+- `pks_provider::supports_filters_pushdown` 的判定基元 `try_push_filter_with_scalar`
+  只识别六个二元算子（`Eq/NotEq/Lt/LtEq/Gt/GtEq`），**`IN` 列表不在其中**；
+- ⇒ 该谓词被标 `Unsupported` ⇒ 优化器不把谓词交给 scan，scan 也不据此做主键裁剪；
+- ⇒ Stage 2 实为 **O(N) 全表扫 + 逐行 FilterExec**。AND 短路虽然省掉了未命中行的距离
+  UDF，**但全表扫描与谓词求值仍是 O(N)** —— 候选池没有换来任何 I/O 收益。
+
+修正形态：候选 id 直接走 `knn_fetch_rows`（主键点查，候选数次），取出的行在 Rust 侧
+由 `router/knn_predicate.rs` 求值 WHERE。第二阶段从 O(N) 降到 **O(候选)**。
+
+谓词求值器的边界纪律（保守正确）：**只对自己完全有把握的形式**返回真假
+（`AND/OR/NOT`、括号、六个比较算子、列 vs 字面量；支持字面量在左的翻转、列名大小写不敏感、
+整数走 i128 精确比较）；函数表达式、列 vs 列、NULL 参与、跨型比较、`IN`、`LIKE`… 一律返回
+「不支持」⇒ **整句回落** DataFusion 精确路径。**绝不把不支持的形式按「未命中」吞掉**——
+那会表现为静默 0 行，是本仓历史上反复出现的失效形态。
+
+> 注意必须**取整行**再投影：`SELECT id FROM t WHERE cat = 3` 是最常见形状，若只读
+> 投影列，谓词就找不到 `cat` → 恒回落 → 优化形同虚设。投影在谓词求值之后做。
+
+顺序语义：输出序 = 候选行**精确距离升序**（Rust 侧重算，`cosine_distance_pure` /
+`l2_distance_pure`，与 SQL UDF 同一实现体），谓词过滤不改变相对序，等价于候选集内的
+`ORDER BY dist LIMIT k`。由 `knn_postfilter_three_paths_agree`（候选直读 / SQL 二次查 /
+全表精确扫三路径逐行对拍）与 `knn_postfilter_unsupported_predicate_falls_back` 双重守线。
+
+**为什么不采信 ANN 出口序（2026-10-23 实证修正）**：executor `execute_vector_search`
+末尾的「对外契约守卫」按 score **降序**排（`b.1.partial_cmp(&a.1)`，方向经独立小程序实证），
+而 score 语义随 TransQL 意图分类**动态漂移**——rerank 开（非 Exact 意图）时是
+`1/(1+dist)` 相似度，降序 = 最近在前 ✓；**rerank 关（Exact 意图）时退化为原始距离，
+降序 = 最远在前** ✗。分类器是在线学习 softmax + 历史策略融合，同特征集确定性、
+不同特征集可能翻转（F47-F50「score 语义定稿」遗留的非 rerank 分支不一致）。
+桥接若直接采信出口序，撞上 Exact 意图会把最远候选当 top-k **静默返回错误结果**。
+自算精确距离后，桥接正确性与 executor 的顺序契约/意图彻底解耦，顺带覆盖
+PDX/turbo_quant 近似距离路径（其分数是量化近似值，序不可信）。无 WHERE 的
+直查路径同样改造（`order_rows_by_exact_distance`）。
+
+开关：`PKS_SQL_KNN_POSTFILTER_ROWS=0|off|false` 可关闭候选直读、退回 SQL 二次查（对拍/排障用）。
+
+### 4.4 收益实测（DIM=64：2026-10-22 首轮 / DIM=128：2026-10-23 复跑，均带正确性闸门）
+
+DIM=64 首轮（N=20K / 300 查询，release）：
+
+| # | 路径 | avg | p50 | p95 |
+|---|---|---:|---:|---:|
+| A | 纯 ANN（无 WHERE） | 45.7µs | 40µs | 74µs |
+| B | WHERE + pf OFF（全表精确扫） | 41,886µs | 41,615µs | 44,917µs |
+| P4 | WHERE + pf ON **旧形态**（SQL 二次查） | 43,995µs | 43,147µs | 51,903µs |
+| B' | WHERE + pf ON **新形态**（候选直读） | 450.6µs | 354µs | 886µs |
+
+DIM=128 复跑（N=20K / **1000** 查询，与 PG 对拍同口径；**新增正确性闸门**：
+B' 与全表精确扫逐查询同果才计分，固定种子故断言稳定）：
+
+| # | 路径 | avg | p50 | p95 |
+|---|---|---:|---:|---:|
+| A | 纯 ANN（无 WHERE） | 90.0µs | 84µs | 162µs |
+| B | WHERE + pf OFF（全表精确扫） | 166,669µs | 149,156µs | 348,670µs |
+| P4 | WHERE + pf ON **旧形态**（SQL 二次查） | 120,642µs | 91,553µs | 224,388µs |
+| B' | WHERE + pf ON **新形态**（候选直读） | 490.2µs | 440µs | 746µs |
+
+- 本次改动净收益 **P4 → B'**：DIM=64 **121.9x** / DIM=128 **208.1x**；
+  端到端 **B → B'**：117.6x / 339.0x。
+- **P4 / B ≈ 1.0 ⇒ 旧形态相对全精确扫无实质收益**（全表扫主导），与 §4.3 的代码层推断一致。
+- 完整口径、坑位与「勿跨 DIM 口径比较」的警告见
+  [`docs/benchmarks/knn-postfilter-candidate-read-2026.md`](../benchmarks/knn-postfilter-candidate-read-2026.md)。
+
+### 4.5 EXPLAIN 标示 —— **已实现**（P3）
+
+> 实现见 `route.rs` 的 `knn_shape()` / `try_knn_explain()` / `render_knn_explain()`
+> 与 pgwire 面 `try_explain_knn` 钩子（`handlers_impl.rs` 的 `SqlCategory::Explain` 分支）。
+
+`EXPLAIN <KNN 查询>` 不再落 DataFusion 的全表精确扫计划（那会**说谎**——实际
+执行走 ANN 桥接），而是渲染 ANN 桥接计划文本（单列 `QUERY PLAN`）：
+
+```
+Vector KNN Plan (ANN bridge)
+  Scan: VectorSearch ANN on t.embedding (metric=cosine, operator=<=>, store_rows=250)
+  Stage 1 [ANN]: oversampled candidates ann_k = 200 = min(n=250, max(k*20, 200))
+  Stage 2 [exact]: fetch candidate rows by PK (direct row read, NOT a table scan)
+  Stage 3 [exact]: Rust-side predicate eval of WHERE (cat = 3) per candidate row
+  Stage 4 [order]: Rust-side exact distance recompute (cosine_distance_pure, same impl as SQL UDF) + sort + LIMIT 10
+  Approx boundary: candidates are ANN-produced; true top-k outside candidates => fewer than k rows
+```
+
+设计要点：
+
+1. **探测与执行共用同一判据**：`route_knn_stmt` 与 `try_knn_explain` 都调
+   `knn_shape()`（纯 AST + 实体目录探测）——EXPLAIN 展示的路径就是实际执行
+   的路径，不存在两套判据漂移。Stage 2/4 的文案随「谓词可否行级求值」
+   （`statically_supported`）与顺序语义（§4.3 鲁棒化后的精确重算）如实切换。
+2. **回落态如实呈现**：渲染时同样取 store 行数按 `ann_k = min(n, max(k*20,200))`
+   同式判定——小表（`ann_k >= n`，执行层实际回落 DF 精确扫）渲染的是
+   `Fallback: DataFusion full-table exact scan` 计划，**绝不展示一条不会
+   执行的路径**。
+3. **近似性边界强制声明**（§4.2 诚实边界的要求落地）：候选集由 ANN 产生，
+   真实 top-k 整体落在候选集外时结果少于 k 行——计划文本中恒列此项。
+4. **双面接线**：route() 主链 KNN 拦截前（SDK/HTTP 面）+ pgwire
+   `SqlCategory::Explain` 分支的 `try_explain_knn` 钩子（此前该分支纯
+   `plan_and_execute`，psql/JDBC 的 EXPLAIN 完全不过 router）。Binary 结果
+   编码按 `value_to_binary_has_face` 降级 Text（与 `plan_and_execute_fmt` 同口径）。
+5. 不拦截 `EXPLAIN ANALYZE`（真执行+实测统计，交 DataFusion 原路）；不拦截
+   非 KNN 查询。
+
+**验证**：`explain_knn_query_shows_ann_bridge_plan`（大表三阶段 / 无 WHERE 直查 /
+小表回落三形态断言）。⚠️坑：`record_batches_to_rows` 出行是 `{列名: 值}` **对象**
+不是裸字符串（`to_json.rs:137`），断言须 `out[0].get("QUERY PLAN").as_str()`。
 
 ## 5. 投影 / 结果编码
 
@@ -181,22 +291,47 @@ ORDER BY <vec_col> <op> <const|bind>   -- 唯一 ORDER BY，且为向量距离�
 
 **已交付（无需再做）**：P1 的识别+翻译主体、`<->`/`<=>` 度量绑定、裸列/*/列别名投影、
 LIMIT→top_k、主键回读投影、非 VECTOR 列与 store 度量不符时的诚实回落——均由
-`route_knn_stmt`（route.rs:4174，plan66 S5 / BATCH-116）实现并有 `knn_bridge_probe_tests.rs` 覆盖。
+`route_knn_stmt`（route.rs:4610，plan66 S5 / BATCH-116）实现并有 `knn_bridge_probe_tests.rs` 覆盖。
 
-剩余项按价值排序：
+剩余项已全部交付（`PKS_SQL_KNN_POSTFILTER_ROWS` 开关保留仅用于对拍/排障）：
 
-1. **（新 P1'）带 WHERE 的 KNN 吃 ANN：post-filter + 过采样**（见 §4.2）。
-   ⚠️ 必须先做架构评审：引入近似性语义 + 谓词求值接线。**不可走 §4.1 的 metadata filters。**
-2. **P2 Bind 参数**：扩展协议向量走占位符（`$1`/`?`），从 Bind payload 取向量字面量。
-   当前桥接只认 SQL 文本字面量，psql/JDBC 客户端直连会走不到 ANN 路（会落 DF 精确扫）。
-3. **P3 回落与 EXPLAIN**：不可映射谓词回落 DF（已实现）、EXPLAIN 展示"向量 KNN 扫描 +
-   过滤下推"、失败语义补全。
+1. **✅ P1' 带 WHERE 的 KNN 吃 ANN：post-filter + 过采样** —— 见 §4.2 / §4.3。
+   走 candidate oversample + **候选主键直读 + Rust 侧谓词求值**（`router/knn_predicate.rs`），
+   并诚实标注近似性边界；`ann_k >= n` 或 `ann_k <= k` 时主动放弃（不如直接精确扫）。
+2. **✅ P2 Bind 参数**：pgwire 扩展协议占位符 `$n` 已在 AST 层回填
+   （`substitute_placeholders_ast`，含 ORDER BY 分支），KNN 桥接因此拿到文本字面量。
+3. **✅ P3 回落与 EXPLAIN**：`try_knn_explain` 在 `route()` 中**先于** `route_knn_stmt`
+   生效（route.rs:1013），判据与 `knn_shape` 共用 ⇒ 计划所标示路径 = 实际执行路径；
+   Stage 2/4 文案随 `PKS_SQL_KNN_POSTFILTER_ROWS`、谓词可求值性与精确重算语义如实切换
+   （§4.5）。
+   `try_explain_knn(sql)` 是对外便利入口（供 pgwire/HTTP 面直接取计划批次）。
+
+> ⚠️ 旧文案称「EXPLAIN 显示全表扫而实际走 ANN 桥接」的不一致已不复存在；若再观察到
+> 计划与实际不符，属于**新的漂移**，应作为缺陷立案而非沿用本文档的旧结论。
 
 ## 10. 验证
 
-- 端到端：人用 `psql` / `psycopg2` 直连 PKS PG 端口，发
-  `SELECT id, emb <=> '[...]' AS d FROM t WHERE category=3 ORDER BY d LIMIT 10`，
-  断言返回 top-k 且满足 `category=3`，延迟与 DSQP 协议路同量级。
+- 单元：`knn_predicate_tests.rs` 覆盖等值/范围/AND/OR/NOT/括号/字面量在左/大小写回退/
+  i128 大整数精确比较，以及**认怂面**（列 vs 列、函数、NULL、缺列、跨型、`IN`、`LIKE`
+  、`IS NULL`、算数表达式 ⇒ 一律回落）。
+- 端到端一致性：`knn_postfilter_three_paths_agree` —— 候选直读 / SQL 二次查 / 全表精确扫
+  **三路径逐行同果**（投影与 `SELECT *` 双形态），`knn_postfilter_unsupported_predicate_falls_back`
+  保证不支持的形式照实出结果而非静默 0 行。
+- 顺序鲁棒性：`knn_no_where_bridge_returns_exact_nearest` —— 无 WHERE 直查对拍暴力精确
+  top-k（不采信 executor 出口序，见 §4.3 的顺序契约论证）。
+- EXPLAIN 标示：`explain_knn_query_shows_ann_bridge_plan`（大表三阶段 / 无 WHERE /
+  小表回落三形态断言）。
+- 测试卫生（2026-10-23）：本文件多个测试用 `unsafe set_var` 切 `PKS_SQL_KNN_*` 开关
+  对拍不同路径，而 `route.rs` 的 post-filter 执行与 EXPLAIN 渲染在查询时**实时读**这些开关
+  （`knn_postfilter_enabled` 等每次调用都 `std::env::var`）。并行 lib 测试共享进程 env，
+  并发测试设 `PKS_SQL_KNN_POSTFILTER=0` 会把 explain 测试的计划渲染进 Fallback 分支，使其
+  偶发「缺 Stage 1」断言失败（单跑全绿、全套偶红，有实证）。已在 `knn_bridge_probe_tests.rs`
+  加进程级 `ENV_LOCK` 互斥：所有执行 KNN 查询 / EXPLAIN 渲染的测试**全程持锁**，入口先
+  `knn_switches_reset` 把三个开关复位到默认态。副作用是本文件 KNN 测试互相串行——可接受
+  （单条 ≤ 500 行内存库，毫秒~秒级），且串行化同时消掉一类**假绿**：不持锁的测试可能在被
+  污染的开关态下跑，断言值虽对、覆盖的却已不是目标路径。
+- 性能：`bench_knn_postfilter_gain`（`#[ignore]`，N=20K / DIM=128 / Q=1000，与 PG 对拍同口径）
+  四组分位对照 + **正确性闸门**（B' 与全表精确扫逐查询同果才计分，固定种子故稳定）。
 - 回归：现有 pgwire SLT / 集成测试不退化；向量 SQL 不得污染非向量 SELECT 路径。
 - 与 `docs/benchmarks/pks-vs-pgvector-headtohead-2026.md` 的口径对齐，
   补"人用 SQL 直连"一组，证明原生融合在 SQL 面也成立。

@@ -140,8 +140,23 @@ impl DsqpExecutor {
         let data_has_index_fields = data_map
             .keys()
             .any(|k| k.starts_with("$vector") || k == "$text");
-        let needs_index_rebuild =
-            self.table_has_secondary_indexes(&req.table) || data_has_index_fields;
+        // A②（2026-10-24）：schema 声明的 VECTOR 列也是二级索引面。此前检测只认
+        // `$vector` 前缀字段与裸表名 store 键（`$vector` 形态），schema VECTOR 列
+        // （如 `embedding VECTOR(128)`）的 store 键是 `table::col`——检测面漏掉 ⇒
+        // UPDATE 后向量索引与元数据静默陈旧（remove 都不做）。补上后，
+        // rebuild_update_indexes 的 remove + merge_patch_row（完整新行）+ rebuild
+        // 链对 schema 向量列表同样生效：向量本体重建 + 镜像业务列元数据同步（A①）。
+        let table_has_schema_vector_columns = self
+            .get_entity(&req.table)
+            .map(|e| {
+                e.fields
+                    .iter()
+                    .any(|f| matches!(f.field_type, crate::entity::FieldType::Vector { .. }))
+            })
+            .unwrap_or(false);
+        let needs_index_rebuild = self.table_has_secondary_indexes(&req.table)
+            || data_has_index_fields
+            || table_has_schema_vector_columns;
 
         // 主键修改检查
         if let Some(resp) = Self::pk_modification_error(req, &pk_name, &data_map, &rows) {

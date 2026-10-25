@@ -21,8 +21,26 @@ impl DsqpExecutor {
         key: i64,
         data: &HashMap<String, Value>,
     ) -> PksResult<()> {
+        // A②（2026-10-24）：补 schema 声明的具名 VECTOR 列——与批量版
+        // `index_vectors_batch` 的判定同源。UPDATE 重建链
+        // （rebuild_update_indexes → rebuild_indexes → 本方法）此前只认
+        // `$vector` 前缀，schema VECTOR 列（如 `embedding VECTOR(128)`）的表
+        // UPDATE 后向量索引与元数据静默陈旧（检测面 `table_has_secondary_indexes`
+        // 只认裸表名 store 键，见 update_main.rs 的 needs_index_rebuild 补丁）。
+        let schema_vector_columns: Vec<String> = self
+            .get_entity(table)
+            .map(|e| {
+                e.fields
+                    .iter()
+                    .filter(|f| matches!(f.field_type, crate::entity::FieldType::Vector { .. }))
+                    .map(|f| f.name.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
         for field_name in data.keys() {
-            if field_name == "$vector" || field_name.starts_with("$vector_") {
+            let is_system = field_name == "$vector" || field_name.starts_with("$vector_");
+            let is_schema_column = schema_vector_columns.iter().any(|c| c == field_name);
+            if is_system || is_schema_column {
                 self.index_single_vector_field(table, key, data, field_name)?;
             }
         }
@@ -88,6 +106,7 @@ impl DsqpExecutor {
                 .unwrap_or(DistanceMetric::Cosine)
         };
         // 第一遍（无锁）：按字段分组提取 (key, vector, meta)——提取逻辑与逐条版同源
+        let mirror = Self::vector_meta_mirror_enabled();
         let mut groups: HashMap<String, Vec<(i64, Vec<f32>, Option<String>)>> = HashMap::new();
         for (key, data) in batch_refs {
             for field_name in data.keys() {
@@ -95,7 +114,7 @@ impl DsqpExecutor {
                 let is_schema_column = schema_vector_columns.iter().any(|c| c == field_name);
                 if is_system || is_schema_column {
                     if let Some((vector, meta)) =
-                        Self::extract_vector_with_meta(data, field_name)?
+                        Self::extract_vector_with_meta(data, field_name, mirror)?
                     {
                         groups
                             .entry(field_name.clone())
@@ -196,11 +215,36 @@ impl DsqpExecutor {
     ///
     /// 返回 `None` = 该行该字段无有效向量（字段缺失 / 非数组 / 空数组）——与逐条版
     /// 的静默跳过语义一致；数值解析失败 = `Err`（与逐条版一致）。
+    /// A①（2026-10-24）：业务列镜像进向量 meta 的总开关，默认**关**。
+    ///
+    /// `PKS_VECTOR_META_MIRROR=1|on|true` 开启后，INSERT / UPDATE 索引重建时把行的
+    /// 非向量**标量**业务列（String/Number/Bool）一并写进向量 meta（二进制 KV），
+    /// 供图遍历候选产生的内存过滤（A③ `knn_graph_filtered_search_meta`）免逐节点
+    /// `storage.get`。镜像规则见 `extract_vector_with_meta`。关闭 = 零行为变化。
+    pub fn vector_meta_mirror_enabled() -> bool {
+        std::env::var("PKS_VECTOR_META_MIRROR")
+            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true"))
+            .unwrap_or(false)
+    }
+
     /// 元数据 = `$vector_meta` 基底 + `_pks_owner` 归属章合并（plan24 P1-B，
     /// 行侧归属章由 stamp_insert_row 先行盖好，此处透传）。
+    ///
+    /// A①（2026-10-24）：`mirror = true` 时额外把行的非向量**标量**业务列镜像进
+    /// meta 对象，规则：
+    /// - 排除 `$` 前缀系统列、`_pks_` 前缀内部列、本向量列自身；
+    /// - 仅镜像标量（String/Number/Bool）——向量列的值是数组（pgvector 文本
+    ///   字面量 `[1,2,3]` 或 JSON 数组），天然被排除；JSON 数组/对象业务列也
+    ///   不镜像（二进制 KV 等值匹配用不上，避免 meta 膨胀）；
+    /// - 显式 `$vector_meta` 键优先，镜像不覆盖（`entry().or_insert`）；
+    /// - 编码走既有 `meta_codec::encode_meta_from_json`（`Value::to_string()`，
+    ///   字符串值带 JSON 引号——消费侧 `value_match_str` 负责剥引号，同源不漂移）。
+    ///
+    /// `mirror = false`：原路径逐字节保留（零行为变化，门控纪律）。
     fn extract_vector_with_meta(
         data: &HashMap<String, Value>,
         field_name: &str,
+        mirror: bool,
     ) -> PksResult<Option<(Vec<f32>, Option<String>)>> {
         let vector_val = match data.get(field_name) {
             Some(v) => v,
@@ -244,7 +288,8 @@ impl DsqpExecutor {
         if vector.is_empty() {
             return Ok(None);
         }
-        let meta = {
+        let meta = if !mirror {
+            // ── 原路径（镜像关）：逐字节保留 ──
             let base = data
                 .get("$vector_meta")
                 .and_then(|v| v.as_str())
@@ -266,6 +311,39 @@ impl DsqpExecutor {
                 }
                 None => base,
             }
+        } else {
+            // ── A① 镜像路径：基底 + 归属章 + 业务列标量镜像 ──
+            // 无 owner 的行（DSQP 数据湖形态）同样享受镜像——重构成统一对象
+            // 构建，显式 `$vector_meta` 键与 owner 优先于镜像列。
+            let mut obj: serde_json::Map<String, Value> = data
+                .get("$vector_meta")
+                .and_then(|v| v.as_str())
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                .map(|v| match v {
+                    Value::Object(m) => m,
+                    _ => serde_json::Map::new(),
+                })
+                .unwrap_or_default();
+            if let Some(owner) = data.get(crate::auth::OWNER_FIELD).and_then(|v| v.as_str()) {
+                obj.insert(
+                    crate::auth::OWNER_FIELD.to_string(),
+                    Value::String(owner.to_string()),
+                );
+            }
+            for (k, v) in data {
+                let mirrorable = !k.starts_with('$')
+                    && !k.starts_with("_pks_")
+                    && k.as_str() != field_name
+                    && matches!(v, Value::String(_) | Value::Number(_) | Value::Bool(_));
+                if mirrorable {
+                    obj.entry(k.clone()).or_insert_with(|| v.clone());
+                }
+            }
+            if obj.is_empty() {
+                None
+            } else {
+                Some(Value::Object(obj).to_string())
+            }
         };
         Ok(Some((vector, meta)))
     }
@@ -278,7 +356,9 @@ impl DsqpExecutor {
         field_name: &str,
     ) -> PksResult<()> {
         // BATCH-49a：提取/元数据构造收敛到 extract_vector_with_meta（与批量版同源）
-        let Some((vector, meta)) = Self::extract_vector_with_meta(data, field_name)? else {
+        let mirror = Self::vector_meta_mirror_enabled();
+        let Some((vector, meta)) = Self::extract_vector_with_meta(data, field_name, mirror)?
+        else {
             return Ok(());
         };
         let dim = vector.len();

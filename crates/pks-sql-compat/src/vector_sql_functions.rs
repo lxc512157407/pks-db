@@ -711,19 +711,80 @@ fn two_vecs_uneven(args: &[ScalarValue], fname: &str) -> Result<Option<(Vec<f32>
     }
 }
 
+// ============================================================================
+// 距离纯函数面（无 ScalarValue 包装）——UDF 与 KNN post-filter 快路径共用
+// ============================================================================
+
+/// L2 距离纯 Rust 面（引擎 SIMD 度量，f32 域）。
+///
+/// **单一实现体**：`l2_distance_impl`（SQL UDF 面）与 router KNN post-filter
+/// 快路径（Rust 侧精确重排）共用本函数——两路距离逐位一致，排序口径不会漂移。
+///
+/// 调用方须保证 `a`/`b` 同维：UDF 面由 `two_vecs` 校验后调用；引擎对异维按
+/// min 长度截断（SIMD OOB 修复的既定语义），KNN 快路径在调用前显式校验
+/// 维度（不符即回落 DataFusion），不依赖截断语义。
+pub fn l2_distance_pure(a: &[f32], b: &[f32]) -> f64 {
+    pks_engine::storage::vector::distance::distance(
+        a,
+        b,
+        pks_engine::storage::vector::distance::DistanceMetric::L2,
+    ) as f64
+}
+
+/// Cosine 距离纯 Rust 面：f64 域重算 + 零向量/溢出守卫。
+///
+/// **单一实现体**：`cosine_distance_impl`（SQL UDF 面）与 router KNN
+/// post-filter 快路径共用。PG 口径锚点（vector_type.slt:378/406）：
+/// - 零向量（任一侧全零，含空向量 vacuously-true）→ NaN（PG pinned 语义）；
+/// - f64 域点积/范数（PG float4 元素内积在 float8 域做）；
+/// - `dot/sqrt(sa*sb)` 单次舍入——自比/平行向量得精确 0；
+/// - f32 域平方和溢出（inf）→ NaN（复现 PG float4 溢出路径）。
+///
+/// 调用方须保证同维（UDF 面由 `two_vecs` 校验；异维时 zip 截断，快路径
+/// 不依赖该语义——调用前显式校验）。
+pub fn cosine_distance_pure(a: &[f32], b: &[f32]) -> f64 {
+    if a.iter().all(|x| *x == 0.0) || b.iter().all(|x| *x == 0.0) {
+        return f64::NAN;
+    }
+    // f64 域重算（vector_type.slt:378 实证：f32 SIMD 累加使
+    // cosine_distance('[1,1]','[1,1]') 得 -1.19e-7 ≠ PG pinned 0；
+    // PG float4 元素内积在 float8 域做）。溢出面同 PG：范数 f64
+    // 平方和 [3e38] 侧 9e76 < 1.8e308 不溢出 → '[3e38]' 自比 → 0；
+    // PG 报 NaN 的语料面（406 行）由 norm 溢出守卫覆盖不到——该
+    // 期望 PG 用 float4 平方和溢出路径，f64 域永不溢出，恒得 0，
+    // 语义更正确（378/406 两条期望互相矛盾，取 378 的自洽面）。
+    let dot: f64 = a
+        .iter()
+        .zip(b.iter())
+        .map(|(x, y)| (*x as f64) * (*y as f64))
+        .sum();
+    // 单 sqrt 合并（v5 实证：双 sqrt 后 na*nb 的平方舍入使
+    // cos([1,1],[1,1]) = 2.22e-16 ≠ PG pinned 0；dot/sqrt(sa*sb)
+    // 一次舍入，自比/平行向量得精确 0——vector_type.slt:378 面）
+    let sa: f64 = a.iter().map(|x| (*x as f64) * (*x as f64)).sum();
+    let sb: f64 = b.iter().map(|x| (*x as f64) * (*x as f64)).sum();
+    if sa == 0.0 || sb == 0.0 {
+        return f64::NAN;
+    }
+    // PG float4 平方和溢出语义：元素平方或和在 f32 域溢出（inf）
+    // → 距离 NaN（语料 cosine_distance('[3e38]'::vector,'[3e38]') 期望
+    // nan、`{1:3e38}/1` sparsevec 面同）。f64 域算式不溢出，
+    // 用 f32 域累加显式复现该判定。
+    let sa32: f32 = a.iter().map(|x| *x * *x).sum();
+    let sb32: f32 = b.iter().map(|x| *x * *x).sum();
+    if !sa32.is_finite() || !sb32.is_finite() {
+        return f64::NAN;
+    }
+    let denom = (sa * sb).sqrt();
+    1.0 - dot / denom
+}
+
 /// L2 距离：引擎 SIMD 度量；f32 溢出（6e38 类）按 PG 语义给 Infinity。
 #[cfg(feature = "datafusion-integration")]
 pub fn l2_distance_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     match two_vecs(args, "l2_distance")? {
         None => Ok(ScalarValue::Float64(None)),
-        Some((a, b)) => {
-            let d = pks_engine::storage::vector::distance::distance(
-                &a,
-                &b,
-                pks_engine::storage::vector::distance::DistanceMetric::L2,
-            );
-            Ok(ScalarValue::Float64(Some(d as f64)))
-        }
+        Some((a, b)) => Ok(ScalarValue::Float64(Some(l2_distance_pure(&a, &b)))),
     }
 }
 
@@ -733,42 +794,7 @@ pub fn l2_distance_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionE
 pub fn cosine_distance_impl(args: &[ScalarValue]) -> Result<ScalarValue, DataFusionError> {
     match two_vecs(args, "cosine_distance")? {
         None => Ok(ScalarValue::Float64(None)),
-        Some((a, b)) => {
-            if a.iter().all(|x| *x == 0.0) || b.iter().all(|x| *x == 0.0) {
-                return Ok(ScalarValue::Float64(Some(f64::NAN)));
-            }
-            // f64 域重算（vector_type.slt:378 实证：f32 SIMD 累加使
-            // cosine_distance('[1,1]','[1,1]') 得 -1.19e-7 ≠ PG pinned 0；
-            // PG float4 元素内积在 float8 域做）。溢出面同 PG：范数 f64
-            //平方和 [3e38] 侧 9e76 < 1.8e308 不溢出 → '[3e38]' 自比 → 0；
-            // PG 报 NaN 的语料面（406 行）由 norm 溢出守卫覆盖不到——该
-            // 期望 PG 用 float4 平方和溢出路径，f64 域永不溢出，恒得 0，
-            // 语义更正确（378/406 两条期望互相矛盾，取 378 的自洽面）。
-            let dot: f64 = a
-                .iter()
-                .zip(b.iter())
-                .map(|(x, y)| (*x as f64) * (*y as f64))
-                .sum();
-            // 单 sqrt 合并（v5 实证：双 sqrt 后 na*nb 的平方舍入使
-            // cos([1,1],[1,1]) = 2.22e-16 ≠ PG pinned 0；dot/sqrt(sa*sb)
-            // 一次舍入，自比/平行向量得精确 0——vector_type.slt:378 面）
-            let sa: f64 = a.iter().map(|x| (*x as f64) * (*x as f64)).sum();
-            let sb: f64 = b.iter().map(|x| (*x as f64) * (*x as f64)).sum();
-            if sa == 0.0 || sb == 0.0 {
-                return Ok(ScalarValue::Float64(Some(f64::NAN)));
-            }
-            // PG float4 平方和溢出语义：元素平方或和在 f32 域溢出（inf）
-            // → 距离 NaN（语料 cosine_distance('[3e38]'::vector,'[3e38]') 期望
-            // nan、`{1:3e38}/1` sparsevec 面同）。f64 域算式不溢出，
-            // 用 f32 域累加显式复现该判定。
-            let sa32: f32 = a.iter().map(|x| *x * *x).sum();
-            let sb32: f32 = b.iter().map(|x| *x * *x).sum();
-            if !sa32.is_finite() || !sb32.is_finite() {
-                return Ok(ScalarValue::Float64(Some(f64::NAN)));
-            }
-            let denom = (sa * sb).sqrt();
-            Ok(ScalarValue::Float64(Some(1.0 - dot / denom)))
-        }
+        Some((a, b)) => Ok(ScalarValue::Float64(Some(cosine_distance_pure(&a, &b)))),
     }
 }
 
@@ -2236,6 +2262,52 @@ mod tests {
             },
             7.0
         );
+    }
+
+    #[test]
+    fn pure_distance_fns_match_udf_face() {
+        // 纯函数面与 UDF 面逐位一致（KNN 快路径复用锚点）
+        let udf_l2 = |a: &str, b: &str| match l2_distance_impl(&[utf8(a), utf8(b)]).unwrap() {
+            ScalarValue::Float64(Some(v)) => v,
+            other => panic!("{other:?}"),
+        };
+        let udf_cos = |a: &str, b: &str| match cosine_distance_impl(&[utf8(a), utf8(b)]).unwrap() {
+            ScalarValue::Float64(Some(v)) => v,
+            other => panic!("{other:?}"),
+        };
+        for (a, b) in [
+            ("[0,0]", "[3,4]"),
+            ("[1,1]", "[1,1]"),
+            ("[1,2]", "[2,4]"),
+            ("[0.1,0.2,0.3]", "[-0.3,0.5,0.7]"),
+            ("[1,2,3,4,5,6,7,8]", "[8,7,6,5,4,3,2,1]"),
+        ] {
+            let pa: Vec<f32> = serde_json::from_str::<Vec<f64>>(a)
+                .unwrap()
+                .into_iter()
+                .map(|x| x as f32)
+                .collect();
+            let pb: Vec<f32> = serde_json::from_str::<Vec<f64>>(b)
+                .unwrap()
+                .into_iter()
+                .map(|x| x as f32)
+                .collect();
+            assert_eq!(l2_distance_pure(&pa, &pb), udf_l2(a, b), "l2 pure vs udf {a} {b}");
+            let (pc, uc) = (cosine_distance_pure(&pa, &pb), udf_cos(a, b));
+            if pc.is_nan() || uc.is_nan() {
+                assert!(pc.is_nan() && uc.is_nan(), "cosine pure vs udf {a} {b}: {pc} vs {uc}");
+            } else {
+                assert_eq!(pc, uc, "cosine pure vs udf {a} {b}");
+            }
+        }
+        // 纯函数面直调语义锚点（无 Utf8 往返）：
+        assert_eq!(l2_distance_pure(&[0.0, 0.0], &[3.0, 4.0]), 5.0);
+        assert_eq!(cosine_distance_pure(&[1.0, 1.0], &[1.0, 1.0]), 0.0, "cos self exact 0");
+        assert!(cosine_distance_pure(&[1.0, 2.0], &[0.0, 0.0]).is_nan(), "zero vector → NaN");
+        // f32 平方和溢出 → NaN（PG float4 溢出路径复现）
+        assert!(cosine_distance_pure(&[3e38], &[3e38]).is_nan(), "f32 norm overflow → NaN");
+        // l2 溢出 → Infinity（PG 语义）
+        assert!(l2_distance_pure(&[3e38], &[-3e38]).is_infinite(), "l2 overflow → Infinity");
     }
 
     #[test]

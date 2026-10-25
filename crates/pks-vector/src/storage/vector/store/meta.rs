@@ -112,6 +112,37 @@ impl VectorStore {
             .collect()
     }
 
+    /// 精简过滤搜索（桥接热路径专用）：跳过 `search_filtered()` 的 metadata 选择性采样、
+    /// filter 指纹、`choose_strategy` 代价模型决策与 `record_filter_result` 优化器簿记，
+    /// 直连 `router.search_filtered`（FAVOR/预算控制路径）。
+    ///
+    /// 适用：SQL KNN 桥接预过滤分支——候选集合由调用方（meta 反向选择 / 等值对分解）已知较小，
+    /// 图内剪枝即可，无需代价模型为「已知小集合」做策略抉择。语义与 `search_filtered()` 的
+    /// Pre/Mid 分支一致（均落到 `router.search_filtered`）；同时消解原 `knn_filtered_search_with_ids`
+    /// 误传 `expansion=k` 导致 Post 策略触发 `search(query, k*k)` 的潜在爆炸。
+    pub fn search_filtered_lean<F>(
+        &mut self,
+        query: &[f32],
+        k: usize,
+        filter: F,
+    ) -> Vec<SearchResult>
+    where
+        F: Fn(u64, &[u8]) -> bool,
+    {
+        if query.len() != self.dim() {
+            return Vec::new();
+        }
+        let metadata = &self.metadata;
+        let id_filter = |id: VectorId| {
+            let meta_bytes = metadata.get(&id).map(|b| b.as_slice()).unwrap_or(&[]);
+            filter(id, meta_bytes)
+        };
+        let raw = self.router.search_filtered(query, k, id_filter);
+        raw.into_iter()
+            .map(|(id, score)| SearchResult { id, score })
+            .collect()
+    }
+
     /// 获取元数据（二进制 → JSON，接口层使用）
     pub fn get_metadata(&self, id: VectorId) -> Option<String> {
         self.metadata

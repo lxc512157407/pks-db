@@ -17,3 +17,7 @@ mod search_ops_helpers;
 mod text_hybrid_ops;
 
 pub(crate) use search_ops_helpers::build_search_results_public;
+// A③（2026-10-24）：图遍历元数据过滤复用同一份二进制 meta 匹配器——
+// `knn_graph_filtered_search_meta`（state 路径）与 `execute_vector_search`
+// 的过滤语义必须同源，禁止出现第二套比较器。
+pub(crate) use search_ops_helpers::match_binary_meta;

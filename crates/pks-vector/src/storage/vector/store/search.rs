@@ -74,6 +74,25 @@ impl VectorStore {
             .collect()
     }
 
+    /// 精简搜索（桥接热路径专用）：跳过 `search()` 的全部自适应簿记——
+    /// 语义缓存 lookup/insert（含 `raw_results.to_vec()` 整份克隆）、`compute_search_params`
+    /// （self_learning/GPTuner 参数推荐 + 多次统计聚合）、`post_search_feedback`
+    /// （self_learning 反馈 / GPTuner 反馈 / ADWIN 漂移检测 / 多次 `Vec` 分配）、bloom 过滤——
+    /// 直连 `router.search_lean` 核心遍历。
+    ///
+    /// 适用：SQL KNN 桥接等「每次查询相互独立、无需逐查询自适应」的高频场景。对这类场景，
+    /// 上述每查询反馈环既不会被命中（查询不重复）也无收益（学习态对独立查询无效），纯属开销。
+    /// 召回由 HNSW 自身 ef（Ada-ef 默认）决定，与 `search()` 同口径。
+    pub fn search_lean(&mut self, query: &[f32], k: usize) -> Vec<SearchResult> {
+        if query.len() != self.dim() {
+            return Vec::new();
+        }
+        let raw = self.router.search_lean(query, k);
+        raw.into_iter()
+            .map(|(id, score)| SearchResult { id, score })
+            .collect()
+    }
+
     #[doc(hidden)]
     pub fn compute_search_params(
         &mut self,

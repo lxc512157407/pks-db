@@ -17,7 +17,9 @@ use std::collections::HashMap;
 ///
 /// 直接在二进制 KV 中查找，无需 JSON 解析。
 /// filters 中的每个 key-value 必须在二进制元数据中存在且值相等。
-pub(super) fn match_binary_meta(meta_bytes: &[u8], filters: &HashMap<String, Value>) -> bool {
+/// （A③ 2026-10-24：pub(super)→pub(crate)——state 路径的图遍历元数据过滤
+/// （`knn_graph_filtered_search_meta`）复用本比较器，禁止出现第二套。）
+pub(crate) fn match_binary_meta(meta_bytes: &[u8], filters: &HashMap<String, Value>) -> bool {
     if meta_bytes.is_empty() {
         return false;
     }

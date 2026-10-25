@@ -24,6 +24,9 @@ pub use super::router_utils::{
     statement_table_names, write_invalidation_for_stmt,
 };
 
+// KNN 路径 profiling 探针：测试（knn_bridge_probe_tests）需要 drain 取回累计数据。
+pub(crate) use route::knn_profile_drain;
+
 /// 工作项1：成本感知路由的大表阈值。
 ///
 /// 当查询**未命中 PK/indexed 等值**且表行数 ≥ 此值时，走 DataFusion（避免大表
