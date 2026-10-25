@@ -352,3 +352,13 @@ Unsupported SQL type）。cast 剥壳恒等落地后 exec_err −52 但 mismatch
 引号形态）+ 运算语义缺口——最小可用面未达，**按净负不提交纪律回退**
 （git show 重写）。range 簇升级为"渲染规范化+运算语义"双工程，预估
 子系统级，排 plan71 候选首题。
+
+v10（2026-10-25 深夜）：第十刀 SIMILAR TO 语义修复（`333ce32a4`）。
+strings/numeric 两桶 err 全散点定案（18 条 Invalid function 各 1-6 条、
+无同型簇——**长尾无快速刀**，逐条小修归批）。mm 采样挖出③类：
+DF 55 把 SimilarTo 当字面 POSIX 正则（%/_ 无通配语义），strings.slt:389
+'_bcd%' 期望 t 实得 f。修=改写层 SimilarTo（无 escape/any）→
+regexp_like(x, similar_to_regex(p))：通配映射+元字符转义+[...]类直通+
+全锚定；needs 门控加 HasSimilar（纯 strings 语句无 json 标记也触发）。
+strings 112→113，全量 2616→2617。残余记档：SUBSTRING(..SIMILAR..ESCAPE)
+语法族（ParserError 另族）、escape_char 形态（DF 未支持，保守不碰）。
