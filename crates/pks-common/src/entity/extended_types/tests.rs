@@ -152,6 +152,63 @@ fn julian_timestamp_and_allballs_forms() {
     assert_eq!(ExtendedValue::normalize_pg_timestamp_text("J2451187x"), None);
 }
 
+/// plan70 ① horology：Julian 亚秒保真（L121/L126 实锚）——
+/// `J2452271T040506.789-08` 的小数秒 .789 不得被整数除法吞掉。
+#[test]
+fn julian_timestamp_subsecond_preserved() {
+    // 无亚秒：J2452271T040506-08 = 2001-12-27 12:05:06 UTC（PG Thu Dec 27 04:05:06 PST）
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("J2452271T040506-08").as_deref(),
+        Some("2001-12-27 12:05:06")
+    );
+    // 含亚秒：J2452271T040506.789-08 = 2001-12-27 12:05:06.789 UTC（PG 同含 .789）
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("J2452271T040506.789-08").as_deref(),
+        Some("2001-12-27 12:05:06.789")
+    );
+    // +08 偏移 + 亚秒
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("J2452271T040506.789+08").as_deref(),
+        Some("2001-12-26 20:05:06.789")
+    );
+}
+
+/// plan70 ① horology：allballs 在 timestamptz 语境须解释为 **UTC 午夜**（非本地午夜）。
+#[test]
+fn allballs_timestamptz_is_utc_midnight() {
+    let anchor = chrono::Local::now();
+    // `2001-12-27 allballs` 期望 UTC 00:00:00（PG Dec 26 16:00 PST）
+    assert_eq!(
+        ExtendedValue::resolve_pg_timestamptz_literal_at("2001-12-27 allballs", anchor)
+            .as_deref(),
+        Some("2001-12-27 00:00:00")
+    );
+    // 独立 allballs（无日期）→ 会话日期 UTC 午夜（仅断言形态，避免时区依赖）
+    let r = ExtendedValue::resolve_pg_timestamptz_literal_at("allballs", anchor);
+    assert!(r.is_some());
+    assert!(r.unwrap().ends_with(" 00:00:00"));
+}
+
+/// plan70 ① horology：BC 年号解析（4714 BC → 年 -4713；PG 天文记年 1 BC = 年 0）。
+#[test]
+fn bc_date_year_conversion() {
+    // ISO BC
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("4714-11-24 BC").as_deref(),
+        Some("-4713-11-24 00:00:00")
+    );
+    // 紧凑 BC
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("47141124 BC").as_deref(),
+        Some("-4713-11-24 00:00:00")
+    );
+    // 非 BC 不受影响
+    assert_eq!(
+        ExtendedValue::normalize_pg_timestamp_text("4714-11-24").as_deref(),
+        Some("4714-11-24 00:00:00")
+    );
+}
+
 #[test]
 fn iso_date_to_days_matches_epoch_semantics() {
     // 与 Arrow Date32 / ExtendedValue::date 同构：days since 1970-01-01

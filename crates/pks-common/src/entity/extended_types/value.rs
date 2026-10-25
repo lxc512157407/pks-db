@@ -7,6 +7,7 @@
 
 use super::super::field::FieldType;
 use super::timezone::{PgTimeZone, parse_timezone, session_timezone};
+use chrono::Datelike;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
@@ -120,6 +121,12 @@ impl ExtendedValue {
             if let Some(iso) = normalize_julian_timestamp(rest) {
                 return Some(iso);
             }
+        }
+        // ⓪''' plan70 ① horology：BC 后缀年号（4714 BC → 年 -4713；PG 天文记年：
+        // 1 BC = 年 0，故 bc_year → -(bc_year - 1)）。仅受理数值/ISO 形态
+        //（`Jan 1, 4713 BC` 月名 BC 属 interval 加法超 chrono 表示域深坑，不受理）。
+        if let Some(iso) = parse_bc_date_to_iso(t) {
+            return Some(format!("{iso} 00:00:00"));
         }
         // ① 剥尾部时区偏移（±HH / ±HHMM / ±HH:MM / Z）
         let (body, offset_secs) = parse_tz_offset(t)?;
@@ -274,6 +281,23 @@ impl ExtendedValue {
             "infinity" | "+infinity" => return Some("2262-04-11 23:47:15+00".to_string()),
             "-infinity" => return Some("1677-09-21 00:12:45+00".to_string()),
             _ => {}
+        }
+        // plan70 ① horology：allballs = 00:00:00；timestamptz 语境下 PG 将其解释为
+        // **UTC 午夜**（非本地午夜）——`2001-12-27 allballs` 期望 Dec 26 16:00 PST
+        // （= UTC 00:00:00）。朴素 `2001-12-27 00:00:00`（无 allballs 关键词）仍按
+        // 会话时区解释，故此处仅当字面量含 allballs 才强制 UTC。
+        {
+            let low = t.to_ascii_lowercase();
+            if let Some(cut) = low.find("allballs") {
+                let date_part = t[..cut].trim();
+                let naive_date = if date_part.is_empty() {
+                    anchor.date_naive()
+                } else {
+                    chrono::NaiveDate::parse_from_str(date_part, "%Y-%m-%d").ok()?
+                };
+                let naive = naive_date.and_hms_opt(0, 0, 0)?;
+                return Some(naive.format("%Y-%m-%d %H:%M:%S%.f").to_string());
+            }
         }
         // ② 显式时区/偏移 + 普通时间文本（仅显式时区才可在此返回 UTC——
         // 朴素文本 normalize 也会返回 Some，必须走 ③ 的会话时区解释）
@@ -927,13 +951,70 @@ fn parse_flexible_datetime(body: &str) -> Option<chrono::NaiveDateTime> {
     None
 }
 
-/// `normalize_pg_timestamp_text` 辅助（horology 续批）：Julian 时间戳族。
+/// plan70 ① horology：剥 BC 后缀（`BC` / `B.C.` / `B.C`，大小写不敏感）。
+/// 返回 (去后缀体, 是否 BC)；无 BC 后缀返回 (原文, false)。
+fn split_bc(s: &str) -> (String, bool) {
+    let t = s.trim();
+    for suf in ["BC", "B.C.", "B.C", "bc", "b.c.", "b.c"] {
+        if let Some(prefix) = t.strip_suffix(suf) {
+            let p = prefix.trim();
+            if !p.is_empty() {
+                return (p.to_string(), true);
+            }
+        }
+    }
+    (t.to_string(), false)
+}
+
+/// plan70 ① horology：BC 日期 → ISO 日期（年号转换）。受理：
+/// `4714-11-24 BC` / `47141124 BC` / `4714 BC`（bare）。月名 BC（`Jan 1, 4713 BC`）
+/// 不受理（interval 加法超 chrono 表示域，属类型子系统深坑）。
+/// 返回 None = 非 BC 或无法解析。
+fn parse_bc_date_to_iso(s: &str) -> Option<String> {
+    let (body, is_bc) = split_bc(s);
+    if !is_bc {
+        return None;
+    }
+    let body = body.trim();
+    // ISO YYYY-MM-DD
+    if let Ok(d) = chrono::NaiveDate::parse_from_str(body, "%Y-%m-%d") {
+        let y = if is_bc { -(d.year() - 1) } else { d.year() };
+        return chrono::NaiveDate::from_ymd_opt(y, d.month(), d.day())
+            .map(|x| x.format("%Y-%m-%d").to_string());
+    }
+    // YYYYMMDD
+    if body.len() == 8 && body.bytes().all(|c| c.is_ascii_digit()) {
+        let y: i32 = body[..4].parse().ok()?;
+        let m: u32 = body[4..6].parse().ok()?;
+        let d: u32 = body[6..8].parse().ok()?;
+        let y = if is_bc { -(y - 1) } else { y };
+        return chrono::NaiveDate::from_ymd_opt(y, m, d)
+            .map(|x| x.format("%Y-%m-%d").to_string());
+    }
+    // bare YYYY BC
+    if body.bytes().all(|c| c.is_ascii_digit()) {
+        let y: i32 = body.parse().ok()?;
+        let y = if is_bc { -(y - 1) } else { y };
+        return chrono::NaiveDate::from_ymd_opt(y, 1, 1)
+            .map(|x| x.format("%Y-%m-%d").to_string());
+    }
+    None
+}
+
+/// `normalize_pg_timestamp_text` 辅助（horology 续批 + plan70 ①）：Julian 时间戳族。
 /// 输入 = J 后的剩余体：`<JD>[.f][±HH]` / `<JD>[ T]HHMMSS[.f][±HH]`。
-/// JD（Julian Day Number，整数日）→ epoch days = jd - 2440588；
-/// .f 小数日（.5 = 12h）；时间体覆盖当日时刻。偏移折算 UTC。
+/// JD（Julian Day Number，整数日，PG 以 2440588 = 1970-01-01 00:00 为基准）→
+/// epoch days = jd - 2440588；.f 小数日（.5 = 12h）；时间体覆盖当日时刻。
+/// 偏移**直接附**在时间体后（如 `040506-08`，无空格）→ `parse_tz_offset_appended`
+/// 解析；亚秒由 time normalize 保真（nanosecond 进位，不得被整数除法吞掉）。
 /// 无法解析返回 None（调用方走后续常规路径）。
 fn normalize_julian_timestamp(rest: &str) -> Option<String> {
-    let (body, offset_secs) = parse_tz_offset(rest.trim())?;
+    let t = rest.trim();
+    // 尾部偏移紧贴数字（Julian 时间戳族形态），先试"无空白"偏移解析。
+    let (body, offset_secs) = match parse_tz_offset_appended(t) {
+        Some((b, o)) => (b, o),
+        None => parse_tz_offset(t)?,
+    };
     // 分离 JD 段与时间段（空格/T 分隔）
     let (jd_part, time_part) = match body.find([' ', 'T', 't']) {
         Some(p) => (&body[..p], Some(&body[p + 1..])),
@@ -956,7 +1037,9 @@ fn normalize_julian_timestamp(rest: &str) -> Option<String> {
     }
     let mut secs = (jd - 2_440_588) * 86_400;
     secs += (day_frac * 86_400.0).round() as i64;
-    // 时间体（紧凑 HHMMSS[.f] 复用 time normalize；标准 HH:MM:SS 直收）
+    // 时间体（紧凑 HHMMSS[.f] 复用 time normalize；标准 HH:MM:SS 直收）；
+    // 亚秒用 nanosecond 进位，避免 `nanos/1e9` 整数除吞掉 .789。
+    let mut nanos = 0i64;
     if let Some(tp) = time_part {
         let tn = crate::entity::ExtendedValue::normalize_pg_time_text(tp);
         let naive = chrono::NaiveTime::parse_from_str(&tn, "%H:%M:%S%.f")
@@ -964,9 +1047,61 @@ fn normalize_julian_timestamp(rest: &str) -> Option<String> {
             .ok()?;
         use chrono::Timelike as _;
         secs += naive.num_seconds_from_midnight() as i64;
-        secs += naive.nanosecond() as i64 / 1_000_000_000;
+        nanos = naive.nanosecond() as i64;
     }
     secs -= offset_secs as i64; // 偏移折算 UTC
-    let dt = chrono::DateTime::from_timestamp(secs, 0)?;
-    Some(dt.format("%Y-%m-%d %H:%M:%S").to_string())
+    let dt = chrono::DateTime::from_timestamp(secs, nanos as u32)?;
+    Some(dt.format("%Y-%m-%d %H:%M:%S%.f").to_string())
+}
+
+/// 剥**直接附**在时间体后的时区偏移（无空格分隔）：`040506-08` / `040506.789+08` /
+/// `040506-0830` / `040506-08:30`。`parse_tz_offset` 要求偏移前为空白（防把年份
+/// 误当偏移），Julian 时间戳族偏移紧贴数字，需独立解析。
+fn parse_tz_offset_appended(s: &str) -> Option<(&str, i32)> {
+    let b = s.as_bytes();
+    if b.len() < 3 {
+        return None;
+    }
+    // ±HHMM（末 5 字节）
+    if b.len() > 5 {
+        let k = b.len() - 5;
+        let sign = b[k];
+        if (sign == b'+' || sign == b'-') && b[k + 1..].iter().all(|c| c.is_ascii_digit()) {
+            let hh: i32 = s[k + 1..k + 3].parse().ok()?;
+            let mm: i32 = s[k + 3..k + 5].parse().ok()?;
+            if hh <= 15 && mm < 60 {
+                let secs = hh * 3600 + mm * 60;
+                return Some((&s[..k], if sign == b'-' { -secs } else { secs }));
+            }
+        }
+    }
+    // ±HH（末 3 字节）
+    {
+        let k = b.len() - 3;
+        let sign = b[k];
+        if (sign == b'+' || sign == b'-') && b[k + 1..].iter().all(|c| c.is_ascii_digit()) {
+            let hh: i32 = s[k + 1..].parse().ok()?;
+            if hh <= 15 {
+                let secs = hh * 3600;
+                return Some((&s[..k], if sign == b'-' { -secs } else { secs }));
+            }
+        }
+    }
+    // ±HH:MM（末 6 字节）
+    if b.len() > 6 {
+        let k = b.len() - 6;
+        let sign = b[k];
+        if (sign == b'+' || sign == b'-')
+            && b[k + 1] == b':'
+            && b[k + 2..k + 4].iter().all(|c| c.is_ascii_digit())
+            && b[k + 4] == b':'
+            && b[k + 5..].iter().all(|c| c.is_ascii_digit())
+        {
+            let hh: i32 = s[k + 1..k + 3].parse().ok()?;
+            let mm: i32 = s[k + 4..k + 6].parse().ok()?;
+            let secs = hh * 3600 + mm * 60;
+            return Some((&s[..k], if sign == b'-' { -secs } else { secs }));
+        }
+    }
+    None
 }

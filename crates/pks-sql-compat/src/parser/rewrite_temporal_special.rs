@@ -634,8 +634,10 @@ mod tests {
 
     #[test]
     fn date_ambiguous_forms_left_alone() {
-        // 歧义形态不受理（datestyle 依赖）：斜杠三段 / 6 位紧凑 / BC 后缀
-        for lit in ["1/8/1999", "01/02/03", "990108", "January 8, 99 BC", "1999.008"] {
+        // 歧义形态不受理（datestyle 依赖）：斜杠三段 / 6 位紧凑 / BC 后缀。
+        // 注：`1999.008` 不在此列——它是有序日期（年 1999 第 008 天 = 1999-01-08），
+        // 由下方 `parse_flexible_datetime` 的 `%Y.%j` 合法解析，非歧义，故放行改写。
+        for lit in ["1/8/1999", "01/02/03", "990108", "January 8, 99 BC"] {
             let sql = format!("SELECT date '{lit}'");
             assert_eq!(
                 rewrite_temporal_special_literals(&sql),
