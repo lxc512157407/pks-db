@@ -321,3 +321,18 @@ v11（2026-10-25 晚间）：plan70 ① horology 残留三件收口——allball
   - L470-480(`Jan 1, 4713 BC` + 巨型 interval)：月名 BC 形态本刀不受理（chrono 262143 天上限溢出），属③渲染深坑，维持挂账。
 - 结论：horology ① 三件（allballs UTC / Julian 亚秒 / BC 解析）已结清；残余 mismatch 全为③显示/范围保真，按 plan70 三分类不修源码（用户已选攻①、③挂账）。arrays 139 函数族仍缓。
 - 提交纪律：plumbing 提交（私有 index + 精确 blob + 旧值守卫，PARENT=12717a1a3→NEW=9dfee2c10），3 文件均 LF 匹配父树（CR=0），避开全树 CRLF 翻转 10861 文件。
+
+v8（2026-10-25 夜）：第八刀尝试与回退——jsonb 手修语料受挫记档。
+①timestamptz 72mm 聚类完成：date_part/to_char 18 + 历法边界解析 16
+（4714 BC/294276AD 超 chrono 年域、GMT-4/PST+3 命名区嵌套）+ d1 过滤
+装载差 8 + date_trunc 时区域截断 6（DF 在 UTC 域截断，PG 按会话时区
+——ctor.rs 执行时区有意固定 UTC 且属同事脏文件，改写层工程待议）+
+count/now 2——全深水，逐族记档待批。
+②jsonb 残余 16mm 采样：发现 **jsonb_array_elements_text 两块期望被转换器
+掐 4 行**（PG 源 out 7 行铁证 vs 语料 3 行）——②类语料损伤。手修受挫
+三次：期望区空行=SLT 块尾语法铁律（PG 的 NULL 空行无法直接表达）→
+\pset null NULL sentinel 方案（boolean.slt:428 既有惯用法）→ sentinel
+孤儿块/pset 全局态污染连锁（622→605→595），**回退语料至 HEAD**（git show
+重写，符合禁 reset 纪律）。结论：丢行修复须**转换器级批修**（空行→
+pset sentinel 的机械变换），手修不可持续。populate_record 3 列 vs 期望
+1 列（:2642 族）同为转换器列投影损伤。
