@@ -108,13 +108,29 @@ impl std::error::Error for SltError {}
 
 struct PksSltDb {
     router: PksSqlRouter,
+    /// plan70 ② follow-up: psql `\pset null '<x>'` 会话级 NULL 显示串。
+    /// 默认与历史 `null_cell()` 行为对齐（tf 口径空串 / 其余字面 `NULL`）；
+    /// `\pset null` 经 preprocess_script 注入的 sentinel 在 `run` 按执行序
+    /// 覆盖——**仅影响其后查询**（PG psql 语义），不污染 pset 之前的查询
+    /// （如 boolean.slt:114 期望空串）。无 `\pset null` 的文件零行为变化。
+    null_display: String,
 }
 
 impl PksSltDb {
+    /// 默认 NULL 显示串（与历史 `null_cell()` 行为对齐）：PG 口径 `tf` 下
+    /// psql 把 NULL 渲空串，其余口径渲字面 `NULL`。
+    fn default_null_display() -> String {
+        match bool_style() {
+            BoolStyle::Tf => String::new(),
+            _ => "NULL".to_string(),
+        }
+    }
+
     fn new() -> Self {
         let db = Arc::new(PksDb::open_memory().expect("open in-memory db"));
         Self {
             router: PksSqlRouter::new(db),
+            null_display: Self::default_null_display(),
         }
     }
 
@@ -128,6 +144,7 @@ impl PksSltDb {
     fn with_db(db: Arc<PksDb>) -> Self {
         Self {
             router: PksSqlRouter::new(db),
+            null_display: Self::default_null_display(),
         }
     }
 }
@@ -177,6 +194,34 @@ impl AsyncDB for PksSltDb {
     /// 身份：RBAC fail-closed 后 DDL/DML 全部以 super_admin 执行（与骨架 runner 同模式）
     /// ——SLT 验证 SQL 语义正确性，权限矩阵另有专属攻击测试。
     async fn run(&mut self, sql: &str) -> Result<DBOutput<DefaultColumnType>, SltError> {
+        // plan70 ② follow-up: 剥 pset null 会话级 sentinel 行（preprocess_script
+        // 产物），按执行序更新本连接 null_display。PG regress 常把 `\pset null`
+        // 置于 statement/query 块体内（psql 忽略元命令、只跑同块 SQL），故只
+        // 删 sentinel 行、保留同块其余 SQL 走正常执行/渲染；sentinel 之后的
+        // 查询沿用更新值（会话级，不污染 pset 之前的查询如 boolean.slt:114
+        // 期望空串）。无 sentinel 时零分配（沿用入参 &str）。
+        let pset_stripped: Option<String> = if sql.contains("__pks_pset_null__") {
+            let mut kept: Vec<&str> = Vec::new();
+            for line in sql.lines() {
+                let t = line.trim();
+                if let Some(v) = t.strip_prefix("__pks_pset_null__ ") {
+                    self.null_display = if v.trim() == "__default__" {
+                        Self::default_null_display()
+                    } else {
+                        v.trim().to_string()
+                    };
+                } else {
+                    kept.push(line);
+                }
+            }
+            Some(kept.join("\n"))
+        } else {
+            None
+        };
+        let sql: &str = match &pset_stripped {
+            Some(s) => s.as_str(),
+            None => sql,
+        };
         // MTR 控制流粘连剥离（BATCH-11 第二批）：mysql_mtr_to_slt.py 把
         // `if (...) { ... }` 块切碎，`} SELECT ...` / `} insert ...` 形态的
         // 闭括号粘进下一条真语句——剥掉前导 `}`（含可选分号/空白）后按真语句
@@ -417,7 +462,7 @@ impl AsyncDB for PksSltDb {
                             resp.error.unwrap_or_else(|| "<no message>".into())
                         )))
                     } else {
-                        let (rows, n_cols) = render_dsqp_rows(&resp.data, sql);
+                        let (rows, n_cols) = render_dsqp_rows(&resp.data, sql, &self.null_display);
                         Ok(DBOutput::Rows {
                             types: vec![DefaultColumnType::Text; n_cols],
                             rows,
@@ -425,7 +470,7 @@ impl AsyncDB for PksSltDb {
                     }
                 }
                 RouteResult::DataFusion(batches) | RouteResult::DataFusionCacheHit(batches) => {
-                    let (rows, n_cols) = render_batches(&batches);
+                    let (rows, n_cols) = render_batches(&batches, &self.null_display);
                     Ok(DBOutput::Rows {
                         types: vec![DefaultColumnType::Text; n_cols],
                         rows,
@@ -433,7 +478,7 @@ impl AsyncDB for PksSltDb {
                 }
                 RouteResult::Multi(sets) => match sets.first() {
                     Some(RouteResult::Dsqp(resp)) => {
-                        let (rows, n_cols) = render_dsqp_rows(&resp.data, sql);
+                        let (rows, n_cols) = render_dsqp_rows(&resp.data, sql, &self.null_display);
                         Ok(DBOutput::Rows {
                             types: vec![DefaultColumnType::Text; n_cols],
                             rows,
@@ -441,7 +486,7 @@ impl AsyncDB for PksSltDb {
                     }
                     Some(RouteResult::DataFusion(batches))
                     | Some(RouteResult::DataFusionCacheHit(batches)) => {
-                        let (rows, n_cols) = render_batches(&batches);
+                        let (rows, n_cols) = render_batches(&batches, &self.null_display);
                         Ok(DBOutput::Rows {
                             types: vec![DefaultColumnType::Text; n_cols],
                             rows,
@@ -477,10 +522,10 @@ impl AsyncDB for PksSltDb {
                         resp.error.unwrap_or_else(|| "<no message>".into())
                     )));
                 }
-                render_dsqp_rows(&resp.data, sql)
+                render_dsqp_rows(&resp.data, sql, &self.null_display)
             }
             RouteResult::DataFusion(batches) | RouteResult::DataFusionCacheHit(batches) => {
-                render_batches(&batches)
+                render_batches(&batches, &self.null_display)
             }
             // G-09：多结果集（CALL 过程体多条 SELECT）。SLT 记录只能比对一个
             // 结果集，取**首个**（与客户端逐集消费的首集口径一致）；语料里
@@ -494,14 +539,14 @@ impl AsyncDB for PksSltDb {
                             resp.error.clone().unwrap_or_else(|| "<no message>".into())
                         )));
                     }
-                    render_dsqp_rows(&resp.data, sql)
+                    render_dsqp_rows(&resp.data, sql, &self.null_display)
                 }
                 Some(RouteResult::DataFusion(batches))
-                | Some(RouteResult::DataFusionCacheHit(batches)) => render_batches(batches),
+                | Some(RouteResult::DataFusionCacheHit(batches)) => render_batches(batches, &self.null_display),
                 Some(RouteResult::Multi(inner)) => match inner.first() {
-                    Some(RouteResult::Dsqp(resp)) => render_dsqp_rows(&resp.data, sql),
+                    Some(RouteResult::Dsqp(resp)) => render_dsqp_rows(&resp.data, sql, &self.null_display),
                     Some(RouteResult::DataFusion(batches))
-                    | Some(RouteResult::DataFusionCacheHit(batches)) => render_batches(batches),
+                    | Some(RouteResult::DataFusionCacheHit(batches)) => render_batches(batches, &self.null_display),
                     // 嵌套 Multi 里既非 DSQP 也非 DataFusion：无行、无列
                     _ => (vec![], 0),
                 },
@@ -545,12 +590,8 @@ fn bool_style() -> BoolStyle {
 /// NULL 单元格文本：SQLite/SLT 标准为字面 `NULL`；PG regress pinned 的
 /// psql 文本输出把 NULL 打印成空串——`tf`（PG 口径开关）下跟空串。
 /// 产品侧仍返回 SQL NULL（语义不变），只改 harness 渲染口径。
-fn null_cell() -> &'static str {
-    if matches!(bool_style(), BoolStyle::Tf) {
-        ""
-    } else {
-        "NULL"
-    }
+fn null_cell(null_display: &str) -> String {
+    null_display.to_string()
 }
 
 /// plan65 S1b：PG 会话时区语句判定——`SET timezone = …` / `SET TIME ZONE …`
@@ -576,10 +617,10 @@ enum BoolStyle {
     TrueFalse,
 }
 
-fn json_cell(v: &serde_json::Value) -> String {
+fn json_cell(null_display: &str, v: &serde_json::Value) -> String {
     use serde_json::Value;
     match v {
-        Value::Null => null_cell().to_string(),
+        Value::Null => null_cell(null_display),
         Value::Bool(b) => match bool_style() {
             BoolStyle::Tf => {
                 if *b {
@@ -625,7 +666,7 @@ fn json_cell(v: &serde_json::Value) -> String {
                 .map(|v| match v {
                     Value::Null => String::new(),
                     Value::String(s) => s.clone(),
-                    Value::Array(_) => json_cell(v), // 嵌套数组递归（{{..}} 形态）
+                    Value::Array(_) => json_cell(null_display, v), // 嵌套数组递归（{{..}} 形态）
                     other => other.to_string(),
                 })
                 .collect();
@@ -727,7 +768,7 @@ fn sqlite_real_fmt(x: f64) -> String {
 
 /// DataFusion 批次 → SLT 行。列序 = 投影序（位置语义，不受 JSON 键序影响）；
 /// 多批次按序拼接（行基址偏移，防列错位）。
-fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
+fn render_batches(batches: &[RecordBatch], null_display: &str) -> (Vec<Vec<String>>, usize) {
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut n_cols = 0usize;
     let opts = FormatOptions::default().with_display_error(true);
@@ -758,7 +799,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                             let arr = as_primitive_array::<$ty>(col.as_ref());
                             for i in 0..arr.len() {
                                 let cell = if arr.is_null(i) {
-                                    null_cell().to_string()
+                                    null_cell(null_display)
                                 } else {
                                     let raw = arr.value(i);
                                     if raw == i64::MAX {
@@ -805,7 +846,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                     let arr = as_primitive_array::<IntervalMonthDayNanoType>(col.as_ref());
                     for i in 0..arr.len() {
                         let cell = if arr.is_null(i) {
-                            null_cell().to_string()
+                            null_cell(null_display)
                         } else {
                             let v = arr.value(i);
                             pks_datafusion::arrow_conv::format_pg_interval(
@@ -821,7 +862,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                     let style = bool_style();
                     for i in 0..arr.len() {
                         let cell = if arr.is_null(i) {
-                            null_cell().to_string()
+                            null_cell(null_display)
                         } else {
                             let v = arr.value(i);
                             match style {
@@ -844,7 +885,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                     let arr = as_primitive_array::<Float16Type>(col.as_ref());
                     for i in 0..arr.len() {
                         let cell = if arr.is_null(i) {
-                            null_cell().to_string()
+                            null_cell(null_display)
                         } else {
                             sqlite_real_fmt(arr.value(i).to_f64())
                         };
@@ -860,7 +901,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                 {
                     for i in 0..col.len() {
                         let cell = if col.is_null(i) {
-                            null_cell().to_string()
+                            null_cell(null_display)
                         } else {
                             let v = col.slice(i, 1);
                             pks_datafusion::arrow_conv::format_pg_array(v.as_ref())
@@ -883,7 +924,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                         let pg_style = matches!(bool_style(), BoolStyle::Tf);
                         for i in 0..arr.len() {
                             let cell = if arr.is_null(i) {
-                                null_cell().to_string()
+                                null_cell(null_display)
                             } else if pg_style {
                                 let v = arr.value(i);
                                 if v == 0.0 {
@@ -915,7 +956,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                         let pg_style = matches!(bool_style(), BoolStyle::Tf);
                         for i in 0..arr.len() {
                             let cell = if arr.is_null(i) {
-                                null_cell().to_string()
+                                null_cell(null_display)
                             } else if pg_style {
                                 let v = arr.value(i);
                                 if v.is_nan() {
@@ -965,7 +1006,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                     let list = col.as_fixed_size_list();
                     for i in 0..list.len() {
                         let cell = if col.is_null(i) {
-                            null_cell().to_string()
+                            null_cell(null_display)
                         } else {
                             let inner = list.value(i);
                             let f32s = inner.as_any().downcast_ref::<arrow_array::Float32Array>();
@@ -1000,7 +1041,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
                     let fmt = ArrayFormatter::try_new(col.as_ref(), &opts).ok();
                     for i in 0..col.len() {
                         let cell = if col.is_null(i) {
-                            null_cell().to_string()
+                            null_cell(null_display)
                         } else if let Some(f) = fmt.as_ref() {
                             f.value(i).to_string()
                         } else {
@@ -1022,6 +1063,7 @@ fn render_batches(batches: &[RecordBatch]) -> (Vec<Vec<String>>, usize) {
 fn render_dsqp_rows(
     data: &[HashMap<String, serde_json::Value>],
     sql: &str,
+    null_display: &str,
 ) -> (Vec<Vec<String>>, usize) {
     let mut rows: Vec<Vec<String>> = Vec::new();
     if data.is_empty() {
@@ -1063,7 +1105,7 @@ fn render_dsqp_rows(
         rows.push(
             final_order
                 .iter()
-                .map(|k| json_cell(map.get(k).unwrap_or(&serde_json::Value::Null)))
+                .map(|k| json_cell(null_display, map.get(k).unwrap_or(&serde_json::Value::Null)))
                 .collect(),
         );
     }
@@ -1735,6 +1777,28 @@ fn preprocess_script(script: &str) -> String {
                     out.push('\n');
                     continue;
                 }
+            }
+        }
+        // plan70 ② follow-up: `\pset null '<x>'` 是 psql 会话级 NULL 显示
+        // 指令（仅影响其后查询，PG psql 语义）。runner 旧实现不识别 → 全局
+        // 覆盖会污染 pset 之前的查询（boolean.slt:114 期望空串）。此处转成
+        // 裸 sentinel 行（非 statement ok 头）——PG regress 常把 \pset 置于
+        // statement/query 块体内（psql 忽略元命令只跑 SQL），裸 sentinel 随块
+        // 体送 `run`，由 `run` 剥行 + 按执行序更新本连接 null_display（会话级）。
+        // 其余 `\pset` 子命令仍走下方注释化。
+        if let Some(rest) = t.strip_prefix("\\pset ") {
+            let r = rest.trim_start();
+            if r == "null" {
+                // 无参重置：恢复默认（tf 空串 / 其余 "NULL"）
+                out.push_str("__pks_pset_null__ __default__\n");
+                continue;
+            }
+            if let Some(val) = r.strip_prefix("null ") {
+                let v = val.trim().trim_matches('\'').to_string();
+                out.push_str("__pks_pset_null__ ");
+                out.push_str(&v);
+                out.push('\n');
+                continue;
             }
         }
         // PG regress 语料兼容：psql 元命令行（\getenv / \set / \d / \pset 等，
@@ -7698,6 +7762,37 @@ mod psql_artifact_tests {
         let input = "statement ok\nCOPY onek FROM :'filename';\n\nquery T\nSELECT 1;\n----\n1\n";
         let out = preprocess_script(input);
         assert!(!out.contains("INSERT INTO onek"), "no expansion: {out}");
+    }
+
+    #[test]
+    fn pset_null_becomes_sentinel() {
+        // 真实形态：\pset 置于 statement ok 块体内（与同块 SQL 共享），psql
+        // 忽略元命令只跑 SQL；裸 sentinel 随块体送 run 剥行 + 更新 null_display。
+        let input = "statement ok\n\\pset null '(null)'\nSELECT 1;\n\nquery T\nSELECT NULL;\n----\n(null)\n";
+        let out = preprocess_script(input);
+        assert!(
+            out.contains("__pks_pset_null__ (null)\nSELECT 1;"),
+            "bare sentinel in block body: {out}"
+        );
+        assert!(
+            !out.contains("# psql-cmd: \\pset null"),
+            "not commented out: {out}"
+        );
+    }
+
+    #[test]
+    fn pset_other_still_commented() {
+        // 其余 \pset 子命令仍走注释化（不影响本修复）。
+        let input = "\\pset format aligned\n\nquery T\nSELECT 1;\n----\n1\n";
+        let out = preprocess_script(input);
+        assert!(
+            out.contains("# psql-cmd: \\pset format aligned"),
+            "other pset commented: {out}"
+        );
+        assert!(
+            !out.contains("__pks_pset_null__"),
+            "no sentinel for non-null: {out}"
+        );
     }
     #[test]
     fn form1_meta_glued_sql() {

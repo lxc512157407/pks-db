@@ -134,3 +134,42 @@ NULL 传播"系误判。真根因=**② runner 不识别语料 `\pset null '(nul
 位置（`render_batches` 持 record 行号传入 `null_cell`，或执行期遇
 `# psql-cmd: \pset null` 注释即更新会话态），属② runner 重构，标记 follow-up
 （不碰，runner 域；L114 在 pset 前、NULL 须渲空串，验证点）。
+
+v6（2026-10-25 10:15）：② runner `\pset null` 会话级修复**完成并验证**（v5 标
+的 follow-up 结清）。根因 v5 已定：不是③三值逻辑 bug，是② harness 不识别
+PG psql 会话级 `\pset null '(null)'`，把 5 条 NULL 结果渲成空串 vs 语料期望
+`(null)`。
+
+**设计（会话级，非全局覆盖，杜绝 v5 试修的 L114 回归）**：
+- `PksSltDb` 新增 `null_display: String` 字段 + `default_null_display()`
+  （`bool_style()==Tf`→空串，其余→`"NULL"`，与历史 `null_cell()` 行为对齐）；
+  `new()`/`with_db()` 初始化。无 `\pset null` 的文件保持历史行为 → 零回归。
+- `preprocess_script` 在通用 `\` 注释化之前加分支：`\pset null`（无参）→
+  裸 sentinel `__pks_pset_null__ __default__\n`；`\pset null '<x>'`→
+  `__pks_pset_null__ <x 去引号>\n`。**裸 sentinel 行（非 `statement ok` 头）**——
+  关键修正：PG regress 常把 `\pset` 置于 statement/query 块体内（psql 忽略
+  元命令只跑 SQL），裸 sentinel 随块体送 `run()` 剥行续执行，避免早期
+  `statement ok` 包裹把同块 SQL 合并成非法语句（v5 实测曾造 stmt_error 吞整块）。
+- `run()` 顶部：若 SQL 含 `__pks_pset_null__`，逐行剥 sentinel 行、保留同块
+  其余 SQL，按执行序更新 `self.null_display`（会话级，只影响其后查询；无
+  sentinel 时零分配沿用入参 `&str`）。
+- 四个渲染函数改签名（`null_cell`/`json_cell`/`render_batches`/`render_dsqp_rows`
+  由 free function 改显式 `null_display: &str` 参数，因不在 `impl` 内不能加
+  `&self`）：调用点传 `&self.null_display`。
+
+**验证（ledger 口径，非 test result: ok）**：
+- 单元：`psql_artifact_tests` 11 passed（含 2 新 `pset_null_becomes_sentinel`
+  /`pset_other_still_commented`）；`cargo check` 过（14 编译错已修：游离函数
+  改参数签名而非加 `&self`）。
+- corpus：boolean.slt 重跑（`target/slt-ledger-bool-psetfix2`）→ queries 55 /
+  **pass 54 / mismatch 0** / exec_err 1 / stmt_err 2。**原 5 条 NULL mismatch
+  全清零**，且 L114（pset 前、`pg_input_error_info` 期望空串）仍 pass → 会话级
+  语义坐实、零回归。5 条确为②非③（3VL 正确，只改渲染口径）。
+- 残留 3 错**全是①类、与本修复正交**：`booleq`/`boolne` Invalid function
+  （L223/L281）、`bool 'XXX'` invalid input syntax（L251）——均功能缺口，非
+  NULL 渲染。
+- 影响面：仅 6 文件用 `\pset null`（boolean/copy2/jsonb/object_address/
+  psql_crosstab/strings），其余 ~590 pg-regress 文件及他语料默认 `null_display`
+  不变 → 零回归。改动文件 `tests/slt_corpus_runner.rs` 单文件，待 plumbing 提交
+  （共享 checkout 纪律：私有 index + 精确 blob + 旧值守卫，避免夹带全树
+  行尾翻转 10863 文件）。
