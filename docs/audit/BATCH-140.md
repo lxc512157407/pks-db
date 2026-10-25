@@ -79,6 +79,12 @@ harness **PASS 5→10**（首轮 5/7 → 终态 10/2）；细节与移交项见 
    先 spike 影响面）；#7 单独查（bug 级）。
 4. MTR 存量 err 率 23% 的归因入口 = 本账 §二A 的七个缺口在 MTR 语句中的
    命中率统计（Phase 2 素材）。
+5. **Phase 2 已完成（2026-10-25，BATCH-142 §五同日）**：七缺口签名命中
+   MTR 存量 err 仅 0.2%（23/11759）——方言缺口的价值面在 harness/实流量，
+   不在 MTR 水位；唯一显著族是 §五列隐转同族的 `Utf8 列算术` 102 条
+   （embedded 面不经 mywire，收益上界，需 engine 层类型面）。大盘四巨头
+   与投入排序见 `docs/reports/mtr-err-attribution-20261025.md`（脚本
+   scripts/mtr_err_attribution.py 可复跑再生）。
 
 ## 四、运行方式
 
