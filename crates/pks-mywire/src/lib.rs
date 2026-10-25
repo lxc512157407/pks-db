@@ -31,6 +31,7 @@
 //! - [`serve`]：TCP 监听 → 握手 → 认证 → 命令循环（含 stmt 命令分发）
 
 pub mod auth;
+pub mod dialect_rewrite;
 pub mod exec;
 pub mod protocol;
 pub mod serve;

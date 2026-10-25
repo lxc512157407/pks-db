@@ -38,6 +38,13 @@
 - **#7 重分类**：EXTRACT 报 `Invalid function read_csv` 是**改写器把 EXTRACT(YEAR FROM d) 
   整体当表函数改写失败后的级联噪声**——根因是 EXTRACT 表达式不支持，非错绑；
   并归 A#1 同族（日期抽取面注册不全）。YEAR()/DAY() 单函数在、EXTRACT 不在。
+- **#2 LENGTH 已修**（mywire 前端方言改写：`dialect_rewrite.rs` 词法安全
+  `length(`→`octet_length(`，串/注释/反引号透传+词边界+后随判；pgwire/
+  embedded 不经此层，PG length 字符语义不动）；对拍 `LENGTH('中文')=6`
+  与 MySQL 一致；单测锚 length_fn_rewritten/non_fn_length_untouched。
+  **连带发现引擎级 bug → BATCH-141 移交**：upper/concat 与长度函数同句且
+  参数为多字节串时长度值×2（pgwire/mywire 双前端复现，ASCII 串/单发/abs 不触发）
+  ——与改写无关的预存在缺陷。
 - **移交（非本批）**：jsonb_functions 2 个单测红是 d2f1b2123（plan68 jsonb_set 
   PG 语义修正，10-23）改行为未同步旧断言——同事 plan68 域，本批不动；
   jsonpath_functions 的 `#[cfg(test)]` 缺 feature 门（裸 feature 下 11 编译错）

@@ -164,6 +164,9 @@ pub(crate) async fn execute(
     if let Some(out) = session_gateway(exec, trimmed) {
         return out;
     }
+    // BATCH-140 缺口 #2：MySQL 方言文本改写（LENGTH=字节 → octet_length）。
+    // pgwire/embedded 不经此处，双前端同 SQL 双语义由前端各自保证
+    let trimmed = &crate::dialect_rewrite::rewrite_length_to_octet(trimmed);
     // ── CREATE/DROP DATABASE（schema）：单库引擎语义。
     //    CREATE = 接受即 OK；DROP = 清空所有用户表（`__` 前缀系统表保留）——
     //    mysqlslap 迭代间只发 DROP/CREATE SCHEMA 清场、从不 DROP TABLE
