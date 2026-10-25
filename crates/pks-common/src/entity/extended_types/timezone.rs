@@ -10,7 +10,7 @@
 //!   PG `DateStyle=Postgres` 文本（`Wed Dec 26 20:05:06 2001 PST`），
 //!   语料面（runner）与 API 面共用同一函数。
 
-use chrono::{Datelike, NaiveDateTime, Offset as _, TimeZone, Timelike, Utc};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, Offset as _, TimeZone, Timelike, Utc};
 use chrono_tz::{OffsetName, Tz};
 use std::sync::OnceLock;
 
@@ -85,6 +85,43 @@ impl PgTimeZone {
                     Some(local - chrono::Duration::seconds(off.fix().local_minus_utc() as i64))
                 }
             },
+            PgTzSpec::Fixed { offset, .. } => {
+                Some(local - chrono::Duration::seconds(offset as i64))
+            }
+        }
+    }
+
+    /// 强制夏令时（DST）的本地→UTC 折算（plan70 ③ horology：`MET DST` 等
+    /// 显式 DST 修饰词——PG 语义：给定的本地时刻"已在夏令时"，须用 DST 偏移
+    /// 而非按日期推断的标准偏移）。
+    ///
+    /// DST 恒为该时区年内**最大偏移**（南北半球皆然：CET +1/+2、PST -8/-7、
+    /// Sydney +10/+11 均取较大者），故采样 1 月与 7 月偏移取最大值即得 DST
+    /// 偏移。固定偏移时区（PG 缩写表）无 DST 规则，DST 修饰词无意义→按原偏移。
+    pub fn dst_forced_local_to_utc(&self, local: NaiveDateTime) -> Option<NaiveDateTime> {
+        match self.0 {
+            PgTzSpec::Named(tz) => {
+                let jan = tz
+                    .offset_from_utc_datetime(
+                        &NaiveDate::from_ymd_opt(2021, 1, 1)
+                            .unwrap()
+                            .and_hms_opt(0, 0, 0)
+                            .unwrap(),
+                    )
+                    .fix()
+                    .local_minus_utc();
+                let jul = tz
+                    .offset_from_utc_datetime(
+                        &NaiveDate::from_ymd_opt(2021, 7, 1)
+                            .unwrap()
+                            .and_hms_opt(0, 0, 0)
+                            .unwrap(),
+                    )
+                    .fix()
+                    .local_minus_utc();
+                let dst_off = jan.max(jul);
+                Some(local - chrono::Duration::seconds(dst_off as i64))
+            }
             PgTzSpec::Fixed { offset, .. } => {
                 Some(local - chrono::Duration::seconds(offset as i64))
             }
@@ -349,6 +386,27 @@ fn month_abbr(m: u32) -> &'static str {
 mod tests {
     use super::*;
     use chrono::NaiveDate;
+
+    #[test]
+    fn met_dst_forces_daylight_offset() {
+        // plan70 ③ horology：`MET` 解析为 CET（冬季 +1）；`MET DST` 显式夏令时
+        // 须强制 +2（CEST），而非按日期推断出的 +1。
+        let met = parse_timezone("MET").expect("MET 应解析为 CET 别名");
+        let winter_local =
+            NaiveDate::from_ymd_opt(2001, 12, 27).unwrap().and_hms_opt(4, 5, 6).unwrap();
+        let utc_dst = met.dst_forced_local_to_utc(winter_local).unwrap();
+        assert_eq!(
+            utc_dst,
+            NaiveDate::from_ymd_opt(2001, 12, 27).unwrap().and_hms_opt(2, 5, 6).unwrap(),
+            "MET DST 应强制 +2：本地 04:05:06 → UTC 02:05:06"
+        );
+        let utc_std = met.local_to_utc(winter_local).unwrap();
+        assert_eq!(
+            utc_std,
+            NaiveDate::from_ymd_opt(2001, 12, 27).unwrap().and_hms_opt(3, 5, 6).unwrap(),
+            "对照：非强制（冬季 CET=+1）→ UTC 03:05:06"
+        );
+    }
 
     #[test]
     fn named_and_abbrev_parse() {

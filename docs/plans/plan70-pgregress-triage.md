@@ -229,3 +229,39 @@ v8（2026-10-25 14:00）：plan70 ③ stddev/variance NaN·Inf 语义清偿—�
 - 提交纪律：共享 checkout plumbing 提交（私有 index + 精确 LF blob + 旧值守卫），
   只入 variance_nan.rs/mod.rs/external.rs/df_twocol_groupby.rs/plan70 文档 5 文件，
   避开全树 CRLF 翻转 10861 文件。
+
+v9（2026-10-25 15:00）：plan70 ③ horology `MET DST` 字面量修复 + 验证收档。
+背景（v4 记 horology 剩 29 = MET DST/Julian/allballs 字面量解析=①真缺口）：PG
+`MET DST` 中 `DST` 是显式夏令时修饰词，须强制 DST 偏移（时区年内最大偏移）
+而非按日期推断的标准偏移；原 `split_named_zone` 把 `DST` 修饰词整段丢弃、
+只取 `MET`（CET 冬季 +1）→ 本地 04:05:06 折算 UTC 03:05:06（错 1 小时，PG
+期望 02:05:06）。
+- 实现（3 文件，均 LF 干净）：
+  - `crates/pks-common/src/entity/extended_types/timezone.rs`：新增
+    `PgTimeZone::dst_forced_local_to_utc`（采样 1 月/7 月偏移取 max 得 DST 偏移，
+    固定偏移时区按原偏移）+ 单测 `met_dst_forces_daylight_offset`。
+  - `crates/pks-common/src/entity/extended_types/value.rs`：`split_named_zone`
+    返回三元组 `( &str, Option<PgTimeZone>, bool )` 暴露 `dst` 标记；两处调用方
+    在命名区命中时按 `dst` 分支调 `dst_forced_local_to_utc`/`local_to_utc`。
+  - `crates/pks-sql-compat/src/parser/rewrite_temporal_special.rs`：新增端到端
+    单测 `met_dst_resolves_to_utc_daylight`（`... MET DST`→`2001-12-27 02:05:06.789`）。
+- 单元验证：`met_dst_forces_daylight_offset` + `met_dst_resolves_to_utc_daylight`
+  均 passed（UV0kXA）。
+- corpus 验证（ledger 口径 `target/slt-ledger-horology`，tf/shared_catalog/
+  PKS_TIMEZONE=PST8PDT）：**horology.slt:64 `MET DST` 已不在 mismatch** → ③值修对；
+  queries 258 / pass 53 / mismatch 28 / exec_err 177（v4 同口径 29→本次 28，MET DST
+  转绿）；其余 mismatch/exec_err 经 ledger 复核归属：
+  - allballs（L69）：expected `Wed Dec 26 16:00:00 2001 PST` got `Thu Dec 27
+    00:00:00 2001 PST`——PKS 把 UTC 午夜当本地（PST）午夜，差 8h = ① allballs
+    UTC 语义缺口（非显示时区，PST8PDT 已落）；
+  - Julian（L121/L126 `J2452271T040506.789`）：UTC 值正确，但亚秒 `.789` 被丢弃
+    （got `04:05:06` vs `04:05:06.789`）= ① Julian 亚秒保真缺口；BC 日期
+    （L470-480/L2137 `4714-11-24 BC`/`Jan 1, 4713 BC`）= ① BC 日期解析缺口；
+  - 小数秒尾零（L73-86/L275-320 `06.070` vs `06.07` 共 8 条）= ③ 渲染口径；
+  - `time with time zone` 偏移显示（L169-320 expected `04:05:06.789+08`）= ③显示；
+  - exec_err 含跨文件表依赖（`timestamp_tbl` not found）、`Invalid function
+    'timestamptz'`、多种日期格式解析拒收（12/27/2001、12.27.2001 等）= ①长尾，
+    非本提交回归、与本修复正交。
+- 提交纪律：共享 checkout plumbing 提交（私有 index + 精确 LF blob + 旧值守卫），
+  只入 timezone.rs/value.rs/rewrite_temporal_special.rs/plan70 文档 4 文件，避开
+  全树 CRLF 翻转 10861 文件。

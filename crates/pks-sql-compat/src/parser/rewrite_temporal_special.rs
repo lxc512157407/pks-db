@@ -884,4 +884,16 @@ mod tz_s1_probe_tests {
         let out = rw("SELECT '2001-12-27 04:05:06.789 MET DST'::timestamptz");
         assert!(!out.contains("MET DST"), "met dst got: {out}");
     }
+
+    #[test]
+    fn met_dst_resolves_to_utc_daylight() {
+        // plan70 ③ horology：端到端——`MET DST` 显式夏令时须折算成 UTC +2 偏移
+        // 得到的 UTC 时刻（02:05:06.789），而非按日期推断的 +1（03:05:06.789）。
+        let anchor = chrono::Local::now();
+        let out = pks_common::entity::ExtendedValue::resolve_pg_timestamptz_literal_at(
+            "2001-12-27 04:05:06.789 MET DST",
+            anchor,
+        );
+        assert_eq!(out.as_deref(), Some("2001-12-27 02:05:06.789"));
+    }
 }

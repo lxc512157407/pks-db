@@ -125,7 +125,7 @@ impl ExtendedValue {
         let (body, offset_secs) = parse_tz_offset(t)?;
         // ①b 命名时区后缀（plan65 S1：MSK / PST8PDT / America/New_York /
         // `MET DST`——显式时区按 tzdb 规则折算 UTC）
-        let (body, named_zone) = split_named_zone(body);
+        let (body, named_zone, dst) = split_named_zone(body);
         // ①' `日期 allballs` = 该日 00:00:00（PG 特殊词，horology.slt 实锚）
         if let Some(date_part) = body
             .strip_suffix(" allballs")
@@ -195,7 +195,11 @@ impl ExtendedValue {
                         .ok()
                         .and_then(|d| d.and_hms_opt(0, 0, 0))
                 })?;
-            let utc = zone.local_to_utc(dt)?;
+            let utc = if dst {
+                zone.dst_forced_local_to_utc(dt)?
+            } else {
+                zone.local_to_utc(dt)?
+            };
             return Some(utc.format("%Y-%m-%d %H:%M:%S%.f").to_string());
         }
         if offset_secs == 0 {
@@ -279,7 +283,7 @@ impl ExtendedValue {
             return Some(iso);
         }
         // ③ 特殊词 / 朴素时间文本 [+ 时区后缀]
-        let (body, zone) = split_named_zone(t);
+        let (body, zone, dst) = split_named_zone(t);
         let (body, offset) = parse_tz_offset(body)?;
         let body = body.trim();
         let naive_iso = Self::resolve_pg_timestamp_literal_at(body, anchor)
@@ -291,7 +295,11 @@ impl ExtendedValue {
             })
             .ok()?;
         let utc = if let Some(z) = zone {
-            z.local_to_utc(naive)?
+            if dst {
+                z.dst_forced_local_to_utc(naive)?
+            } else {
+                z.local_to_utc(naive)?
+            }
         } else if offset != 0 {
             naive - chrono::Duration::seconds(offset as i64)
         } else {
@@ -854,8 +862,9 @@ fn parse_tz_offset(s: &str) -> Option<(&str, i32)> {
 }
 
 /// 剥尾部命名时区（plan65 S1）：`MSK` / `PST8PDT` / `America/New_York` /
-/// `MET DST`（`DST` 修饰词随前一词一起消费）。未命中返回 (原文, None)。
-fn split_named_zone(body: &str) -> (&str, Option<PgTimeZone>) {
+/// `MET DST`（`DST` 修饰词随前一词一起消费）。未命中返回 (原文, None, false)；
+/// 命中且显式带 `DST` 修饰词时第三分量 = true（强制夏令时偏移，plan70 ③）。
+fn split_named_zone(body: &str) -> (&str, Option<PgTimeZone>, bool) {
     fn split_last(s: &str) -> (&str, &str) {
         match s.rfind(|c: char| c.is_whitespace()) {
             Some(i) => (&s[..i], s[i + 1..].trim()),
@@ -864,20 +873,20 @@ fn split_named_zone(body: &str) -> (&str, Option<PgTimeZone>) {
     }
     let t = body.trim_end();
     if t.is_empty() {
-        return (t, None);
+        return (t, None, false);
     }
     let (head, last) = split_last(t);
     if let Some(z) = parse_timezone(last) {
-        return (head.trim_end(), Some(z));
+        return (head.trim_end(), Some(z), false);
     }
-    // `MET DST`：DST 是修饰词，时区名在前一词
+    // `MET DST`：DST 是修饰词，时区名在前一词；显式 DST 强制夏令时偏移
     if last.eq_ignore_ascii_case("DST") && !head.is_empty() {
         let (head2, ztok) = split_last(head);
         if let Some(z) = parse_timezone(ztok) {
-            return (head2.trim_end(), Some(z));
+            return (head2.trim_end(), Some(z), true);
         }
     }
-    (t, None)
+    (t, None, false)
 }
 
 /// PG 灵活时间戳文本 → 朴素时刻（plan65 S1）。
