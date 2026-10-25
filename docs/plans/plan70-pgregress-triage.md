@@ -362,3 +362,11 @@ regexp_like(x, similar_to_regex(p))：通配映射+元字符转义+[...]类直�
 全锚定；needs 门控加 HasSimilar（纯 strings 语句无 json 标记也触发）。
 strings 112→113，全量 2616→2617。残余记档：SUBSTRING(..SIMILAR..ESCAPE)
 语法族（ParserError 另族）、escape_char 形态（DF 未支持，保守不碰）。
+
+v11（2026-10-26）：行数膨胀族定性——float4/bit/cluster 三文件单跑复现
+（非跨文件污染），三族各不同：float4=超域 INSERT 静默收（10e70 超 float4
+max≈3.4e38 应拒，隐式 coercion 域检查缺口①）；bit 同族（域约束）；
+cluster=外键 clstr_tst_con 未强制（引用不存在 b 静默收）+ 台账 expected
+值数是 norm 折叠后口径（空串 d 列折叠致行数误读，排查时须回语料原文
+对数——教训入档）。**三族全是约束执行缺口的不同侧面，无批量面**，与
+strings/numeric 散点同归"逐条小修批"。
