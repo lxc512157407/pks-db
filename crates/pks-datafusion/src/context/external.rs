@@ -99,6 +99,15 @@ impl PksSessionContext {
         ctx.register_udf(create_tstzmultirange_udf().expect("tstzmultirange_udf"));
         ctx.register_udf(create_textmultirange_udf().expect("textmultirange_udf"));
         ctx.register_udf(create_range_merge_udf().expect("range_merge_udf"));
+        // plan71（BATCH-144 P0）：range 界函数六件 + 谓词三件（zz_rg mini 锚）
+        ctx.register_udf(create_range_lower_udf().expect("range_lower_udf"));
+        ctx.register_udf(create_range_upper_udf().expect("range_upper_udf"));
+        ctx.register_udf(create_range_lower_inc_udf().expect("range_lower_inc_udf"));
+        ctx.register_udf(create_range_upper_inc_udf().expect("range_upper_inc_udf"));
+        ctx.register_udf(create_range_isempty_udf().expect("range_isempty_udf"));
+        ctx.register_udf(create_range_contains_udf().expect("range_contains_udf"));
+        ctx.register_udf(create_range_contained_udf().expect("range_contained_udf"));
+        ctx.register_udf(create_range_overlap_udf().expect("range_overlap_udf"));
         // if（MySQL 口径：if(cond, then, else)；BATCH-13 第二批）
         ctx.register_udf(create_if_udf().expect("if_udf"));
         // truncate（MySQL 口径：truncate(x, d)；BATCH-13 第二批）

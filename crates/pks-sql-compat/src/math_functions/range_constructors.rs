@@ -124,6 +124,101 @@ fn format_range(elem: RangeElem, lo: &str, hi: &str, lower_inc: bool, upper_inc:
     format!("{}{},{}{}", lo_b, render(lo), render(hi), hi_b)
 }
 
+/// plan71-①：区间是否为空集（PG 语义）——lo>hi，或 lo==hi 且非双闭
+///（`[1,1)` `(1,1]` `(1,1)` 均空；`[1,1]` 非空）。数值域按 f64 比较
+///（numrange），整型/日期/时间戳文本按字典序（规范形态下字典序≡值序），
+/// 文本域按字典序。
+pub(crate) fn range_is_empty(
+    _elem: RangeElem,
+    lo: &str,
+    hi: &str,
+    lower_inc: bool,
+    upper_inc: bool,
+) -> bool {
+    let ord = match (lo.parse::<f64>(), hi.parse::<f64>()) {
+        (Ok(a), Ok(b)) => a.partial_cmp(&b),
+        _ => Some(lo.cmp(hi)),
+    };
+    match ord {
+        Some(std::cmp::Ordering::Greater) => true,
+        Some(std::cmp::Ordering::Equal) => !(lower_inc && upper_inc),
+        _ => false,
+    }
+}
+
+/// plan71-②：区间文本解析（`empty` / `(a,b]` / `[a,b)`…，含 text 域
+/// 双引号界值）。`None` = 非 range 文本形态（调用方报错/回落）。
+pub(crate) struct RangeParts {
+    pub lo: Option<String>,
+    pub hi: Option<String>,
+    pub lower_inc: bool,
+    pub upper_inc: bool,
+    pub is_empty: bool,
+}
+
+pub(crate) fn parse_range_text(s: &str) -> Option<RangeParts> {
+    let t = s.trim();
+    if t.eq_ignore_ascii_case("empty") {
+        return Some(RangeParts {
+            lo: None,
+            hi: None,
+            lower_inc: false,
+            upper_inc: false,
+            is_empty: true,
+        });
+    }
+    let bytes = t.as_bytes();
+    if bytes.len() < 3 {
+        return None;
+    }
+    let lower_inc = match bytes[0] {
+        b'[' => true,
+        b'(' => false,
+        _ => return None,
+    };
+    let n = bytes.len();
+    let upper_inc = match bytes[n - 1] {
+        b']' => true,
+        b')' => false,
+        _ => return None,
+    };
+    // 界分割：顶层第一个逗号（text 域的引号界值内逗号须跳过——
+    // 形态 `"a,b"`；引号转义 `\"` 简化处理）
+    let mut depth_quote = false;
+    let mut split = None;
+    let mut i = 1;
+    while i < n - 1 {
+        match bytes[i] {
+            b'"' => depth_quote = !depth_quote,
+            b',' if !depth_quote => {
+                split = Some(i);
+                break;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let split = split?;
+    let unquote = |v: &str| -> Option<String> {
+        let v = v.trim();
+        if v.is_empty() {
+            return None; // 无穷界（PG 渲染为空）
+        }
+        if v.starts_with('"') && v.ends_with('"') && v.len() >= 2 {
+            Some(v[1..v.len() - 1].to_string())
+        } else {
+            Some(v.to_string())
+        }
+    };
+    Some(RangeParts {
+        lo: unquote(&t[1..split]),
+        hi: unquote(&t[split + 1..n - 1]),
+        lower_inc,
+        upper_inc,
+        is_empty: false,
+    })
+}
+
 #[cfg(feature = "datafusion-integration")]
 impl ScalarUDFImpl for RangeCtorUdf {
     fn name(&self) -> &str {
@@ -169,12 +264,19 @@ impl ScalarUDFImpl for RangeCtorUdf {
 #[cfg(feature = "datafusion-integration")]
 impl RangeCtorUdf {
     /// 单值域（range）：0 参→`empty`；2 参→`[lo,hi)`；3 参→按 flags 边界包含性。
+    ///
+    /// plan71-①（BATCH-144 P0）：**empty 归一**——PG 语义 lo>hi（或
+    /// lo==hi 且非双闭）构造即 empty（`int4range(10,1)` → `empty`，
+    /// zz_rg mini 实锚）；文本域按字典序比较，数值域按 f64。
     fn eval_range(&self, cols: &[&ScalarValue]) -> Option<String> {
         match cols.len() {
             0 => Some("empty".to_string()),
             2 => {
                 let lo = sv_to_opt_string(cols[0])?;
                 let hi = sv_to_opt_string(cols[1])?;
+                if range_is_empty(self.elem, &lo, &hi, true, false) {
+                    return Some("empty".to_string());
+                }
                 Some(format_range(self.elem, &lo, &hi, true, false))
             }
             3 => {
@@ -183,6 +285,9 @@ impl RangeCtorUdf {
                 let flags = sv_to_opt_string(cols[2]).unwrap_or_else(|| "[)".to_string());
                 let lower_inc = flags.chars().next() == Some('[');
                 let upper_inc = flags.chars().last() == Some(']');
+                if range_is_empty(self.elem, &lo, &hi, lower_inc, upper_inc) {
+                    return Some("empty".to_string());
+                }
                 Some(format_range(self.elem, &lo, &hi, lower_inc, upper_inc))
             }
             _ => None,
@@ -381,3 +486,250 @@ mod tests {
         );
     }
 }
+
+// ============================================================================
+// plan71-②（BATCH-144 P0）：界函数六件（lower / upper / lower_inc /
+// upper_inc / isempty / empty 构造）。输入 range 文本（parse_range_text），
+// 输出界值/包含性/空性。zz_rg mini 实锚。
+// ============================================================================
+
+#[cfg(feature = "datafusion-integration")]
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct RangeBoundUdf {
+    name: &'static str,
+    /// lower / lower_inc / upper / upper_inc / isempty
+    which: &'static str,
+}
+
+#[cfg(feature = "datafusion-integration")]
+impl ScalarUDFImpl for RangeBoundUdf {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn signature(&self) -> &Signature {
+        static SIG: std::sync::OnceLock<Signature> = std::sync::OnceLock::new();
+        SIG.get_or_init(|| Signature::uniform(1, vec![DataType::Utf8], Volatility::Immutable))
+    }
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+        Ok(match self.which {
+            "lower_inc" | "upper_inc" | "isempty" => DataType::Boolean,
+            _ => DataType::Utf8,
+        })
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let rows = columnar_to_rows(&args.args)?;
+        let n = rows.first().map(|r| r.len()).unwrap_or(0);
+        let mut out_t: Vec<Option<String>> = Vec::with_capacity(n);
+        let mut out_b: Vec<Option<bool>> = Vec::with_capacity(n);
+        for r in 0..n {
+            let v = rows[0][r].clone();
+            let sv = sv_to_opt_string(&v);
+            let parts = sv.as_deref().and_then(parse_range_text);
+            match self.which {
+                "lower" => out_t.push(parts.as_ref().and_then(|p| p.lo.clone())),
+                "upper" => out_t.push(parts.as_ref().and_then(|p| p.hi.clone())),
+                "lower_inc" => {
+                    out_b.push(parts.as_ref().map(|p| p.lower_inc && !p.is_empty))
+                }
+                "upper_inc" => {
+                    out_b.push(parts.as_ref().map(|p| p.upper_inc && !p.is_empty))
+                }
+                "isempty" => out_b.push(parts.as_ref().map(|p| p.is_empty)),
+                _ => unreachable!("RangeBoundUdf.which 受控"),
+            }
+        }
+        if matches!(self.which, "lower_inc" | "upper_inc" | "isempty") {
+            Ok(ColumnarValue::Scalar(if n == 1 {
+                ScalarValue::Boolean(out_b.into_iter().next().flatten())
+            } else {
+                ScalarValue::Boolean(None)
+            }))
+        } else {
+            Ok(ColumnarValue::Scalar(if n == 1 {
+                ScalarValue::Utf8(out_t.into_iter().next().flatten())
+            } else {
+                ScalarValue::Utf8(None)
+            }))
+        }
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+macro_rules! bound_udf {
+    ($fn_name:ident, $lit:literal, $which:literal) => {
+        #[cfg(feature = "datafusion-integration")]
+        pub fn $fn_name() -> ScalarUDF {
+            ScalarUDF::new_from_impl(RangeBoundUdf {
+                name: $lit,
+                which: $which,
+            })
+        }
+    };
+}
+
+bound_udf!(range_lower_udf, "lower", "lower");
+bound_udf!(range_upper_udf, "upper", "upper");
+bound_udf!(range_lower_inc_udf, "lower_inc", "lower_inc");
+bound_udf!(range_upper_inc_udf, "upper_inc", "upper_inc");
+bound_udf!(range_isempty_udf, "isempty", "isempty");
+
+// ============================================================================
+// plan71-③（BATCH-144 P0）：range 谓词（@> 包含 / <@ 被含 / && 重叠）。
+// 界值比较：数值按 f64，其余字典序（与 range_is_empty 同口径）。
+// zz_rg mini：`int4range(1,5) @> 3` → t；`numrange(1,2) && numrange(1.5,3)` → t。
+// ============================================================================
+
+#[cfg(feature = "datafusion-integration")]
+fn bound_ord(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    match (a.parse::<f64>(), b.parse::<f64>()) {
+        (Ok(x), Ok(y)) => x.partial_cmp(&y),
+        _ => Some(a.cmp(b)),
+    }
+}
+
+/// v 是否落在区间内（含界按 inc）。
+#[cfg(feature = "datafusion-integration")]
+fn range_contains_value(p: &RangeParts, v: &str) -> Option<bool> {
+    if p.is_empty {
+        return Some(false);
+    }
+    let lo_ok = match &p.lo {
+        Some(lo) => match bound_ord(v, lo) {
+            Some(std::cmp::Ordering::Less) => false,
+            Some(std::cmp::Ordering::Equal) => p.lower_inc,
+            _ => true,
+        },
+        None => true, // 无下界
+    };
+    let hi_ok = match &p.hi {
+        Some(hi) => match bound_ord(v, hi) {
+            Some(std::cmp::Ordering::Greater) => false,
+            Some(std::cmp::Ordering::Equal) => p.upper_inc,
+            _ => true,
+        },
+        None => true,
+    };
+    Some(lo_ok && hi_ok)
+}
+
+/// 两区间是否重叠（b.lo < a.hi 严格按边界包含性；空集恒 false）。
+#[cfg(feature = "datafusion-integration")]
+fn ranges_overlap(a: &RangeParts, b: &RangeParts) -> Option<bool> {
+    if a.is_empty || b.is_empty {
+        return Some(false);
+    }
+    // a.lo < b.hi 且 b.lo < a.hi（含界语义：相等时至少一侧闭才算重合）
+    let lt = |x: Option<&str>, y: Option<&str>, x_inc: bool, y_inc: bool| -> Option<bool> {
+        match (x, y) {
+            (None, _) | (_, None) => Some(true), // 无界
+            (Some(x), Some(y)) => match bound_ord(x, y) {
+                Some(std::cmp::Ordering::Less) => Some(true),
+                Some(std::cmp::Ordering::Equal) => Some(x_inc && y_inc),
+                _ => Some(false),
+            },
+        }
+    };
+    let l = lt(a.lo.as_deref(), b.hi.as_deref(), a.lower_inc, b.upper_inc)?;
+    let r = lt(b.lo.as_deref(), a.hi.as_deref(), b.lower_inc, a.upper_inc)?;
+    Some(l && r)
+}
+
+#[cfg(feature = "datafusion-integration")]
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct RangePredUdf {
+    name: &'static str,
+    /// contains(@> 标量或区间) / contained(<@) / overlap(&&)
+    which: &'static str,
+}
+
+#[cfg(feature = "datafusion-integration")]
+impl ScalarUDFImpl for RangePredUdf {
+    fn name(&self) -> &str {
+        self.name
+    }
+    fn signature(&self) -> &Signature {
+        static SIG: std::sync::OnceLock<Signature> = std::sync::OnceLock::new();
+        SIG.get_or_init(|| Signature::variadic_any(Volatility::Immutable))
+    }
+    fn return_type(&self, _arg_types: &[DataType]) -> Result<DataType> {
+        Ok(DataType::Boolean)
+    }
+    fn invoke_with_args(&self, args: ScalarFunctionArgs) -> Result<ColumnarValue> {
+        let rows = columnar_to_rows(&args.args)?;
+        let n = rows.first().map(|r| r.len()).unwrap_or(0);
+        let mut out: Vec<Option<bool>> = Vec::with_capacity(n);
+        for r in 0..n {
+            let a = rows[0][r].clone();
+            let b = rows.get(1).map(|c| c[r].clone()).unwrap_or(ScalarValue::Null);
+            let av = sv_to_opt_string(&a);
+            let bv = sv_to_opt_string(&b);
+            let ap = av.as_deref().and_then(parse_range_text);
+            let bp = bv.as_deref().and_then(parse_range_text);
+            let v = match self.which {
+                // @>：第二参是 range 文本 → 区间包含（b ⊆ a）；否则标量包含
+                "contains" => match (ap, bp) {
+                    (Some(a), Some(b)) => ranges_overlap(&a, &b).and_then(|ov| {
+                        if !ov {
+                            Some(false)
+                        } else {
+                            // b ⊆ a：b.lo ≥ a.lo 且 b.hi ≤ a.hi
+                            let ge = |x: Option<&str>, y: Option<&str>| match (x, y) {
+                                (Some(x), Some(y)) => !matches!(bound_ord(x, y), Some(std::cmp::Ordering::Less)),
+                                (None, Some(_)) => false,
+                                _ => true,
+                            };
+                            Some(ge(b.lo.as_deref(), a.lo.as_deref()) && ge(a.hi.as_deref(), b.hi.as_deref()))
+                        }
+                    }),
+                    (Some(a), None) => bv.as_deref().and_then(|v| range_contains_value(&a, v)),
+                    _ => None,
+                },
+                // <@：包含的镜像（a ⊆ b / 标量在 b 内）
+                "contained" => match (ap, bp) {
+                    (Some(a), Some(b)) => ranges_overlap(&a, &b).and_then(|ov| {
+                        if !ov {
+                            Some(false)
+                        } else {
+                            let ge = |x: Option<&str>, y: Option<&str>| match (x, y) {
+                                (Some(x), Some(y)) => !matches!(bound_ord(x, y), Some(std::cmp::Ordering::Less)),
+                                (None, Some(_)) => false,
+                                _ => true,
+                            };
+                            Some(ge(a.lo.as_deref(), b.lo.as_deref()) && ge(b.hi.as_deref(), a.hi.as_deref()))
+                        }
+                    }),
+                    (None, Some(b)) => av.as_deref().and_then(|v| range_contains_value(&b, v)),
+                    _ => None,
+                },
+                "overlap" => match (ap, bp) {
+                    (Some(a), Some(b)) => ranges_overlap(&a, &b),
+                    _ => None,
+                },
+                _ => unreachable!("RangePredUdf.which 受控"),
+            };
+            out.push(v);
+        }
+        Ok(ColumnarValue::Scalar(if n == 1 {
+            ScalarValue::Boolean(out.into_iter().next().flatten())
+        } else {
+            ScalarValue::Boolean(None)
+        }))
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+macro_rules! pred_udf {
+    ($fn_name:ident, $lit:literal, $which:literal) => {
+        #[cfg(feature = "datafusion-integration")]
+        pub fn $fn_name() -> ScalarUDF {
+            ScalarUDF::new_from_impl(RangePredUdf {
+                name: $lit,
+                which: $which,
+            })
+        }
+    };
+}
+
+pred_udf!(range_contains_udf, "range_contains", "contains");
+pred_udf!(range_contained_udf, "range_contained_by", "contained");
+pred_udf!(range_overlap_udf, "range_overlaps", "overlap");

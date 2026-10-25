@@ -448,6 +448,40 @@ pub fn create_range_merge_udf() -> Result<ScalarUDF, String> {
     Ok(crate::math_functions::range_merge_udf())
 }
 
+// plan71（BATCH-144 P0）：range 界函数六件 + 谓词三件（zz_rg mini 锚）
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_lower_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_lower_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_upper_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_upper_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_lower_inc_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_lower_inc_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_upper_inc_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_upper_inc_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_isempty_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_isempty_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_contains_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_contains_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_contained_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_contained_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_overlap_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_overlap_udf())
+}
+
 #[cfg(feature = "datafusion-integration")]
 pub fn create_is_valid_enum_udf() -> Result<ScalarUDF, String> {
     Ok(array_enum_uuid_functions::is_valid_enum_udf())

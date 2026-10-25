@@ -80,8 +80,43 @@ fn json_family_data_type(dt: &sqlparser::ast::DataType) -> bool {
 /// 函数面诚实拒绝（jsonpath 族维持拒绝面，仅消除类型炸点噪音）。plan68
 /// 跟簇：regnamespace 入名单（`pg_my_temp_schema()::regnamespace::text`，
 /// json.slt:297 pg_stats 锚——剥 cast 消类型炸点，oid 引用文本承载）。
-/// plan70 第十刀：SIMILAR TO 模式 → POSIX 正则转译（SQL 标准）。
-/// `%`→`.*`、`_`→`.`；正则元字符（`. * + ? ( ) [ ] { } | ^ $ \`）与
+/// plan71（BATCH-144 P0）：range 谓词运算符判别——构造器调用 / 界函数 /
+/// 谓词函数结果 / `::range` cast / range 文本字面量（`[a,b)` 形态，用于
+/// `nr @> '[1,2)'` 形态的右侧裸字面量）。json 侧优先：cast 到 json 家族
+/// 或 json 函数结果不算 range。
+fn is_range_ish_expr(e: &Expr) -> bool {
+    match e {
+        Expr::Function(f) => {
+            let n = f.name.to_string().to_ascii_lowercase();
+            n.ends_with("range") && n != "range"
+                || matches!(
+                    n.as_str(),
+                    "lower" | "upper" | "lower_inc" | "upper_inc" | "isempty"
+                        | "range_contains" | "range_contained_by" | "range_overlaps"
+                        | "range_merge" | "range_adjacent" | "range_minus" | "range_intersect"
+                )
+        }
+        Expr::Cast { data_type, .. } => is_range_family_type(data_type),
+        Expr::Value(v) => match &v.value {
+            sqlparser::ast::Value::SingleQuotedString(s) => range_literal_shape(s),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+/// range 文本形态粗判（`[a,b)` / `(a,b]` / `empty`——宽松，误判代价仅是
+/// 走 range 谓词 UDF 后报错，可接受；严格解析在 UDF 内）。
+fn range_literal_shape(s: &str) -> bool {
+    let t = s.trim();
+    t.eq_ignore_ascii_case("empty")
+        || (t.len() >= 3
+            && matches!(t.as_bytes()[0], b'[' | b'(')
+            && matches!(t.as_bytes()[t.len() - 1], b']' | b')')
+            && t.contains(','))
+}
+
+/// plan70 第十刀：SIMILAR TO 模式 → POSIX 正则转译（SQL 标准）。/// `%`→`.*`、`_`→`.`；正则元字符（`. * + ? ( ) [ ] { } | ^ $ \`）与
 /// 转换出的通配都会与字面冲突的按序处理——先转义元字符再替换通配（用
 /// \x01/\x02 内部占位防二次转义）；`[...]` 字符类整段直通（SIMILAR TO
 /// 允许 POSIX 类与枚举，类内 `_`/`%` 按 PG 文档也是通配——类内同样替换）。
@@ -137,6 +172,20 @@ fn is_json_family_cast(name: &str) -> bool {
         name.to_ascii_lowercase().as_str(),
         "json" | "jsonb" | "jsonpath" | "tsvector" | "tsquery" | "regnamespace"
     )
+}
+
+/// plan71（BATCH-144 P0）：range/multirange 家族 DataType 判定（`*range`/
+/// `*multirange` 后缀 Custom 名——与 type_map 的 DDL 路径同口径）。
+fn is_range_family_type(dt: &sqlparser::ast::DataType) -> bool {
+    match dt {
+        sqlparser::ast::DataType::Custom(ObjectName(parts), _) => {
+            matches!(parts.as_slice(), [ObjectNamePart::Identifier(id)] if {
+                let n = id.value.to_ascii_lowercase();
+                n.ends_with("range") || n.ends_with("multirange")
+            })
+        }
+        _ => false,
+    }
 }
 
 /// Cast 目标是否为 JSON 家族类型（真实变体 JSON/JSONB + Custom 形态
@@ -1217,6 +1266,15 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
         fn pre_visit_expr(&mut self, expr: &Expr) -> ControlFlow<()> {
             if let Expr::BinaryOp { left, op, right } = expr {
                 if is_json_op(op)
+                    // plan71（BATCH-144 P0）：range 谓词触发（@>/<@/&& 且任一
+                    // 操作数 range 形态——&& 的 AST 是 And（PGOverlap 只在
+                    // 跨方言文本直透时出现），And 需**两侧都** range 形态
+                    // 才触发（单侧=真逻辑与，不误伤）。
+                    || ((matches!(op, BinaryOperator::PGOverlap)
+                        && (is_range_ish_expr(&**left) || is_range_ish_expr(&**right)))
+                        || (matches!(op, BinaryOperator::And)
+                            && is_range_ish_expr(&**left)
+                            && is_range_ish_expr(&**right)))
                     // plan65 S9：jsonb `||` / `-`（仅确定 JSON 操作数时触发）。
                     || (matches!(op, BinaryOperator::StringConcat)
                         && (is_jsonish_expr(left) || is_jsonish_expr(right)))
@@ -1738,6 +1796,41 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                         json_call(
                             if raw { "json_path_get_text_raw" } else { "json_path_get_text" },
                             vec![*left, r],
+                        )
+                    }
+                    // plan71（BATCH-144 P0）：range 谓词改写——`r @> x` /
+                    // `x <@ r` / `r1 && r2`。@>/<@ 与 json 同符号，按操作数
+                    // 形态判别：任一侧是 range 构造器调用/::range cast/
+                    // range 谓词函数结果（is_range_ish_expr）或 range 文本
+                    // 字面量 → range_contains/contained/overlaps UDF。
+                    // **&& 的 AST 是 BinaryOperator::And**（PksDialect 词法
+                    // 映射逻辑与，AST 探针实锚）——And 且**两侧都 range
+                    // 形态**才改写（单侧 range 的 And 仍是逻辑与，不误伤）。
+                    BinaryOperator::AtArrow
+                        | BinaryOperator::ArrowAt
+                        | BinaryOperator::PGOverlap
+                        | BinaryOperator::And
+                        if match op {
+                            BinaryOperator::And => {
+                                is_range_ish_expr(&left) && is_range_ish_expr(&right)
+                            }
+                            BinaryOperator::AtArrow | BinaryOperator::ArrowAt => {
+                                is_range_ish_expr(&left) || is_range_ish_expr(&right)
+                            }
+                            _ => true,
+                        } =>
+                    {
+                        let (l, r) = match op {
+                            BinaryOperator::ArrowAt => ((*right).clone(), (*left).clone()),
+                            _ => ((*left).clone(), (*right).clone()),
+                        };
+                        json_call(
+                            match op {
+                                BinaryOperator::PGOverlap | BinaryOperator::And => "range_overlaps",
+                                BinaryOperator::ArrowAt => "range_contained_by",
+                                _ => "range_contains",
+                            },
+                            vec![l, r],
                         )
                     }
                     BinaryOperator::AtArrow => json_call("json_contains", vec![*left, *right]),
