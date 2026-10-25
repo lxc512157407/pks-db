@@ -1786,6 +1786,74 @@ fn expand_copy_stdin(script: &str) -> String {
                 && u.ends_with("FROM STDIN;")
                 && !u.contains(" FROM '")
         };
+        // plan70 第四刀（2026-10-25）：实路径 COPY（`COPY t FROM '<path>';`，
+        // 变量链物化产物）——此前无消费通道，直落 DF planner 报
+        // "Column count doesn't match insert query!"，表空 → pg-regress
+        // aggregates.slt 40 条聚合断言全空值（aggtest/tenk1 数据从收编第一
+        // 天就没装上）。与 stdin 同款展开：读文件 → 逐行 INSERT VALUES
+        //（tab 分列 / \N→NULL / '' 转义同 stdin 通道）。文件缺失 → 保留原样
+        //（走既有 SkipBlock 剔除路径）。
+        if !is_copy_stdin
+            && t.to_ascii_uppercase().starts_with("COPY ")
+            && t.contains(" FROM '")
+            && t.trim_end().ends_with(';')
+        {
+            let u = t.to_ascii_uppercase();
+            if let Some(pos) = u.rfind(" FROM '") {
+                let target = t[..pos].strip_prefix("COPY ").unwrap_or(&t[..pos])
+                    .trim().to_string();
+                let rest = &t[pos + " FROM '".len()..];
+                if let Some(q_end) = rest.find('\'') {
+                    let path = &rest[..q_end];
+                    if let Ok(content) = std::fs::read_to_string(path) {
+                        let data_rows: Vec<&str> =
+                            content.lines().filter(|l| !l.trim().is_empty()).collect();
+                        if !data_rows.is_empty() {
+                            // 孤儿头处理（与 stdin 分支同款）：COPY 行自带的
+                            // 前置头（statement ok）随原语句作废——回退删掉，
+                            // 由本分支自带的新头接管。
+                            let prev_is_header = out
+                                .lines()
+                                .last()
+                                .is_some_and(|l| {
+                                    let lt = l.trim_start();
+                                    lt.starts_with("statement") || lt.starts_with("query")
+                                });
+                            if prev_is_header
+                                && let Some(pos) = out.trim_end_matches('\n').rfind('\n')
+                            {
+                                out.truncate(pos + 1);
+                            } else if prev_is_header {
+                                out.clear();
+                            }
+                            let values: Vec<String> = data_rows
+                                .iter()
+                                .map(|row| {
+                                    let cols: Vec<String> = row
+                                        .split('\t')
+                                        .map(|c| {
+                                            if c == "\\N" {
+                                                "NULL".to_string()
+                                            } else {
+                                                format!("'{}'", c.replace('\'', "''"))
+                                            }
+                                        })
+                                        .collect();
+                                    format!("({})", cols.join(", "))
+                                })
+                                .collect();
+                            out.push_str(&format!(
+                                "statement ok\nINSERT INTO {} VALUES\n{};\n\n",
+                                target,
+                                values.join(",\n")
+                            ));
+                            i += 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
         if is_copy_stdin {
             // 目标提取：剥掉 "COPY " 前缀 + 尾部 "FROM STDIN"（大小写不敏感
             // 定位——upper 与原文字节位对齐，ASCII 语料安全）
