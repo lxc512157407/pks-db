@@ -448,6 +448,18 @@ pub(crate) mod mysql_date_family {
     }
 
     /// quarter(d)：1-4。锚：10 月 → 4。
+    /// month(d)：月份 1-12。锚：'2026-05-06' → 5（BATCH-140 对拍缺口 #1，
+    /// 与 quarter 同族同形态；EXTRACT(MONTH) 的语义实现已在 plan62 时间差
+    /// 分派里，此处补单函数注册面）。
+    pub(crate) fn month_of(d: Option<&str>) -> Option<i64> {
+        let s = d?;
+        let m: i64 = s.trim().split('-').nth(1)?.parse().ok()?;
+        if !(1..=12).contains(&m) {
+            return None;
+        }
+        Some(m)
+    }
+
     pub(crate) fn quarter_of(d: Option<&str>) -> Option<i64> {
         let s = d?;
         let m: i64 = s.trim().split('-').nth(1)?.parse().ok()?;
@@ -533,7 +545,7 @@ impl MysqlDateFamilyUdf {
             "datediff" | "timediff" | "makedate" | "addtime" | "subtime" => &[2],
             // plan62 F-02② 日期族新员（单参日期标量）
             "dayname" | "dayofweek" | "dayofyear" | "weekday" | "monthname" | "quarter"
-            | "last_day" | "time_to_sec" => &[1],
+            | "last_day" | "time_to_sec" | "month" => &[1],
             "period_add" => &[2],
             _ => &[2],
         }

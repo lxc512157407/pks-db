@@ -165,6 +165,11 @@ pub fn create_quarter_udf() -> Result<ScalarUDF, String> {
 }
 
 #[cfg(feature = "datafusion-integration")]
+pub fn create_month_udf() -> Result<ScalarUDF, String> {
+    Ok(date_functions::month_udf())
+}
+
+#[cfg(feature = "datafusion-integration")]
 pub fn create_time_to_sec_udf() -> Result<ScalarUDF, String> {
     Ok(date_functions::time_to_sec_udf())
 }

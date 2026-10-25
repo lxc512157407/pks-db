@@ -171,6 +171,18 @@ mod plan62_f02_date_batch {
         assert_eq!(quarter_of(Some("2026-06-30")), Some(2));
     }
 
+    /// BATCH-140 对拍缺口 #1 回归锚：month()（year/day 在而 month 漏注册——
+    /// 差分对拍 corpus/my/diff_mysql_harness.sh 抓出；真 MySQL 8.0.46 对拍值）
+    #[test]
+    fn month_of_matches_mysql() {
+        use crate::date_functions::mysql_family::mysql_date_family::month_of;
+        assert_eq!(month_of(Some("2026-05-06")), Some(5));
+        assert_eq!(month_of(Some("2026-01-01")), Some(1));
+        assert_eq!(month_of(Some("2026-12-31")), Some(12));
+        assert_eq!(month_of(Some("bad")), None, "非日期文本 → NULL");
+        assert_eq!(month_of(None), None);
+    }
+
     #[test]
     fn monthname_last_day_time_to_sec() {
         assert_eq!(monthname_of(Some("2026-10-10")).as_deref(), Some("October"));

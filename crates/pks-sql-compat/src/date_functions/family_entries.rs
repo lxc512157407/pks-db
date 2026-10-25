@@ -152,6 +152,13 @@ pub fn quarter_udf() -> ScalarUDF {
     ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("quarter", DateFamilyRet::Int64))
 }
 
+/// month()：月份 1-12（BATCH-140 对拍缺口 #1——year/day 在而 month 缺，
+/// 注册面按批次演进漏了对 mysql 全集对账）。
+#[cfg(feature = "datafusion-integration")]
+pub fn month_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("month", DateFamilyRet::Int64))
+}
+
 #[cfg(feature = "datafusion-integration")]
 pub fn time_to_sec_udf() -> ScalarUDF {
     ScalarUDF::new_from_impl(MysqlDateFamilyUdf::new("time_to_sec", DateFamilyRet::Int64))

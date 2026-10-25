@@ -209,6 +209,8 @@ mutants.out.*/
 # BATCH-139：RESP 差分对拍 harness（行为契约，双端 redis-cli 逐条对拍；
 # 无生成器，删除即失传——场景含 Streams/消费者组 42 条）
 !/corpus/resp/
+# BATCH-140：MySQL 方向差分对拍 harness（同 resp 形态；删除即失传）
+!/corpus/my/
 
 # E3 A/B 数据集（SF=0.5 字典帧重物化，1.28GB，不入库；用 benches/tpch_gen_e3.sh 重建）
 /benches/tpch_data_e3/

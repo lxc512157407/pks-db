@@ -105,6 +105,7 @@ impl PksSessionContext {
         ctx.register_udf(create_dayofyear_udf().expect("dayofyear_udf"));
         ctx.register_udf(create_weekday_udf().expect("weekday_udf"));
         ctx.register_udf(create_quarter_udf().expect("quarter_udf"));
+        ctx.register_udf(create_month_udf().expect("month_udf"));
         ctx.register_udf(create_time_to_sec_udf().expect("time_to_sec_udf"));
         ctx.register_udf(create_period_add_udf().expect("period_add_udf"));
         // BATCH-49：BIT 算术文本桥的值语义件（rewrite_bit_arith_text 产出

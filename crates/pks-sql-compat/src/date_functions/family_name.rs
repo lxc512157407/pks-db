@@ -48,7 +48,7 @@ impl ScalarUDFImpl for MysqlDateFamilyUdf {
         use crate::date_functions::{
             addsubtime_of, date_of, datediff_of, dayname_of, dayofweek_of, dayofyear_of,
             from_days_of, last_day_of, makedate_of, maketime_of, materialize_rows,
-            monthname_of, period_add_of, quarter_of, sv_to_i64, sv_to_string, time_of,
+            month_of, monthname_of, period_add_of, quarter_of, sv_to_i64, sv_to_string, time_of,
             time_to_sec_of, timediff_of, timestamp_of, weekday_of,
         };
         let rows = materialize_rows(&args)?;
@@ -69,7 +69,7 @@ impl ScalarUDFImpl for MysqlDateFamilyUdf {
                         "dayofweek" => dayofweek_of(a.as_deref()),
                         "dayofyear" => dayofyear_of(a.as_deref()),
                         "weekday" => weekday_of(a.as_deref()),
-                        "quarter" => quarter_of(a.as_deref()),
+                        "month" => month_of(a.as_deref()),
                         "time_to_sec" => time_to_sec_of(a.as_deref()),
                         "period_add" => {
                             period_add_of(sv_to_i64(&rows[0][i]), sv_to_i64(&rows[1][i]))
