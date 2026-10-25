@@ -118,7 +118,10 @@ struct PksSltDb {
 
 impl PksSltDb {
     /// 默认 NULL 显示串（与历史 `null_cell()` 行为对齐）：PG 口径 `tf` 下
-    /// psql 把 NULL 渲空串，其余口径渲字面 `NULL`。
+    /// psql 把 NULL 渲空串，其余口径渲字面 `NULL`。plan70 第九刀实测全局翻
+    /// "NULL" 与 BATCH-95 转换口径冲突（pg_input_error_info 的 detail/hint
+    /// 空列期望按空串转换）——单列 NULL 行的期望恢复走**语料侧机械变换**
+    ///（转换器批修，见 plan70 v9），渲染口径不动。
     fn default_null_display() -> String {
         match bool_style() {
             BoolStyle::Tf => String::new(),
@@ -204,6 +207,14 @@ impl AsyncDB for PksSltDb {
             let mut kept: Vec<&str> = Vec::new();
             for line in sql.lines() {
                 let t = line.trim();
+                // plan70 第九刀：裸形态（`\pset null ''` 经 preprocess 产
+                // `__pks_pset_null__ `（尾空格），t.trim() 吃掉尾空格后
+                // strip_prefix 带空格形态不命中 → sentinel 行漏剥进 SQL
+                // 报 ParserError。裸形态=空串显示，与带值分支同语义。
+                if t == "__pks_pset_null__" {
+                    self.null_display = String::new();
+                    continue;
+                }
                 if let Some(v) = t.strip_prefix("__pks_pset_null__ ") {
                     self.null_display = if v.trim() == "__default__" {
                         Self::default_null_display()

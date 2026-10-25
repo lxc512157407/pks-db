@@ -4204,6 +4204,8 @@ pub fn jsonb_array_elements_rows(
     as_text: bool,
     raw: bool,
 ) -> Result<Vec<String>, String> {
+    // plan70 第九刀：null 元素 SQL NULL 哨兵（jsonb_each_rows 同款）
+    const NULL_SENTINEL: &str = "\u{0}";
     let v: serde_json::Value = serde_json::from_str(json)
         .map_err(|e| format!("invalid input syntax for type json: {e}"))?;
     let serde_json::Value::Array(items) = &v else {
@@ -4228,17 +4230,26 @@ pub fn jsonb_array_elements_rows(
         .map(|(x, s)| match s {
             Some(s) => {
                 if as_text {
-                    // JSON null 元素在 PG 侧是 SQL NULL；本函数产 Vec<String>
-                    // （recordset 族还要把元素当文档再解析），NULL 口径留给
-                    // 语料空行截断修复后再验（json.slt:971 期望块被截）。
-                    raw_span_to_text(s).unwrap_or_default()
+                    // JSON null 元素在 PG 是 SQL NULL（psql 渲染空行）——plan70
+                    // 第九刀：each 族 NULL_SENTINEL 同款哨兵通道（raw 跨度
+                    // 形态 null = 字面 `null` 4 字节，亦折哨兵），
+                    // one_col_table 认哨兵转真 NULL。
+                    if s.trim() == "null" {
+                        NULL_SENTINEL.to_string()
+                    } else {
+                        raw_span_to_text(s).unwrap_or_default()
+                    }
                 } else {
                     s.to_string()
                 }
             }
             None => {
                 if as_text {
-                    json_scalar_to_text(x).unwrap_or_default()
+                    match json_scalar_to_text(x) {
+                        Some(t) => t,
+                        // null 元素 → SQL NULL 哨兵（plan70 第九刀）
+                        None => NULL_SENTINEL.to_string(),
+                    }
                 } else {
                     crate::jsonpath_functions::render_pg_jsonb(x)
                 }
@@ -4263,10 +4274,26 @@ mod json_udtf_impl {
     use std::sync::Arc;
 
     /// 每结果一行单 Utf8 列 MemTable（列名 = 函数名，与 PG 输出列一致）。
+    /// plan70 第九刀：NULL_SENTINEL（`\u{0}`）→ 真 NULL 单元格（each 族
+    /// two_col_table 同款——jsonb_array_elements_text 的 null 元素在 PG 是
+    /// SQL NULL，psql 渲染空行）。
     pub fn one_col_table(col: &str, rows: Vec<String>) -> Result<Arc<dyn TableProvider>> {
         let schema = Arc::new(Schema::new(vec![Field::new(col, DataType::Utf8, true)]));
-        let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(StringArray::from(rows))])
-            .map_err(|e| DataFusionError::Execution(format!("{col} batch: {e}")))?;
+        let cells: Vec<Option<&str>> = rows
+            .iter()
+            .map(|r| {
+                if crate::sql_compat::jsonb_functions::each_is_null(r) {
+                    None
+                } else {
+                    Some(r.as_str())
+                }
+            })
+            .collect();
+        let batch = RecordBatch::try_new(
+            schema.clone(),
+            vec![Arc::new(StringArray::from(cells))],
+        )
+        .map_err(|e| DataFusionError::Execution(format!("{col} batch: {e}")))?;
         let table = MemTable::try_new(schema, vec![vec![batch]])
             .map_err(|e| DataFusionError::Execution(format!("{col} table: {e}")))?;
         Ok(Arc::new(table))

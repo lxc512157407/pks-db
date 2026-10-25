@@ -1555,20 +1555,31 @@ true
 {"f1": 1, "f2": [7, 8, 9]}
 
 query T rowsort
+\pset null NULL
 SELECT jsonb_array_elements_text('[1,true,[1,[2,3]],null,{"f1":1,"f2":[7,8,9]},false,"stringy"]');
 ----
 1
 [1, [2, 3]]
+{"f1": 1, "f2": [7, 8, 9]}
+NULL
+false
+stringy
 true
 
 query T rowsort
+\pset null NULL
 SELECT * FROM jsonb_array_elements_text('[1,true,[1,[2,3]],null,{"f1":1,"f2":[7,8,9]},false,"stringy"]') q;
 ----
 1
 [1, [2, 3]]
+{"f1": 1, "f2": [7, 8, 9]}
+NULL
+false
+stringy
 true
 
 statement ok
+\pset null ''
 CREATE TYPE jbpop AS (a text, b int, c timestamp);
 
 statement ok
