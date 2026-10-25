@@ -66,3 +66,16 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
   2617→2628（+11 零回归）。
 - 剩余：range 比较运算符族（<</>>/&</|< 等 ~117 条 ParserError）、
   range_minus/intersect/adjacent 函数、multirange 容器语义。
+
+## 七、施工记录（续）
+
+- **P0-②③ 已落地**（`72d44c738`）：函数四件（adjacent/union/intersect/
+  minus）+ AST 四算符（+ - * <<）+ 文本层五符号（&< &> -|- |<< >>，
+  sqlparser 无 token 的 ParserError 前置拦截，route_inner 入口预改写）。
+  战果：rangetypes 19→33、multirange 19→46、全量 2628→2665（+37 零回归）。
+  教训：&& 的 AST 是 And；`&<` 语义=does not extend right（a.hi≤b.hi）。
+- **P1-① 已落地**（`255fb7c9f`）：FieldDef.narrow_float 位 + DDL 置位 +
+  insert_main 双端域检查（超上/超下对称拒）。全量 2665→2669（+4）。
+  残余：`::float8` cast 形态 6 条走 DF insert 通道绕过 executor（结构性
+  旁路，下批处理）。
+- **plan71 累计**：全量 2617→2669（+52）。
