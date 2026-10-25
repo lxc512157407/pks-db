@@ -62,6 +62,11 @@ FLOOR/CEIL/MOD/POW/SQRT、DATEDIFF、DATE_FORMAT、YEAR/DAY。
   META:SHOW DATABASES（default vs 系统库清单）；BOOLEAN 一场景误入
   SKIP_MISSING（分类规则把 CAST 报错误判，语料待修）。
 
+## 二B. 五缺口清偿终态（BATCH-142，同日第二刀）
+
+#5/#6/#3/#7/#4 全部经 mywire 前端 dialect_rewrite 多规则引擎清偿，
+harness **PASS 5→10**（首轮 5/7 → 终态 10/2）；细节与移交项见 BATCH-142。
+
 ## 三、定位结论（写给后续批次）
 
 1. **协议桥质量意外地好**：21 个函数族首轮即对齐，认证/编码/查询链零
