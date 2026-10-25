@@ -389,6 +389,65 @@ pub fn create_boolne_udf() -> Result<ScalarUDF, String> {
     Ok(crate::math_functions::boolne_udf())
 }
 
+// plan70 ①：PG range / multirange 构造函数（range 617 桶 Invalid function 子集）。
+// 此前未注册 → Invalid function；实现为返回 canonical range 文本。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_int4range_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::int4range_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_int8range_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::int8range_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_numrange_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::numrange_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_daterange_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::daterange_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_tsrange_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::tsrange_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_tstzrange_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::tstzrange_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_textrange_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::textrange_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_int4multirange_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::int4multirange_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_int8multirange_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::int8multirange_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_nummultirange_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::nummultirange_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_datemultirange_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::datemultirange_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_tstzmultirange_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::tstzmultirange_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_textmultirange_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::textmultirange_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_merge_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_merge_udf())
+}
+
 #[cfg(feature = "datafusion-integration")]
 pub fn create_is_valid_enum_udf() -> Result<ScalarUDF, String> {
     Ok(array_enum_uuid_functions::is_valid_enum_udf())

@@ -265,3 +265,33 @@ v9（2026-10-25 15:00）：plan70 ③ horology `MET DST` 字面量修复 + 验�
 - 提交纪律：共享 checkout plumbing 提交（私有 index + 精确 LF blob + 旧值守卫），
   只入 timezone.rs/value.rs/rewrite_temporal_special.rs/plan70 文档 4 文件，避开
   全树 CRLF 翻转 10861 文件。
+
+v10（2026-10-25 16:00）：plan70 ① range/multirange 构造函数清偿（区间 617 桶 Invalid
+function 子集）。背景：range 617 = Invalid function(~300) + Unsupported SQL type(~190)
++ 比较运算符 ParserError(~117) + 其余（bitwise/PGOverlap/json 等）。前两类属类型
+子系统深坑（区间列类型/比较运算符），**本刀只清构造函数 Invalid function 子集**——
+PG `int4range(1,4)`/`numrange`/`daterange`/`int4multirange('{...}')`/`range_merge` 等
+此前未注册 → Invalid function。
+- 实现（`crates/pks-sql-compat/src/math_functions/range_constructors.rs` 新件 + 接线
+  `math_functions/mod.rs`/`functions.rs`/`pks-datafusion/src/context/external.rs`）：
+  `RangeCtorUdf`（`one_of(Exact(0)/VariadicAny)` 兼容 0/2/3 参）→ 返回 canonical
+  range 文本（对齐 PG 渲染：`int4range(1,4)`→`[1,4)`、3 参 flags 控边界包含性、
+  `textrange` 元素加引号、`numrange(1.0,4.0)` Rust f64 Display 自然归一 `[1,4)`、
+  NULL 边界→NULL、0 参→`empty`）；multirange 构造函数 1 参文本原样透传；
+  `range_merge` 朴素 bounds 并。注册 13 构造函数 + range_merge。
+- 单元验证：`range_constructors::tests` 8 passed（含边界/flags/空/日期/引号/NULL/
+  num 归一/multirange 透传）。
+- corpus 验证（ledger 口径 `target/slt-ledger-range2`，rangetypes+multirangetypes）：
+  **`Invalid function` 计数 118→8**（净清 ~110 ledger 条目 ≈ 原始 ~300 构造函数报错；
+  剩 8 = isempty/lower_inc/range_agg/range_intersect_agg 等 range 谓词/聚合函数，非
+  构造函数，属类型子系统深坑）；exec_err 614→486；pass 9→20；mismatch 19→136
+  （构造函数调用从 exec_err 转为可执行→部分因 PG 归一文本差异降为 mismatch，属预期
+  二阶；列类型/比较运算符等深坑 mismatch 不在本刀范围）。
+- 刻意不碰（登记挂账，类型子系统级）：① range 列类型 `Unsupported SQL type`
+  （~190，需 type_map + 完整 range 类型）；② 比较运算符 `<`/`>>`/`|<`/PGOverlap(`&&`)
+  ParserError/Unsupported binary operator（~139，需 sqlparser 方言 + range 比较语义）；
+  ③ range 谓词/聚合函数（isempty/lower_inc/range_agg 等）。
+- 提交纪律：共享 checkout plumbing 提交（私有 index + 精确 blob + 旧值守卫），
+  只入 range_constructors.rs(新件 LF)/mod.rs(external.rs 已为 LF 翻转文件，工作树
+  LF 匹配父树 CR=0)/functions.rs(父树即 CRLF，工作树 CR=920 匹配父树 861，差值即
+  新增 59 行)/plan70 文档 5 文件，避开全树 CRLF 翻转 10861 文件。

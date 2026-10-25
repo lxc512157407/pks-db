@@ -82,6 +82,23 @@ impl PksSessionContext {
         ctx.register_udf(create_mod_udf().expect("mod_udf"));
         ctx.register_udf(create_booleq_udf().expect("booleq_udf"));
         ctx.register_udf(create_boolne_udf().expect("boolne_udf"));
+        // plan70 ①：range / multirange 构造函数（range 617 桶 Invalid function 子集）。
+        // 返回 canonical range 文本，清掉该簇 Invalid function 报错；区间比较运算符与
+        // range 列类型属类型子系统深坑，本件不碰（登记挂账）。
+        ctx.register_udf(create_int4range_udf().expect("int4range_udf"));
+        ctx.register_udf(create_int8range_udf().expect("int8range_udf"));
+        ctx.register_udf(create_numrange_udf().expect("numrange_udf"));
+        ctx.register_udf(create_daterange_udf().expect("daterange_udf"));
+        ctx.register_udf(create_tsrange_udf().expect("tsrange_udf"));
+        ctx.register_udf(create_tstzrange_udf().expect("tstzrange_udf"));
+        ctx.register_udf(create_textrange_udf().expect("textrange_udf"));
+        ctx.register_udf(create_int4multirange_udf().expect("int4multirange_udf"));
+        ctx.register_udf(create_int8multirange_udf().expect("int8multirange_udf"));
+        ctx.register_udf(create_nummultirange_udf().expect("nummultirange_udf"));
+        ctx.register_udf(create_datemultirange_udf().expect("datemultirange_udf"));
+        ctx.register_udf(create_tstzmultirange_udf().expect("tstzmultirange_udf"));
+        ctx.register_udf(create_textmultirange_udf().expect("textmultirange_udf"));
+        ctx.register_udf(create_range_merge_udf().expect("range_merge_udf"));
         // if（MySQL 口径：if(cond, then, else)；BATCH-13 第二批）
         ctx.register_udf(create_if_udf().expect("if_udf"));
         // truncate（MySQL 口径：truncate(x, d)；BATCH-13 第二批）

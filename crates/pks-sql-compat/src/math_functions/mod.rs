@@ -57,3 +57,7 @@ mod pg_input_functions;
 pub use pg_input_functions::*;
 mod pg_time_fns;
 pub use pg_time_fns::*;
+mod boolean_functions;
+pub use boolean_functions::*;
+mod range_constructors;
+pub use range_constructors::*;
