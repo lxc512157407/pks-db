@@ -213,6 +213,14 @@ pub fn parse_session_timezone_value(s: &str) -> Option<PgTimeZone> {
             abbr: "",
         }));
     }
+    // plan70 ③：POSIX TZ 规范形（`UTC-2` / `GMT+3` / `ABC-5:30`）——PG 的
+    // TimeZone GUC 在 IANA/缩写查表后按 POSIX 规范受理
+    // （horology.out:2399 `SET TimeZone = 'UTC-2'` 成功实锤）。置于既有
+    // 分支之后：`PST8PDT`/`CST7CDT,M4.1.0,…` 等带 DST 规则段形态仍由
+    // chrono-tz 先行覆盖，本分支零扰动。
+    if let Some(z) = parse_posix_tz_spec(t) {
+        return Some(z);
+    }
     parse_timezone(t)
 }
 
@@ -264,6 +272,50 @@ fn parse_offset_zone_spec(t: &str) -> Option<i32> {
         return None;
     }
     Some(sign * (hh * 3600 + mm * 60))
+}
+
+/// POSIX TZ 规范形（无 DST 规则段）：`<std><offset>`——std 为 3+ ASCII
+/// 字母，offset 为 `[±]HH[:MM]`（小时 ≤15、分 <60）。POSIX 符号约定：
+/// 偏移值**负 = 东经**（`UTC-2` = UTC+2）——horology.out:2399 实锤反推：
+/// 默认 PST（西经）下 `'4714-11-24 BC'::date::timestamptz` 成功，
+/// `SET TimeZone='UTC-2'` 后同查询报 `date out of range`，UTC 侧必须
+/// 更早才能越界 ⇒ 'UTC-2' 为东经。std 后必须紧跟符号偏移（PG 亦受理
+/// 无符号 `ABC3`，语料无锚，不收）；带 DST 规则段形态
+/// （`PST8PDT`/`CST7CDT,M4.1.0,M10.5.0`）由 chrono-tz 分支先行覆盖。
+fn parse_posix_tz_spec(t: &str) -> Option<PgTimeZone> {
+    let alpha_end = t.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(t.len());
+    if alpha_end < 3 {
+        return None;
+    }
+    let off = &t[alpha_end..];
+    if off.is_empty() {
+        return None; // 纯缩写无偏移 → 非本形态（交既有分支）
+    }
+    let east_sign = match off.as_bytes()[0] {
+        b'-' => 1i32,  // POSIX 负 = 东经
+        b'+' => -1i32, // POSIX 正 = 西经
+        _ => return None,
+    };
+    let body = &off[1..];
+    let (h, m) = match body.split_once(':') {
+        Some((h, m)) => (h, m),
+        None => (body, "0"),
+    };
+    if h.is_empty() || m.is_empty() || m.len() > 2 {
+        return None;
+    }
+    if !h.bytes().all(|b| b.is_ascii_digit()) || !m.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let hh: i32 = h.parse().ok()?;
+    let mm: i32 = m.parse().ok()?;
+    if hh > 15 || mm >= 60 {
+        return None;
+    }
+    Some(PgTimeZone(PgTzSpec::Fixed {
+        offset: east_sign * (hh * 3600 + mm * 60),
+        abbr: "",
+    }))
 }
 
 /// 服务器默认会话时区（环境变量 `PKS_TIMEZONE`，等价 PG `PGTZ`/服务器
@@ -490,6 +542,42 @@ mod tests {
         // 命名区/缩写仍走原解析
         assert!(parse_session_timezone_value("Europe/Moscow").is_some());
         assert!(parse_session_timezone_value("UTC").is_some());
+    }
+
+    #[test]
+    fn posix_tz_spec_parse() {
+        // plan70 ③：POSIX TZ 规范形（`UTC-2`）——horology.out:2399 实锤
+        // PG 受理且为东经（SET 成功后 BC 查询越界报错反推符号）。
+        assert_eq!(
+            parse_session_timezone_value("UTC-2").unwrap().offset_now(),
+            2 * 3600,
+            "POSIX 负 = 东经：'UTC-2' = UTC+2"
+        );
+        assert_eq!(
+            parse_session_timezone_value("GMT+3").unwrap().offset_now(),
+            -3 * 3600,
+            "POSIX 正 = 西经：'GMT+3' = UTC−3"
+        );
+        assert_eq!(
+            parse_session_timezone_value("ABC-5:30").unwrap().offset_now(),
+            5 * 3600 + 30 * 60,
+            "HH:MM 偏移"
+        );
+        // 窄化守卫：std < 3 字母 / 无符号偏移 / 越域 / 非数字 → 拒
+        assert!(parse_session_timezone_value("AB-2").is_none());
+        assert!(parse_session_timezone_value("UTC2").is_none());
+        assert!(parse_session_timezone_value("UTC-16").is_none());
+        assert!(parse_session_timezone_value("UTC-2:99").is_none());
+        assert!(parse_session_timezone_value("UTC-x").is_none());
+        // 既有分支零扰动：带 DST 规则段与 IANA 名仍走原路径
+        assert!(matches!(
+            parse_timezone("PST8PDT").unwrap().0,
+            PgTzSpec::Named(Tz::PST8PDT)
+        ));
+        assert!(matches!(
+            parse_session_timezone_value("America/New_York").unwrap().0,
+            PgTzSpec::Named(Tz::America__New_York)
+        ));
     }
 
     #[test]

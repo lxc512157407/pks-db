@@ -60,7 +60,7 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     // 实锚）。窄化为纯投影 SELECT → `(select array_agg(__c) from (…) __pks_arrx(__c))`
     // （派生表列别名免静态列名解析）；含 FROM/WHERE/… 或多列时原样放过。
     let sql = super::rewrite_array_subquery::rewrite_array_subquery(&sql);
-    // ④-f4 `FROM repeat(<v>, <n>) <alias>` 行生成形态（BATCH-124）：PG 的
+    // ④-f4 `FROM repeat(<v>, <n>) <alias>` 行生成形态（BATCH-123）：PG 的
     // SRF 行生成、DF 只认标量 repeat → FROM 位报 table function not found
     // （jsonb.slt:4306 实锚，INSERT 断供级联下游断言）。转单列派生表
     // `(SELECT repeat(<v>, 1) AS value FROM generate_series(1, <n>)) <alias>`
@@ -71,16 +71,25 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     // sqlparser 的 sequence 选项解析是单遍顺序匹配，`start with 7 increment
     // by 5` 因 START 在前报 "Expected: ), found: increment"——重排为解析器
     // 期望序（increment 最前），引号感知、非纯选项块零扰动。
+    let sql = super::rewrite_identity_options::rewrite_identity_options_order(&sql);
+    // ④-g CREATE [UNLOGGED] SEQUENCE 归一（plan65 序列批）：选项按 sqlparser
+    // 单遍期望序重排（MAXVALUE 在 INCREMENT 前 → ParserError），UNLOGGED 剥除
+    // （单机无 WAL，语义等价）。未命中/选项区不纯零扰动。
+    let sql = super::rewrite_sequence_options::rewrite_sequence_syntax(&sql);
     // ④-h CREATE DOMAIN 的 NOT NULL 约束折叠（plan65 S22）：sqlparser 0.62 域
     // 约束只收 CHECK（NOT NULL 是列选项无 AST 落点，json.slt:988 实锚
     // ParserError）。depth-0 `NOT NULL` → `CHECK (VALUE IS NOT NULL)`
     // （语义严格等价，走既有域 CHECK 管线；router 侧另回填 not_null）。
     let sql = super::rewrite_domain_not_null::rewrite_domain_not_null(&sql);
-    let sql = super::rewrite_identity_options::rewrite_identity_options_order(&sql);
     // ⑤ INSERT OVERRIDING SYSTEM|USER VALUE 前缀剥除（BATCH-101）：sqlparser
     // 不支持该 PG 前缀；PKS serial 列不拒绝显式值，两种前缀均无操作语义，
     // 剥除等价。窄化：INSERT 语句 + VALUES/SELECT/( 前的三词序列。
     let sql = super::rewrite_insert_overriding::strip_insert_overriding(&sql);
+    // plan70 ③：RESET TIME ZONE 两词形态归一并段（sqlparser 三方言均不解析该
+    // 形态；详见 rewrite_reset_time_zone 文档）。必须置于 parse 前，使归一后的
+    // `RESET timezone` 走 route.rs Reset AST 分支（只复位 pks-common 会话时区，
+    // 不动 DF 配置），避免 execution.time_zone 被打落 None 致 ::timestamptz 退化。
+    let sql = rewrite_reset_time_zone(&sql);
     let sql: &str = &sql;
     // 注意：MySQL 分区 DDL 语义校验（mysql_partition_violation）不在此层——
     // parse_sql 失败会让 route 落 DataFusion 兜底，而 DF 方言同样接受分区
@@ -231,6 +240,51 @@ fn strip_unlogged_keyword(sql: &str) -> Option<String> {
         &sql[..unlogged_start],
         &sql[ends[1]..] // UNLOGGED 词尾起（含其后空白）= TABLE...
     ))
+}
+
+/// `RESET TIME ZONE`（两词形态）→ `RESET timezone` 文本归一
+/// （plan70 ③，2026-10-25）。
+///
+/// sqlparser 0.62 的 `parse_reset` 只收 `RESET ALL` 或 `parse_object_name`
+/// 单段——两词形态吞掉 "TIME" 后遇 "ZONE" 报 `Expected: end of statement,
+/// found: ZONE`，PksDialect/MySQL/Generic 三方言全败 → parse_sql 失败 → router
+/// 落 DF 兜底 → DF 原生 reset 把 `execution.time_zone` 打落 **None** →
+/// `::timestamptz` cast 退化为 naive `Timestamp(ns, None)` → BC/远年日期踩 i64
+/// 纳秒域溢出（horology.slt L2137 实锚）。PG 的 `RESET TIME ZONE` 与
+/// `RESET timezone` 同为 TimeZone GUC 复位、完全等价；归一后走 route.rs
+/// `Statement::Reset` 分支（只复位 pks-common 会话时区、不动 DF 配置），
+/// `execution.time_zone` 恒保 `Some("+00:00")`。
+///
+/// 窄化：仅语句首（跳过前导空白）RESET + 空白 + TIME + 空白 + ZONE，且尾段为
+/// 空白 / `;` / 行注释；其余文本原样返回（未命中零扰动）。嵌入多语句串内的形态
+/// 不走本改写（保持 DF 兜底既有行为）。
+fn rewrite_reset_time_zone(sql: &str) -> String {
+    let b = sql.as_bytes();
+    let mut i = 0usize;
+    let mut spans: Vec<(usize, usize)> = Vec::with_capacity(3);
+    for expected in ["RESET", "TIME", "ZONE"] {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let start = i;
+        while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b';' {
+            i += 1;
+        }
+        if !sql[start..i].eq_ignore_ascii_case(expected) {
+            return sql.to_string();
+        }
+        spans.push((start, i));
+    }
+    // 尾段守卫：空白 / ';' / 行注释之外的内容视为非本形态，诚实放过。
+    let tail = sql[i..].trim_start();
+    if !(tail.is_empty() || tail.starts_with(';') || tail.starts_with("--")) {
+        return sql.to_string();
+    }
+    let mut out = String::with_capacity(sql.len());
+    out.push_str(&sql[..spans[0].0]); // 前导空白原样
+    out.push_str("RESET timezone");
+    out.push_str(&sql[spans[2].1..]); // ZONE 词尾起的原样尾部（空白/;/注释）
+    out
 }
 
 #[cfg(test)]
