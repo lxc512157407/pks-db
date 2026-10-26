@@ -95,6 +95,51 @@ pub(crate) fn row_matches_expr(row: &crate::storage::pks_backend::Row, expr: &Ex
             match op {
                 Operator::And => row_matches_expr(row, left) && row_matches_expr(row, right),
                 Operator::Or => row_matches_expr(row, left) || row_matches_expr(row, right),
+                // BATCH-145 §四收口：比较类 BinaryExpr 的通用求值桥——函数
+                // 操作数形态（`COALESCE(TRY_CAST(col AS DOUBLE),0)=75` /
+                // `UPPER(col)='ABC'`）两列-字面量轨都不认，落这里。
+                // eval_expr_with_row 双侧求值（数值轨 Eq 等）出 JSON 布尔即
+                // 按其判定；失败保持 false（宁不改不误改）。算子限比较集
+                // （And/Or 已在上面递归处理）。
+                Operator::Eq
+                | Operator::NotEq
+                | Operator::Lt
+                | Operator::LtEq
+                | Operator::Gt
+                | Operator::GtEq => {
+                    let l = eval_expr_with_row(left, row);
+                    let r = eval_expr_with_row(right, row);
+                    match (l, r) {
+                        (Some(lj), Some(rj)) => {
+                            // 数值轨优先（与 eval_expr_with_row 同语义）
+                            if let (Some(a), Some(b)) = (lj.as_f64(), rj.as_f64()) {
+                                return match op {
+                                    Operator::Eq => a == b,
+                                    Operator::NotEq => a != b,
+                                    Operator::Lt => a < b,
+                                    Operator::LtEq => a <= b,
+                                    Operator::Gt => a > b,
+                                    Operator::GtEq => a >= b,
+                                    _ => unreachable!(),
+                                };
+                            }
+                            // 字符串轨
+                            if let (Some(a), Some(b)) = (lj.as_str(), rj.as_str()) {
+                                return match op {
+                                    Operator::Eq => a == b,
+                                    Operator::NotEq => a != b,
+                                    Operator::Lt => a < b,
+                                    Operator::LtEq => a <= b,
+                                    Operator::Gt => a > b,
+                                    Operator::GtEq => a >= b,
+                                    _ => unreachable!(),
+                                };
+                            }
+                            false
+                        }
+                        _ => false,
+                    }
+                }
                 _ => false, // 未知结构不可求值 → 不匹配
             }
         }
@@ -140,7 +185,16 @@ pub(crate) fn row_matches_expr(row: &crate::storage::pks_backend::Row, expr: &Ex
             };
             if in_list.negated { !hit } else { hit }
         }
-        _ => false, // 未知形态不可求值 → 不匹配（宁不删，不误删——删错行不可逆）
+        // BATCH-145 §四收口：通用标量求值桥——改写产物谓词（UPDATE/DELETE
+        // WHERE 经前端列隐转改写后的 `COALESCE(TRY_CAST(col AS DOUBLE),0)=75`
+        // 形态：col_lit 数值/JSON 两轨都不认函数操作数）落这里。复用
+        // eval_expr_with_row 通用求值面（ScalarFunction/Cast/算术；BATCH-54
+        // InList 元素同款先例）求值为 JSON 布尔即按其判定；求值失败
+        // （None/非布尔）保持"宁不改不误改"的 false 兜底——与删错行不可逆
+        // 的防御语义一致。
+        other => eval_expr_with_row(other, row)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
     }
 }
 
@@ -244,18 +298,81 @@ pub(crate) fn eval_expr_with_row(
                 _ => None,
             }
         }
+        // BATCH-145 §四收口：CASE 逐行求值——coalesce 的 simplify 产物就是
+        // CASE（is_not_null(w) → t, ... else last）。when 求值为 true 取 then；
+        // 全 false 取 else（None = NULL）。
+        Expr::Case(c) => {
+            for (when, then) in &c.when_then_expr {
+                if eval_expr_with_row(when, row)
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false)
+                {
+                    return eval_expr_with_row(then, row);
+                }
+            }
+            match &c.else_expr {
+                Some(e) => eval_expr_with_row(e, row),
+                None => Some(serde_json::Value::Null),
+            }
+        }
+        // BATCH-145 §四收口：CASE 的 when 是 `w IS NOT NULL`（IsNotNull 形），
+        // eval 层此前无此臂 → None → when 恒 false → COALESCE 恒取 else。
+        // 布尔产物回 JSON，供 Case 臂 as_bool 判定。Not/IsNull 同面补齐。
+        Expr::IsNotNull(inner) => {
+            Some(serde_json::json!(!matches!(
+                eval_expr_with_row(inner, row),
+                Some(serde_json::Value::Null) | None
+            )))
+        }
+        Expr::IsNull(inner) => {
+            Some(serde_json::json!(matches!(
+                eval_expr_with_row(inner, row),
+                Some(serde_json::Value::Null) | None
+            )))
+        }
+        Expr::Not(e) => {
+            Some(serde_json::json!(!eval_expr_with_row(e, row)
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false)))
+        }
         // plan65 S3-UPDATE：标量函数逐行求值——UPDATE SET col = json_replace(j,
         // '$[0]', v) 等 JSON 赋值族（innodb blob_partial_update 16 条实锚）。
         // 复用 DataFusion 的 UDF 实装（builtin 与注册 UDF 同一 ScalarUDFImpl
         // 面）：参数按标量递归求值 → invoke_with_args(单行) → 标量回 JSON。
+        // BATCH-145 §四收口：**先走 simplify 再 invoke**——部分 UDF（coalesce
+        // 实锤：`invoke_with_args` 恒 internal_err "should have been simplified
+        // to case"）设计上只在 optimizer simplify 阶段改写（coalesce→CASE），
+        // 直接 invoke 必炸。simplify 产物递归本函数求值（CASE 在 simplify 后
+        // 仍可能保留 ScalarFunction，但 invoke 可达的 UDF 已被消解）。
         Expr::ScalarFunction(sf) => {
-            use datafusion::logical_expr::ColumnarValue;
-            use datafusion::common::ScalarValue;
-            let args: Vec<ScalarValue> = sf
+            use datafusion::common::config::ConfigOptions;
+            let args_json: Vec<serde_json::Value> = sf
                 .args
                 .iter()
-                .map(|a| eval_expr_with_row(a, row).map(|v| json_to_scalar(&v)))
+                .map(|a| eval_expr_with_row(a, row))
                 .collect::<Option<Vec<_>>>()?;
+            let simplified = {
+                let props = datafusion::logical_expr::simplify::SimplifyContext::builder()
+                    .build();
+                sf.func
+                    .simplify(sf.args.clone(), &props)
+                    .ok()
+                    .and_then(|s| match s {
+                        datafusion::logical_expr::simplify::ExprSimplifyResult::Simplified(e) => {
+                            Some(e)
+                        }
+                        datafusion::logical_expr::simplify::ExprSimplifyResult::Original(_) => None,
+                    })
+            };
+            if let Some(expr) = simplified {
+                return eval_expr_with_row(&expr, row);
+            }
+            use datafusion::logical_expr::ColumnarValue;
+            use datafusion::common::ScalarValue;
+            let args: Vec<ScalarValue> = args_json
+                .iter()
+                .map(|v| json_to_scalar(v))
+                .collect();
             let arg_types: Vec<datafusion::arrow::datatypes::DataType> =
                 args.iter().map(|s| s.data_type()).collect();
             let return_type = sf.func.return_type(&arg_types).ok()?;
@@ -296,27 +413,49 @@ pub(crate) fn eval_expr_with_row(
         }
         // plan65 S3-UPDATE：`cast(x as json)` / `cast(x as char)`——JSON 在本
         // 引擎以文本承载，字符串类目标 = 文本原样；数值/布尔目标按标量转换。
+        // BATCH-145 §四收口：TryCast 同语义臂（mywire 列隐转改写产物
+        // `TRY_CAST(col AS DOUBLE)`）——Cast 的"解析失败 = None"语义在
+        // TryCast 下应为 NULL（TRY_CAST 本义），None 会被 COALESCE 上层当
+        // 整表达式求值失败。
         Expr::Cast(c) => {
-            use datafusion::arrow::datatypes::DataType;
-            let v = eval_expr_with_row(&c.expr, row)?;
-            match c.field.data_type() {
-                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => Some(match v {
-                    serde_json::Value::String(s) => serde_json::Value::String(s),
-                    other => serde_json::Value::String(other.to_string()),
-                }),
-                DataType::Int64 | DataType::Int32 | DataType::Int16 | DataType::Int8 => v
-                    .as_i64()
-                    .or_else(|| v.as_str()?.parse().ok())
-                    .map(|n| serde_json::json!(n)),
-                DataType::Float64 | DataType::Float32 => v
-                    .as_f64()
-                    .or_else(|| v.as_str()?.parse().ok())
-                    .map(|f| serde_json::json!(f)),
-                DataType::Boolean => Some(serde_json::json!(v.as_bool().unwrap_or(false))),
-                // 其余目标类型诚实拒绝（日期/时间等，调用方报错而非半更新）
-                _ => None,
+            Some(cast_json_value(&eval_expr_with_row(&c.expr, row)?, c.field.data_type(), false)?)
+        }
+        Expr::TryCast(c) => {
+            Some(cast_json_value(&eval_expr_with_row(&c.expr, row)?, c.field.data_type(), true)?)
+        }
+        _ => None,
+    }
+}
+
+/// Cast/TryCast 共用体：JSON 值 → 目标类型 JSON 值。`is_try` = 解析失败回
+/// Null（TRY_CAST 本义）而非 None（Cast = 不可求值，上层报错）。
+fn cast_json_value(
+    v: &serde_json::Value,
+    dt: &datafusion::arrow::datatypes::DataType,
+    is_try: bool,
+) -> Option<serde_json::Value> {
+    use datafusion::arrow::datatypes::DataType;
+    match dt {
+        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => Some(match v {
+            serde_json::Value::String(s) => serde_json::Value::String(s.clone()),
+            other => serde_json::Value::String(other.to_string()),
+        }),
+        DataType::Int64 | DataType::Int32 | DataType::Int16 | DataType::Int8 => {
+            match v.as_i64().or_else(|| v.as_str()?.parse().ok()) {
+                Some(n) => Some(serde_json::json!(n)),
+                None if is_try => Some(serde_json::Value::Null),
+                None => None,
             }
         }
+        DataType::Float64 | DataType::Float32 => {
+            match v.as_f64().or_else(|| v.as_str()?.parse().ok()) {
+                Some(f) => Some(serde_json::json!(f)),
+                None if is_try => Some(serde_json::Value::Null),
+                None => None,
+            }
+        }
+        DataType::Boolean => Some(serde_json::json!(v.as_bool().unwrap_or(false))),
+        // 其余目标类型诚实拒绝（日期/时间等，调用方报错而非半更新）
         _ => None,
     }
 }

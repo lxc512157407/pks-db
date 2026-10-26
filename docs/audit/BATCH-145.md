@@ -52,12 +52,29 @@ STORE/OBJECT 族（check_multi_script 单连接形态；键前置 DEL 防跨轮�
 
 ## 四、移交（真差异登记，待接）
 
-1. **mywire DML 臂无 DF 回退**（exec.rs exec_dml）：`INSERT VALUES
-   (1,(75),80)` 括号表达式 / `"75"` 双引号串，MySQL 接受、pks DSQP 拒
-   （translate_dml.rs:560 Err 文案明说 "DataFusion path required" 但不
-   回退——pgwire route 有该回退，mywire 缺）。UPDATE WHERE 列隐转同面
-   （改写产物 `COALESCE(TRY_CAST(name AS DOUBLE),0)=75` 左值非列引用 →
-   翻译 Err 无回退）。修法：exec_dml 捕翻译 Err 回退 `ctx.sql_dataframe`。
+1. ~~**mywire DML 臂无 DF 回退**~~ **已收口（2026-10-26 同日第二刀）**：
+   `exec_dml` 翻译 Err 含 "DataFusion path required"/"交 DataFusion 处理"
+   标记串时回退 `exec_dml_via_df`（`ctx.sql_dataframe` 全量 rewrite 链 →
+   provider `insert_into`/dml_impls 落存储；affected 行数 DF 不回传恒 0，
+   协议合法）。`INSERT (75)` 括号值/双引号串/UPDATE/DELETE WHERE 列隐转
+   四形态 e2e 全通（UPDATE name=75 → score=100 落库；DELETE name=42 →
+   命中删除）。**连带修四处深层缺口**（缺一则链路断，逐层定位实录）：
+   - `string_cols_for_sql` 表提取扩 `UPDATE tbl` 形态（DML 无 FROM →
+     列集恒空 → WHERE 列隐转对 DML 从未生效——静默零行的第一层）；
+   - `expr_eval.rs` `row_matches_expr` 尾部 + BinaryExpr 比较臂两处通用
+     求值桥（函数操作数谓词 `COALESCE(...)=75`/`UPPER(col)='X'` 复核）；
+   - `eval_expr_with_row` 补 `TryCast` 臂（解析失败 = NULL 即 TRY_CAST
+     本义；与 Cast 共用 `cast_json_value`，is_try 区分 None/Null）+
+     `Case`/`IsNotNull`/`IsNull`/`Not` 臂（coalesce 的 simplify 产物是
+     CASE，其 when 是 IsNotNull——三层缺口链式暴露）；
+   - ScalarFunction 臂先走 UDF `simplify` 再 invoke（coalesce 的
+     invoke_with_args 恒 internal_err "should have been simplified to
+     case"——DF 设计为 optimizer 期改写，行级求值直 invoke 必炸）。
+   单测锚：`coalesce_try_cast_predicate_matches`（'75'→匹配/'abc'→不匹配
+   双断言）+ 分层 debug 测；pks-datafusion 443/443、pks-mywire 65/65。
+   残余已知差异：`WHERE name=75` 在 MySQL 严格模式（STRICT_TRANS_TABLES）
+   报 Truncated incorrect DOUBLE 不落库，pks 按非严格语义落库——sql_mode
+   会话面支持另批（harness 场景保留覆盖，FAIL 即分类账素材）。
 2. **XAUTOCLAIM 对拍环境**：WSL Redis 升 7.x 或容器起对照端后，2 条
    FAIL 才有对照意义（现 pks 端比真端新）。
 

@@ -126,3 +126,76 @@ fn row_value_is_null_and_f64_accessors() {
     assert_eq!(row_value_f64(&row2, "ghost"), None);
     assert_eq!(row_value_f64(&row_null, "v"), None, "Null 行不可数值化");
 }
+
+// ── BATCH-145 §四收口：列隐转改写产物的行级复核链 ──
+// `COALESCE(TRY_CAST(name AS DOUBLE),0)=75` 对 String 列行 '75' 应匹配
+// （mywire UPDATE/DELETE WHERE 列隐转 → DF 回退 → provider.update 行复核）。
+#[test]
+fn coalesce_try_cast_predicate_matches() {
+    use datafusion::arrow::datatypes::{DataType, Field};
+    use datafusion::functions::expr_fn::coalesce;
+    use datafusion::logical_expr::try_cast;
+
+    let field_names: std::sync::Arc<Vec<String>> =
+        std::sync::Arc::new(vec!["id".into(), "name".into()]);
+    let values = smallvec![
+        CompactValue::I64(1),
+        CompactValue::String("75".to_string()),
+    ];
+    let row = crate::storage::pks_backend::Row {
+        system_values: std::collections::HashMap::new(),
+        key: 1,
+        values,
+        field_names,
+    };
+    let tryc = try_cast(
+        col_expr("name"),
+        DataType::Float64,
+    );
+    let coalesce_e = coalesce(vec![tryc, lit_i64(0)]);
+    let e = bin(Operator::Eq, coalesce_e, lit_i64(75));
+    assert!(row_matches_expr(&row, &e), "COALESCE(TRY_CAST('75' AS DOUBLE),0)=75 应匹配");
+
+    // 'abc' → TRY_CAST 失败 NULL → COALESCE 取 0 → 0=75 不匹配
+    let values2 = smallvec![
+        CompactValue::I64(2),
+        CompactValue::String("abc".to_string()),
+    ];
+    let row2 = crate::storage::pks_backend::Row {
+        system_values: std::collections::HashMap::new(),
+        key: 2,
+        values: values2,
+        field_names: row.field_names.clone(),
+    };
+    assert!(!row_matches_expr(&row2, &e), "'abc' 数值化为 0，0=75 不匹配");
+}
+
+// 求值链分层定位：直接调 eval_expr_with_row 看 COALESCE 产 JSON 什么
+#[test]
+fn coalesce_eval_layer_debug() {
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::functions::expr_fn::coalesce;
+    use datafusion::logical_expr::try_cast;
+
+    let field_names: std::sync::Arc<Vec<String>> =
+        std::sync::Arc::new(vec!["id".into(), "name".into()]);
+    let values = smallvec![
+        CompactValue::I64(1),
+        CompactValue::String("75".to_string()),
+    ];
+    let row = crate::storage::pks_backend::Row {
+        system_values: std::collections::HashMap::new(),
+        key: 1,
+        values,
+        field_names,
+    };
+    let tryc = try_cast(col_expr("name"), DataType::Float64);
+    // 分层：TRY_CAST 单独
+    let v_tryc = super::super::pks_provider::eval_expr_with_row(&tryc, &row);
+    assert_eq!(v_tryc, Some(serde_json::json!(75.0)), "TRY_CAST('75' AS DOUBLE) = 75.0");
+    let c = coalesce(vec![tryc, lit_i64(0)]);
+    let v_c = super::super::pks_provider::eval_expr_with_row(&c, &row);
+    assert_eq!(v_c, Some(serde_json::json!(75.0)), "COALESCE = 75.0");
+    let e = bin(Operator::Eq, c, lit_i64(75));
+    assert!(row_matches_expr(&row, &e), "Eq 复核");
+}

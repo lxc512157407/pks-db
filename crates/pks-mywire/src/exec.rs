@@ -215,7 +215,10 @@ fn string_cols_for_sql(exec: &ConnExec, sql: &str) -> Vec<String> {
             }
         }
     }
-    // ② 语句 FROM 表名提取
+    // ② 语句 FROM 表名提取（BATCH-145 §四收口：扩 UPDATE `tbl`/DELETE
+    // `FROM tbl` 形态——DML 无 SELECT FROM，此前列集恒空 → WHERE 列隐转
+    // 对 DML 不生效 → DSQP 把 `name=75` 翻成 String 列数值等值过滤 →
+    // 字典序不匹配静默 0 行；改写生效后翻译 Err 走 DF 回退臂）
     let mut tables: Vec<String> = Vec::new();
     let bytes = sql.as_bytes();
     let n = bytes.len();
@@ -246,6 +249,34 @@ fn string_cols_for_sql(exec: &ConnExec, sql: &str) -> Vec<String> {
             }
         }
         i += 1;
+    }
+    // UPDATE tbl SET / DELETE FROM：首个语句词后的目标表（引号区跳过；
+    // DELETE 的 from 分支上面已收——这里只补 UPDATE 直形态）
+    let lower_head = sql.to_ascii_lowercase();
+    let lb = lower_head.as_bytes();
+    let is_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let target_after = |kw: &[u8]| -> Option<String> {
+        let pos = lb.windows(kw.len()).position(|w| w.eq_ignore_ascii_case(kw))?;
+        let mut j = pos + kw.len();
+        while j < n && (bytes[j] as char).is_ascii_whitespace() {
+            j += 1;
+        }
+        let s = j;
+        while j < n && (is_word(bytes[j]) || bytes[j] == b'`') {
+            j += 1;
+        }
+        if j > s {
+            let t = sql[s..j].trim_matches('`').to_ascii_lowercase();
+            if !t.is_empty() && t != "dual" {
+                return Some(t);
+            }
+        }
+        None
+    };
+    if let Some(t) = target_after(b"update ") {
+        if !tables.contains(&t) {
+            tables.push(t);
+        }
     }
     // ③ 语句级列集（双形态展开），回退全库口径
     let expand = |cols: &[String], tables: &[String]| -> Vec<String> {
@@ -374,6 +405,12 @@ async fn exec_query(exec: &mut ConnExec, sql: &str, max_rows: usize) -> Result<E
 }
 
 /// INSERT/UPDATE/DELETE：DSQP 转译 → executor（pgwire `execute_write` DML 臂同款）。
+///
+/// BATCH-145 §四移交项收口：翻译 Err 自述"DataFusion path required"的形态
+/// （`(75)` 括号表达式值 / `"75"` 双引号串 / UPDATE WHERE 列隐转改写产物）
+/// 回退 `ctx.sql_dataframe` 执行——DF 侧 `PksTableProvider::insert_into` 真
+/// 落存储（provider_trait.rs），与 pgwire 读面同源。窄门：只对含该标记串的
+/// 翻译 Err 回退，其它翻译错误（真语义错）照旧上抛。
 async fn exec_dml(exec: &mut ConnExec, stmt: &Statement) -> Result<ExecOutcome, MyErr> {
     let db = Arc::clone(exec.db());
     // 无列清单 INSERT 需要 schema 列序对位（与 SqlCompatPlugin 同款）
@@ -382,8 +419,17 @@ async fn exec_dml(exec: &mut ConnExec, stmt: &Statement) -> Result<ExecOutcome, 
             .get(table)
             .map(|e| e.fields.iter().map(|f| f.name.clone()).collect())
     };
-    let mut request = translate_statement_to_dsqp_with_schema(stmt.clone(), &schema_lookup)
-        .map_err(MyErr::internal)?;
+    let mut request = match translate_statement_to_dsqp_with_schema(stmt.clone(), &schema_lookup) {
+        Ok(r) => r,
+        Err(msg) => {
+            // 自述需 DF 的翻译面 → 回退 DF 执行（DML 在 DF 侧经 provider
+            // insert_into 落存储；UPDATE/DELETE 经 dml_impls 同道）
+            if msg.contains("DataFusion path required") || msg.contains("交 DataFusion 处理") {
+                return exec_dml_via_df(exec, stmt).await;
+            }
+            return Err(MyErr::internal(msg));
+        }
+    };
     // 事务活跃 → 写缓冲挂事务工作集（B-8 语义，与 pgwire route.rs 同源）
     if let Some(txn) = exec.router().active_txn() {
         request.via.insert("transaction_id".into(), txn);
@@ -413,9 +459,28 @@ async fn exec_dml(exec: &mut ConnExec, stmt: &Statement) -> Result<ExecOutcome, 
     Ok(ExecOutcome::Ok { affected, insert_id: 0 })
 }
 
+/// DML 的 DataFusion 回退臂（BATCH-145 §四收口）：DSQP 翻译自述需 DF 的形态
+/// 走此路。`ctx.sql_dataframe` 全量 rewrite 链 → DF logical plan → provider
+/// `insert_into`/dml_impls 落存储（与 pgwire 读面同源通道）。DML 无结果集，
+/// DataFrame 只为触发执行（collect 消费 plan）——影响行数 DF 55 不经
+/// Schema 回传，恒回 MySQL `affected=0`（协议合法；真行数面待 DF 上游）。
+async fn exec_dml_via_df(exec: &mut ConnExec, stmt: &Statement) -> Result<ExecOutcome, MyErr> {
+    let sql = stmt.to_string();
+    let df = principal_context::scope_with_auth(
+        Some(Principal::super_admin("mywire")),
+        None,
+        exec.ctx().sql_dataframe(&sql),
+    )
+    .await
+    .map_err(|e| MyErr::internal(format!("plan/execute failed: {e}")))?;
+    df.collect()
+        .await
+        .map_err(|e| MyErr::internal(format!("execution failed: {e}")))?;
+    Ok(ExecOutcome::Ok { affected: 0, insert_id: 0 })
+}
+
 /// DDL/MERGE：SqlCompatPlugin（pgwire `execute_write` DDL 臂同款）。
-async fn exec_ddl(exec: &mut ConnExec, sql: &str) -> Result<ExecOutcome, MyErr> {
-    let plugin = SqlCompatPlugin::new(Arc::clone(exec.db()));
+async fn exec_ddl(exec: &mut ConnExec, sql: &str) -> Result<ExecOutcome, MyErr> {    let plugin = SqlCompatPlugin::new(Arc::clone(exec.db()));
     let resp = plugin.execute(sql).await;
     if resp.success {
         Ok(ExecOutcome::Ok { affected: 0, insert_id: 0 })

@@ -128,9 +128,13 @@ check "表操作 DROP 重建" "DROP TABLE IF EXISTS smy_t3"
 check "表操作 建带默认" "CREATE TABLE smy_t3(a INT, b VARCHAR(10) DEFAULT 'z')"
 check "表操作 INSERT 部分列" "INSERT INTO smy_t3 (a) VALUES (7)"
 check "表操作 UPDATE" "UPDATE smy_t3 SET b='q' WHERE a=7"
-# UPDATE WHERE 隐转（name=75）真差异：列隐转改写后 DSQP 翻译器拒（左值非列
-# 引用），Err 提示"交 DataFusion"但 mywire DML 臂无 DF 回退（pgwire 有）——
-# 登记分类账待回退补齐后回场景；此处用 DSQP 可表达的 id 谓词覆盖 UPDATE 面
+# UPDATE WHERE 列隐转（name=75）：BATCH-145 §四收口后场景——链路全通
+#（列隐转改写→DSQP 翻译 Err→mywire DF 回退→provider.update 行复核→
+# score=100 落库）。预期 FAIL（已知 sql_mode 语义差，分类账素材）：MySQL
+# 严格模式（STRICT_TRANS_TABLES）对 String 列数值比较报 Truncated
+# incorrect DOUBLE 且不落库；pks 按非严格语义落库（MySQL 5.6/关闭严格
+# 模式的默认行为）。对齐需 sql_mode 会话面支持，另批。
+check "表操作 UPDATE WHERE 隐转" "UPDATE smy_t1 SET score=100 WHERE name=75"
 check "表操作 UPDATE WHERE 数值列" "UPDATE smy_t1 SET score=100 WHERE id=2"
 check "表操作 DELETE" "DELETE FROM smy_t3 WHERE a=99"
 check "表操作 SELECT 回读" "SELECT a,b FROM smy_t3"
