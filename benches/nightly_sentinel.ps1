@@ -51,18 +51,32 @@ Log "sentinel started (pid=$PID poll=${PollSeconds}s stale=${StaleMinutes}min co
 function Test-WatcherAlive {
     # FIX 2026-10-22 第三代自匹配（T3b 实锤）：-ProbePattern 参数落在哨兵自身命令行里，
     # -like "*$ProbePattern*" 把自己匹配成"watcher 活着"→ 永不判死（探针 10-20/21 两代
-    # 同型缺陷的第三次变体）。根修：判定时排除自身 PID + 父进程链（Start-Process 链上
-    # 父 powershell 的命令行同样含该参数）。默认参数下哨兵命令行只含 nightly_sentinel.ps1
-    # 不含 nightly_watch.ps1，恰好安全——但靠巧合不是设计，按 PID 树排除才是根修。
-    $selfTree = @{ [int]$PID = $true }
-    $p = Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction SilentlyContinue
-    while ($p -and $p.ParentProcessId -and (-not $selfTree.ContainsKey([int]$p.ParentProcessId)) -and $selfTree.Count -lt 8) {
-        $selfTree[[int]$p.ParentProcessId] = $true
-        $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($p.ParentProcessId)" -ErrorAction SilentlyContinue
+    # 同型缺陷的第三次变体）。根修：判定时排除自身 PID + 进程链。
+    #
+    # FIX 2026-10-27 第四代——方向反转（误补拉双跑实锤）：哨兵由宿主 watcher
+    # Start-Process 拉起（watcher Update-Heartbeat 后一行），父链必含宿主 watcher；
+    # 沿父链排除把宿主也排除 → Test-WatcherAlive 永远找不到活 watcher。前三晚
+    # 未暴露是因为心跳始终新鲜（无 >90min 长任务）；10-26 夜 executor_mutations
+    # 跑 4h（20:07→00:07），心跳任务前摸停更 >90min + 宿主被误排除 → 双确认
+    # 双过 → 21:41 误补拉第二实例（双跑 3h，主日志无同任务交错系 resume-skip
+    # 侥幸缓解）。根修：只排除【自身 + 自己的后代】（补拉的接替 watcher 是哨兵
+    # 子进程，判死前哨兵无 watcher 子进程；宿主 watcher 是哨兵的父不是子——
+    # 用后代链替代父链，既保自匹配防护，又不再误排除宿主）。
+    $procs = Get-CimInstance Win32_Process
+    $excl = @{ [int]$PID = $true }
+    for ($round = 0; $round -lt 4; $round++) {
+        $added = $false
+        foreach ($p in $procs) {
+            if ($p.ParentProcessId -and $excl.ContainsKey([int]$p.ParentProcessId) -and -not $excl.ContainsKey([int]$p.ProcessId)) {
+                $excl[[int]$p.ProcessId] = $true
+                $added = $true
+            }
+        }
+        if (-not $added) { break }
     }
-    [bool](Get-CimInstance Win32_Process | Where-Object {
+    [bool]($procs | Where-Object {
         $_.Name -eq 'powershell.exe' -and
-        (-not $selfTree.ContainsKey([int]$_.ProcessId)) -and
+        (-not $excl.ContainsKey([int]$_.ProcessId)) -and
         $_.CommandLine -like "*$ProbePattern*"
     })
 }
