@@ -116,24 +116,24 @@ pub fn rewrite_mysql_limit_comma(sql: &str) -> String {
     let mut i = 0usize;
     while i < n {
         let ch = sql[i..].chars().next().unwrap();
-        // 字符串字面量体跳过（含 '' 转义与反斜杠转义）
+        // 字符串字面量体跳过（含 '' 转义与反斜杠转义）。
+        // BATCH-141 根修：字节区间搬运——同 rewrite_mysql_dialect_expressions
+        // 的 Latin-1 宽化坑（LIMIT 门同族，多字节字面量同坏）。
         if ch == '\'' {
-            out.push(ch);
+            let start = i;
             i += 1;
             while i < n {
                 if bytes[i] == b'\\' && i + 1 < n {
-                    out.push(bytes[i] as char);
-                    out.push(bytes[i + 1] as char);
                     i += 2;
                     continue;
                 }
-                out.push(bytes[i] as char);
                 let closed = bytes[i] == b'\'';
                 i += 1;
                 if closed {
                     break;
                 }
             }
+            out.push_str(&sql[start..i.min(n)]);
             continue;
         }
         // 词边界匹配 LIMIT
@@ -232,23 +232,27 @@ pub fn rewrite_mysql_dialect_expressions(sql: &str) -> String {
     while i < n {
         let ch = sql[i..].chars().next().unwrap();
         // 单引号字符串体跳过：内部的 b'/FORMAT=/DATETIME 不改写
+        // 单引号字符串体跳过：内部的 b'/FORMAT=/DATETIME 不改写。
+        // BATCH-141 根修：字节区间搬运（&sql[start..i]）——原实现逐字节
+        // `push(b as char)` 把 UTF-8 多字节按 Latin-1 宽化（'中文'→
+        // 'ä¸­æ\x96\x87'，octet_length 6→12、hex 串全变——触发面：任何
+        // 以 b/B 结尾的字符串字面量（如 'ab'）与闭引号构成字面 B' 子串，
+        // 误中位串触发词 `upper.contains("B'")` 进慢路径）。
         if ch == '\'' {
-            out.push(ch);
+            let start = i;
             i += 1;
             while i < n {
                 if b[i] == b'\\' && i + 1 < n {
-                    out.push('\\');
-                    out.push(b[i + 1] as char);
                     i += 2;
                     continue;
                 }
-                out.push(b[i] as char);
-                let is_close = b[i] as char == '\'';
+                let is_close = b[i] == b'\'';
                 i += 1;
                 if is_close {
                     break;
                 }
             }
+            out.push_str(&sql[start..i.min(n)]);
             continue;
         }
         // ⑤ MySQL 双引号字符串字面量 → 单引号（体含空格/冒号才转，

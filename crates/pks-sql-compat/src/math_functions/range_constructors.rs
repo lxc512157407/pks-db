@@ -294,14 +294,33 @@ impl RangeCtorUdf {
         }
     }
 
-    /// 多区间（multirange）：1 参文本字面量→原样返回（PG 归一化留待类型子系统）。
+    /// 多区间（multirange）：单参文本字面量→原样直通（语料大量 `'{…}'`
+    /// 裸字面量装载路径，重包装实测 51→15 大跌——引号/空格形态被重排破坏）；
+    /// 多参=各 range 文本 parse 后拼接 `{[a,c),[f,g)}`（plan71 零查询
+    /// 解锁③，multirangetypes.slt:231 实锚；empty 区间不入集，parse 失败
+    /// 退 `{}` 占位）。
     fn eval_mr(&self, cols: &[&ScalarValue]) -> Option<String> {
         if cols.len() == 1 {
-            sv_to_opt_string(cols[0])
-        } else {
-            // 多区间也接受 (lo,hi,...) 形态时退化为空文本占位，避免 Invalid function。
-            Some("{}".to_string())
+            return sv_to_opt_string(cols[0]);
         }
+        let mut parts: Vec<String> = Vec::with_capacity(cols.len());
+        for c in cols {
+            let s = match sv_to_opt_string(c) {
+                Some(s) => s,
+                None => return Some("{}".to_string()),
+            };
+            match parse_range_text(&s) {
+                Some(p) if !p.is_empty => {
+                    let lo_s = p.lo.as_deref().unwrap_or("");
+                    let hi_s = p.hi.as_deref().unwrap_or("");
+                    let lo_b = if p.lower_inc { '[' } else { '(' };
+                    let hi_b = if p.hi.is_none() || !p.upper_inc { ')' } else { ']' };
+                    parts.push(format!("{lo_b}{lo_s},{hi_s}{hi_b}"));
+                }
+                _ => continue,
+            }
+        }
+        Some(format!("{{{}}}", parts.join(",")))
     }
 }
 

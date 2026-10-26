@@ -99,6 +99,8 @@ mod context_foreign_lifecycle_r15e_tests;
 #[cfg(test)]
 mod b49_bit_bridge_scope_tests;
 #[cfg(test)]
+mod mojibake_repro_tests;
+#[cfg(test)]
 mod dedup_uppercase_from_regression_tests;
 #[cfg(test)]
 mod frame_exclude_e2e_tests;
