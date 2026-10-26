@@ -485,6 +485,45 @@ mod tests {
             Some("{[1,2],[4,5]}".into())
         );
     }
+
+    // ── BATCH-141 收口：lower/upper 同名双语义分派 ──
+    // 字符串语境（非 range 文本）→ 大小写转换；range 文本语境 → 界函数。
+    // 抢注回归锚：plan71 P0-① 短名注册后 `upper('ab')` 恒 NULL（harness
+    // "SELECT 字符串函数"实锚）。
+    #[cfg(feature = "datafusion-integration")]
+    #[test]
+    fn bound_udf_string_fallback() {
+        use datafusion::logical_expr::ScalarFunctionArgs;
+        fn mk(which: &'static str, val: &str) -> datafusion::logical_expr::ColumnarValue {
+            let u = RangeBoundUdf { name: which, which };
+            let args = ScalarFunctionArgs {
+                args: vec![datafusion::logical_expr::ColumnarValue::Scalar(s(Some(val)))],
+                arg_fields: vec![std::sync::Arc::new(
+                    datafusion::arrow::datatypes::Field::new("x", DataType::Utf8, true),
+                )],
+                number_rows: 1,
+                return_field: std::sync::Arc::new(
+                    datafusion::arrow::datatypes::Field::new("r", DataType::Utf8, true),
+                ),
+                config_options: std::sync::Arc::new(datafusion::config::ConfigOptions::default()),
+            };
+            u.invoke_with_args(args).unwrap()
+        }
+        use datafusion::logical_expr::ColumnarValue;
+        match mk("upper", "ab") {
+            ColumnarValue::Scalar(ScalarValue::Utf8(Some(v))) => assert_eq!(v, "AB"),
+            other => panic!("upper('ab') 应回 AB：{other:?}"),
+        }
+        match mk("lower", "AB") {
+            ColumnarValue::Scalar(ScalarValue::Utf8(Some(v))) => assert_eq!(v, "ab"),
+            other => panic!("lower('AB') 应回 ab：{other:?}"),
+        }
+        // range 文本语境仍走界函数：upper('[1,4)') = 4
+        match mk("upper", "[1,4)") {
+            ColumnarValue::Scalar(ScalarValue::Utf8(Some(v))) => assert_eq!(v, "4"),
+            other => panic!("upper('[1,4)') 应回界值 4：{other:?}"),
+        }
+    }
 }
 
 // ============================================================================
@@ -525,6 +564,25 @@ impl ScalarUDFImpl for RangeBoundUdf {
             let v = rows[0][r].clone();
             let sv = sv_to_opt_string(&v);
             let parts = sv.as_deref().and_then(parse_range_text);
+            // BATCH-141 收口：`lower`/`upper` 与字符串小写/大写**同名撞车**
+            //（plan71 P0-① 以短名注册抢注了 DF 内置——`upper('ab')` 恒 NULL，
+            // mywire 双前端复现，harness "SELECT 字符串函数"实锚）。分派：
+            // 参数可 parse 为 range 文本 → 界函数；否则走字符串大小写语义。
+            // `lower_inc`/`upper_inc`/`isempty` 是独占名不动。误判面：普通
+            // 字符串恰好形如 `[a,b)` 的极端罕见（PG 同名重载本就按参数类型
+            // 分派），可接受。
+            if parts.is_none()
+                && matches!(self.which, "lower" | "upper")
+                && matches!(v, ScalarValue::Utf8(_) | ScalarValue::LargeUtf8(_))
+            {
+                let s = sv.as_deref().unwrap_or("");
+                out_t.push(Some(if self.which == "lower" {
+                    s.to_lowercase()
+                } else {
+                    s.to_uppercase()
+                }));
+                continue;
+            }
             match self.which {
                 "lower" => out_t.push(parts.as_ref().and_then(|p| p.lo.clone())),
                 "upper" => out_t.push(parts.as_ref().and_then(|p| p.hi.clone())),
@@ -538,18 +596,27 @@ impl ScalarUDFImpl for RangeBoundUdf {
                 _ => unreachable!("RangeBoundUdf.which 受控"),
             }
         }
+        // plan71 零查询解锁②修正：多行批量走 Array 通道——原实现 n>1 全发
+        // NULL Scalar（rangetypes.slt:183 isempty 列 6 行全空实锚：单行
+        // mini 恒绿掩盖了批量路径）。
         if matches!(self.which, "lower_inc" | "upper_inc" | "isempty") {
-            Ok(ColumnarValue::Scalar(if n == 1 {
-                ScalarValue::Boolean(out_b.into_iter().next().flatten())
+            if n == 1 {
+                Ok(ColumnarValue::Scalar(ScalarValue::Boolean(
+                    out_b.into_iter().next().flatten(),
+                )))
             } else {
-                ScalarValue::Boolean(None)
-            }))
+                Ok(ColumnarValue::Array(std::sync::Arc::new(
+                    datafusion::arrow::array::BooleanArray::from(out_b),
+                )))
+            }
+        } else if n == 1 {
+            Ok(ColumnarValue::Scalar(ScalarValue::Utf8(
+                out_t.into_iter().next().flatten(),
+            )))
         } else {
-            Ok(ColumnarValue::Scalar(if n == 1 {
-                ScalarValue::Utf8(out_t.into_iter().next().flatten())
-            } else {
-                ScalarValue::Utf8(None)
-            }))
+            Ok(ColumnarValue::Array(std::sync::Arc::new(
+                datafusion::arrow::array::StringArray::from(out_t),
+            )))
         }
     }
 }
@@ -709,11 +776,13 @@ impl ScalarUDFImpl for RangePredUdf {
             };
             out.push(v);
         }
-        Ok(ColumnarValue::Scalar(if n == 1 {
-            ScalarValue::Boolean(out.into_iter().next().flatten())
+        if n == 1 {
+            Ok(ColumnarValue::Scalar(ScalarValue::Boolean(
+                out.into_iter().next().flatten(),
+            )))
         } else {
-            ScalarValue::Boolean(None)
-        }))
+            Ok(ColumnarValue::Array(std::sync::Arc::new(datafusion::arrow::array::BooleanArray::from(out))))
+        }
     }
 }
 
@@ -909,17 +978,19 @@ impl ScalarUDFImpl for RangeSetUdf {
             }
         }
         if self.which == "adjacent" {
-            Ok(ColumnarValue::Scalar(if n == 1 {
-                ScalarValue::Boolean(out_b.into_iter().next().flatten())
+            if n == 1 {
+                Ok(ColumnarValue::Scalar(ScalarValue::Boolean(
+                    out_b.into_iter().next().flatten(),
+                )))
             } else {
-                ScalarValue::Boolean(None)
-            }))
+                Ok(ColumnarValue::Array(std::sync::Arc::new(datafusion::arrow::array::BooleanArray::from(out_b))))
+            }
+        } else if n == 1 {
+            Ok(ColumnarValue::Scalar(ScalarValue::Utf8(
+                out_t.into_iter().next().flatten(),
+            )))
         } else {
-            Ok(ColumnarValue::Scalar(if n == 1 {
-                ScalarValue::Utf8(out_t.into_iter().next().flatten())
-            } else {
-                ScalarValue::Utf8(None)
-            }))
+            Ok(ColumnarValue::Array(std::sync::Arc::new(datafusion::arrow::array::StringArray::from(out_t))))
         }
     }
 }
@@ -1010,11 +1081,13 @@ impl ScalarUDFImpl for RangeCmpUdf {
             };
             out.push(v);
         }
-        Ok(ColumnarValue::Scalar(if n == 1 {
-            ScalarValue::Boolean(out.into_iter().next().flatten())
+        if n == 1 {
+            Ok(ColumnarValue::Scalar(ScalarValue::Boolean(
+                out.into_iter().next().flatten(),
+            )))
         } else {
-            ScalarValue::Boolean(None)
-        }))
+            Ok(ColumnarValue::Array(std::sync::Arc::new(datafusion::arrow::array::BooleanArray::from(out))))
+        }
     }
 }
 
