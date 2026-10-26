@@ -178,6 +178,27 @@ pub(crate) async fn insert_into_impl(
     }
 
     // 5. 写入（复用 CopyEngine 同款 storage.insert_many 路径）
+    // plan71 P1-①续（BATCH-144 cast 旁路封堵）：DF 通道（`INSERT ...
+    // VALUES ('10e70'::float8)` 形态——DF planner 先求值成 Number 再落
+    // 本通道）此前绕过 executor 侧的窄域检查（float4.slt 六条 ::float8
+    // cast 实锚，17 行 vs 期望 5 的主因残余）。与 insert_main 同口径：
+    // 超 f32 上域（abs > f32::MAX）或超下域（非零 abs <
+    // f32::MIN_POSITIVE）→ PG 同款 out of range 拒整批。
+    for field in &provider.entity.fields {
+        if field.narrow_float {
+            for (_, row) in &rows {
+                if let Some(serde_json::Value::Number(n)) = row.get(&field.name)
+                    && let Some(f) = n.as_f64()
+                    && f != 0.0
+                    && !(f.abs() <= f32::MAX as f64 && f.abs() >= f32::MIN_POSITIVE as f64)
+                {
+                    return Err(DataFusionError::External(
+                        format!("\"{n}\" is out of range for type real ({}.{}", provider.table, field.name).into(),
+                    ));
+                }
+            }
+        }
+    }
     if !rows.is_empty() {
         provider.storage.insert_many(&provider.table, &rows).map_err(|e| {
             DataFusionError::External(format!("PKS insert_many failed: {e}").into())
