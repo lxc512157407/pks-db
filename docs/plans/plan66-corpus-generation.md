@@ -741,7 +741,7 @@ select_deep 8 + compound_filter_proptest 6 = **24 用例**。至此 Ne 修复的
 域修正稳定生效）。两条独立路径（本窗口 02:33 首撞 + 10-23 第三窗口复跑 +
 本窗口 10-25 第三次）得到同一数字 ⇒ 定案。
 
-**⚠️ 本窗口新发现：夜巡 `slt_pks_native` 门禁口径缺陷（实名登记，未修）**
+**⚠️ 本窗口新发现：夜巡 `slt_pks_native` 门禁口径缺陷（实名登记；decimal 16 条已于 2026-10-27 本窗口修复，见下）**
 
 `benches/tasks.json` 里两个 pks-native 任务的语料口径**不一致**，且宽的那个
 挂了硬门禁：
@@ -782,6 +782,14 @@ master）。
 四套在 10-25 树上的回归复跑；② `@all` 单次门禁的**决定性实测**（上表 19 红
 系分目录实测加总推定，非 `@all` 单跑）。按纪律不碰他人 WIP，待其恢复后补跑
 回填本节。
+
+**✅ 2026-10-27 本窗口结案更新（叠加于上节口径分析）**：上节所述 `@all` 19 红 =
+`diff_decimal` 16 + `vector_hybrid` 3。本窗口 decimal 16 条已随 §二 布局修复 +
+executor 复合路径 decimal 数值感知修复全数转绿、豁免摘除，故 `@all` 侧红数由 19
+降至 **3**（`vector_hybrid`，BATCH-117，修复在 knn-fastpath-20261022 未合 master、
+仍走豁免）；`slt_pks_native_diff` 由五族（静默 0 文件）恢复为七族（带 `differential/`
+前缀），912/912 全绿。原"必挂"判定已不成立——仅 `vector_hybrid` 3 仍依赖豁免，待
+knn-fastpath 合 master 后摘除即全清。
 
 ---
 
@@ -838,10 +846,14 @@ master）。
 分支待合 / 排期），非无人认领；③ 缺陷台账指针可复验。
 **退出**：修复合入 master 后**必须**摘除对应条目——残留会让真回归静默变绿。
 
-**未做（需你定）**：`slt_pks_native_diff` 的 `SLT_FILES` 仍收窄五族（S10 时为绕开
-decimal 红而收窄）。豁免生效后七族可恢复，但那会让 diff 任务依赖豁免清单生效，
-行号漂移即红。当前 @all 侧靠豁免通过、diff 侧保持五族，功能上都不红；是否恢复
-七族待你确认。
+**已做（2026-10-27 本窗口）**：`slt_pks_native_diff` 的 `SLT_FILES` 已恢复七族（带
+`differential/` 前缀——原五族写法缺前缀、`expand_file_list` 直接 join corpus_root
+解析到不存在路径、实际 0 文件静默失灵，一并修正）。decimal 两族（diff_decimal
+130/130、diff_timestamp 122/122）随 §二 布局修复 + executor 复合路径 decimal 数值
+感知修复全数转绿，16 条 decimal 豁免已从 `KNOWN_DEFECT_WAIVERS` 摘除（仅留
+`scenario/vector_hybrid.slt` 3 条，BATCH-117 / knn-fastpath-20261022 未合 master）。
+七族差分 912/912、0 mismatch、0 known_defect、pass_rate 100.0（E:/pks-s5-build 复用
+全引擎产物实证）。恢复七族不再依赖豁免清单生效——decimal 红已根治。
 
 #### ⚠️ 验证期间发现：HEAD 存在多处"提交不完整"断裂（协作风险，非本改动引入）
 

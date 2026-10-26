@@ -132,18 +132,75 @@ impl DsqpExecutor {
         }
     }
 
+    /// decimal 安全：把行值（可能是 decimal 归一的 canonical 字符串，如
+    /// `"0.25"`）解析为 f64 用于数值比较；原生 JSON 数值直接透传。
+    /// 非数值字符串或非有限值返回 None（fail-closed，不误放行）。
+    fn json_val_as_f64(val: &Value) -> Option<f64> {
+        if let Some(f) = val.as_f64() {
+            return Some(f);
+        }
+        if let Some(s) = val.as_str() {
+            if let Ok(f) = s.parse::<f64>() {
+                if f.is_finite() {
+                    return Some(f);
+                }
+            }
+        }
+        None
+    }
+
+    /// decimal 安全等值：行值若是数值型字符串（decimal 归一形态）而期望是 JSON
+    /// 数值字面量（SQL 数值常量），做数值比较；其余情况退回精确 JSON 相等。
+    /// 仅当 `val` 为数值型字符串时才放宽 `==`，避免污染字符串/布尔列语义。
+    fn json_eq_decimal_aware(val: &Value, expected: &Value) -> bool {
+        if val == expected {
+            return true;
+        }
+        if let Some(s) = val.as_str() {
+            if let Ok(f) = s.parse::<f64>() {
+                if f.is_finite() {
+                    if let Some(ef) = expected.as_f64() {
+                        return f == ef;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// decimal 安全成员关系（IN/NIN）：行值是数值型字符串时，与集合中的 JSON
+    /// 数值成员做数值比对，否则退回精确包含。
+    fn json_in_decimal_aware(val: &Value, values: &[Value]) -> bool {
+        if values.contains(val) {
+            return true;
+        }
+        if let Some(s) = val.as_str() {
+            if let Ok(f) = s.parse::<f64>() {
+                if f.is_finite() {
+                    return values
+                        .iter()
+                        .any(|v| v.as_f64().is_some_and(|ef| ef == f));
+                }
+            }
+        }
+        false
+    }
+
     /// 通用 FilterOp 匹配
     #[doc(hidden)]
     pub fn value_matches_filter_op(val: &Value, op: &FilterOp) -> bool {
         match op {
-            FilterOp::Eq(expected) => val == expected,
+            FilterOp::Eq(expected) => Self::json_eq_decimal_aware(val, expected),
             // SQL 三值逻辑（plan66 S10 差分 decimal 族实锤）：NULL <> x =
             // UNKNOWN → 行排除；原 `val != expected` 对 NULL 恒 true（fail-open）。
-            FilterOp::Ne(expected) => !val.is_null() && val != expected,
-            FilterOp::Gt(n) => val.as_f64().is_some_and(|v| v > *n),
-            FilterOp::Gte(n) => val.as_f64().is_some_and(|v| v >= *n),
-            FilterOp::Lt(n) => val.as_f64().is_some_and(|v| v < *n),
-            FilterOp::Lte(n) => val.as_f64().is_some_and(|v| v <= *n),
+            // decimal 安全：行值若为数值型字符串则与期望做数值比较。
+            FilterOp::Ne(expected) => {
+                !val.is_null() && Self::json_eq_decimal_aware(val, expected)
+            }
+            FilterOp::Gt(n) => Self::json_val_as_f64(val).is_some_and(|v| v > *n),
+            FilterOp::Gte(n) => Self::json_val_as_f64(val).is_some_and(|v| v >= *n),
+            FilterOp::Lt(n) => Self::json_val_as_f64(val).is_some_and(|v| v < *n),
+            FilterOp::Lte(n) => Self::json_val_as_f64(val).is_some_and(|v| v <= *n),
             // 字符串范围（plan66 S9）：字典序；非字符串行值恒 false（fail-closed）。
             FilterOp::StrGt(b) => val.as_str().is_some_and(|s| s > b.as_str()),
             FilterOp::StrGte(b) => val.as_str().is_some_and(|s| s >= b.as_str()),
@@ -152,8 +209,8 @@ impl DsqpExecutor {
             FilterOp::StrBetween(lo, hi) => val
                 .as_str()
                 .is_some_and(|s| s >= lo.as_str() && s <= hi.as_str()),
-            FilterOp::In(values) => values.contains(val),
-            FilterOp::Nin(values) => !values.contains(val),
+            FilterOp::In(values) => Self::json_in_decimal_aware(val, values),
+            FilterOp::Nin(values) => !Self::json_in_decimal_aware(val, values),
             FilterOp::Like(pattern) => {
                 let s = val.as_str().unwrap_or("");
                 // H76 修复：先转义正则元字符，再转换 LIKE 通配符，防止 ReDoS。
@@ -204,7 +261,9 @@ impl DsqpExecutor {
                 crate::storage::pks_backend::utils::filter::get_or_compile_regex(pattern)
                     .is_some_and(|re| val.as_str().is_some_and(|s| re.is_match(s)))
             }
-            FilterOp::Between(lo, hi) => val.as_f64().is_some_and(|v| v >= *lo && v <= *hi),
+            FilterOp::Between(lo, hi) => {
+                Self::json_val_as_f64(val).is_some_and(|v| v >= *lo && v <= *hi)
+            }
             // 同值多算子 AND（如 {"$gte":36,"$lt":48}）：对同一值逐个求值。
             // SLT commute 实锤修复（2026-09-04）：此前多算子被静默丢弃只应用第一个。
             FilterOp::AllOf(ops) => ops.iter().all(|op| Self::value_matches_filter_op(val, op)),
@@ -356,6 +415,90 @@ mod filter_op_semantics_tests {
         assert!(DsqpExecutor::value_matches_filter_op(&json!(40), &FilterOp::AllOf(ops.clone())));
         // 48 只满足 gte 不满足 lt → 整体 false（旧 bug：只应用第一个 → 误 true）
         assert!(!DsqpExecutor::value_matches_filter_op(&json!(48), &FilterOp::AllOf(ops)));
+    }
+
+    /// 🔴 decimal 安全回归（plan66 S10 差分 decimal 族）：decimal 列在行中被
+    /// 归一成 canonical JSON 字符串（如 `"0.25"`），而 SQL 数值字面量是 JSON
+    /// Number。`value_matches_filter_op` 此前用 `val == expected` 与
+    /// `val.as_f64()`（对 String 变体恒 None）求值，导致所有 decimal 的 OR /
+    /// NOT BETWEEN（→ 顶层 `$or`）返回 0 行。本测试锁死数值型字符串比较。
+    #[test]
+    fn decimal_as_string_comparison() {
+        // Eq / Ne：字符串 decimal vs 数值字面量
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!("0.25"),
+            &FilterOp::Eq(json!(0.25))
+        ));
+        assert!(!DsqpExecutor::value_matches_filter_op(
+            &json!("0.25"),
+            &FilterOp::Eq(json!(0.26))
+        ));
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!("0.25"),
+            &FilterOp::Ne(json!(0.26))
+        ));
+        assert!(!DsqpExecutor::value_matches_filter_op(
+            &json!("0.25"),
+            &FilterOp::Ne(json!(0.25))
+        ));
+        // 非数值字符串不得被误判为数值相等
+        assert!(!DsqpExecutor::value_matches_filter_op(
+            &json!("abc"),
+            &FilterOp::Eq(json!(0.25))
+        ));
+        // Gt / Gte / Lt / Lte：数值型字符串
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!("10.00"),
+            &FilterOp::Gt(9.0)
+        ));
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!("10.00"),
+            &FilterOp::Gte(10.0)
+        ));
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!("2.50"),
+            &FilterOp::Lt(3.0)
+        ));
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!("2.50"),
+            &FilterOp::Lte(2.50)
+        ));
+        // Between：数值型字符串落在闭区间内
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!("1.50"),
+            &FilterOp::Between(0.25, 2.50)
+        ));
+        assert!(!DsqpExecutor::value_matches_filter_op(
+            &json!("3.00"),
+            &FilterOp::Between(0.25, 2.50)
+        ));
+        // NOT BETWEEN 语义（f1 < 0.25 OR f1 > 2.50）：1.00 不在外侧，3.00 在外侧
+        assert!(!DsqpExecutor::value_matches_filter_op(
+            &json!("1.00"),
+            &FilterOp::Lt(0.25)
+        ));
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!("3.00"),
+            &FilterOp::Gt(2.50)
+        ));
+        // In / Nin：数值型字符串命中数值集合
+        let set = vec![json!(0.25), json!(10.00)];
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!("0.25"),
+            &FilterOp::In(set.clone())
+        ));
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!("10.00"),
+            &FilterOp::In(set.clone())
+        ));
+        assert!(DsqpExecutor::value_matches_filter_op(
+            &json!("5.00"),
+            &FilterOp::Nin(set.clone())
+        ));
+        assert!(!DsqpExecutor::value_matches_filter_op(
+            &json!("0.25"),
+            &FilterOp::Nin(set.clone())
+        ));
     }
 
     /// data_row_matches_conditions：AND 语义 + 缺字段 false

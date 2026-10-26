@@ -36,7 +36,7 @@ ne 谓词组合送进双通道。
   intersection`/`str_range_operators_lexicographic` 回归绿；
 - 语料：diff_decimal ne 类（§二 修复后 16/16 转绿）。
 
-## 二、bitcask DECIMAL 列写读布局错位 → 值变空串（🟠 → 挂账，同事域）
+## 二、bitcask DECIMAL 列写读布局错位 → 值变空串（✅ → 2026-10-27 本窗口已修复）
 
 **现象**（filter_rows 探针铁证）：`INSERT 0.25` 后 f1 列读回
 `SmallStr(len=0, buf 全 0)`——**空字符串**。所有 f1 谓词（含 eq）在热区
@@ -64,6 +64,40 @@ ne 谓词组合送进双通道。
   §二 修复合入（见 benches/tasks.json 注记）；
 - timestamp 族不受 §二 影响（Timestamp 列 ft=Timestamp → read_8_le 写读
   对称），本轮验证绿。
+
+### 二·甲、修复结案（✅ 2026-10-27 本窗口）
+
+§二 布局错位 + 同族 decimal `OR` / `NOT BETWEEN` 求值缺陷（共 16 条豁免）已于本
+窗口全数转绿并摘除豁免，根因分两条独立链：
+
+1. **写读布局错位（§二 本体）**：`pks-bitcask` `hashmap_to_row`
+   （`utils.rs:98` 起）新增按列类型矫正——`Decimal` 列的数值字面量归一成
+   `CompactValue::Decimal128`（scale 对齐），使 V3 写侧 `encode_v3_value` 的
+   Decimal128 臂产出 canonical 字符串、读侧 `decode_v3_string` 对称解析。此前
+   F64 直编 → 读侧按 Decimal 解码把 8 字节当 len+payload（len=0 → 空串）的布局
+   错位消除，f1 读回正确 canonical 字符串而非空串。
+
+2. **decimal `OR` / `NOT BETWEEN` 在 executor 复合路径的求值缺陷（此前误判为
+   DataFusion，已纠正）**：decimal 列行值被归一成 canonical JSON **字符串**
+   （如 `"0.25"`），而 SQL 数值字面量是 JSON `Number`。顶层 `$or`（`OR` /
+   `NOT BETWEEN`）不是字段键、被 PAX 原生扫描丢弃，转由 executor 复合路径经
+   `value_matches_filter_op` 求值——原 `val == expected` 对字符串恒 false、
+   `val.as_f64()` 对 String 变体恒 None ⇒ 恒 0 行 / 漏行。修复：`pks-executor`
+   `compound/helpers.rs` `value_matches_filter_op` 新增三个 decimal 安全辅助
+   （`json_val_as_f64` / `json_eq_decimal_aware` / `json_in_decimal_aware`），
+   对数值型字符串与 JSON 数值字面量做数值感知比较（非数值字符串 fail-closed，
+   不污染字符串/布尔列语义）。
+
+**验证铁证**（E:/pks-s5-build 复用全引擎产物，无争用）：
+- `diff_decimal.slt` **130/130，0 mismatch，0 known_defect，pass_rate 100.0**；
+- 七族差分 `slt_pks_native_diff` **912/912，0 mismatch，0 known_defect，100.0**
+  （diff_int 150 / diff_text 150 / diff_date 150 / diff_bool 60 / diff_float 150 /
+  diff_decimal 130 / diff_timestamp 122）。
+
+**门禁动作**：`KNOWN_DEFECT_WAIVERS` 中 16 条 decimal 挂账全部摘除（仅留
+`scenario/vector_hybrid.slt` 3 条，BATCH-117 / knn-fastpath-20261022 未合
+master）；`benches/tasks.json` `slt_pks_native_diff` 的 `SLT_FILES` 由五族（缺
+`differential/` 前缀、实际 0 文件静默失灵）恢复为七族（带前缀）。
 
 ## 三、验证（2026-10-23，本机）
 

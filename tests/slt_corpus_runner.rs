@@ -7115,27 +7115,17 @@ fn verified_corpus_error(file: &str, line: u32) -> Option<&'static str> {
 /// 行为**——逼迫重新确认该缺陷是否仍存在，而非静默豁免。漂移后须同步更新本清单行号
 /// 并复核缺陷台账指针仍然有效。
 const KNOWN_DEFECT_WAIVERS: &[(&str, u32, &str)] = &[
-    // ---- bitcask DECIMAL 列布局错位（BATCH-123 §二 挂账，同事 bitcask 域）----
-    // 根因：DECIMAL 写侧按值类型编码、读侧按 schema 解码，布局错位。
-    // 三种外显形态：① 谓词 fail-open（返回全表）② 谓词 fail-closed（恒 0 行）
-    // ③ 值渲染为空串。
-    ("differential/diff_decimal.slt", 131, "① fail-open: `<>` 谓词被静默丢弃 got 7 行（含 NULL 与等值行），expected 5 行 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 152, "① fail-open + ③ 值渲染空: got 7 行且值全空串，expected 6 值 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 175, "① fail-open: got 7 行，expected 6 行 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 198, "① fail-open + ③ 值渲染空: got 7 行且值全空串，expected 6 值 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 221, "① fail-open: got 7 行，expected 6 行 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 244, "① fail-open + ③ 值渲染空: got 7 行且值全空串，expected 6 值 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 267, "③ 值渲染空: got [1] 第二列空，expected [1 0.25] | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 337, "① fail-open: `NOT IN` 谓词被静默丢弃 got 7 行，expected 5 行 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 358, "① fail-open + ③ 值渲染空: got 7 行且值全空串，expected 4 值 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 850, "② fail-closed: `NOT BETWEEN` 恒 0 行，expected 3 值 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 903, "② fail-closed: `NOT BETWEEN` 恒 0 行，expected 4 值 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 956, "② fail-closed: `NOT BETWEEN` 恒 0 行，expected 4 值 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 1009, "② fail-closed: `NOT BETWEEN` 恒 0 行，expected 4 值 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 1081, "② fail-closed: 多分支 `OR` 恒 0 行，expected 3 值 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 1098, "② fail-closed: 多分支 `OR` 恒 0 行，expected 3 值 | BATCH-123 §二"),
-    ("differential/diff_decimal.slt", 1128, "③ 值渲染空: `IS NOT NULL` 投影行 expected [0.25] got [] | BATCH-123 §二"),
     // ---- 向量混合场景三缺陷（BATCH-117 登记；修复在 knn-fastpath-20261022 分支，未合 master）----
+    // 注：decimal 两族（diff_decimal / diff_timestamp）原挂账的 16 条（BATCH-123 §二
+    // bitcask DECIMAL 写读布局错位 + decimal OR / NOT BETWEEN 在 executor 复合路径的求值
+    // 缺陷）均已于 2026-10-27 本窗口转绿并摘除豁免：
+    //   · §二 布局错位由 hashmap_to_row 对 Decimal 列归一为 Decimal128（写读对称）修复；
+    //   · decimal OR / NOT BETWEEN 由 pks-executor compound/helpers.rs value_matches_filter_op
+    //     对 decimal 归一字符串（canonical 字符串）做数值感知比较修复（根因在 executor 复合
+    //     路径，非此前误判的 DataFusion；translator 把 OR / NOT BETWEEN 翻成顶层 `$or`，PAX
+    //     原生扫描丢弃非字段键，由 executor 复合路径经 value_matches_filter_op 求值，而该行
+    //     值被归一成 JSON 字符串、`==` 恒 false 且 `as_f64()` 为 None → 恒 0 行/漏行）。
+    // 七族差分门禁（slt_pks_native_diff）随之恢复为七族。
     ("scenario/vector_hybrid.slt", 110, "向量+SQL 混合聚合污染: expected 2 值 got 9 值（3 行），聚合分组被向量谓词打散 | BATCH-117 / knn-fastpath-20261022"),
     ("scenario/vector_hybrid.slt", 117, "距离谓词误命中 NULL 行: expected 3 got 4，NULL 向量行被计入距离谓词结果 | BATCH-117 / knn-fastpath-20261022"),
     ("scenario/vector_hybrid.slt", 123, "NULL 向量距离算出 0.0: expected NULL got 0.0（应 propagate NULL 而非落 0） | BATCH-117 / knn-fastpath-20261022"),
