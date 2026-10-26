@@ -90,6 +90,15 @@ pub(crate) const PG_CATALOG_TABLES: &[&str] = &[
     "pg_trigger",
     "pg_enum",
     "pg_roles",
+    // ── plan71（BATCH-144 零查询解锁①）：全文检索目录四视图——tsearch.slt
+    // 220 条 stmt_err 主因（pg_ts_dict/template/config/config_map 缺表，
+    // tsearch.slt:11/16/21/26 实锚）。引擎无 tsearch 目录面；列集按 PG
+    // 系统目录（谓词下推需要），0 行诚实。
+    "pg_ts_dict",
+    "pg_ts_template",
+    "pg_ts_config",
+    "pg_ts_config_map",
+    "pg_ts_parser",
 ];
 
 /// 装配点：把目录表以裸名注册进 catalog（幂等，每 SQL 前调用）。
@@ -1008,6 +1017,61 @@ fn build_table(
                 ("rolcreatedb", DataType::Boolean),
                 ("rolcanlogin", DataType::Boolean),
                 ("rolconnlimit", DataType::Int64),
+            ]);
+            empty_batch(s)?
+        }
+        // plan71（零查询解锁①）：tsearch 目录四视图列集（PG 系统目录口径，
+        // 谓词列 dictname/cfgname/tmplname/mapcfg… 全覆盖）
+        "pg_ts_dict" => {
+            let s = schema(&[
+                ("oid", DataType::Utf8),
+                ("dictname", DataType::Utf8),
+                ("dictnamespace", DataType::Utf8),
+                ("dictowner", DataType::Utf8),
+                ("dicttemplate", DataType::Utf8),
+                ("dictinitoption", DataType::Utf8),
+            ]);
+            empty_batch(s)?
+        }
+        "pg_ts_template" => {
+            let s = schema(&[
+                ("oid", DataType::Utf8),
+                ("tmplname", DataType::Utf8),
+                ("tmplnamespace", DataType::Utf8),
+                ("tmplinit", DataType::Utf8),
+                ("tmpllexize", DataType::Utf8),
+            ]);
+            empty_batch(s)?
+        }
+        "pg_ts_config" => {
+            let s = schema(&[
+                ("oid", DataType::Utf8),
+                ("cfgname", DataType::Utf8),
+                ("cfgnamespace", DataType::Utf8),
+                ("cfgowner", DataType::Utf8),
+                ("cfgparser", DataType::Utf8),
+            ]);
+            empty_batch(s)?
+        }
+        "pg_ts_config_map" => {
+            let s = schema(&[
+                ("mapcfg", DataType::Utf8),
+                ("maptokentype", DataType::Int64),
+                ("mapseqno", DataType::Int64),
+                ("mapdict", DataType::Utf8),
+            ]);
+            empty_batch(s)?
+        }
+        "pg_ts_parser" => {
+            let s = schema(&[
+                ("oid", DataType::Utf8),
+                ("prsname", DataType::Utf8),
+                ("prsnamespace", DataType::Utf8),
+                ("prsstart", DataType::Utf8),
+                ("prstoken", DataType::Utf8),
+                ("prsend", DataType::Utf8),
+                ("prsheadline", DataType::Utf8),
+                ("prslextype", DataType::Utf8),
             ]);
             empty_batch(s)?
         }
