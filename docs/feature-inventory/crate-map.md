@@ -181,6 +181,7 @@
 | `crates/pks-datafusion/src/pg_json_agg.rs` | PG `json_object_agg` / `jsonb_object_agg` 聚合 UDAF（plan65 S13：插入序、NULL key 跳过、json/jsonb 双输出格式、DISTINCT 自去重） |
 | `crates/pks-datafusion/src/pg_row_json.rs` | 子查询别名复合行的 JSON 聚合 UDAF（plan65 S14：`pks_json[b]_agg_named`——列名清单 + 逐列值组对象数组，json 紧凑 / jsonb 空格） |
 | `crates/pks-datafusion/src/pg_sequence_parameters_table_fn.rs` | PG 表函数 `pg_sequence_parameters(regclass)`（plan65 序列批，2026-10-22：按序列 OID 返回单行参数 start/min/max/increment/cycle/cache/类型 OID；数据源 `PksDb.sequences` 与 `pg_sequences` 视图同源，序列不存在报 PG 原文 `relation "x" does not exist`） |
+| `crates/pks-datafusion/src/timestamptz_micros_cast.rs` | plan70 ③ BC→timestamp 范围修复——`TimestamptzMicrosCastRule` 优化器规则把 timestamptz 的 `ns` cast 目标重写到 `µs`（含 `retarget_timestamptz_cast_ns_to_us`），消除 BC/远年 Date32→Timestamp(ns) i64 范围溢出（引擎规范类型本就微秒） |
 
 ### feature crate 一览（一行一 crate）
 

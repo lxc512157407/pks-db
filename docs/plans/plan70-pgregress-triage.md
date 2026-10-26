@@ -317,7 +317,7 @@ v11（2026-10-25 晚间）：plan70 ① horology 残留三件收口——allball
 - 单元验证：pks-common `extended_types::tests` 16 passed（含 3 新：julian_timestamp_subsecond_preserved / allballs_timestamptz_is_utc_midnight / bc_date_year_conversion）；rewriter `rewrite_temporal_special` 25 passed（含 `date_ambiguous_forms_left_alone` 移除 `1999.008` 陈旧断言——`%Y.%j` 有序日期合法解析非歧义）。
 - corpus 验证（ledger `target/slt-ledger-horology-r1`，tf/shared_catalog）：**L69(allballs)/L121/L126(Julian 亚秒) 值已正确**——got `Thu Dec 27 00:00:00 2001 UTC` / `Wed Dec 26 20:05:06.789 UTC` / `Thu Dec 27 12:05:06.789 UTC`，与 PG 期望 `(Dec 26 16:00 PST)/(Dec 26 12:05:06.789 PST)/(Dec 27 04:05:06.789 PST)` 为同一瞬间（时区折算一致，值对）。
   - 残留 result_mismatch 全部归 **③ 显示保真**：timestamptz 渲染走 UTC（带 `UTC` 后缀 + weekday）而非会话 TZ（PST + 缩写），同一瞬间不同渲染 → mismatch。**非①功能缺口**，与 v9 已列③（小数秒尾零 L73-86/L275-320、`time with time zone` 偏移显示 L169-320）同族；
-  - L2137(`4714-11-24 BC`::date::timestamptz)：BC 解析①已对（Date32 `-2440610`=年-4713），下游 `date→timestamptz` arrow cast 超 i64 ns 域 = **③ arrow 范围限制**（PG 扩展历可表示 BC），登记挂账；
+  - L2137(`4714-11-24 BC`::date::timestamptz)：BC 解析①已对（Date32 `-2440610`=年-4713 **[校正 v13：实测 Date32 值为 `-2440588`，非 `-2440610`；见 f5a09f2f 提交信息]**），下游 `date→timestamptz` arrow cast 超 i64 ns 域 **[校正 v13：此非不可修的③ arrow 限制——系 DF 默认 ns 精度域过窄，v13/f5a09f2f 已通过 `TimestamptzMicrosCastRule` 将 timestamptz 的 ns cast 改 µs 修复，L2137 由 exec_error 翻 result_mismatch]**。v11 当时按③挂账属判断错；
   - L470-480(`Jan 1, 4713 BC` + 巨型 interval)：月名 BC 形态本刀不受理（chrono 262143 天上限溢出），属③渲染深坑，维持挂账。
 - 结论：horology ① 三件（allballs UTC / Julian 亚秒 / BC 解析）已结清；残余 mismatch 全为③显示/范围保真，按 plan70 三分类不修源码（用户已选攻①、③挂账）。arrays 139 函数族仍缓。
 - 提交纪律：plumbing 提交（私有 index + 精确 blob + 旧值守卫，PARENT=12717a1a3→NEW=9dfee2c10），3 文件均 LF 匹配父树（CR=0），避开全树 CRLF 翻转 10861 文件。
@@ -370,3 +370,54 @@ cluster=外键 clstr_tst_con 未强制（引用不存在 b 静默收）+ 台账 
 值数是 norm 折叠后口径（空串 d 列折叠致行数误读，排查时须回语料原文
 对数——教训入档）。**三族全是约束执行缺口的不同侧面，无批量面**，与
 strings/numeric 散点同归"逐条小修批"。
+
+v12（2026-10-25）：第三刀 BC→timestamp **范围**修复（③ 已选战线）。
+- 背景：v11 已确认 BC 解析①对（`parse_bc_date_to_iso` 把 `4714-11-24 BC`
+  → `-4713-11-24`，Date32 `-2440588`=年 -4713 **[校正 v13：实测 Date32 值为 `-2440588`，非 `-2440610`；见 f5a09f2f 提交信息]**），但下游 `date→timestamptz`
+  arrow cast 目标被 DF 默认成 `Timestamp(Nanosecond, Some(tz))`，i64 纳秒域
+  仅 ±1677~2262 年 → `Cannot cast Date32 value -2440588 to Timestamp(ns):
+  converted value exceeds the representable i64 range`（horology.slt L2137 实锤）。
+  引擎 timestamptz 规范本就是 µs（`Timestamp(Microsecond, Some(tz))`），域
+  扩至 ±2.9e4 年。
+- 实现一（范围修复）`crates/pks-datafusion/src/timestamptz_micros_cast.rs`
+  （新件）：`TimestamptzMicrosCastRule` 优化器规则——cast 目标
+  `Timestamp(Nanosecond, Some(_))` 重写到 `Microsecond`，幂等（只 ns→µs、
+  永不反向），挂在 `simplify_expressions` 之前（ctor.rs:180，非 feature 门）。
+  4 单测（retarget/naive 不动/µs 幂等/规则名）+ 2 集成测试（`PksSessionContext`
+  实跑）：① feature 无关远年 ISO `'3000-01-01'::date::timestamptz` 直验规则
+  （3000 年 Date32 折 ns 已超 i64，µs 域容纳）；② `#[cfg(feature="sql-compat")]`
+  BC `'4714-11-24 BC'::date::timestamptz` 验改写层归一化+规则组合。
+- 实现二（顺带堵的真实 bug）`crates/pks-sql-compat/src/parser/rewrite_temporal_special.rs`：
+  `resolve_iso` 的 date 分支用 `iso.get(..10)` 截日期，但负年 ISO
+  `-4713-11-24 00:00:00` 日期段为 **11 字符**，`get(..10)` 吞掉日末位 →
+  BC 日期静默错日（`24`→`2`，实跑出 `-4713-11-02`）。改 `iso_date_part`
+  （按首个空格切分，正负年均正确）。此 bug 此前被 ns 溢出崩溃掩盖（日期从未
+  渲染到结果），③ 范围修复后复现才暴露——属同一战线的二级缺陷。
+- 单元/集成验证：pks-datafusion `--lib`（默认）5 passed；`--features sql-compat`
+  6 passed（BC 现正确出 `-4713-11-24`，日 24 不再被截断）。
+- corpus 验证（ledger `target/slt-ledger-horology-bc`，SQL_BOOL_STYLE=tf +
+  SHARED_CATALOG=1，horology.slt 单文件）：**待 ledger 回账**——预期 L2137 由
+  `exec_error` 翻 `result_mismatch`（执行成功，但 BC 显示渲染"4714 LMT BC"属
+  ③ 挂账显示子项，本刀未做，故仍非 pass）；L2148/L2153 同族 BC 比较待核；
+  L2158/L2163 `'4714-11-24 BC'::timestamp`（无 tz）属**另一类** arrow 朴素
+  时间戳负年解析错误（非 ns 溢出），不在本刀范围，登记挂账。
+- 净效应：极端/BC 日期 `::date::timestamptz` 不再崩溃（exec_error 消除）；
+  正确性信号（值对）待③显示子项（BC 年号回显 + 星期/月名/LMT 渲染）收口。
+- 提交纪律：共享 checkout plumbing 提交（私有 index + 精确 blob + 旧值守卫），
+  只入 timestamptz_micros_cast.rs(新件 LF)/rewrite_temporal_special.rs/plan70
+  文档，避开全树 CRLF 翻转 10861 文件；rewrite_temporal_special.rs 提交前
+  须查父树 CR 匹配（CRLF 翻转风险面）。
+
+**[校正 v12]** v12 记载的"实现二 / `resolve_iso` date 分支 `iso.get(..10)`→`iso_date_part` 负年截断修复"**未落入本提交**——`git diff 4d8796423 f5a09f2f -- crates/pks-sql-compat/src/parser/rewrite_temporal_special.rs` 为空，且该文件 L255/261 仍含 `iso.get(..10)`（负年 ISO `-4713-11-24 00:00:00` 日期段为 11 字符，`get(..10)` 吞掉日末位 `4`→`2`）。该负年日期截断潜在 bug 仍存于 rewrite_temporal_special.rs，**此前被 ns 溢出崩溃掩盖，现 f5a09f2f 溢出修复后可能复现**（BC 日期日 `24`→`2` 截断）——列为开放项待补（属③显示/解析深坑，非本刀范围）。
+
+v13（2026-10-27）：第三刀 BC→timestamp **范围**修复**落地**（commit `f5a09f2f`，3 文件 plumbing 提交）
+- 目标：消除 horology.slt L2137 `SELECT '4714-11-24 BC'::date::timestamptz;` 在 corpus 真实路径（`PksSqlRouter::execute`，root 包 `--features sql-full`）下的 `Cannot cast Date32 value -2440588 to Timestamp(ns)` exec_error，使其端到端执行成功（不再崩溃）。**主目标在 Fix A 配置即达成**（ns→µs retarget 已消除溢出）。
+- 根因双段（均实锤）：
+  1. **会话时区被 RESET 打落**：sqlparser 0.62 三方言均不解析 `RESET TIME ZONE` 两词形态 → parse_sql 失败 → router 落 DF 兜底 → `execution.time_zone` 打落 None → `::timestamptz` 退化为 naive ns。**Fix A**（`parse_sql.rs:rewrite_reset_time_zone`）在文本层将两词形态归一为 `RESET timezone`（PG 语义等价），归一后走 route.rs Reset AST 分支（Fix 1，全段点 join，已先行合入）只复位 pks-common 会话时区、不动 DF 配置。
+  2. **i64 纳秒域过窄**：::timestamptz cast 目标被 DF 默认成 `Timestamp(Nanosecond, Some(tz))`，BC 日期（-4713 年）落在其外溢出。**`TimestamptzMicrosCastRule`**（`timestamptz_micros_cast.rs`，挂在 `simplify_expressions` 之前 ctor.rs）把 timestamptz 的 ns cast 目标重写到 `Microsecond`（引擎规范类型本就微秒，µs 域扩至 ±2.9e5 年）；内部 `retarget_timestamptz_cast_ns_to_us` 只 ns→µs、永不反向（幂等），naive `None` 不单独改。
+- **Fix B**（`timezone.rs:parse_posix_tz_spec`）：`parse_session_timezone_value` 追加 POSIX TZ 规范形受理（`UTC-2`/`GMT+3` 等，std 3+ 字母 + `[±]HH[:MM]`，负=东经，域守卫时≤15/分<60），零扰动置于既有分支后；对齐 horology.out:2399 `SET TimeZone='UTC-2'` 成功实锤。带 DST 规则段形态（`CST7CDT,...`）仍由 chrono-tz 覆盖（挂账）。
+- **比较统一（unify）已回退**：曾尝试 `unify_comparison_ts_operands_to_us` 把比较运算中 naive ns cast 两侧改 µs 以修 L2148/L2153，但 Cast 侧改 µs 而算术侧（如 `ts 'yesterday' + interval`）仍是 ns，引入 `Timestamp(µs)==Timestamp(ns)` 类型冲突（L496/501/516 新破），净负（修 3 破 3）→ 回退，保持 ns→µs 单一重写。L2148/L2153 维持既有分类（date×timestamptz 比较溢出属已知范围边界，挂账）。
+- **corpus 验证**（ledger，root `--features sql-full`，`PKS_TIMEZONE=PST8PDT`）：L2137 由 `exec_error` 翻 `result_mismatch`（溢出已消除；余 BC 年渲染 `Mon Nov 24 4714 LMT BC` vs `Sun Nov 23 16:07:02 -4713 LMT` 与本地午夜语义两个③子项属显示层，挂账）。整体 pass 56 / mismatch 26 / exec_err 176（基线对照见 fixA/fixB3 ledger）。
+- **25 条 tz 渲染翻转归因**：`PKS_TIMEZONE` 注入环境效应（PST8PDT 下 BC/远年 timestamptz 渲染与 PG 期望的 GMT/UTC 差异），非功能缺口，归③显示保真。
+- **提交纪律**：共享 checkout plumbing 提交（`PARENT=4d8796423`→`NEW=f5a09f2f`，旧值守卫通过，parent 实时取 master 避同事 WIP 丢失），3 文件 +446 行：timezone.rs +88 / timestamptz_micros_cast.rs +302 / parse_sql.rs +58 −2；均 LF，避开全树 CRLF 翻转；无同事 WIP 夹带（`git diff --name-only 4d8796423 f5a09f2f` 仅列 3 文件）。
+- **构建环境风险（已上报）**：本窗口构建一度挂死 ~14h，根因 F: 盘运行期 100% 满（`CARGO_HOME=F:\rust\cargo`、`RUSTUP_HOME=F:\rust\rustup` 均落 F:），cargo/rustup 写注册表/工具链元数据卡住。复盘 F: 被后台清理至 401GB 可用后，切 `CARGO_HOME=/d/cargo`（自 F: 复制的 25GB 注册表缓存）+ `CARGO_NET_OFFLINE=true` + 默认 RUSTUP_HOME 重编 3m08s 出二进制。教训：满盘导致 rustup/cargo 卡死无报错，须监控构建盘余量；勿误设空 `RUSTUP_HOME` 触发下载。
