@@ -1705,6 +1705,22 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
             // plan65 S17：jsonb → 整数 cast 插一层浮点中转（截断小数）。
             // 必须在 MemberOf / 二元操作符之前判定——节点形态互不重叠，
             // 顺序只为可读性。
+            // plan71 零查询解锁③：range/multirange 家族 cast 剥壳恒等——
+            // v9 曾试净负回退（彼时无归一化/谓词支撑，exec_err −52 但
+            // mismatch +152）；现装载归一（range_text 位）+谓词/界函数族
+            // 全链已就位，重上。`'{[a,c)}'::textmultirange` 的 Unsupported
+            // SQL type 拒点（multirangetypes.slt:46 族）由此清除。
+            if let Expr::Cast {
+                expr: inner,
+                data_type,
+                ..
+            } = &replaced
+                && is_range_family_type(data_type)
+            {
+                *expr = (**inner).clone();
+                self.changed = true;
+                return ControlFlow::Continue(());
+            }
             if is_json_int_cast_expr(&replaced) {
                 if let Expr::Cast {
                     expr: inner,
