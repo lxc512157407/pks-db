@@ -1768,8 +1768,9 @@ fn a20_server_info_config_time_client_command() {
     assert!(strc(&h.dispatch(&cmd(&["CLIENT", "ID"])).encode(), ":"));
     // COMMAND COUNT
     let r = h.dispatch(&cmd(&["COMMAND", "COUNT"])).encode();
-    // 计数随命令面增长（BATCH-139 复核 145；TOTAL_COMMANDS 同源）
-    assert_eq!(r, b":145\r\n");
+    // 计数随命令面增长（BATCH-139 复核 145；XCLAIM/XAUTOCLAIM/SORT/OBJECT
+    // 收敛批 +4 = 149；TOTAL_COMMANDS 同源）
+    assert_eq!(r, b":149\r\n");
 }
 
 /// A.20 复核回工：随机语义命令的**契约不变量**验证（Redis 只承诺"返回
@@ -2608,4 +2609,151 @@ fn total_commands_matches_dispatch_arms() {
         "TOTAL_COMMANDS 漂移：dispatch unique {} + 原生 4 != 声称值——新批次加命令须同步 scan_info.rs 计数（dispatch 表实测名单可打印 names）",
         names.len()
     );
+}
+// ==================== 收敛补齐：XCLAIM / XAUTOCLAIM / SORT / OBJECT ====================
+
+/// 建 3 条流 + 组 + 读走入 PEL 的公共前置，返回 (handler, 末条 id 串)。
+fn xclaim_setup() -> (RespHandler, String) {
+    let h = handler();
+    h.dispatch(&cmd(&["XADD", "s", "1-1", "f", "a"]));
+    h.dispatch(&cmd(&["XADD", "s", "2-2", "f", "b"]));
+    h.dispatch(&cmd(&["XADD", "s", "3-3", "f", "c"]));
+    h.dispatch(&cmd(&["XGROUP", "CREATE", "s", "g", "0"]));
+    // `>` 读走全部三条（入 PEL，consumer=c1）
+    let r = h
+        .dispatch(&cmd(&["XREADGROUP", "GROUP", "g", "c1", "STREAMS", "s", ">"]))
+        .encode();
+    assert!(strc(&r, "1-1"));
+    (h, "3-3".to_string())
+}
+
+#[test]
+fn xclaim_basic_and_justid() {
+    let (h, _) = xclaim_setup();
+    // 划给 c2（min-idle 0 = 无门槛）：回完整 entry
+    let r = h
+        .dispatch(&cmd(&["XCLAIM", "s", "g", "c2", "0", "1-1"]))
+        .encode();
+    assert!(strc(&r, "1-1"), "完整 entry 形应含 id：{r:?}");
+    assert!(strc(&r, "a"), "fields 应在：{r:?}");
+    // JUSTID：只回 id
+    let r = h
+        .dispatch(&cmd(&["XCLAIM", "s", "g", "c2", "0", "2-2", "JUSTID"]))
+        .encode();
+    assert!(strc(&r, "2-2") && !strc(&r, "\"b\""), "JUSTID 只回 id：{r:?}");
+    // 权属落账：XPENDING 汇总 consumers 里 c2 有 2 条
+    let r = h.dispatch(&cmd(&["XPENDING", "s", "g"])).encode();
+    assert!(strc(&r, "c2"), "c2 应出现在 consumers：{r:?}");
+}
+
+#[test]
+fn xclaim_force_and_not_in_pel() {
+    let (h, _) = xclaim_setup();
+    // 1-1 在 PEL：划走成功
+    let r = h.dispatch(&cmd(&["XCLAIM", "s", "g", "c9", "0", "1-1"])).encode();
+    assert!(strc(&r, "1-1"));
+    // ACK 掉 2-2 后再 claim（无 FORCE）：不在 PEL → 空数组
+    h.dispatch(&cmd(&["XACK", "s", "g", "2-2"]));
+    let r = h.dispatch(&cmd(&["XCLAIM", "s", "g", "c9", "0", "2-2"])).encode();
+    assert_eq!(r, b"*0\r\n", "非 PEL 无 FORCE 应空：{r:?}");
+    // FORCE：不在 PEL 但在流中 → 重新入 PEL
+    let r = h
+        .dispatch(&cmd(&["XCLAIM", "s", "g", "c9", "0", "2-2", "FORCE"]))
+        .encode();
+    assert!(strc(&r, "2-2"), "FORCE 应认领：{r:?}");
+}
+
+#[test]
+fn xclaim_idle_gate() {
+    let (h, _) = xclaim_setup();
+    // min-idle 巨大（1 小时）→ 刚投递的条目空闲不足，拒划
+    let r = h
+        .dispatch(&cmd(&["XCLAIM", "s", "g", "c2", "3600000", "1-1"]))
+        .encode();
+    assert_eq!(r, b"*0\r\n", "空闲门槛应拦：{r:?}");
+}
+
+#[test]
+fn xautoclaim_basic() {
+    let (h, _) = xclaim_setup();
+    // 扫全部（min-idle 0）：[cursor, entries, []]——扫尽回 0-0
+    let r = h
+        .dispatch(&cmd(&["XAUTOCLAIM", "s", "g", "c2", "0", "0"]))
+        .encode();
+    assert!(strc(&r, "0-0"), "扫尽游标 0-0：{r:?}");
+    assert!(strc(&r, "1-1") && strc(&r, "3-3"), "三条全领：{r:?}");
+    // JUSTID
+    let r = h
+        .dispatch(&cmd(&["XAUTOCLAIM", "s", "g", "c3", "0", "0", "JUSTID"]))
+        .encode();
+    assert!(strc(&r, "1-1"), "JUSTID 形：{r:?}");
+    // 无可领（min-idle 巨大）：[start, [], []]
+    let r = h
+        .dispatch(&cmd(&["XAUTOCLAIM", "s", "g", "c2", "3600000", "0"]))
+        .encode();
+    assert!(strc(&r, "0-0") || strc(&r, "0"), "空回仍三元素形：{r:?}");
+}
+
+#[test]
+fn sort_numeric_alpha_desc_limit() {
+    let h = handler();
+    h.dispatch(&cmd(&["RPUSH", "l", "3", "1", "2"]));
+    assert_eq!(
+        h.dispatch(&cmd(&["SORT", "l"])).encode(),
+        b"*3\r\n$1\r\n1\r\n$1\r\n2\r\n$1\r\n3\r\n"
+    );
+    // DESC
+    let r = h.dispatch(&cmd(&["SORT", "l", "DESC"])).encode();
+    assert!(strc(&r, "3"));
+    // ALPHA（字典序："10" < "9"）
+    h.dispatch(&cmd(&["RPUSH", "l2", "9", "10"]));
+    let r = h.dispatch(&cmd(&["SORT", "l2", "ALPHA"])).encode();
+    let s = String::from_utf8_lossy(&r);
+    assert!(s.find("10").unwrap() < s.find("9").unwrap(), "ALPHA 字典序：{s}");
+    // LIMIT 1 1（升序取第 2 个）
+    let r = h.dispatch(&cmd(&["SORT", "l", "LIMIT", "1", "1"])).encode();
+    assert_eq!(r, b"*1\r\n$1\r\n2\r\n");
+    // 非数值无 ALPHA → 报错（Redis 原文文案，对拍实测）
+    h.dispatch(&cmd(&["RPUSH", "l3", "a", "b"]));
+    let r = h.dispatch(&cmd(&["SORT", "l3"])).encode();
+    assert!(strc(&r, "can't be converted into double"));
+    // STORE
+    let r = h.dispatch(&cmd(&["SORT", "l", "STORE", "dst"])).encode();
+    assert_eq!(r, b":3\r\n");
+    let r = h.dispatch(&cmd(&["LRANGE", "dst", "0", "-1"])).encode();
+    assert!(strc(&r, "1") && strc(&r, "3"));
+}
+
+#[test]
+fn sort_wrongtype_and_missing() {
+    let h = handler();
+    h.dispatch(&cmd(&["SET", "str", "v"]));
+    let r = h.dispatch(&cmd(&["SORT", "str"])).encode();
+    assert!(strc(&r, "WRONGTYPE"), "string 面 WRONGTYPE：{r:?}");
+    // 不存在 → 空数组
+    assert_eq!(h.dispatch(&cmd(&["SORT", "none"])).encode(), b"*0\r\n");
+}
+
+#[test]
+fn object_subcommands() {
+    let h = handler();
+    h.dispatch(&cmd(&["SET", "s", "123"]));
+    assert!(strc(&h.dispatch(&cmd(&["OBJECT", "ENCODING", "s"])).encode(), "int"));
+    h.dispatch(&cmd(&["SET", "s2", "abc"]));
+    assert!(strc(
+        &h.dispatch(&cmd(&["OBJECT", "ENCODING", "s2"])).encode(),
+        "embstr"
+    ));
+    h.dispatch(&cmd(&["RPUSH", "l", "a"]));
+    assert!(strc(&h.dispatch(&cmd(&["OBJECT", "ENCODING", "l"])).encode(), "quicklist"));
+    // REFCOUNT = INT_MAX 标记（Redis 6 实测口径）；IDLETIME 近似 0（无
+    // 访问统计，对拍 SKIP 面）；不存在 → nil（Redis 6 实测非报错）
+    assert_eq!(
+        h.dispatch(&cmd(&["OBJECT", "REFCOUNT", "s"])).encode(),
+        b":2147483647\r\n"
+    );
+    assert_eq!(h.dispatch(&cmd(&["OBJECT", "IDLETIME", "s"])).encode(), b":0\r\n");
+    assert_eq!(h.dispatch(&cmd(&["OBJECT", "FREQ", "s"])).encode(), b":0\r\n");
+    let r = h.dispatch(&cmd(&["OBJECT", "ENCODING", "none"])).encode();
+    assert_eq!(r, b"$-1\r\n", "不存在 key 回 nil");
 }

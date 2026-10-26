@@ -72,17 +72,21 @@ pub(crate) fn cmd_del_ttl_aware(h: &crate::handlers::RespHandler, rest: &[Vec<u8
     for key in rest {
         // 惰性过期：先检查是否过期（会触发删除）
         expire_if_due_indexed(h, key);
-        match h.engine.remove(h.db_ns(), key) {
-            Ok(true) => deleted += 1,
-            _ => {}
-        }
-        // 级联：结构键 + TTL 键 + 索引项（DEL 语义 = key 整体消失）
+        // 级联：结构键 + TTL 键 + 索引项（DEL 语义 = key 整体消失）。
+        // 计数口径（收敛批修复）：Redis 回"被删的用户 key 数"（每 key 恒
+        // ≤1）——原实现对每个命中的 TAG 键各 +1，建组流键（主键+TAG_STREAM
+        // +TAG_SGROUP 三键）DEL 回 3、双形态回 2（XCLAIM 对拍场景实锤）。
+        // 改为按 key 计：任一形态删成功即 +1。
         let io = io(h);
+        let mut removed_any = h.engine.remove(h.db_ns(), key).unwrap_or(false);
         for tag in [stru::TAG_HASH, stru::TAG_LIST, stru::TAG_SET, stru::TAG_ZSET, stru::TAG_TTL, stru::TAG_STREAM, stru::TAG_SGROUP] {
             if io.exists(tag, key) {
                 let _ = io.store(tag, key, None);
-                deleted += 1;
+                removed_any = true;
             }
+        }
+        if removed_any {
+            deleted += 1;
         }
         let db = h.db.load(std::sync::atomic::Ordering::Acquire);
         // 只删本 db 桶中该 key 的 TTL 项（不动其他 key 的条目）

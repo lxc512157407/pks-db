@@ -238,10 +238,13 @@ mod hll_cmds;
 mod stream_cmds;
 // BATCH-139（plan70 Phase A+）：消费者组命令面
 mod xgroup_cmds;
+// 收敛补齐：SORT / OBJECT
+mod sort_object_cmds;
 
 pub(crate) use bitmap_cmds::*;
 pub(crate) use stream_cmds::*;
 pub(crate) use xgroup_cmds::*;
+pub(crate) use sort_object_cmds::*;
 pub(crate) use dispatch::*;
 pub(crate) use expire_cmds::*;
 pub(crate) use hash_cmds::*;

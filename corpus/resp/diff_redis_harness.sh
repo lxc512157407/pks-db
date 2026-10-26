@@ -158,7 +158,8 @@ clean() {
     h l l2 s s2 zb k mt1 mt2 mtc mp ml mh mz ps_ch ps_empty \
     ak sel_k \
     gd1 u1 se_k hh1 ls1 ls2 nlx ss1 ss2 so1 so2 zz1 cm_k cm_copy \
-    hsc_k ssc_k zsc_k ds st1 sp1 sp2 sgp gbs hcounter >/dev/null 2>&1
+    hsc_k ssc_k zsc_k ds st1 sp1 sp2 sgp gbs hcounter \
+    xc1 xc2 xc3 xa1 xa2 sl1 sl2 sl3 sl4 sd sstr ob_i ob_s ob_l ob_set >/dev/null 2>&1
 }
 clean "-h $REDIS_HOST -p $REDIS_PORT"
 clean "-h $PKS_HOST   -p $PKS_PORT"
@@ -509,6 +510,19 @@ check "XACK 清 6-1" XACK sgp wg 6-1
 check "XGROUP DESTROY" XGROUP DESTROY sgp wg
 check "XGROUP DESTROY 幂等 0" XGROUP DESTROY sgp wg
 check "XREADGROUP 组没了 NOGROUP" XREADGROUP GROUP wg alice STREAMS sgp '>'
+# ── 收敛补齐：XCLAIM / XAUTOCLAIM / SORT / OBJECT（单连接脚本形态——
+# PEL 状态跨命令；显式 ID 全程规避时钟差）──
+check_multi_script "XCLAIM 基础+JUSTID" 'DEL xc1\r\nXADD xc1 1-1 f a\r\nXADD xc1 2-2 f b\r\nXGROUP CREATE xc1 g 0 MKSTREAM\r\nXREADGROUP GROUP g c1 STREAMS xc1 >\r\nXCLAIM xc1 g c2 0 1-1\r\nXCLAIM xc1 g c2 0 2-2 JUSTID\r\nXPENDING xc1 g\r\n'
+check_multi_script "XCLAIM FORCE+非PEL" 'DEL xc2\r\nXADD xc2 1-1 f a\r\nXGROUP CREATE xc2 g 0 MKSTREAM\r\nXREADGROUP GROUP g c1 STREAMS xc2 >\r\nXACK xc2 g 1-1\r\nXCLAIM xc2 g c2 0 1-1\r\nXCLAIM xc2 g c2 0 1-1 FORCE\r\n'
+check_multi_script "XCLAIM 空闲门槛" 'DEL xc3\r\nXADD xc3 1-1 f a\r\nXGROUP CREATE xc3 g 0 MKSTREAM\r\nXREADGROUP GROUP g c1 STREAMS xc3 >\r\nXCLAIM xc3 g c2 3600000 1-1\r\n'
+check_multi_script "XAUTOCLAIM 全领+游标" 'DEL xa1\r\nXADD xa1 1-1 f a\r\nXADD xa1 2-2 f b\r\nXGROUP CREATE xa1 g 0 MKSTREAM\r\nXREADGROUP GROUP g c1 STREAMS xa1 >\r\nXAUTOCLAIM xa1 g c2 0 0\r\nXAUTOCLAIM xa1 g c3 0 0 JUSTID\r\n'
+check_multi_script "XAUTOCLAIM 空闲拦" 'DEL xa2\r\nXADD xa2 1-1 f a\r\nXGROUP CREATE xa2 g 0 MKSTREAM\r\nXREADGROUP GROUP g c1 STREAMS xa2 >\r\nXAUTOCLAIM xa2 g c2 3600000 0\r\n'
+check_multi_script "SORT 数值/DESC/LIMIT" 'DEL sl1\r\nRPUSH sl1 3 1 2\r\nSORT sl1\r\nSORT sl1 DESC\r\nSORT sl1 LIMIT 1 1\r\n'
+check_multi_script "SORT ALPHA/非数值" 'DEL sl2\r\nRPUSH sl2 9 10\r\nSORT sl2 ALPHA\r\nDEL sl3\r\nRPUSH sl3 a b\r\nSORT sl3\r\n'
+check_multi_script "SORT STORE+WRONGTYPE+缺失" 'DEL sl4 sd\r\nRPUSH sl4 2 1\r\nSORT sl4 STORE sd\r\nLRANGE sd 0 -1\r\nSET sstr v\r\nSORT sstr\r\nSORT nokey\r\n'
+# OBJECT 场景注记：IDLETIME 不入对拍（跨进程空闲秒恒不同——近似面 0）；
+# ENCODING 按类型近似映射（Redis 6 实测 embstr/quicklist/intset 口径）
+check_multi_script "OBJECT ENCODING 族" 'SET ob_i 123\r\nOBJECT ENCODING ob_i\r\nSET ob_s abc\r\nOBJECT ENCODING ob_s\r\nRPUSH ob_l a\r\nOBJECT ENCODING ob_l\r\nSADD ob_set 1 2\r\nOBJECT ENCODING ob_set\r\nOBJECT REFCOUNT ob_i\r\nOBJECT ENCODING nokey\r\n'
 
 ########## 汇总 ##########
 echo ""

@@ -127,7 +127,7 @@ pub(crate) fn process_start() -> std::time::Instant {
 /// 在 handlers 先匹配不重复计）= **145**。含 SUBSTR/HMSET 别名与
 /// WATCH/UNWATCH 显式报错位。新增命令批次时用 dispatch 表 unique 计数复核
 ///（A.20 时点 126 之后 BATCH-129~132/138/139 均漏更新——计数声称回归的又一实例）。
-pub(crate) const TOTAL_COMMANDS: usize = 145;
+pub(crate) const TOTAL_COMMANDS: usize = 149;
 
 /// 用户键计数（INFO keyspace 用；口径与 DBSIZE/user_visible_keys 一致——
 /// 结构键去重合并、TAG_TTL 内部键不计。record_count 数原始引擎键会把

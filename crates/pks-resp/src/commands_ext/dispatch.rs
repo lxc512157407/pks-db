@@ -86,6 +86,11 @@ pub fn dispatch(h: &crate::handlers::RespHandler, name: &str, rest: &[Vec<u8>]) 
         "xreadgroup" => Some(cmd_xreadgroup(h, rest)),
         "xack" => Some(cmd_xack(h, rest)),
         "xpending" => Some(cmd_xpending(h, rest)),
+        // 收敛补齐：XCLAIM/XAUTOCLAIM（PEL 划权）+ SORT/OBJECT（key 面）
+        "xclaim" => Some(cmd_xclaim(h, rest)),
+        "xautoclaim" => Some(cmd_xautoclaim(h, rest)),
+        "sort" => Some(cmd_sort(h, rest)),
+        "object" => Some(cmd_object(h, rest)),
         "linsert" => Some(cmd_linsert(h, rest)),
         "lrem" => Some(cmd_lrem(h, rest)),
         "rpoplpush" => Some(cmd_rpoplpush(h, rest)),

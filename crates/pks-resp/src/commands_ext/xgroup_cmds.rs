@@ -470,3 +470,262 @@ pub(crate) async fn xreadgroup_block_wait(h: &RespHandler, rest: &[Vec<u8>]) -> 
         }
     }
 }
+
+// ── XCLAIM / XAUTOCLAIM（收敛补齐；模型沿用 BATCH-139 PEL）────────────
+
+/// XCLAIM key group consumer min-idle-time id [id...] [IDLE ms] [TIME ms]
+/// [RETRYCOUNT n] [FORCE] [JUSTID] [LASTID id]
+/// 语义（对齐 Redis）：把 PEL 中指定 id 的条目划给 consumer；条目须在 PEL
+///（无 FORCE 时不在 PEL/已不在流中则跳过）；FORCE 可认领不在 PEL 但仍在流
+/// 中的条目（deliveries 置 0 重起）；IDLE/TIME/RETRYCOUNT 覆写空闲时刻/
+/// 投递计数。默认（无 JUSTID）回完整 entry；JUSTID 只回 id 数组。
+pub(crate) fn cmd_xclaim(h: &RespHandler, rest: &[Vec<u8>]) -> Reply {
+    if rest.len() < 5 {
+        return Reply::err("wrong number of arguments for 'xclaim'");
+    }
+    if let Err(e) = ensure_ns(h) {
+        return e;
+    }
+    let (key, group, consumer) = (&rest[0], &rest[1], &rest[2]);
+    let Ok(min_idle) = String::from_utf8_lossy(&rest[3]).parse::<u64>() else {
+        return Reply::err("Invalid min-idle-time argument for XCLAIM");
+    };
+    // 参数扫描：id 列表到首个大写选项词为止；选项 IDLE/TIME/RETRYCOUNT 各吞 1 参
+    let mut ids: Vec<(u64, u64)> = Vec::new();
+    let mut i = 4;
+    while i < rest.len() {
+        let up = rest[i].to_ascii_uppercase();
+        if matches!(up.as_slice(), b"IDLE" | b"TIME" | b"RETRYCOUNT" | b"FORCE" | b"JUSTID" | b"LASTID") {
+            break;
+        }
+        match parse_bound(&rest[i], true) {
+            Some(v) => ids.push(v),
+            None => {
+                return Reply::err(
+                    "Invalid stream ID specified as stream command argument",
+                )
+            }
+        }
+        i += 1;
+    }
+    let (mut idle_ms, mut time_ms, mut retrycount, mut force, mut justid) =
+        (None, None, None, false, false);
+    while i < rest.len() {
+        let up = rest[i].to_ascii_uppercase();
+        match up.as_slice() {
+            b"IDLE" | b"TIME" | b"RETRYCOUNT" => {
+                let v = rest
+                    .get(i + 1)
+                    .and_then(|v| String::from_utf8_lossy(v).parse::<u64>().ok());
+                if v.is_none() {
+                    return Reply::err("value is not an integer or out of range");
+                }
+                match up.as_slice() {
+                    b"IDLE" => idle_ms = v,
+                    b"TIME" => time_ms = v,
+                    _ => retrycount = v,
+                }
+                i += 2;
+            }
+            b"FORCE" => {
+                force = true;
+                i += 1;
+            }
+            b"JUSTID" => {
+                justid = true;
+                i += 1;
+            }
+            // LASTID 接受但只影响 XAUTOCLAIM 游标语义（组游标推进不在 XCLAIM
+            // 面要求）——Redis 7 对 XCLAIM 的 LASTID 是组游标覆写，本实现组
+            // 游标仅服务 `>` 边界，覆写无观测面，接受参数忽略。
+            b"LASTID" => {
+                if rest.get(i + 1).is_none() {
+                    return Reply::err("syntax error");
+                }
+                i += 2;
+            }
+            _ => return Reply::err("syntax error"),
+        }
+    }
+    let mut gs = io(h).sgroup_load(key);
+    let Some(g) = gs.group_mut(group) else {
+        return err_nogroup(group, key);
+    };
+    let entries = io(h).stream_load(key);
+    let now = now_ms_u64();
+    let mut claimed: Vec<StreamEntry> = Vec::new();
+    let mut claimed_ids: Vec<(u64, u64)> = Vec::new();
+    for id in ids {
+        let pos = g.pel.iter().position(|p| (p.id_ms, p.id_seq) == id);
+        match pos {
+            Some(p) => {
+                // 空闲门槛：最近投递起不足 min-idle 的不划（Redis 同款拒绝）
+                let pel = &g.pel[p];
+                if now.saturating_sub(pel.delivered_at_ms) < min_idle {
+                    continue;
+                }
+            }
+            None => {
+                // FORCE：不在 PEL 但仍在流中 → 新建 PEL 条目（deliveries=0 起）
+                if !force {
+                    continue;
+                }
+                if !entries.iter().any(|e| (e.id_ms, e.id_seq) == id) {
+                    continue;
+                }
+                g.pel.push(PelEntry {
+                    id_ms: id.0,
+                    id_seq: id.1,
+                    consumer: consumer.clone(),
+                    deliveries: 0,
+                    delivered_at_ms: now,
+                });
+            }
+        }
+        // 落权属 + 覆写项
+        let p = g
+            .pel
+            .iter_mut()
+            .find(|p| (p.id_ms, p.id_seq) == id)
+            .expect("pos/force 刚建立");
+        p.consumer = consumer.clone();
+        p.delivered_at_ms = match (idle_ms, time_ms) {
+            (Some(d), _) => now.saturating_sub(d),
+            (None, Some(t)) => t,
+            (None, None) => now,
+        };
+        if let Some(rc) = retrycount {
+            p.deliveries = rc as u32;
+        }
+        // Redis：成功 claim 的条目 deliveries+1（FORCE 新建从 0 → 1）
+        p.deliveries += 1;
+        claimed_ids.push(id);
+        if !justid {
+            if let Some(e) = entries.iter().find(|e| (e.id_ms, e.id_seq) == id) {
+                claimed.push(e.clone());
+            }
+        }
+    }
+    if claimed_ids.is_empty() {
+        return Reply::Array(vec![]);
+    }
+    if let Err(e) = io(h).sgroup_store(key, &gs) {
+        return Reply::err(format!("xclaim failed: {e}"));
+    }
+    if justid {
+        Reply::Array(
+            claimed_ids
+                .into_iter()
+                .map(|(ms, seq)| Reply::Bulk(Some(format!("{ms}-{seq}").into_bytes())))
+                .collect(),
+        )
+    } else {
+        Reply::Array(claimed.iter().map(entry_reply).collect())
+    }
+}
+
+/// XAUTOCLAIM key group consumer min-idle-time start [COUNT n] [JUSTID]
+/// → [next-cursor, entries [, deleted-ids]]（Redis 7 形：第 3 元素是扫描
+/// 中发现已不在流中的 PEL id——本实现 PEL 与流同键同生命周期，XDEL 会
+/// 同步清 PEL，deleted 恒空数组但保留形对齐）。
+/// 语义：从 start 起扫 PEL，划走空闲 ≥ min-idle 的前 COUNT（默认 100）条。
+pub(crate) fn cmd_xautoclaim(h: &RespHandler, rest: &[Vec<u8>]) -> Reply {
+    if rest.len() < 5 {
+        return Reply::err("wrong number of arguments for 'xautoclaim'");
+    }
+    if let Err(e) = ensure_ns(h) {
+        return e;
+    }
+    let (key, group, consumer) = (&rest[0], &rest[1], &rest[2]);
+    let Ok(min_idle) = String::from_utf8_lossy(&rest[3]).parse::<u64>() else {
+        return Reply::err("Invalid min-idle-time argument for XAUTOCLAIM");
+    };
+    let Some(start) = parse_bound(&rest[4], true) else {
+        return Reply::err("Invalid stream ID specified as stream command argument");
+    };
+    let (mut count, mut justid) = (100usize, false);
+    let mut i = 5;
+    while i < rest.len() {
+        let up = rest[i].to_ascii_uppercase();
+        match up.as_slice() {
+            b"COUNT" => {
+                count = rest
+                    .get(i + 1)
+                    .and_then(|v| String::from_utf8_lossy(v).parse::<usize>().ok())
+                    .unwrap_or(0);
+                if count == 0 {
+                    return Reply::err("value is not an integer or out of range");
+                }
+                i += 2;
+            }
+            b"JUSTID" => {
+                justid = true;
+                i += 1;
+            }
+            _ => return Reply::err("syntax error"),
+        }
+    }
+    let mut gs = io(h).sgroup_load(key);
+    let Some(g) = gs.group_mut(group) else {
+        return err_nogroup(group, key);
+    };
+    let entries = io(h).stream_load(key);
+    let now = now_ms_u64();
+    let mut claimed_ids: Vec<(u64, u64)> = Vec::new();
+    let mut last_scanned: Option<(u64, u64)> = None;
+    for p in g.pel.iter_mut() {
+        if claimed_ids.len() >= count {
+            break;
+        }
+        let id = (p.id_ms, p.id_seq);
+        if id < start {
+            continue;
+        }
+        last_scanned = Some(id);
+        if now.saturating_sub(p.delivered_at_ms) < min_idle {
+            continue;
+        }
+        p.consumer = consumer.clone();
+        p.delivered_at_ms = now;
+        p.deliveries += 1;
+        claimed_ids.push(id);
+    }
+    if claimed_ids.is_empty() {
+        // 空回形：cursor = start（Redis 对无可领条目回原游标 0-0 或 start）
+        let cur = last_scanned.unwrap_or(start);
+        return Reply::Array(vec![
+            Reply::Bulk(Some(format!("{}-{}", cur.0, cur.1).into_bytes())),
+            Reply::Array(vec![]),
+            Reply::Array(vec![]),
+        ]);
+    }
+    // 游标 = 末条被扫 id（下次从其后继续；Redis 对扫尽回 0-0）
+    let cur = last_scanned.unwrap_or(claimed_ids[claimed_ids.len() - 1]);
+    let cur_reply = if g
+        .pel
+        .iter()
+        .all(|p| (p.id_ms, p.id_seq) > cur)
+        || claimed_ids.len() < count
+    {
+        // 扫尽（COUNT 未满即停 = PEL 从 start 起已全扫）
+        Reply::Bulk(Some(b"0-0".to_vec()))
+    } else {
+        Reply::Bulk(Some(format!("{}-{}", cur.0, cur.1).into_bytes()))
+    };
+    if let Err(e) = io(h).sgroup_store(key, &gs) {
+        return Reply::err(format!("xautoclaim failed: {e}"));
+    }
+    let items: Vec<Reply> = if justid {
+        claimed_ids
+            .into_iter()
+            .map(|(ms, seq)| Reply::Bulk(Some(format!("{ms}-{seq}").into_bytes())))
+            .collect()
+    } else {
+        claimed_ids
+            .iter()
+            .filter_map(|id| entries.iter().find(|e| (e.id_ms, e.id_seq) == *id))
+            .map(entry_reply)
+            .collect()
+    };
+    Reply::Array(vec![cur_reply, Reply::Array(items), Reply::Array(vec![])])
+}

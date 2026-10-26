@@ -22,6 +22,9 @@ MY="mysql --batch --raw --skip-column-names"
 MY_PKI_ARGS=(-u root)
 export MYSQL_PWD=test123  # -p 的 CLI 警告会污染对拍输出，走环境变量
 
+# 扩面场景的默认 schema（check 每次独立连接，USE 的连接态不延续——
+# 以连接参数带库。MySQL 真建库；pks 单库引擎忽略库名，同命名空间等效）。
+HARNESS_DB=harness
 MYSQL_LOCAL=(mysql -u root --batch --raw --skip-column-names)
 MYSQL_PKS=(mysql -h "${PKS_HOST:-172.28.112.1}" -P 7306 --protocol=TCP "${MY_PKI_ARGS[@]}" --batch --raw --skip-column-names)
 
@@ -48,12 +51,19 @@ needs_sort() {
 check() {
   local desc="$1"; shift
   local a b
+  local -a loc=("${MYSQL_LOCAL[@]}") pks=("${MYSQL_PKS[@]}")
+  # 扩面场景集（描述前缀"扩面/表操作/JOIN/GROUP/隐转"）带 harness 库跑；
+  # 基础场景保持无库形态（对拍 No database selected 的双端一致行为）
+  case "$desc" in
+    扩面建库) ;;
+    扩面*|表操作*|JOIN*|GROUP*|隐转*) loc+=("$HARNESS_DB"); pks+=("$HARNESS_DB") ;;
+  esac
   if needs_sort "$1"; then
-    a=$(run_one "${MYSQL_LOCAL[@]}" -e "$*" | sort)
-    b=$(run_one "${MYSQL_PKS[@]}" -e "$*" | sort)
+    a=$(run_one "${loc[@]}" -e "$*" | sort)
+    b=$(run_one "${pks[@]}" -e "$*" | sort)
   else
-    a=$(run_one "${MYSQL_LOCAL[@]}" -e "$*")
-    b=$(run_one "${MYSQL_PKS[@]}" -e "$*")
+    a=$(run_one "${loc[@]}" -e "$*")
+    b=$(run_one "${pks[@]}" -e "$*")
   fi
   # pks 端 unknown / unsupported / not supported → 命令面缺口
   if [[ "$b" == *"unknown command"* || "$b" == *"Unsupported"* || "$b" == *"not supported"* || "$b" == *"SQLSTATE"*"not supported"* ]]; then
@@ -106,6 +116,33 @@ check "比较运算链" "SELECT 1<2<3, 3>2>1"
 check "META: SELECT VERSION" "SELECT VERSION()"
 check "META: SELECT @@version_comment" "SELECT @@version_comment"
 check "META: SHOW DATABASES" "SHOW DATABASES"
+
+# 扩面前置：MySQL 端真建库（IF NOT EXISTS 幂等；pks 端 CREATE DATABASE
+# no-op，双端语句输出一致 OK 空）
+check "扩面建库" "CREATE DATABASE IF NOT EXISTS harness"
+check "扩面建表" "CREATE TABLE smy_t1(id INT PRIMARY KEY, name VARCHAR(20), score INT)"
+check "扩面建表2" "CREATE TABLE smy_t2(id INT PRIMARY KEY, t1_id INT, tag VARCHAR(10))"
+check "扩面灌数 t1" "INSERT INTO smy_t1 VALUES (1,'75',80),(2,'abc',90),(3,'42',70)"
+check "扩面灌数 t2" "INSERT INTO smy_t2 VALUES (1,1,'x'),(2,1,'y'),(3,3,'z')"
+check "表操作 DROP 重建" "DROP TABLE IF EXISTS smy_t3"
+check "表操作 建带默认" "CREATE TABLE smy_t3(a INT, b VARCHAR(10) DEFAULT 'z')"
+check "表操作 INSERT 部分列" "INSERT INTO smy_t3 (a) VALUES (7)"
+check "表操作 UPDATE" "UPDATE smy_t3 SET b='q' WHERE a=7"
+# UPDATE WHERE 隐转（name=75）真差异：列隐转改写后 DSQP 翻译器拒（左值非列
+# 引用），Err 提示"交 DataFusion"但 mywire DML 臂无 DF 回退（pgwire 有）——
+# 登记分类账待回退补齐后回场景；此处用 DSQP 可表达的 id 谓词覆盖 UPDATE 面
+check "表操作 UPDATE WHERE 数值列" "UPDATE smy_t1 SET score=100 WHERE id=2"
+check "表操作 DELETE" "DELETE FROM smy_t3 WHERE a=99"
+check "表操作 SELECT 回读" "SELECT a,b FROM smy_t3"
+check "JOIN 内连接" "SELECT name,tag FROM smy_t1 JOIN smy_t2 ON smy_t1.id=smy_t2.t1_id ORDER BY smy_t1.id,tag"
+check "JOIN LEFT" "SELECT smy_t1.id,tag FROM smy_t1 LEFT JOIN smy_t2 ON smy_t1.id=smy_t2.t1_id ORDER BY smy_t1.id,tag"
+check "GROUP BY 聚合" "SELECT tag,COUNT(*) FROM smy_t2 GROUP BY tag ORDER BY tag"
+check "GROUP BY HAVING" "SELECT t1_id,COUNT(*) FROM smy_t2 GROUP BY t1_id HAVING COUNT(*)>1"
+check "隐转列 name+0" "SELECT name+0 FROM smy_t1 ORDER BY id"
+check "隐转列 name=75" "SELECT id FROM smy_t1 WHERE name=75"
+check "隐转列 name>70" "SELECT id FROM smy_t1 WHERE name>70"
+check "隐转列 串列字典序不动" "SELECT id FROM smy_t1 WHERE name='75'"
+check "扩面清场" "DROP TABLE IF EXISTS smy_t1; DROP TABLE IF EXISTS smy_t2; DROP TABLE IF EXISTS smy_t3"
 
 ########## 汇总 ##########
 echo ""

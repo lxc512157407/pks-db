@@ -213,7 +213,8 @@ pub(crate) fn cmd_hexists(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) ->
 
 pub(crate) fn cmd_hincrby(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     if rest.len() != 3 {
-        return Reply::err("wrong number of arguments for 'hincrby'");
+        // Redis 报错文案带 " command" 尾缀（对拍实测）
+        return Reply::err("wrong number of arguments for 'hincrby' command");
     }
     let key = &rest[0];
     let field = &rest[1];
