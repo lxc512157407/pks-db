@@ -2952,13 +2952,48 @@ async fn run_file(
     // 分流在闭包体内做——两个 Runner::new 泛型实例化的闭包类型不同，
     // match/if 臂上各自构建会 E0308（单一闭包捕获 Option 再 clone 是唯一干净形）。
     let shared_factory: Option<Arc<PksDb>> = shared_db.cloned();
+    // plan71 零查询解锁④：SLT_FIXTURE_FILE——每文件新库模式下自动重放
+    // fixture SQL（默认 corpus_root/test_setup.slt 的建表+INSERT 段）。
+    // 背景：PG regress 按 serial_schedule 同库顺序执行（00_test_setup 建
+    // 的 tenk1/onek 供 200+ 文件共用），每文件独立库把共享表全丢
+    //（window 120err 的 112 条 = tenk1/int4_tbl not found 实锚）；共享
+    // catalog 模式（SLT_SHARED_CATALOG）内存不可持续，此机制是替代通道：
+    // 每文件建库后**同步重放** fixture。设置 SLT_FIXTURE_FILE=0 显式关闭。
+    let fixture_sql: Option<String> = match std::env::var("SLT_FIXTURE_FILE") {
+        Err(_) => {
+            let p = corpus_root.join("test_setup.slt");
+            std::fs::read_to_string(&p).ok().map(|raw| {
+                extract_slt_statements(&raw).join("\u{1e}")
+            })
+        }
+        Ok(v) if v == "0" => None,
+        Ok(v) => std::fs::read_to_string(&v)
+            .ok()
+            .map(|raw| extract_slt_statements(&raw).join("\u{1e}")),
+    };
+    let fixture_for_closure = fixture_sql.clone();
     let mut runner = sqllogictest::Runner::new(move || {
         let db = shared_factory.clone();
+        let fx = fixture_for_closure.clone();
         async move {
-            Ok::<_, SltError>(match db {
+            let mut built = Ok::<_, SltError>(match db {
                 Some(d) => PksSltDb::with_db(d),
                 None => PksSltDb::new(),
-            })
+            });
+            // 非共享库（每文件新库）才重放 fixture；共享库由 sweep 级
+            // test_setup.slt 前缀统一负责（避免每文件重复 INSERT 叠数据）。
+            if let (Some(joined), Ok(d)) = (fx.as_deref(), built.as_mut()) {
+                for s in joined.split('\u{1e}') {
+                    let t = s.trim();
+                    if t.is_empty() {
+                        continue;
+                    }
+                    // 静默重放：fixture 内不支持的语句（CREATE TABLESPACE/
+                    // 域函数等）跳过，不让 fixture 自身报错打断被测文件
+                    let _ = d.run(t).await;
+                }
+            }
+            built
         }
     });
     // 数值形态归一化：整值浮点渲染去 ".0" 尾（"35.0"→"35"，"10.5" 不动）
@@ -8428,4 +8463,68 @@ mod sqlite_real_fmt_sci_tests {
         assert_eq!(sqlite_real_fmt(9.9e15), "9.9e+15");
         assert_eq!(sqlite_real_fmt(1.0e9), "1000000000.0"); // 定点分支不受影响
     }
+}
+
+/// plan71 零查询解锁④：从 .slt 文本抽 statement/query 体的 SQL 语句序列
+///（供 fixture 重放；跳过期望块/注释/元命令行）。语义保守：只收
+/// `statement ok`/`statement error` 后的语句体与 `query …` 后首段 SQL，
+/// 期望块（`----` 之后）整段丢弃。
+fn extract_slt_statements(raw: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut expect_block = false;
+    let mut in_stmt = false;
+    let mut buf: Vec<&str> = Vec::new();
+    let mut flush = |buf: &mut Vec<&str>, out: &mut Vec<String>| {
+        let s = buf.join("\n").trim().to_string();
+        if !s.is_empty() {
+            out.push(s);
+        }
+        buf.clear();
+    };
+    for line in raw.lines() {
+        let t = line.trim();
+        if t.starts_with("#") || t.is_empty() {
+            continue;
+        }
+        if t == "----" {
+            expect_block = true;
+            if in_stmt {
+                flush(&mut buf, &mut out);
+                in_stmt = false;
+            }
+            continue;
+        }
+        if expect_block {
+            // 期望块结束判定：下一 directive 行
+            if t.starts_with("statement") || t.starts_with("query") || t.starts_with("halt") {
+                expect_block = false;
+            } else {
+                continue;
+            }
+        }
+        if t.starts_with("statement") {
+            flush(&mut buf, &mut out);
+            in_stmt = true;
+            continue;
+        }
+        if t.starts_with("query") {
+            flush(&mut buf, &mut out);
+            in_stmt = true;
+            continue;
+        }
+        if t.starts_with("halt") {
+            flush(&mut buf, &mut out);
+            in_stmt = false;
+            continue;
+        }
+        if in_stmt {
+            // 元命令行（\pset 等）跳过
+            if t.starts_with('\\') {
+                continue;
+            }
+            buf.push(line);
+        }
+    }
+    flush(&mut buf, &mut out);
+    out
 }
