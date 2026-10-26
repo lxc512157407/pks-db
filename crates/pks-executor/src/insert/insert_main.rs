@@ -901,8 +901,10 @@ fn normalize_range_value(s: &str) -> String {
     };
     let lo = trim_bound(&t[1..sp]);
     let hi = trim_bound(&t[sp + 1..b.len() - 1]);
-    // 无穷上界（空）渲染为开括号
+    // 无穷界括号归一（PG 渲染语义，rangetypes.out 铁证：`[,)`/`[3,]` 装载
+    // 渲染 `(,)`/`[3,)`——无穷界上含/闭标记无意义，恒渲染开括号；源字面
+    // 的 `[`/`]` 被归一掉）。plan71 零查询解锁②修正：下界无穷同样归一。
     let hi_bracket = if hi.is_empty() { ')' } else if up_inc { ']' } else { ')' };
-    let lo_bracket = if lo_inc { '[' } else { '(' };
+    let lo_bracket = if lo.is_empty() { '(' } else if lo_inc { '[' } else { '(' };
     format!("{lo_bracket}{lo},{hi}{hi_bracket}")
 }

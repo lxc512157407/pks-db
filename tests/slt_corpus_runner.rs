@@ -1832,11 +1832,20 @@ fn rows_match_sorted(rows: &[Vec<String>], expected: &[String]) -> Option<String
         // 行数不等 → 试值粒度展平比对：SLT 明文 pinned 是**每行一值**，
         // 我们的 actual 是 joined 多列行——两侧展平成值序列再比。
         // （含 hash 记录的 actual 折叠情形在调用方 rows_match_actual_collapsed 先判。）
+        // plan71 零查询解锁②：PG 语料期望行是 tab 分隔多值（`(,)\tf\t\t`）——
+        // 期望侧按 tab 分列展平（每段一值），双侧过滤空串（与 norm_line 的
+        // (empty) 折叠同理），否则 got 空列计入值数 / 期望行整行 norm 吞掉
+        // 分列结构，造成结构性不对称（rangetypes.slt:183 实锚）。
         let our_vals: Vec<String> = rows
             .iter()
             .flat_map(|r| r.iter().map(|v| norm_line(v)))
+            .filter(|v| !v.is_empty())
             .collect();
-        let exp_vals: Vec<String> = expected.iter().map(|l| norm_line(l)).collect();
+        let exp_vals: Vec<String> = expected
+            .iter()
+            .flat_map(|l| l.split('\t').map(norm_line))
+            .filter(|v| !v.is_empty())
+            .collect();
         if our_vals.len() == exp_vals.len() && our_vals == exp_vals {
             return None;
         }
