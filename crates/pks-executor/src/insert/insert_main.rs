@@ -536,6 +536,29 @@ impl DsqpExecutor {
                         }
                     }
                 }
+                // plan71 P1-③（BATCH-144）：定长 BIT(n) 长度域——DDL 侧
+                // max_length 承载 n（route 复用既有位），装载值位数≠n 报
+                // PG 同款 bit string length 错拒行（bit.slt B'10' too short /
+                // B'101011111010' too long 应拒、PG 源 out 3 rows 铁锚）。
+                // 值形态：Bytes（bit→Bytes 映射，字节序列的 0/1 文本）或
+                // String（'1010' 文本）；位数按字符计（bit 语义）。
+                if let Some(n) = field.max_length
+                    && field.field_type == crate::entity::field::FieldType::Bytes
+                {
+                    let bit_len = match values.get(&field.name) {
+                        Some(Value::String(s)) => Some(s.trim_matches('\'').chars().count()),
+                        Some(Value::Array(a)) => Some(a.len()),
+                        _ => None,
+                    };
+                    if let Some(len) = bit_len
+                        && len != n
+                    {
+                        return Err(PksError::ValidationError(format!(
+                            "bit string length {len} does not match type bit({n}) ({}.{}",
+                            req.table, field.name
+                        )));
+                    }
+                }
             }
         }
         // plan64 时钟基建（挂账矿，plan63 timestamptz 17 条交接）：Timestamp 列

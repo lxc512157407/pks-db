@@ -911,6 +911,29 @@ fn render_batches(batches: &[RecordBatch], null_display: &str) -> (Vec<Vec<Strin
             // 布尔/浮点走 SLT 口径定制渲染，其余类型交给 arrow ArrayFormatter
             // （Decimal/Date/Timestamp 等由 formatter 保证正确形态）。
             match col.data_type() {
+                // plan71 P1-③（BATCH-144）：Binary 列的 bit 文本渲染——bit 列
+                // 经 type_map 落 Bytes，载荷是 '0'/'1' 的 ASCII 字节，默认
+                // formatter 出两位 hex（3030.. vs 期望 00000000000，bit.slt:22
+                // 实锚）。启发式：全部字节可打印 ASCII → 按字符渲染（真 BLOB
+                // 含非可打印字节，不 push 落默认兜底，不误伤）。
+                DataType::Binary | DataType::LargeBinary => {
+                    if let Some(bin) = col.as_any().downcast_ref::<arrow_array::BinaryArray>() {
+                        let printable = (0..bin.len()).all(|i| {
+                            bin.is_null(i)
+                                || bin.value(i).iter().all(|&b| (0x20..=0x7e).contains(&b))
+                        });
+                        if printable {
+                            for i in 0..bin.len() {
+                                let cell = if bin.is_null(i) {
+                                    null_cell(null_display)
+                                } else {
+                                    String::from_utf8_lossy(bin.value(i)).to_string()
+                                };
+                                rows[base + i].push(cell);
+                            }
+                        }
+                    }
+                }
                 // plan65 S1：PG 模式的时间戳渲染 = DateStyle=Postgres asctime
                 // （`Wed Dec 26 20:05:06 2001 PST`）——timestamptz 按会话时区
                 // （PKS_TIMEZONE / SET timezone 落态）折算并带缩写；naive 不带

@@ -3293,6 +3293,13 @@ impl PksSqlRouter {
                         auto_increment,
                         narrow_float,
                         range_text,
+                        // plan71 P1-③（BATCH-144）：定长 BIT(n) 复用 max_length
+                        // 位承载长度域——装载侧长度≠n 报 PG 同款 bit string
+                        // length 错（bit.slt B'10'/B'101011111010' 应拒实锚）。
+                        max_length: match &resolved.base {
+                            sqlparser::ast::DataType::Bit(Some(n)) => Some(*n as usize),
+                            _ => None,
+                        },
                         ..Default::default()
                     });
                 }
