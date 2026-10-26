@@ -199,6 +199,68 @@ pub(crate) async fn insert_into_impl(
             }
         }
     }
+    // plan71 P1-②（BATCH-144）：DF 通道外键强制——DSQP 通道已有
+    // enforce_foreign_keys（insert_main:219），本通道此前绕过
+    //（cluster.slt clstr_tst_con 引用不存在 b 的 INSERT 静默收，
+    // 15 行 vs 期望 12 实锚）。同口径 SIMPLE 匹配：父键集合命中才放行，
+    // NULL 引用列（MATCH SIMPLE 语义）跳过。
+    if !provider.entity.foreign_keys.is_empty() {
+        for fk in provider.entity.foreign_keys.values() {
+            let parent_entity = provider.storage.scan(&fk.ref_table).map_err(|e| {
+                DataFusionError::External(format!("FK parent scan failed: {e}").into())
+            })?;
+            // 父表引用键集合（未写列清单 → 父 PK；复合键 U+001F 拼接）
+            let ref_cols: Vec<String> = if fk.ref_columns.is_empty() {
+                provider
+                    .entity
+                    .primary_key()
+                    .map(|f| vec![f.name.clone()])
+                    .unwrap_or_default()
+            } else {
+                fk.ref_columns.clone()
+            };
+            let mut parent_keys: std::collections::HashSet<String> =
+                std::collections::HashSet::new();
+            for prow in &parent_entity {
+                let mut parts: Vec<String> = Vec::with_capacity(ref_cols.len());
+                let mut ok = true;
+                for rc in &ref_cols {
+                    match prow.get(rc) {
+                        Some(v) if !v.is_null() => parts.push(v.to_string()),
+                        _ => {
+                            ok = false;
+                            break;
+                        }
+                    }
+                }
+                if ok {
+                    parent_keys.insert(parts.join("\u{1f}"));
+                }
+            }
+            for (_, row) in &rows {
+                let mut parts: Vec<String> = Vec::with_capacity(fk.columns.len());
+                let mut ok = true;
+                for c in &fk.columns {
+                    match row.get(c) {
+                        Some(v) if !v.is_null() => parts.push(v.to_string()),
+                        _ => {
+                            ok = false; // MATCH SIMPLE：任一引用列 NULL → 该行免检
+                            break;
+                        }
+                    }
+                }
+                if ok && !parent_keys.contains(&parts.join("\u{1f}")) {
+                    return Err(DataFusionError::External(
+                        format!(
+                            "insert or update on table \"{}\" violates foreign key constraint \"{}\"",
+                            provider.table, fk.name
+                        )
+                        .into(),
+                    ));
+                }
+            }
+        }
+    }
     if !rows.is_empty() {
         provider.storage.insert_many(&provider.table, &rows).map_err(|e| {
             DataFusionError::External(format!("PKS insert_many failed: {e}").into())
