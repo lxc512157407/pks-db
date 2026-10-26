@@ -521,6 +521,23 @@ impl DsqpExecutor {
                 }
             }
         }
+        // plan71 P0-④（BATCH-144）：range 列装载归一化——range_text 列的
+        // String 值 parse→规范重排（去界内空白 `[, 5)`→`[,5)`、`[3,]`→
+        // `[3,)`——PG 渲染恒归一形态，rangetypes.out 源铁证）；解析失败
+        // 原样保留（宽松，约束面另行）。归一逻辑与 pks-sql-compat 的
+        // normalize_range_text 同源（executor 不依赖 sql-compat，内联）。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if field.range_text {
+                    if let Some(Value::String(s)) = values.get(&field.name) {
+                        let normalized = normalize_range_value(s);
+                        if normalized != *s {
+                            values.insert(field.name.clone(), json!(normalized));
+                        }
+                    }
+                }
+            }
+        }
         // plan64 时钟基建（挂账矿，plan63 timestamptz 17 条交接）：Timestamp 列
         // 的 PG 特殊字面量矫正——today/yesterday/tomorrow/now/epoch 在 iso_ts
         // 解析前被拦（None → 脏值 null 位），±infinity 则直接产 i64 哨兵
@@ -822,4 +839,47 @@ mod f64_string_cast_tests {
             );
         }
     }
+}
+
+/// plan71 P0-④：range 文本装载归一化（与 pks-sql-compat
+/// normalize_range_text 同源——executor 无该依赖，内联）：
+/// `[, 5)`→`[,5)`、`[3,]`→`[3,)`、去界内空白；解析失败原样返回。
+fn normalize_range_value(s: &str) -> String {
+    let t = s.trim();
+    let b = t.as_bytes();
+    if t.eq_ignore_ascii_case("empty") || b.len() < 3 {
+        return s.to_string();
+    }
+    let lo_inc = matches!(b[0], b'[');
+    let up_inc = matches!(b[b.len() - 1], b']');
+    // 顶层逗号分割（跳过引号内）
+    let mut depth_quote = false;
+    let mut split = None;
+    for i in 1..b.len() - 1 {
+        match b[i] {
+            b'"' => depth_quote = !depth_quote,
+            b',' if !depth_quote => {
+                split = Some(i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let Some(sp) = split else {
+        return s.to_string();
+    };
+    let trim_bound = |v: &str| -> String {
+        let v = v.trim();
+        if v.starts_with('"') && v.ends_with('"') && v.len() >= 2 {
+            v.to_string() // 引号界值保留（text 域）
+        } else {
+            v.to_string()
+        }
+    };
+    let lo = trim_bound(&t[1..sp]);
+    let hi = trim_bound(&t[sp + 1..b.len() - 1]);
+    // 无穷上界（空）渲染为开括号
+    let hi_bracket = if hi.is_empty() { ')' } else if up_inc { ']' } else { ')' };
+    let lo_bracket = if lo_inc { '[' } else { '(' };
+    format!("{lo_bracket}{lo},{hi}{hi_bracket}")
 }

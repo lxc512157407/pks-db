@@ -150,8 +150,9 @@ pub fn owner_field_def() -> FieldDef {
         embed: false,
         max_length: None,
         auto_increment: false,
-        // plan71 P1-①：FieldDef 新增字段最小补齐（归属列非浮点，恒 false）
+        // plan71 P1-①：FieldDef 新增字段最小补齐（归属列非浮点/range，恒 false）
         narrow_float: false,
+        range_text: false,
     }
 }
 

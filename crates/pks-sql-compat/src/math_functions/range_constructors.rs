@@ -1033,3 +1033,20 @@ pub fn range_not_extend_right_udf() -> ScalarUDF {
         strictly: false,
     })
 }
+
+/// plan71 P0-④：range 文本归一化（装载侧）——parse → 规范重排：
+/// 去界内空白（`[, 5)`→`[,5)`）、`[3,]`→`[3,)`（PG 无穷上界渲染为空，
+/// 闭括号规范化为开）；解析失败原样返回（宽松——约束面另行）。
+pub fn normalize_range_text(s: &str) -> String {
+    match parse_range_text(s) {
+        Some(p) if !p.is_empty => {
+            let lo_s = p.lo.as_deref().unwrap_or("");
+            let hi_s = p.hi.as_deref().unwrap_or("");
+            // 上界为无穷（hi=None）时 PG 渲染开括号（`[3,)`）
+            let hi_bracket = if p.hi.is_none() { ')' } else if p.upper_inc { ']' } else { ')' };
+            let lo_bracket = if p.lower_inc { '[' } else { '(' };
+            format!("{lo_bracket}{lo_s},{hi_s}{hi_bracket}")
+        }
+        _ => s.to_string(),
+    }
+}

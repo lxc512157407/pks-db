@@ -223,6 +223,13 @@ pub struct FieldDef {
     /// 理由同 auto_increment。
     #[serde(default)]
     pub narrow_float: bool,
+    /// 源 DDL 的 range/multirange 列标记（plan71 P0-④）：range 列按 String
+    /// 文本承载，但 PG 值有**规范内部形**（`[, 5)` 装载 → `[,5)` 渲染、
+    /// `[3,]` → `[3,)`——rangetypes.out 源铁证）。此位驱动装载侧归一化
+    ///（insert_main parse→format），谓词/界函数族同享规范形态。加在字段
+    /// 尾部 + serde(default)，理由同 auto_increment。
+    #[serde(default)]
+    pub range_text: bool,
 }
 
 impl Default for FieldDef {
@@ -243,6 +250,7 @@ impl Default for FieldDef {
             auto_increment: false,
             default_expr: None,
             narrow_float: false,
+            range_text: false,
         }
     }
 }
@@ -445,6 +453,7 @@ mod tests {
             max_length: Some(11),
             auto_increment: false,
             narrow_float: false,
+            range_text: false,
         };
         let v = serde_json::to_value(&f).unwrap();
         let back: FieldDef = serde_json::from_value(v).unwrap();

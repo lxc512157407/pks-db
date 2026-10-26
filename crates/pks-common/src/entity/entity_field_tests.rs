@@ -166,6 +166,7 @@ fn field_def_construct_all_fields() {
     let default_val = serde_json::Value::Number(42.into());
     let def = FieldDef {
             narrow_float: false,
+            range_text: false,
         name: "age".into(),
         field_type: FieldType::I64,
         primary_key: false,
@@ -201,6 +202,7 @@ fn field_def_serde_roundtrip_full() {
     // Arrange
     let original = FieldDef {
             narrow_float: false,
+            range_text: false,
         name: "score".into(),
         field_type: FieldType::F64,
         primary_key: false,
@@ -267,6 +269,7 @@ fn field_def_clone_preserves_all_fields() {
     // Arrange
     let original = FieldDef {
             narrow_float: false,
+            range_text: false,
         name: "cloned_field".into(),
         field_type: FieldType::Bytes,
         primary_key: true,
@@ -305,6 +308,7 @@ fn field_def_debug_contains_fields() {
     // Arrange
     let def = FieldDef {
             narrow_float: false,
+            range_text: false,
         name: "debug_field".into(),
         field_type: FieldType::Json,
         primary_key: false,
@@ -337,6 +341,7 @@ fn field_def_default_none_roundtrip() {
     // Arrange
     let original = FieldDef {
             narrow_float: false,
+            range_text: false,
         name: "optional_field".into(),
         field_type: FieldType::String,
         primary_key: false,

@@ -3088,6 +3088,18 @@ impl PksSqlRouter {
                         &resolved.base,
                         sqlparser::ast::DataType::Float4 | sqlparser::ast::DataType::Real
                     );
+                    // plan71 P0-④：range/multirange 列标记（装载侧归一化
+                    // 驱动——`[, 5)` 装载 → `[,5)` 渲染、`[3,]`→`[3,)`，
+                    // rangetypes.out 源铁证）。与 type_map 的 DDL 白名单
+                    // 同口径（`*range`/`*multirange` 后缀）。
+                    let range_text = matches!(
+                        &resolved.base,
+                        sqlparser::ast::DataType::Custom(ObjectName(parts), _)
+                            if matches!(parts.as_slice(), [sqlparser::ast::ObjectNamePart::Identifier(id)] if {
+                                let n = id.value.to_ascii_lowercase();
+                                n.ends_with("range") || n.ends_with("multirange")
+                            })
+                    );
                     // 裸标识符折叠小写（对齐 DF enable_ident_normalization），
                     // 带引号保留原样——见 router_utils::normalize_ident 注释
                     let col_name = super::super::router_utils::normalize_ident(&col.name);
@@ -3280,6 +3292,7 @@ impl PksSqlRouter {
                         default_expr: default_expr_text,
                         auto_increment,
                         narrow_float,
+                        range_text,
                         ..Default::default()
                     });
                 }
