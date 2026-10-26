@@ -3000,6 +3000,14 @@ async fn run_file(
                     if t.is_empty() {
                         continue;
                     }
+                    // 会话态隔离（numeric −11 实锚）：fixture 的 SET/RESET
+                    // （extra_float_digits/DateStyle/locale 族）重放后污染
+                    // 被测文件会话——fixture 只重放 DDL/DML，会话态留给
+                    // 被测文件自声明
+                    let up = t.to_ascii_uppercase();
+                    if up.starts_with("SET ") || up.starts_with("RESET ") {
+                        continue;
+                    }
                     // 静默重放：fixture 内不支持的语句（CREATE TABLESPACE/
                     // 域函数等）跳过，不让 fixture 自身报错打断被测文件
                     let _ = d.run(t).await;
