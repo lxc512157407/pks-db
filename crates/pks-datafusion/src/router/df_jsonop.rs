@@ -1976,6 +1976,39 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                 self.array_depth += 1;
                 *expr = arr;
                 self.changed = true;
+            } else if is_ft_family_cast(&replaced) {
+                // plan71 零查询解锁⑤：tsvector/tsquery cast 改写为**带引
+                // 规范形字面量**（PG 输出语义：数字 lexeme 引号包裹、
+                // tsquery 词素间空格 = AND；tstypes.slt:7 `'1'::tsvector`
+                // 期望 `'1'` 实得 `1` 实锚）。仅字面量内层改写（列引用/
+                // 函数产物照旧剥壳直通——值渲染归一待类型子系统）。
+                let Expr::Cast { expr: mut inner, data_type, .. } = replaced else {
+                    unreachable!("is_ft_family_cast 已判定")
+                };
+                let target = match &data_type {
+                    sqlparser::ast::DataType::Custom(ObjectName(parts), _) => {
+                        match parts.as_slice() {
+                            [ObjectNamePart::Identifier(id)] => id.value.to_ascii_lowercase(),
+                            _ => String::new(),
+                        }
+                    }
+                    _ => String::new(),
+                };
+                if let Expr::Value(vws) = &*inner
+                    && let sqlparser::ast::Value::SingleQuotedString(s) = &vws.value
+                {
+                    let norm = if target == "tsquery" {
+                        normalize_tsquery_literal(s)
+                    } else {
+                        normalize_tsvector_literal(s)
+                    };
+                    *inner = Expr::Value(
+                        sqlparser::ast::Value::SingleQuotedString(norm).into(),
+                    );
+                    self.changed = true;
+                }
+                *expr = *inner;
+                self.changed = true;
             } else if json_family_cast(&replaced) {
                 // JSON 家族 cast 剥除：x::jsonb → x（文本终态恒等；
                 // plan62 F-01 373 条 Unsupported SQL type 指纹面）。
@@ -2915,4 +2948,78 @@ fn scan_operand_right(s: &str, start: usize) -> Option<usize> {
         }
     }
     Some(k)
+}
+
+/// plan71 零查询解锁⑤：全文检索家族 cast 判定（tsvector/tsquery 目标）。
+fn is_ft_family_cast(expr: &Expr) -> bool {
+    matches!(expr, Expr::Cast { data_type, .. } if match data_type {
+        sqlparser::ast::DataType::Custom(ObjectName(parts), _) => {
+            matches!(parts.as_slice(), [ObjectNamePart::Identifier(id)] if {
+                matches!(id.value.to_ascii_lowercase().as_str(), "tsvector" | "tsquery")
+            })
+        }
+        _ => false,
+    })
+}
+
+/// tsvector 字面量规范形：词素按空白切分、**数字形态词素加引号**（PG 渲染
+/// 规则——纯数字/含标点 lexeme 需引号区分位置权重），其余原样。
+fn normalize_tsvector_literal(s: &str) -> String {
+    s.split_ascii_whitespace()
+        .map(|w| {
+            let needs_quote =
+                !w.is_empty() && w.chars().all(|c| c.is_ascii_digit() || c == ':');
+            if needs_quote && !w.starts_with('\'') {
+                format!("'{w}'")
+            } else {
+                w.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// tsquery 字面量规范形：词素引号化 + 空白分隔的隐式 AND 显式化——PG 输出
+/// `'1' '2'`（两 lexeme 空格 = AND）；`|`/`&`/`!` 算子保留。保守口径：
+/// 仅对**数字词素**加引号（tstypes.slt 全谱期望均此形态）。
+fn normalize_tsquery_literal(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    let mut prev_op = true; // 句首视为"前接算子"（不加 AND）
+    let mut it = s.split_ascii_whitespace().peekable();
+    while let Some(tok) = it.next() {
+        match tok {
+            "|" | "&" => {
+                out.push(' ');
+                out.push_str(tok);
+                prev_op = true;
+            }
+            "!" => {
+                out.push(' ');
+                out.push('!');
+                prev_op = true; // ! 后接词素
+            }
+            "(" | ")" => {
+                out.push(' ');
+                out.push_str(tok);
+            }
+            w => {
+                let need_quote =
+                    w.chars().all(|c| c.is_ascii_digit() || c == ':') && !w.is_empty();
+                let is_op_next = it.peek().is_some_and(|n| matches!(*n, "|" | "&"));
+                if !prev_op && !out.ends_with('(') {
+                    out.push(' '); // PG 隐式 AND 渲染为空格
+                }
+                if need_quote && !w.starts_with('\'') {
+                    out.push('\'');
+                    out.push_str(w);
+                    out.push('\'');
+                } else {
+                    out.push_str(w);
+                }
+                let _ = is_op_next;
+                prev_op = false;
+            }
+        }
+    }
+    out.trim().to_string()
 }

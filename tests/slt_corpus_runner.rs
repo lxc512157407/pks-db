@@ -2961,10 +2961,22 @@ async fn run_file(
     // 每文件建库后**同步重放** fixture。设置 SLT_FIXTURE_FILE=0 显式关闭。
     let fixture_sql: Option<String> = match std::env::var("SLT_FIXTURE_FILE") {
         Err(_) => {
-            let p = corpus_root.join("test_setup.slt");
-            std::fs::read_to_string(&p).ok().map(|raw| {
-                extract_slt_statements(&raw).join("\u{1e}")
-            })
+            // plan71 零查询解锁④扩展：默认 fixture = test_setup + 跨文件
+            // 依赖表所在文件（box/circle 的 BOX_TBL/CIRCLE_TBL 供 geometry
+            // 引用；PG serial_schedule 里它们先于 geometry 执行）。逗号
+            // 分隔多文件，逐个抽语句体拼接。
+            let files = ["test_setup.slt", "box.slt", "circle.slt"];
+            let mut all: Vec<String> = Vec::new();
+            for f in files {
+                if let Ok(raw) = std::fs::read_to_string(corpus_root.join(f)) {
+                    all.extend(extract_slt_statements(&raw));
+                }
+            }
+            if all.is_empty() {
+                None
+            } else {
+                Some(all.join("\u{1e}"))
+            }
         }
         Ok(v) if v == "0" => None,
         Ok(v) => std::fs::read_to_string(&v)
