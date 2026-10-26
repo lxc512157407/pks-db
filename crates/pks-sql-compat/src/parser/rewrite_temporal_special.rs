@@ -217,6 +217,16 @@ fn match_postfix_tail(s: &str) -> Option<(usize, TemporalKind)> {
     Some((k + used, kind))
 }
 
+/// 从 ISO 时间戳文本取日期部分（首个空格之前）。
+///
+/// 不能用固定 `get(..10)`：负年 ISO（如 BC 折算的 `-4713-11-24 00:00:00`）
+/// 日期段为 11 字符，`get(..10)` 会吞掉日的末位（`24`→`2`）——BC 日期
+/// 静默错日（plan70 ③ 实锚）。两个来源函数均返回空格分隔的
+/// `YYYY-MM-DD HH:MM:SS`，空格切分对正负年均正确。
+fn iso_date_part(iso: &str) -> Option<String> {
+    Some(iso.split(' ').next()?.to_string())
+}
+
 /// 解析特殊字面量内容为 ISO 文本；`date` 取日期部分。
 fn resolve_iso(
     content: &str,
@@ -252,13 +262,13 @@ fn resolve_iso(
     //（`20011227 040506+08` 族——Arrow cast 只认标准 ISO）
     if let Some(iso) = ExtendedValue::normalize_pg_timestamp_text(content) {
         if kind.is_date() {
-            return iso.get(..10).map(str::to_string);
+            return iso_date_part(&iso);
         }
         return Some(iso);
     }
     let iso = ExtendedValue::resolve_pg_timestamp_literal_at(content, anchor)?;
     if kind.is_date() {
-        iso.get(..10).map(str::to_string)
+        iso_date_part(&iso)
     } else {
         Some(iso)
     }
