@@ -134,3 +134,20 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
 - 附：isempty 满文件之谜排查三折（截断假象→环境污染→批量 NULL），
   最终定位靠"两行表 vs 单行表"最小对照——复现环境构造时须保证**期望
   块完整收尾**（截断文件制造伪毒）。
+
+## 十一、零查询解锁③④⑤（2026-10-27 晚）
+
+- **③ multirange**（`6ede3bbd7`）：cast 剥壳重上（v9 净负回退时撤、
+  现归一化+谓词族就位）+ eval_mr 多参拼接 `{[a,c),[f,g)}`。multirange
+  46→51；rangetypes 同惠 42。单参**直通不重包装**（裸字面量 51→15 大跌
+  净负回退，教训入册）。
+- **④ fixture 机制**（`52f23443d`+`5858d7e34`）：SLT_FIXTURE_FILE 每文件
+  重放（替代共享 catalog 的内存不可持续通道）——window 35→36/err 120→63
+  （表通差转真语义靶）；扩展 box/circle 多文件（geometry 跨文件依赖，
+  mm 0→14 差现形）；**会话态隔离**（SET/RESET 剥离——fixture 的 efd
+  污染 numeric −11 实锚）。
+- **⑤ ts 规范形**（`de6af3f04`）：tsvector/tsquery cast 剥壳时字面量重写
+  为 PG 规范形（数字 lexeme 引号 + tsquery 空格 AND）。tstypes 17→26。
+- **geometry 定性**：剩余 = @@ 几何算子族 + point/center 函数族 = GIS
+  子系统立项（PostGIS 面量级），非速修刀。
+- **全量 2700→2736（+36）**；plan71 累计 2617→2736（+119）。
