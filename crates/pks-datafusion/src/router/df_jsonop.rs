@@ -2989,45 +2989,91 @@ fn normalize_tsvector_literal(s: &str) -> String {
         .join(" ")
 }
 
-/// tsquery 字面量规范形：词素引号化 + 空白分隔的隐式 AND 显式化——PG 输出
-/// `'1' '2'`（两 lexeme 空格 = AND）；`|`/`&`/`!` 算子保留。保守口径：
-/// 仅对**数字词素**加引号（tstypes.slt 全谱期望均此形态）。
+/// tsquery 字面量规范形（plan71 零查询解锁⑤修正，tstypes.slt:115/120
+/// PG 源 out 铁证：lexeme **恒带引号**（`!'1'`/`'1' | '2'`），算子两侧
+/// 空格分隔）。保守口径：引号化非算子/括号 token；`&`/`|` 算子两侧
+/// 补空格。
 fn normalize_tsquery_literal(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
-    let mut prev_op = true; // 句首视为"前接算子"（不加 AND）
+    let mut prev_emit = false; // 前一 token 是否为"词素/右括号"（决定隐式 AND 空格）
     let mut it = s.split_ascii_whitespace().peekable();
     while let Some(tok) = it.next() {
         match tok {
             "|" | "&" => {
                 out.push(' ');
                 out.push_str(tok);
-                prev_op = true;
+                out.push(' ');
+                prev_emit = false;
             }
             "!" => {
                 out.push(' ');
                 out.push('!');
-                prev_op = true; // ! 后接词素
+                prev_emit = false;
             }
-            "(" | ")" => {
+            "(" => {
                 out.push(' ');
-                out.push_str(tok);
+                out.push('(');
+                out.push(' ');
+                prev_emit = false;
+            }
+            ")" => {
+                out.push(')');
+                out.push(' ');
+                prev_emit = true;
             }
             w => {
-                let need_quote =
-                    w.chars().all(|c| c.is_ascii_digit() || c == ':') && !w.is_empty();
-                let is_op_next = it.peek().is_some_and(|n| matches!(*n, "|" | "&"));
-                if !prev_op && !out.ends_with('(') {
+                if prev_emit {
                     out.push(' '); // PG 隐式 AND 渲染为空格
                 }
-                if need_quote && !w.starts_with('\'') {
-                    out.push('\'');
-                    out.push_str(w);
-                    out.push('\'');
-                } else {
-                    out.push_str(w);
+                // 内嵌算子拆分（`1|2` 是单 token——split_ascii_whitespace
+                // 不分 |）：按 | & ! ( ) 切开逐段处理，词素引号、算子留外
+                let mut seg = String::new();
+                let mut flush_seg = |seg: &mut String, out: &mut String, prev: &mut bool| {
+                    if seg.is_empty() {
+                        return;
+                    }
+                    if *prev {
+                        out.push(' ');
+                    }
+                    if seg.starts_with('\'') && seg.ends_with('\'') && seg.len() >= 2 {
+                        out.push_str(seg);
+                    } else {
+                        out.push('\'');
+                        out.push_str(seg);
+                        out.push('\'');
+                    }
+                    *prev = true;
+                    seg.clear();
+                };
+                for ch in w.chars() {
+                    match ch {
+                        '|' | '&' => {
+                            flush_seg(&mut seg, &mut out, &mut prev_emit);
+                            out.push(' ');
+                            out.push(ch);
+                            out.push(' ');
+                            prev_emit = false;
+                        }
+                        '!' => {
+                            flush_seg(&mut seg, &mut out, &mut prev_emit);
+                            out.push(' ');
+                            out.push('!');
+                            prev_emit = false;
+                        }
+                        '(' => {
+                            flush_seg(&mut seg, &mut out, &mut prev_emit);
+                            out.push_str(" ( ");
+                            prev_emit = false;
+                        }
+                        ')' => {
+                            flush_seg(&mut seg, &mut out, &mut prev_emit);
+                            out.push_str(" ) ");
+                            prev_emit = true;
+                        }
+                        _ => seg.push(ch),
+                    }
                 }
-                let _ = is_op_next;
-                prev_op = false;
+                flush_seg(&mut seg, &mut out, &mut prev_emit);
             }
         }
     }
