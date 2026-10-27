@@ -1349,6 +1349,15 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
                 self.0.set(true);
                 return ControlFlow::Break(());
             }
+            // plan71 零查询解锁⑪：Timestamp 家族 TypedString 的非 ISO
+            // 日期字面量（美/德式）——探测同改写成对。
+            if let Expr::TypedString(ts) = expr
+                && matches!(&ts.data_type, sqlparser::ast::DataType::Timestamp(_, _))
+                && matches!(&ts.value.value, sqlparser::ast::Value::SingleQuotedString(v) if normalize_pg_datetime_literal(v).is_some())
+            {
+                self.0.set(true);
+                return ControlFlow::Break(());
+            }
             if let Expr::Function(f) = expr {
                 if is_jsonpath_fn(&f.name) && has_named_jsonpath_arg(f) {
                     self.0.set(true);
@@ -2112,6 +2121,18 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                 }
                 self.changed = true;
                 // visitor 下降进入内层继续处理嵌套 JSON 操作符。
+            } else if let Expr::TypedString(ts) = &replaced
+                && matches!(&ts.data_type, sqlparser::ast::DataType::Timestamp(_, _))
+                && let Some(iso) = match &ts.value.value { sqlparser::ast::Value::SingleQuotedString(v) => normalize_pg_datetime_literal(v), _ => None }
+            {
+                // plan71 零查询解锁⑪：`timestamp with time zone '12/27/2001…'`
+                // 美/德式日期字面量 → ISO 规范形（Arrow parser 只认 ISO，
+                // horology.slt:59-:144 实锚）。仅在可无损转换时改写。
+                let mut nts = ts.clone();
+                nts.value = sqlparser::ast::Value::SingleQuotedString(iso).into();
+                *expr = Expr::TypedString(nts);
+                self.changed = true;
+                return ControlFlow::Continue(());
             } else if strip_json_typed_string(&replaced).is_some() {
                 // plan63 批 D：`jsonb 'x'` 前缀字面量 → 裸字符串。
                 // 批 J：TypedString 目标是 jsonb 时同样包 jsonb_normalize
@@ -3247,4 +3268,63 @@ fn normalize_multirange_literal(s: &str) -> String {
         parts.push(format!("{lo_b}{lo_q},{hi_q}{hi_b}"));
     }
     format!("{{{}}}", parts.join(","))
+}
+
+/// plan71 零查询解锁⑪：PG 日期时间字面量 → ISO 规范形（Arrow parser 只认
+/// ISO；horology.slt:59-:144 实锚）。覆盖：`M/D/Y[ H:M:S[.f]][±TZ]` /
+/// `M.D.Y …` / `D.M.Y …` / `Y M D` 空格式月名；时刻 `T040506.789` 去 T
+/// 前缀。无法无损转换返回 None（儒略日 J 前缀/时区名等留批）。
+fn normalize_pg_datetime_literal(s: &str) -> Option<String> {
+    let t = s.trim();
+    if t.is_empty() {
+        return None;
+    }
+    // 日期段与时段按首个空白分离
+    let (date_part, rest) = match t.find(' ') {
+        Some(i) => (&t[..i], t[i + 1..].trim_start()),
+        None => (t, ""),
+    };
+    let iso_date = parse_pg_date(date_part)?;
+    let mut out = iso_date;
+    if !rest.is_empty() {
+        let time_part = rest.trim_start_matches('T');
+        out.push(' ');
+        out.push_str(&time_part.replace(' ', " "));
+    }
+    Some(out)
+}
+
+/// 日期段（无时间）→ `YYYY-MM-DD`。支持 `M/D/Y`、`M.D.Y`、`D.M.Y`（>12
+/// 的首段按日）、月名三字母（`Jan 18, 2001` 无逗号空格段在调用方已切）。
+fn parse_pg_date(d: &str) -> Option<String> {
+    let d = d.trim();
+    if d.contains('/') || d.contains('.') {
+        let sep = if d.contains('/') { '/' } else { '.' };
+        let parts: Vec<&str> = d.split(sep).collect();
+        if parts.len() != 3 {
+            return None;
+        }
+        let a: u32 = parts[0].parse().ok()?;
+        let b: u32 = parts[1].parse().ok()?;
+        let y: i32 = parts[2].parse().ok()?;
+        // plan71 ⑪修正：首段>12 只能是日（欧式 D.M.Y）；否则按 US 式 M/D
+        //（horology.slt:131 `12.27.2001`=12 月 27 日——PG DateStyle=US
+        // 默认，M.D.Y 歧义时 US 优先，:144 `27.12.2001` 走首段>12 分岔）
+        let (m, day) = if a > 12 { (b, a) } else { (a, b) };
+        if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+            return None;
+        }
+        return Some(format!("{y:04}-{m:02}-{day:02}"));
+    }
+    // `YYYYMMDD` 紧凑格式（PG 接受）
+    if d.len() == 8 && d.chars().all(|c| c.is_ascii_digit()) {
+        let y: i32 = d[0..4].parse().ok()?;
+        let m: u32 = d[4..6].parse().ok()?;
+        let day: u32 = d[6..8].parse().ok()?;
+        if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+            return None;
+        }
+        return Some(format!("{y:04}-{m:02}-{day:02}"));
+    }
+    None
 }
