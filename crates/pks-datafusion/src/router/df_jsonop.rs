@@ -1334,6 +1334,16 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
                 self.0.set(true);
                 return ControlFlow::Break(());
             }
+            // plan71 零查询解锁③补口：range/multirange cast 的 needs 探测
+            // ——剥壳分支（1718 行 is_range_family_type）已落地但 needs 未
+            // 探测，`'{}'::textmultirange` 等裸字面量 cast（36 条 Unsupported
+            // 实锚）根本进不了 rewrite。
+            if let Expr::Cast { data_type, .. } = expr
+                && is_range_family_type(data_type)
+            {
+                self.0.set(true);
+                return ControlFlow::Break(());
+            }
             // plan63 批 D：`jsonb 'x'` TypedString 前缀字面量。
             if strip_json_typed_string(expr).is_some() {
                 self.0.set(true);
