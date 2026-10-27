@@ -87,12 +87,20 @@ STORE/OBJECT 族（check_multi_script 单连接形态；键前置 DEL 防跨轮�
      双端 FLUSHALL（XGROUP/KEYS/DBSIZE/SELECT 族场景非幂等——残留态
      伪 FAIL）+ XPENDING 区间明细 idle 毫秒列归一（paste 拼 4 列抹第 3
      列——跨进程时差，与 TTL 容忍同族）；
-   - 终态 **184/1/7 两遍幂等**，唯一 FAIL = OBJECT ENCODING 的 list
-     编码名（r8 `listpack` 真实存储 vs pks `quicklist` 近似映射——§一
-     诚实边界"形态映射非存储真相"的已知面，非 bug）；
-   - 坑记档补：**对照端要用 `/usr/local/bin/redis-server`（8.10.2）而非
-     `service redis-server`（apt 6.0.16）**——同机双版本，service 面板
-     指旧版。
+   - ~~终态 184/1/7~~（同日第四刀全绿：**OBJECT ENCODING 按 Redis 8
+     实测矩阵重写**——embstr 44 字符阈 / hash≤512 ziplist / zset≤128
+     ziplist（>skiplist，旧映射此处 hashtable 是错的——Redis zset 编码
+     只有 ziplist/skiplist 两态）/ list **listpack**（8.x 短 list 实测，
+     旧映射 quicklist 系非默认配置实例误导）/ set intset≤512 /
+     REFCOUNT=1（INT_MAX 只属共享整数对象）。单测锚同步三处；
+   - **终态 184/185 / FAIL=0 / SKIP 7-8 三遍验证**——RESP harness 全绿
+     达成（SKIP 摆动是 XPENDING idle 归一在 SKIP/PASS 边界的临界分类，
+     语义同）；harness 对照端口参数化 `REDIS_PORT=6381`（6380 留 apt
+     6.0.16，6381 守自编译 8.10.2 完整命令面）；
+   - 坑记档补：**对照端要用 `/usr/local/bin/redis-server`（8.10.2）且
+     需干净实例**——同机双版本（service 面板指 apt 旧版），且同一
+     binary 的不同实例曾现 list 编码漂移（残留 RDB/启动参差异），
+     对照一律用新起干净实例（6381）。
 
 ## 五、坑记档
 

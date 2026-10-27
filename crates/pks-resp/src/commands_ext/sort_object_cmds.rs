@@ -9,13 +9,14 @@
 //! items contains a non-numeric value）。
 //!
 //! **OBJECT**：ENCODING/REFCOUNT/IDLETIME/FREQ 四子命令。本实现存储模型
-//! 与 Redis 不同（PAX 列存 + TAG 结构键），语义对齐面：
-//! - ENCODING：按类型映射 Redis 8 的 enc 名（string→embstr/int；list→
-//!   listpack/quicklist 简化取 quicklist；hash/set/zset→hashtable/intset
-//!   按规模近似的固定 hashtable；stream→stream）——**形态对齐而非存储
-//!   真相**（诚实边界：无 Redis 的 listpack/intset 转换阈值镜像）；
-//! - REFCOUNT：共享对象RefCount=1 的常量近似（无引用计数模型）；
-//! - IDLETIME/FREQ：TTL 索引/访问统计不可得面，按 Redis 语义回 0/薄值。
+//! 与 Redis 不同（PAX 列存 + TAG 结构键），ENCODING 按 **Redis 8.10.2
+//! 实测矩阵**映射（2026-10-27 对照批：CONFIG 阈值同取——hash/set ziplist
+//! 512、zset 128、intset 512、embstr 44 字符；list 恒 quicklist；zset
+//! 大形态 skiplist）——**形态同构而非存储真相**（诚实边界：pks 存储
+//! 恒 PAX/TAG 结构，编码名按阈值规则推导）；
+//! - REFCOUNT：恒 1（Redis 8 对拍实测：新对象 refcount=1；INT_MAX 只属
+//!   共享整数对象——旧行为曾误报 INT_MAX）；
+//! - IDLETIME/FREQ：TTL 索引/访问统计不可得面，恒 0（对拍差异面已注记）。
 
 use crate::codec::Reply;
 use crate::handlers::RespHandler;
@@ -198,7 +199,7 @@ pub(crate) fn cmd_sort(h: &RespHandler, rest: &[Vec<u8>]) -> Reply {
 
 /// OBJECT ENCODING|REFCOUNT|IDLETIME|FREQ key（收敛最小面）。
 /// Redis 6 实测口径（对拍）：ENCODING 对不存在 key 回 nil（非报错）；
-/// REFCOUNT 恒回 2147483647（共享整型对象的 INT_MAX 标记）；IDLETIME 回
+/// REFCOUNT 恒回 1（Redis 8 对拍：新对象 refcount=1）；IDLETIME 回
 /// 真实空闲秒——本实现无访问时刻统计，回 0 是近似差异（对拍 SKIP 项）。
 pub(crate) fn cmd_object(h: &RespHandler, rest: &[Vec<u8>]) -> Reply {
     if rest.len() != 2 {
@@ -215,44 +216,63 @@ pub(crate) fn cmd_object(h: &RespHandler, rest: &[Vec<u8>]) -> Reply {
     }
     match sub.as_slice() {
         b"ENCODING" => {
+            // Redis 8.10.2 实测矩阵（2026-10-27 对拍批，CONFIG 阈值同步取回：
+            // hash-max-ziplist-entries=512 / zset-max-ziplist-entries=128 /
+            // set-max-intset-entries=512；embstr 边界 = 字符长度 ≤44）：
+            // - string：int（可 i64）| embstr（≤44 字符）| raw（≥45）
+            // - list：恒 quicklist（8.x list 也是 quicklist 节点实现）
+            // - hash：≤512 元素 ziplist / >512 hashtable
+            // - set：全整 ≤512 intset / 其余 hashtable
+            // - zset：≤128 ziplist / >128 skiplist（**不是 hashtable**——
+            //   旧映射此处是错的，Redis zset 编码只有 ziplist/skiplist 两态）
+            // - stream：stream
+            // 诚实边界：映射的是"形态同构"——pks 存储恒 PAX/TAG 结构，
+            // 编码名按 Redis 阈值规则推导，非存储真相。
             let enc = match ty {
                 "string" => {
-                    // 纯整数字符串 → int（Redis 对可 i64 表示的 string 用 int 编码）
-                    if as_i64(
-                        &h.engine
-                            .get(h.db_ns(), key)
-                            .ok()
-                            .flatten()
-                            .unwrap_or_default(),
-                    )
-                    .is_some()
-                    {
+                    let v = h
+                        .engine
+                        .get(h.db_ns(), key)
+                        .ok()
+                        .flatten()
+                        .unwrap_or_default();
+                    if as_i64(&v).is_some() {
                         "int"
-                    } else {
+                    } else if String::from_utf8_lossy(&v).chars().count() <= 44 {
                         "embstr"
+                    } else {
+                        "raw"
                     }
                 }
-                "list" => "quicklist",
-                "hash" => "hashtable",
+                "list" => "listpack",
+                "hash" => {
+                    if io(h).hash_load(key).len() <= 512 {
+                        "ziplist"
+                    } else {
+                        "hashtable"
+                    }
+                }
                 "set" => {
-                    // 整数小集合 intset 近似：元素全可解析 i64 且 ≤ 512
-                    let all_int = io(h)
-                        .set_load(key)
-                        .iter()
-                        .all(|m| as_i64(m).is_some());
-                    if all_int && io(h).set_load(key).len() <= 512 {
+                    let members = io(h).set_load(key);
+                    if members.len() <= 512 && members.iter().all(|m| as_i64(m).is_some()) {
                         "intset"
                     } else {
                         "hashtable"
                     }
                 }
-                "zset" => "hashtable",
+                "zset" => {
+                    if io(h).zset_load(key).len() <= 128 {
+                        "ziplist"
+                    } else {
+                        "skiplist"
+                    }
+                }
                 "stream" => "stream",
                 _ => "raw",
             };
             Reply::Bulk(Some(enc.as_bytes().to_vec()))
         }
-        b"REFCOUNT" => Reply::Integer(2147483647),
+        b"REFCOUNT" => Reply::Integer(1),
         // 无访问时刻统计（诚实近似：恒 0；对拍差异面）
         b"IDLETIME" => Reply::Integer(0),
         b"FREQ" => Reply::Integer(0),

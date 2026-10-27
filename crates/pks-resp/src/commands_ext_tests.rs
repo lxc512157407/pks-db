@@ -2745,12 +2745,12 @@ fn object_subcommands() {
         "embstr"
     ));
     h.dispatch(&cmd(&["RPUSH", "l", "a"]));
-    assert!(strc(&h.dispatch(&cmd(&["OBJECT", "ENCODING", "l"])).encode(), "quicklist"));
-    // REFCOUNT = INT_MAX 标记（Redis 6 实测口径）；IDLETIME 近似 0（无
+    assert!(strc(&h.dispatch(&cmd(&["OBJECT", "ENCODING", "l"])).encode(), "listpack"));
+    // REFCOUNT = 1（Redis 8 对拍：新对象 refcount=1）；IDLETIME 近似 0（无
     // 访问统计，对拍 SKIP 面）；不存在 → nil（Redis 6 实测非报错）
     assert_eq!(
         h.dispatch(&cmd(&["OBJECT", "REFCOUNT", "s"])).encode(),
-        b":2147483647\r\n"
+        b":1\r\n"
     );
     assert_eq!(h.dispatch(&cmd(&["OBJECT", "IDLETIME", "s"])).encode(), b":0\r\n");
     assert_eq!(h.dispatch(&cmd(&["OBJECT", "FREQ", "s"])).encode(), b":0\r\n");

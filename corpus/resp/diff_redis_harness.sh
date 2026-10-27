@@ -15,7 +15,10 @@
 set -u
 
 REDIS_HOST=127.0.0.1
-REDIS_PORT=6380
+# 对照端端口可覆盖（REDIS_PORT=6381）：WSL 同机双版本——apt service 是
+# 6.0.16（6380），/usr/local/bin/redis-server 自编译 8.10.2 建议 6381
+# （XAUTOCLAIM 等 7.0+ 命令对照要求 ≥7）。默认仍 6380（apt 面兼容历史）。
+REDIS_PORT="${REDIS_PORT:-6380}"
 PKS_HOST="${PKS_HOST:-172.28.112.1}"
 PKS_PORT=7640
 
