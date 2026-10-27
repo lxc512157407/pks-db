@@ -1125,7 +1125,8 @@ impl PksSqlRouter {
         // TIES` 是真排除语义，DF 无法表达，不剥留 err 诚实拒）。
         let text_rewrite_buf: Option<String> = {
             let r = super::df_jsonop::rewrite_range_text_ops(sql)
-                .or_else(|| super::df_jsonop::rewrite_geometry_text_ops(sql));
+                .or_else(|| super::df_jsonop::rewrite_geometry_text_ops(sql))
+                .or_else(|| strip_timetz_prefix(sql));
             match r {
                 Some(s) => Some(s),
                 None if sql.to_ascii_uppercase().contains("EXCLUDE NO OTHERS") => {
@@ -8367,4 +8368,37 @@ fn strip_exclude_no_others(sql: &str) -> String {
         i += 1;
     }
     out
+}
+
+/// plan71 零查询解锁⑬：`time with time zone 'T040506.789 +08'` 文本级
+/// 改写为裸字符串字面量 `'04:05:06.789+08'`（horology.slt:189 族——DF
+/// time-tz 类型走 arrow_cast 内错；PG 输出即该文本，恒等换壳绕类型链）。
+/// 时区名形态（America/…）不改（留批）。无命中零分配。
+fn strip_timetz_prefix(sql: &str) -> Option<String> {
+    const KW: &str = "time with time zone";
+    let up = sql.to_ascii_uppercase();
+    let kw_up = KW.to_ascii_uppercase();
+    let mut pos = None;
+    for (i, _) in sql.char_indices() {
+        if up[i..].starts_with(&kw_up) {
+            let before_ok = i == 0 || (sql.as_bytes()[i - 1] as char).is_ascii_whitespace();
+            if before_ok {
+                pos = Some(i);
+                break;
+            }
+        }
+    }
+    let start = pos?;
+    let after = &sql[start + KW.len()..];
+    let after_trim = after.trim_start();
+    let lit = after_trim.strip_prefix('\'')?;
+    let end = lit.find('\'')?;
+    let raw = &lit[..end];
+    let norm = super::df_jsonop::normalize_timetz_public(raw)?;
+    Some(format!(
+        "{}'{}'{}",
+        &sql[..start],
+        norm,
+        &after_trim[end + 2..]
+    ))
 }

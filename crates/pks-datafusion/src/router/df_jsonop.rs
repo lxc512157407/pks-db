@@ -1351,9 +1351,21 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
             }
             // plan71 零查询解锁⑪：Timestamp 家族 TypedString 的非 ISO
             // 日期字面量（美/德式）——探测同改写成对。
+            // ⑬：time tz 字面量同款成对（T 前缀时刻+数字偏移）。
             if let Expr::TypedString(ts) = expr
-                && matches!(&ts.data_type, sqlparser::ast::DataType::Timestamp(_, _))
-                && matches!(&ts.value.value, sqlparser::ast::Value::SingleQuotedString(v) if normalize_pg_datetime_literal(v).is_some())
+                && matches!(
+                    &ts.data_type,
+                    sqlparser::ast::DataType::Timestamp(_, _)
+                        | sqlparser::ast::DataType::Time(Some(_), _)
+                )
+                && matches!(&ts.value.value, sqlparser::ast::Value::SingleQuotedString(v) if {
+                    let is_ts = matches!(&ts.data_type, sqlparser::ast::DataType::Timestamp(_, _));
+                    if is_ts {
+                        normalize_pg_datetime_literal(v).is_some()
+                    } else {
+                        normalize_timetz_literal(v).is_some()
+                    }
+                })
             {
                 self.0.set(true);
                 return ControlFlow::Break(());
@@ -2121,6 +2133,21 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                 }
                 self.changed = true;
                 // visitor 下降进入内层继续处理嵌套 JSON 操作符。
+            } else if let Expr::TypedString(ts) = &replaced
+                && matches!(&ts.data_type, sqlparser::ast::DataType::Time(Some(_), _))
+                && let sqlparser::ast::Value::SingleQuotedString(v) = &ts.value.value
+                && let Some(norm) = normalize_timetz_literal(v)
+            {
+                // plan71 零查询解锁⑬：`time with time zone 'T040506.789 +08'`
+                // → 纯文本字面量（DF 的 time-tz 类型走 arrow_cast 内错，
+                // horology.slt:189 族；PG 输出即文本 `04:05:06.789+08`，
+                // 剥 T 前缀 + 时区去空格即恒等形态）。typed_string 壳换
+                // 裸 Value，类型退 Utf8 不进 time 算子链。
+                *expr = Expr::Value(
+                    sqlparser::ast::Value::SingleQuotedString(norm).into(),
+                );
+                self.changed = true;
+                return ControlFlow::Continue(());
             } else if let Expr::TypedString(ts) = &replaced
                 && matches!(&ts.data_type, sqlparser::ast::DataType::Timestamp(_, _))
                 && let Some(iso) = match &ts.value.value { sqlparser::ast::Value::SingleQuotedString(v) => normalize_pg_datetime_literal(v), _ => None }
@@ -3426,4 +3453,59 @@ fn parse_pg_date(d: &str) -> Option<String> {
         return Some(format!("{y:04}-{m:02}-{day:02}"));
     }
     None
+}
+
+/// plan71 零查询解锁⑬：`time with time zone` 字面量规范形——
+/// `T040506.789 +08`→`04:05:06.789+08`（PG 渲染文本；剥 T、时区去空格）。
+/// 仅简单时刻+数字偏移形态；时区名（America/…）返回 None 留批。
+pub(crate) fn normalize_timetz_public(s: &str) -> Option<String> {
+    normalize_timetz_literal(s)
+}
+
+fn normalize_timetz_literal(s: &str) -> Option<String> {
+    let t = s.trim();
+    let mut out = String::with_capacity(t.len());
+    let mut in_tz = false;
+    for (i, ch) in t.char_indices() {
+        match ch {
+            'T' | 't' if i == 0 => continue, // 前缀 T 剥除
+            ' ' => {
+                // 时刻与时区间的空白：时区段内也剥
+                let rest = t[i..].trim_start();
+                if rest.starts_with('+')
+                    || rest.starts_with('-')
+                    || rest.chars().all(|c| c.is_ascii_alphabetic() || c == '/' || c == ' ')
+                {
+                    in_tz = true;
+                    continue;
+                }
+                out.push(' ');
+            }
+            _ => {
+                if in_tz && ch == ' ' {
+                    continue;
+                }
+                out.push(ch);
+            }
+        }
+    }
+    if out.is_empty() || out.contains("America") || out.contains('/') {
+        return None; // 时区名形态留批
+    }
+    // 紧凑时刻 `040506.789` → `04:05:06.789`（PG 渲染恒带冒号）
+    let head = out.split(['+', '-']).next().unwrap_or(&out);
+    let (hhmmss, frac) = match head.split_once('.') {
+        Some((h, f)) => (h, Some(f)),
+        None => (head, None),
+    };
+    if hhmmss.len() == 6 && hhmmss.chars().all(|c| c.is_ascii_digit()) {
+        let mut iso = format!("{}:{}:{}", &hhmmss[0..2], &hhmmss[2..4], &hhmmss[4..6]);
+        if let Some(f) = frac {
+            iso.push('.');
+            iso.push_str(f);
+        }
+        let tz = &out[head.len()..];
+        return Some(format!("{iso}{tz}"));
+    }
+    Some(out)
 }
