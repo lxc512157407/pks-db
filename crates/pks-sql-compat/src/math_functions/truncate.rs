@@ -139,6 +139,23 @@ mod truncate_udf_impl {
                     (ScalarValue::Float64(Some(x)), ScalarValue::Int32(Some(d))) => {
                         Some(truncate_of_scalar(*x, i64::from(*d)))
                     }
+                    // DECIMAL 入参（DIV 改写 DECIMAL 化批）：MySQL TRUNCATE
+                    // 本就接受 DECIMAL（`TRUNCATE(2.5000,0)`=2）——i128 值带
+                    // scale 先还原 f64 求值（语料为字面量级数值，f64 承载面够）
+                    (
+                        ScalarValue::Decimal128(Some(x), _, scale),
+                        ScalarValue::Int64(Some(d)),
+                    ) => Some(truncate_of_scalar(
+                        *x as f64 / 10f64.powi(*scale as i32),
+                        *d,
+                    )),
+                    (
+                        ScalarValue::Decimal128(Some(x), _, scale),
+                        ScalarValue::Int32(Some(d)),
+                    ) => Some(truncate_of_scalar(
+                        *x as f64 / 10f64.powi(*scale as i32),
+                        i64::from(*d),
+                    )),
                     _ if x.is_null() || d.is_null() => {
                         outs.push(None);
                         continue;

@@ -375,10 +375,61 @@ mod tests {
             "SELECT EXTRACT(HOUR FROM t)"
         );
     }
-
     #[test]
     fn div_rewritten() {
         assert_eq!(super::rewrite_div_operator("SELECT 10 DIV 3"), "SELECT TRUNCATE(10 / 3, 0)");
+        assert_eq!(
+            super::rewrite_div_operator("select a div b from t"),
+            "select TRUNCATE(a / b, 0) from t"
+        );
+        // 标识符含 div 不误伤
+        assert_eq!(super::rewrite_div_operator("SELECT division"), "SELECT division");
+        // 小数左操作数（operand_left 点续吞修正：此前左操作数误取 5）
+        assert_eq!(
+            super::rewrite_div_operator("SELECT 10.5 DIV 2"),
+            "SELECT TRUNCATE(10.5 / 2, 0)"
+        );
+    }
+
+    #[test]
+    fn mysql_decimal_div_rewritten() {
+        assert_eq!(
+            super::rewrite_mysql_decimal_div("SELECT 10/4"),
+            "SELECT CAST(10 AS DECIMAL(38,0))/CAST(4 AS DECIMAL(38,0))"
+        );
+        // 小数字面量：scale 1 → 5 位（右侧 scale 参与：7/3.5=2.0000 对拍锚）
+        assert_eq!(
+            super::rewrite_mysql_decimal_div("SELECT 10.5/2"),
+            "SELECT CAST(10.5 AS DECIMAL(38,1))/CAST(2 AS DECIMAL(38,0))"
+        );
+        // 右小数字面量：右 scale 参与（10/4.0000=2.5000 对拍锚）
+        assert_eq!(
+            super::rewrite_mysql_decimal_div("SELECT 10/4.0000"),
+            "SELECT CAST(10 AS DECIMAL(38,0))/CAST(4.0000 AS DECIMAL(38,4))"
+        );
+        // 列操作数：scale 未知按 0（诚实边界）
+        assert_eq!(
+            super::rewrite_mysql_decimal_div("select a/b from t"),
+            "select CAST(a AS DECIMAL(38,0))/CAST(b AS DECIMAL(38,0)) from t"
+        );
+        // 串/注释透传；块注释的 / 不误伤
+        assert_eq!(
+            super::rewrite_mysql_decimal_div("SELECT 'a/b'"),
+            "SELECT 'a/b'"
+        );
+        assert_eq!(
+            super::rewrite_mysql_decimal_div("SELECT /* x/y */ 1"),
+            "SELECT /* x/y */ 1"
+        );
+        // 幂等：已包 CAST 的不二次包
+        let once = super::rewrite_mysql_decimal_div("SELECT 10/4");
+        let twice = super::rewrite_mysql_decimal_div(&once);
+        assert_eq!(once, twice, "幂等");
+    }
+
+
+    #[test]
+    fn div_rewritten_tail() {
         assert_eq!(
             super::rewrite_div_operator("select a div b from t"),
             "select TRUNCATE(a / b, 0) from t"
@@ -421,9 +472,12 @@ mod tests {
 
     #[test]
     fn full_pipeline() {
+        // DIV→TRUNCATE 后内层 `/` 再经 DECIMAL 化（MySQL div_scale 链）：
+        // TRUNCATE(CAST..)/CAST.., 0——值面 3 同 MySQL 10 DIV 3
+        //（truncate UDF 已补 DECIMAL 入参臂）
         assert_eq!(
             super::rewrite_mysql_dialect("SELECT 10 DIV 3, LENGTH('中文')"),
-            "SELECT TRUNCATE(10 / 3, 0), octet_length('中文')"
+            "SELECT TRUNCATE(CAST(10 AS DECIMAL(38,0))/ CAST(3 AS DECIMAL(38,0)), 0), octet_length('中文')"
         );
     }
 
@@ -926,9 +980,119 @@ pub(crate) fn rewrite_mysql_dialect(sql: &str) -> String {
     let s = rewrite_adjacent_string_literals(sql);
     let s = rewrite_extract_to_fn(&s);
     let s = rewrite_div_operator(&s);
+    let s = rewrite_mysql_decimal_div(&s);
     let s = rewrite_string_numeric_coercion(&s);
     let s = rewrite_comparison_chain(&s);
     rewrite_length_to_octet(&s)
+}
+
+// ── `/` 除法 DECIMAL 口径（BATCH-142 §三移交项 · 2026-10-27 前端收口）───
+// MySQL `/` 恒产 DECIMAL（div_scale_increment=4：结果 scale = 左 scale+4），
+// DF `/` 对整型产整除。对拍实测 DF 的 DECIMAL 除法输出 scale 规则与 MySQL
+// 同构（左操作数 scale + 4）——`CAST(左 AS DECIMAL(38, 左scale))/右` 即逐值
+// 对齐：`10/4`→CAST(...,0)→2.5000（4 位）；`10.5/2`→CAST(...,1)→5.25000。
+// 左 scale 从字面量文本推导（小数位数；无小数 = 0）。列操作数 scale 未知
+// （catalog 无 DECIMAL 精度位），按 scale 0 处理——列除法的对齐留给列级
+// 隐转同款 catalog 通道另批。改写顺序在 DIV 之后（DIV 已翻译成 TRUNCATE，
+// 不会二次命中）、串隐转之前（隐转产物 COALESCE(TRY_CAST...) 也可作左值）。
+
+/// `/` 除法左操作数 DECIMAL 化（MySQL div_scale 语义，前端文本层）。
+pub(crate) fn rewrite_mysql_decimal_div(sql: &str) -> String {
+    let b = sql.as_bytes();
+    let is_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut work = sql.to_string();
+    loop {
+        let wb = work.as_bytes();
+        let mut i = 0usize;
+        let mut replaced = false;
+        while i < wb.len() {
+            // 串/注释透传
+            let c = wb[i];
+            if c == b'\'' || c == b'"' || c == b'`' {
+                i = skip_quoted(&work, i);
+                continue;
+            }
+            if c == b'-' && i + 1 < wb.len() && wb[i + 1] == b'-' {
+                while i < wb.len() && wb[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            // 块注释 /* … */ 整段跳过（内部 x/y 的 / 不作除法；扫描-重建
+            // 模式只需推进 i，不改写即透传）
+            if c == b'/' && i + 1 < wb.len() && wb[i + 1] == b'*' {
+                i += 2;
+                while i + 1 < wb.len() && !(wb[i] == b'*' && wb[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(wb.len());
+                continue;
+            }
+            // `//`？SQL 无此算子；裸 `/` 且**不是** `*/`（块注释尾）——找左右操作数
+            if c == b'/' && (i == 0 || wb[i - 1] != b'*') && i + 1 < wb.len() && wb[i + 1] != b'*' {
+                let Some(l) = operand_left(&work, i) else {
+                    i += 1;
+                    continue;
+                };
+                let lseg = work[l..i].trim().to_string();
+                // 左 scale：小数字面量数小数位；其它（列/函数/串隐转产物）按
+                // 0（诚实边界见模块注）。已包 CAST DECIMAL 的不二次包（幂等）。
+                // DIV 产物 `TRUNCATE(10/3,0)` 内层的 `/` 照包——truncate UDF
+                // 已补 DECIMAL 入参臂（值面 TRUNCATE(3.3333,0)=3 同 MySQL）。
+                let l_already = lseg.to_ascii_uppercase().contains(" AS DECIMAL");
+                if l_already || lseg.is_empty() {
+                    i += 1;
+                    continue;
+                }
+                let lscale = decimal_scale_of(&lseg);
+                let newl = format!("CAST({lseg} AS DECIMAL(38,{lscale}))");
+                work = format!("{}{}{}", &work[..l], newl, &work[i..]);
+                // 右操作数：同样 CAST（右小数字面量的 scale 参与 DF 结果 scale
+                // ——对拍全家福 `10/4.0000`=2.5000、`7/3.5`=2.0000 实锚：右也
+                // 包 CAST(38,右scale) 后与 MySQL 逐值对齐）。改写后 work 变长，
+                // 右操作数用 operand_right 重新定位。
+                let shift = newl.len() - lseg.len();
+                let slash = i + shift;
+                if let Some((rs, re)) = operand_right(&work, slash + 1) {
+                    let rseg = work[rs..re].trim().to_string();
+                    let r_already = rseg.to_ascii_uppercase().contains(" AS DECIMAL");
+                    if !r_already && !rseg.is_empty() && is_plain_operand(&rseg) {
+                        let rscale = decimal_scale_of(&rseg);
+                        let newr = format!("CAST({rseg} AS DECIMAL(38,{rscale}))");
+                        work = format!("{}{}{}", &work[..rs], newr, &work[re..]);
+                    }
+                }
+                replaced = true;
+                break;
+            }
+            i += 1;
+        }
+        if !replaced {
+            return work;
+        }
+    }
+}
+
+/// 字面量文本的小数位数（`10.5`→1，`10`/`'75'`/`abc`→0）。
+/// 简单操作数判定（数字字面量/标识符/限定名——可安全 CAST 包裹的形态）；
+/// 函数调用/括号组/串（已由左规则各自处理或不适用）不含。
+fn is_plain_operand(seg: &str) -> bool {
+    let t = seg.trim().trim_start_matches('-');
+    !t.is_empty()
+        && t.chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+}
+
+/// 字面量文本的小数位数（`10.5`→1，`10`/`'75'`/`abc`→0）。
+fn decimal_scale_of(seg: &str) -> u32 {
+    let t = seg.trim();
+    // 负号前缀剥掉
+    let t = t.strip_prefix('-').unwrap_or(t);
+    // 纯数字字面量（允许单个小数点）
+    if !t.chars().all(|c| c.is_ascii_digit() || c == '.') || t.matches('.').count() > 1 {
+        return 0;
+    }
+    t.split('.').nth(1).map(|f| f.len() as u32).unwrap_or(0)
 }
 
 // ── 字符串字面量数值化（缺口 #4——MySQL 隐转核心）──────────────────────

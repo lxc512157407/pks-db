@@ -32,13 +32,27 @@
 
 ## 三、移交（2 FAIL 定性 + 1 预存）
 
-1. **`10/4=2.5000` vs `2`**：MySQL `/` 产 DECIMAL（精度随 sql_mode），
-   DF 产整数除。对齐需 DECIMAL 类型系统支持（影响全部除法路径，风险
-   大），单独立项；登记为 MySQL 平替已知差异。
+1. ~~**`10/4=2.5000` vs `2`**~~ **已收口（2026-10-27 前端文本层，"无需类型
+   系统立项"）**：对拍实测 DF 的 DECIMAL 除法输出 scale 规则与 MySQL
+   div_scale_increment=4 **同构**（左操作数 scale + 4）——新规则
+   `rewrite_mysql_decimal_div`（dialect_rewrite.rs，挂 DIV 之后/串隐转
+   之前）：`/` 两侧操作数各包 `CAST(x AS DECIMAL(38, scale))`（scale 从
+   字面量小数位推导，列按 0 诚实边界）；右侧参与是 `10/4.0000=2.5000`、
+   `7/3.5=2.0000` 对拍锚。**连带**：truncate UDF 补 Decimal128 入参臂
+   （MySQL TRUNCATE 本就接受 DECIMAL——DIV 产物 TRUNCATE(CAST..,0) 依赖
+   此）。值面 9 项全家福（10/4、100/3、1/8、10.5/2、10/4.0000、7/3.5、
+   10 DIV 3、-7/2、混合四则）与 MySQL 逐值对齐；harness "SELECT 算术"
+   场景转绿（33/1）。列操作数带真实 scale 的 DECIMAL 列对齐留给
+   catalog 精度通道（BIT 桥同款，另批）。
 2. **字符串函数场景 `12/6`**：BATCH-141 引擎 bug（upper/concat × 长度
-   函数同句多字节串膨胀）投影，非本批。
+   函数同句多字节串膨胀）投影——**已破案收口（BATCH-141 破案记，
+   commit 0f5a51c90）**。
 3. **stmt_prepare_execute_select**：score 值空串 vs 75.0，stash 对照实锤
    预存（同事域；占位符插值路径列值编码）。
+4. （2026-10-27 增记）sql-compat `range_constructors::tests::
+   null_bound_yields_null` 红：同事 2ae69cd1a（plan71 零查询⑩）改
+   eval_range 的 NULL 界语义（NULL=无穷界）未同步旧断言——plan71 域
+   待同步，非本线改动。
 
 ## 四、边界（诚实面）
 
