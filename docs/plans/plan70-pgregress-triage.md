@@ -422,4 +422,20 @@ v13（2026-10-27）：第三刀 BC→timestamp **范围**修复**落地**（comm
 - **提交纪律**：共享 checkout plumbing 提交（`PARENT=4d8796423`→`NEW=f5a09f2f`，旧值守卫通过，parent 实时取 master 避同事 WIP 丢失），3 文件 +446 行：timezone.rs +88 / timestamptz_micros_cast.rs +302 / parse_sql.rs +58 −2；均 LF，避开全树 CRLF 翻转；无同事 WIP 夹带（`git diff --name-only 4d8796423 f5a09f2f` 仅列 3 文件）。
 - **构建环境风险（已上报）**：本窗口构建一度挂死 ~14h，根因 F: 盘运行期 100% 满（`CARGO_HOME=F:\rust\cargo`、`RUSTUP_HOME=F:\rust\rustup` 均落 F:），cargo/rustup 写注册表/工具链元数据卡住。复盘 F: 被后台清理至 401GB 可用后，切 `CARGO_HOME=/d/cargo`（自 F: 复制的 25GB 注册表缓存）+ `CARGO_NET_OFFLINE=true` + 默认 RUSTUP_HOME 重编 3m08s 出二进制。教训：满盘导致 rustup/cargo 卡死无报错，须监控构建盘余量；勿误设空 `RUSTUP_HOME` 触发下载。
 
-**[v14]** plan70 ③ 收口最后一步——补 `iso_date_part` BC 日期回归单测。**commit `b848a7e74`**（plumbing，单文件 `rewrite_temporal_special.rs`，旧值守卫通过，其余 WIP 未动）：新增 `iso_date_part_preserves_negative_year_bc_date`，断言 BC 负年 `-4713-11-24 00:00:00`→`-4713-11-24`（日 `24` 完整，旧 `get(..10)` 会吞成 `-4713-11-2`）、正年 `2020-01-01` 无回归、裸日期 `1969-12-31` 原样、多空格取首段防护。逻辑已用独立 `rustc` 抽取编译运行断言通过（`_iso_test_check.rs` 临时验证已删）。完整 `cargo test` 仍受本沙箱 datafusion 重型重建挂死限制（环境病灶，非改动问题）；健康机/CI 命令：`cargo test -p pks-sql-compat --features sql-compat --lib rewrite_temporal_special`。**plan70 ③ BC→timestamp 范围修复三处源码（f5a09f2f 溢出 + 57935a64b 截断）+ 回归护栏（b848a7e74）至此全部落地，台账与记忆已对齐真实状态。**
+**[v14]** plan70 ③ 收口最后一步——补 `iso_date_part` BC 日期回归单测。**commit `b848a7e74`**（plumbing，单文件 `rewrite_temporal_special.rs`，旧值守卫通过，其余 WIP 未动）：新增 `iso_date_part_preserves_negative_year_bc_date`，断言 BC 负年 `-4713-11-24 00:00:00`→`-4713-11-24`（日 `24` 完整，旧 `get(..10)` 会吞成 `-4713-11-2`）、正年 `2020-01-01` 无回归、裸日期 `1969-12-31` 原样、多空格取首段防护。逻辑已用独立 `rustc` 抽取编译运行断言通过（`_iso_test_check.rs` 临时验证已删）。**〔2026-10-28 修正〕** 此处原记"完整 `cargo test` 仍受本沙箱 datafusion 重型重建挂死限制（环境病灶）"为**错误结论**——实为我自己给错命令（无 `-p`/`--lib` ⇒ 全 workspace 1646 单元）+ `pks_vector` 增量缓存中毒导致链接失败，真根因与绿灯见 v15。**plan70 ③ BC→timestamp 范围修复三处源码（f5a09f2f 溢出 + 57935a64b 截断）+ 回归护栏（b848a7e74）至此全部落地。**
+
+**[v15]** `cargo test` **绿灯实跑到手**，并校正 v14 的错误环境结论。
+
+- **真根因（两层，均为我自身操作问题，非机器/环境问题）**：
+  1. **命令无限域**：`cargo test --features sql-full rewrite_temporal_special` 在 workspace 根跑、不带 `-p`/`--lib` ⇒ cargo 构建**整个 workspace 全部测试目标 = 1646 编译单元**（几万个测试），永远跑不完。加 `-p pks-sql-compat --lib` 限域后 ⇒ **仅 441 单元**。
+  2. **增量缓存中毒**：441 单元**全部编译成功**，挂在**链接**阶段——`error: linking with link.exe failed: exit code: 1120`，未解析符号 `anon.*.16.llvm.5612155553169778580` / `_RINvNtC...pks_vector.llvm.5612155553169778580`，涉及 `libpks_vector-1309954fc0c5ca8f.rlib`。符号带 `.llvm.<数字>` 后缀 = MEMORY.md 早已记录的**增量缓存中毒**预案，本次中毒体是 **`pks_vector`**（此前记录只提 pks_datafusion，已扩展为任意 crate）。
+- **解法**：删 `<target>/debug/incremental/pks_vector-*` + `CARGO_INCREMENTAL=0` 重编。
+- **实测结果（真绿灯）**：
+  ```
+  running 26 tests
+  test result: ok. 26 passed; 0 failed; 642 filtered out   exit=0
+  test parser::rewrite_temporal_special::tests::iso_date_part_preserves_negative_year_bc_date ... ok
+  ```
+  含 v14 新增的 BC 回归护栏，26 条全 `ok`。
+- **三条排查铁律（本窗口代价换来的，已写入 MEMORY.md）**：① `cargo test` 必须带 `-p <crate>` + `--lib` 限域，严禁在根裸跑；② 构建"卡住/进程消失/无输出"**先查链接错误**，须**前台跑 + `> log 2>&1` 重定向**再 grep `^error|LNK`，**勿用管道 grep**（缓冲吞输出、超时被 SIGTERM 拿假空结果，本窗口被骗多次）；③ 后台 `nohup cargo` 会在 bash 工具调用间隙被清理，进程消失且无报错、`test result` 永远等不到。
+- **被推翻的四个错误假设**（记录以免重蹈）：F: 满盘 / datafusion 被迫重编（实测 rlib mtime 未变、已复用）/ "环境病灶" / "沙箱限制"。均系**未打日志、凭现象臆断**所致。
