@@ -2872,6 +2872,105 @@ pub(crate) fn rewrite_range_text_ops(sql: &str) -> Option<String> {
     out
 }
 
+/// plan71 零查询解锁⑫：PG 几何前缀/无 token 算符文本改写——sqlparser
+/// 无这些 Token（ParserError 拦 parse 前，geometry.slt:7-:34 族实锚）。
+/// 前缀算符 → UDF 调用（几何 UDF 族见 pks-sql-compat geometry 函数）：
+///   @-@ x   → length of lseg/path      (geometry_length)
+///   @@ x    → center of lseg/box/circle(geometry_center)
+///   ?| x    → is vertical              (geometry_is_vertical)
+///   ?- x    → is horizontal            (geometry_is_horizontal)
+///   ## a b  → closest point a↔b        (geometry_closest_point, 中缀)
+///   <-> a b → distance a↔b             (geometry_distance, 中缀)
+pub(crate) fn rewrite_geometry_text_ops(sql: &str) -> Option<String> {
+    // 前缀单目（注意 @@ 不得误伤 @>）与中缀双目分组；中缀先长后短防
+    // 前缀吞噬（## 在 <-> 前）。
+    const PREFIX_OPS: [(&str, &str); 4] = [
+        ("@-@", "geometry_length"),
+        ("?|", "geometry_is_vertical"),
+        ("?-", "geometry_is_horizontal"),
+        ("@@", "geometry_center"),
+    ];
+    const INFIX_OPS: [(&str, &str); 2] = [
+        ("##", "geometry_closest_point"),
+        ("<->", "geometry_distance"),
+    ];
+    // plan71 ⑫扩展：box 中缀比较算子（box.slt:37 族 41 条 stmt_err——
+    // >>/<< 左右扫、&>&< 不延伸、|&> 等 quad 变体、@>/<@ 包含）。语义
+    // 落 geometry_box_compare(左, 右, 'op') 统一 UDF。
+    const BOX_CMP_OPS: [(&str, &str); 8] = [
+        ("|&>", "box_q_above_overlap"),
+        ("<<|", "box_q_left_overlap"),
+        ("&<|", "box_q_below_overlap"),
+        ("|>>", "box_q_below_strict"),
+        ("&>", "box_not_extend_left"),
+        ("&<", "box_not_extend_right"),
+        (">>", "box_strictly_above"),
+        ("<<", "box_strictly_below"),
+    ];
+    let mut hit = false;
+    for (sym, _) in PREFIX_OPS.iter().chain(INFIX_OPS.iter()) {
+        if sql.contains(sym) {
+            hit = true;
+            break;
+        }
+    }
+    if !hit {
+        return None;
+    }
+    let mut work = sql.to_string();
+    let mut out: Option<String> = None;
+    // 前缀单目：sym 后取一个操作数
+    for (sym, fname) in PREFIX_OPS {
+        loop {
+            let Some(pos) = find_outside_quotes(&work, sym) else { break };
+            // 左界须是 `( ` 或 `,` 或行首（前缀算符的语法位）
+            let before_ok = pos == 0
+                || matches!(work.as_bytes()[pos - 1], b'(' | b',' | b' ');
+            if !before_ok {
+                // 跳过本次（避免误伤串内）——从 pos+1 找下一处
+                let rest = &work[pos + sym.len()..];
+                if let Some(next) = find_outside_quotes(rest, sym) {
+                    let _ = next;
+                }
+                break;
+            }
+            let Some(rend) = scan_operand_right(&work, pos + sym.len()) else { break };
+            let arg = work[pos + sym.len()..rend].trim().to_string();
+            let replaced = format!("{fname}({arg})");
+            work = format!("{}{}{}", &work[..pos], replaced, &work[rend..]);
+            out = Some(work.clone());
+        }
+    }
+    // 中缀双目：复用 range 同款操作数扫描
+    for (sym, fname) in INFIX_OPS {
+        loop {
+            let Some(pos) = find_outside_quotes(&work, sym) else { break };
+            let Some(lstart) = scan_operand_left(&work, pos) else { break };
+            let Some(rend) = scan_operand_right(&work, pos + sym.len()) else { break };
+            let left = work[lstart..pos].trim().to_string();
+            let right = work[pos + sym.len()..rend].trim().to_string();
+            let replaced = format!("{fname}({left}, {right})");
+            work = format!("{}{}{}", &work[..lstart], replaced, &work[rend..]);
+            out = Some(work.clone());
+        }
+    }
+    // box 比较算子族（多字符优先序：|&>/<<| 先于 &>/&< 先于 >>/<<——
+    // 否则 `&>` 会把 `|&>` 的尾部吃掉）
+    for (sym, fname) in BOX_CMP_OPS {
+        loop {
+            let Some(pos) = find_outside_quotes(&work, sym) else { break };
+            let Some(lstart) = scan_operand_left(&work, pos) else { break };
+            let Some(rend) = scan_operand_right(&work, pos + sym.len()) else { break };
+            let left = work[lstart..pos].trim().to_string();
+            let right = work[pos + sym.len()..rend].trim().to_string();
+            let replaced = format!("geometry_box_compare({left}, {right}, '{fname}')");
+            work = format!("{}{}{}", &work[..lstart], replaced, &work[rend..]);
+            out = Some(work.clone());
+        }
+    }
+    out
+}
+
 /// 引号（'/"/`）与行注释（--）外的首个 sym 位置。
 fn find_outside_quotes(s: &str, sym: &str) -> Option<usize> {
     let b = s.as_bytes();

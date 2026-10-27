@@ -92,6 +92,16 @@ impl PksSessionContext {
         ctx.register_udf(create_tsrange_udf().expect("tsrange_udf"));
         ctx.register_udf(create_tstzrange_udf().expect("tstzrange_udf"));
         ctx.register_udf(create_textrange_udf().expect("textrange_udf"));
+        // plan71 ⑫：几何算符 UDF（文本改写目标，geometry.slt）
+        ctx.register_udf(create_geometry_length_udf().expect("geometry_length_udf"));
+        ctx.register_udf(create_geometry_center_udf().expect("geometry_center_udf"));
+        ctx.register_udf(create_geometry_is_vertical_udf().expect("geometry_is_vertical_udf"));
+        ctx.register_udf(create_geometry_is_horizontal_udf().expect("geometry_is_horizontal_udf"));
+        ctx.register_udf(create_geometry_distance_udf().expect("geometry_distance_udf"));
+        ctx.register_udf(create_geometry_closest_point_udf().expect("geometry_closest_point_udf"));
+        ctx.register_udf(create_geometry_box_compare_udf().expect("geometry_box_compare_udf"));
+        ctx.register_udf(create_geometry_height_udf().expect("geometry_height_udf"));
+        ctx.register_udf(create_geometry_width_udf().expect("geometry_width_udf"));
         ctx.register_udf(create_int4multirange_udf().expect("int4multirange_udf"));
         ctx.register_udf(create_int8multirange_udf().expect("int8multirange_udf"));
         ctx.register_udf(create_nummultirange_udf().expect("nummultirange_udf"));

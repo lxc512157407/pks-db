@@ -977,3 +977,43 @@ mod coverage_tests {
         }
     }
 }
+
+// plan71 零查询解锁⑫：PG 几何算符 UDF（@-@/?|/?-/@@/##/<-> 文本改写目标）。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_geometry_length_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::geometry_length_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_geometry_center_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::geometry_center_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_geometry_is_vertical_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::geometry_is_vertical_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_geometry_is_horizontal_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::geometry_is_horizontal_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_geometry_distance_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::geometry_distance_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_geometry_closest_point_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::geometry_closest_point_udf())
+}
+
+// plan71 零查询解锁⑫扩展：box 比较算子/尺寸 UDF。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_geometry_box_compare_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::geometry_box_compare_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_geometry_height_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::geometry_height_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_geometry_width_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::geometry_width_udf())
+}

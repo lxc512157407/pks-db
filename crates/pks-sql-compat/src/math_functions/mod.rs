@@ -60,4 +60,7 @@ pub use pg_time_fns::*;
 mod boolean_functions;
 pub use boolean_functions::*;
 mod range_constructors;
+mod geometry;
+#[cfg(feature = "datafusion-integration")]
+pub use geometry::*;
 pub use range_constructors::*;

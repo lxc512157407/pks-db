@@ -1124,7 +1124,8 @@ impl PksSqlRouter {
         // 在 parse 前；window.slt:781 族 9 条。`EXCLUDE CURRENT ROW/GROUP/
         // TIES` 是真排除语义，DF 无法表达，不剥留 err 诚实拒）。
         let text_rewrite_buf: Option<String> = {
-            let r = super::df_jsonop::rewrite_range_text_ops(sql);
+            let r = super::df_jsonop::rewrite_range_text_ops(sql)
+                .or_else(|| super::df_jsonop::rewrite_geometry_text_ops(sql));
             match r {
                 Some(s) => Some(s),
                 None if sql.to_ascii_uppercase().contains("EXCLUDE NO OTHERS") => {
@@ -5234,18 +5235,25 @@ impl PksSqlRouter {
                     // （镜像列由 A① `PKS_VECTOR_META_MIRROR` 写入），免逐节点
                     // storage.get（隔离实测占图遍历延迟 78%，§18.1）。镜像前旧行
                     // / 不可分解谓词由 row_fallback 或下方原路径兜底，语义不变。
+                    // 过采样：filtered-HNSW 在低选择性下遍历只往通过谓词的邻居降层，
+                    // 绝大多数邻居被过滤，若只索要 k 个候选会过早终止于少数碰巧命中者 →
+                    // 召回崩塌（实测 0.30）。对齐盲采路径 `ann_k = max(k*20, 200)` 的过采样，
+                    // 让图遍历收集更多通过节点，再由 `knn_filter_candidates` 按精确距离重排取 top-k。
+                    // eff_k 只作用于本函数入参（不改 `knn_graph_filtered_search` 的「返回≤k」契约，
+                    // 其直接调用方如测试仍可传 K 拿到重排前候选集）。
+                    let eff_k = (k * 20).max(200);
                     let graph_ids = if let Some(eq_pairs) =
                         super::knn_predicate::selection_eq_pairs(selection)
                     {
                         db.executor
                             .knn_graph_filtered_search_meta(
-                                table, vector_col, &query, k, &eq_pairs, live_row,
+                                table, vector_col, &query, eff_k, &eq_pairs, live_row,
                             )
                             .ok()
                             .flatten()
                     } else {
                         db.executor
-                            .knn_graph_filtered_search(table, vector_col, &query, k, live_row)
+                            .knn_graph_filtered_search(table, vector_col, &query, eff_k, live_row)
                             .ok()
                             .flatten()
                     };
