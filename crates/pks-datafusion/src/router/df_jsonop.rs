@@ -1727,6 +1727,24 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
             } = &replaced
                 && is_range_family_type(data_type)
             {
+                // plan71 零查询解锁⑨：multirange 目标且内层**字面量** →
+                // 规范形改写（empty 剔除/无穷界开括号/text 词素引号——
+                // multirangetypes.slt:56-141 铁锚），否则恒等剥壳。
+                let is_mr = matches!(data_type, sqlparser::ast::DataType::Custom(ObjectName(parts), _)
+                    if matches!(parts.as_slice(), [ObjectNamePart::Identifier(id)] if id.value.to_ascii_lowercase().ends_with("multirange")));
+                if is_mr
+                    && let Expr::Value(vws) = &**inner
+                    && let sqlparser::ast::Value::SingleQuotedString(s) = &vws.value
+                {
+                    let norm = normalize_multirange_literal(s);
+                    let mut ni = (**inner).clone();
+                    if let Expr::Value(v2) = &mut ni {
+                        v2.value = sqlparser::ast::Value::SingleQuotedString(norm).into();
+                    }
+                    *expr = ni;
+                    self.changed = true;
+                    return ControlFlow::Continue(());
+                }
                 *expr = (**inner).clone();
                 self.changed = true;
                 return ControlFlow::Continue(());
@@ -2012,6 +2030,26 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                     } else {
                         normalize_tsvector_literal(s)
                     };
+                    *inner = Expr::Value(
+                        sqlparser::ast::Value::SingleQuotedString(norm).into(),
+                    );
+                    self.changed = true;
+                }
+                *expr = *inner;
+                self.changed = true;
+            } else if is_mr_family_cast(&replaced) {
+                // plan71 零查询解锁⑨：multirange 家族 cast 改写为**字面量
+                // 规范形**（PG 语义，multirangetypes.slt:56-141 全谱实锚）：
+                // empty 剔除、无穷界开括号（{[,z]}→{(,z)}）、text 词素引号
+                // 规则（纯字母数字不引；空格/括号/反斜杠等需引）。仅字面量
+                // 内层（列引用/函数产物剥壳直通）。
+                let Expr::Cast { expr: mut inner, .. } = replaced else {
+                    unreachable!("is_mr_family_cast 已判定")
+                };
+                if let Expr::Value(vws) = &*inner
+                    && let sqlparser::ast::Value::SingleQuotedString(s) = &vws.value
+                {
+                    let norm = normalize_multirange_literal(s);
                     *inner = Expr::Value(
                         sqlparser::ast::Value::SingleQuotedString(norm).into(),
                     );
@@ -3078,4 +3116,99 @@ fn normalize_tsquery_literal(s: &str) -> String {
         }
     }
     out.trim().to_string()
+}
+
+/// plan71 零查询解锁⑨：multirange 家族 cast 判定（*multirange 目标）。
+fn is_mr_family_cast(expr: &Expr) -> bool {
+    matches!(expr, Expr::Cast { data_type, .. } if match data_type {
+        sqlparser::ast::DataType::Custom(ObjectName(parts), _) => {
+            matches!(parts.as_slice(), [ObjectNamePart::Identifier(id)] if {
+                id.value.to_ascii_lowercase().ends_with("multirange")
+            })
+        }
+        _ => false,
+    })
+}
+
+/// multirange 字面量规范形（PG 语义，multirangetypes.slt:56-141 铁锚）：
+/// `{ empty, empty }`→`{}`（空集剔除）；`{[,z]}`→`{(,z)}`（无穷界开括号）；
+/// `{[a,]}`→`{[a,)}`；text 词素按需引号（纯字母数字裸；含空格/括号/
+/// 反斜杠/引号 → `"` 包裹，内部 `"` 与 `\` 翻倍转义）；相邻段排序合并
+/// 是语义级操作留批。
+fn normalize_multirange_literal(s: &str) -> String {
+    let t = s.trim();
+    if !(t.starts_with('{') && t.ends_with('}')) {
+        return s.to_string();
+    }
+    let inner = &t[1..t.len() - 1];
+    if inner.trim().is_empty() {
+        return "{}".to_string();
+    }
+    // 顶层逗号分割（括号/引号深度感知）
+    let mut segs: Vec<&str> = Vec::new();
+    {
+        let b = inner.as_bytes();
+        let mut depth = 0i32;
+        let mut quote = false;
+        let mut start = 0usize;
+        for (i, &c) in b.iter().enumerate() {
+            match c {
+                b'"' if depth > 0 => quote = !quote,
+                b'(' | b'[' if !quote => depth += 1,
+                b')' | b']' if !quote => depth -= 1,
+                b',' if depth == 0 && !quote => {
+                    segs.push(inner[start..i].trim());
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        segs.push(inner[start..].trim());
+    }
+    let quote_lexeme = |v: &str| -> String {
+        let needs = !v.chars().all(|c| c.is_ascii_alphanumeric());
+        if !needs || v.is_empty() {
+            v.to_string()
+        } else {
+            let esc = v.replace('\\', "\\\\").replace('"', "\"\"");
+            format!("\"{esc}\"")
+        }
+    };
+    let mut parts: Vec<String> = Vec::new();
+    for seg in segs {
+        let seg = seg.trim();
+        if seg.is_empty() || seg.eq_ignore_ascii_case("empty") {
+            continue;
+        }
+        let sb = seg.as_bytes();
+        if sb.len() < 3 {
+            continue;
+        }
+        let lo_inc = matches!(sb[0], b'[');
+        let up_inc = matches!(sb[sb.len() - 1], b']');
+        // 顶层逗号分割界值（引号深度感知）
+        let mut split = None;
+        {
+            let mut q = false;
+            for i in 1..sb.len() - 1 {
+                match sb[i] {
+                    b'"' => q = !q,
+                    b',' if !q => {
+                        split = Some(i);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let Some(sp) = split else { continue };
+        let lo = seg[1..sp].trim();
+        let hi = seg[sp + 1..sb.len() - 1].trim();
+        let lo_b = if lo.is_empty() { '(' } else if lo_inc { '[' } else { '(' };
+        let hi_b = if hi.is_empty() { ')' } else if up_inc { ']' } else { ')' };
+        let lo_q = quote_lexeme(lo);
+        let hi_q = quote_lexeme(hi);
+        parts.push(format!("{lo_b}{lo_q},{hi_q}{hi_b}"));
+    }
+    format!("{{{}}}", parts.join(","))
 }
