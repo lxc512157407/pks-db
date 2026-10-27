@@ -52,11 +52,14 @@ STORE/OBJECT 族（check_multi_script 单连接形态；键前置 DEL 防跨轮�
 
 ## 四、移交（真差异登记，待接）
 
-1. ~~**mywire DML 臂无 DF 回退**~~ **已收口（2026-10-26 同日第二刀）**：
-   `exec_dml` 翻译 Err 含 "DataFusion path required"/"交 DataFusion 处理"
-   标记串时回退 `exec_dml_via_df`（`ctx.sql_dataframe` 全量 rewrite 链 →
-   provider `insert_into`/dml_impls 落存储；affected 行数 DF 不回传恒 0，
-   协议合法）。`INSERT (75)` 括号值/双引号串/UPDATE/DELETE WHERE 列隐转
+1. ~~**mywire DML 臂无 DF 回退**~~ **已收口（2026-10-26 同日第二刀；affected
+   行数 2026-10-27 第三刀补齐）**：`exec_dml` 翻译 Err 含 "DataFusion path
+   required"/"交 DataFusion 处理" 标记串时回退 `exec_dml_via_df`
+   （`ctx.sql_dataframe` 全量 rewrite 链 → provider `insert_into`/dml_impls
+   落存储；affected 从 count plan 读出——provider 三 impl 按 DF 契约返回
+   单行 UInt64 "count"（pks_provider/mod.rs count_plan），e2e 实测 INSERT
+   括号值/UPDATE/DELETE 隐转均回真值 1 row affected，与 MySQL 一致）。
+   `INSERT (75)` 括号值/双引号串/UPDATE/DELETE WHERE 列隐转
    四形态 e2e 全通（UPDATE name=75 → score=100 落库；DELETE name=42 →
    命中删除）。**连带修四处深层缺口**（缺一则链路断，逐层定位实录）：
    - `string_cols_for_sql` 表提取扩 `UPDATE tbl` 形态（DML 无 FROM →

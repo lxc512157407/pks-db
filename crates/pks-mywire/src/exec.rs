@@ -473,10 +473,25 @@ async fn exec_dml_via_df(exec: &mut ConnExec, stmt: &Statement) -> Result<ExecOu
     )
     .await
     .map_err(|e| MyErr::internal(format!("plan/execute failed: {e}")))?;
-    df.collect()
+    let batches = df
+        .collect()
         .await
         .map_err(|e| MyErr::internal(format!("execution failed: {e}")))?;
-    Ok(ExecOutcome::Ok { affected: 0, insert_id: 0 })
+    // affected 行数：provider DML 三 impl（insert/update/delete）按 DataFusion
+    // 契约返回单行 UInt64 "count" plan（pks_provider/mod.rs count_plan）——
+    // 从首 batch 的 count 列读出；形态不符（列缺/空 batch）按 0 回退，不拦
+    // 执行成功语义（count 是附带信息，落库已发生）。
+    let affected = batches
+        .first()
+        .and_then(|b| {
+            let idx = b.schema().index_of("count").ok()?;
+            let col = b.column(idx);
+            col.as_any()
+                .downcast_ref::<datafusion::arrow::array::UInt64Array>()
+                .and_then(|a| if a.is_empty() { None } else { Some(a.value(0)) })
+        })
+        .unwrap_or(0);
+    Ok(ExecOutcome::Ok { affected, insert_id: 0 })
 }
 
 /// DDL/MERGE：SqlCompatPlugin（pgwire `execute_write` DDL 臂同款）。

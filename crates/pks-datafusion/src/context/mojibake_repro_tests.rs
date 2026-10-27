@@ -59,3 +59,31 @@ async fn pks_context_octet_length_pair() {
         None => panic!("col1 非 Int32：{:?}", batches[0].column(1).data_type()),
     }
 }
+
+// affected 计数探针：DF 回退面 INSERT 的 collect 产物 schema 是否含 count 列。
+#[tokio::test]
+async fn df_fallback_insert_count_plan_shape() {
+    let db = Arc::new(PksDb::open_memory().expect("open"));
+    let c = PksSessionContext::new(&db);
+    c.sql_dataframe("CREATE TABLE t(id INT, name VARCHAR(20), score INT)")
+        .await
+        .expect("create")
+        .collect()
+        .await
+        .expect("create collect");
+    let df = c
+        .sql_dataframe("INSERT INTO t VALUES (1, (75), 80)")
+        .await
+        .expect("insert plan");
+    let batches = df.collect().await.expect("insert collect");
+    let schema = batches[0].schema();
+    eprintln!(
+        "insert fallback batch: cols={:?} rows={}",
+        schema
+            .fields()
+            .iter()
+            .map(|f| f.name().clone())
+            .collect::<Vec<_>>(),
+        batches[0].num_rows()
+    );
+}
