@@ -3015,6 +3015,63 @@ async fn run_file(
                     if up.starts_with("SET ") || up.starts_with("RESET ") {
                         continue;
                     }
+                    // plan71 零查询解锁⑭：COPY FROM '<实路径>' 文件装载——
+                    // 主链的 expand_copy_stdin 只作用于被测文件 script，
+                    // fixture 抽出的裸 SQL 绕过该链；此处内联展开（读文件
+                    // → 逐行 INSERT VALUES，tab 分列/\N→NULL/引号转义）。
+                    // tenk1/onek 数据从收编第一天就没装上的真根
+                    //（window/聚合全链 200+ 断言依赖）。
+                    if up.starts_with("COPY ") && t.contains(" FROM '") {
+                        let u2 = t.to_ascii_uppercase();
+                        if let Some(pos) = u2.rfind(" FROM '") {
+                            let target = t[..pos]
+                                .strip_prefix("COPY ")
+                                .unwrap_or(&t[..pos])
+                                .trim()
+                                .to_string();
+                            let rest = &t[pos + " FROM '".len()..];
+                            if let Some(q_end) = rest.find('\'') {
+                                let path = &rest[..q_end];
+                                if let Ok(content) = std::fs::read_to_string(path) {
+                                    let rows: Vec<String> = content
+                                        .lines()
+                                        .filter(|l| !l.trim().is_empty())
+                                        .map(|l| {
+                                            let cols: Vec<String> = l
+                                                .split('\t')
+                                                .map(|c| {
+                                                    if c == "\\N" {
+                                                        "NULL".to_string()
+                                                    } else {
+                                                        format!(
+                                                            "'{}'",
+                                                            c.replace('\'', "''")
+                                                        )
+                                                    }
+                                                })
+                                                .collect();
+                                            format!("({})", cols.join(", "))
+                                        })
+                                        .collect();
+                                    if !rows.is_empty() {
+                                        // 分批发送（plan71 ⑭）：千行单条 INSERT 超
+                                        // DF 表达式深度保护（16002 tokens > 10000，
+                                        // onek/tenk 千行实锚）——每 200 行一批。
+                                        for chunk in rows.chunks(200) {
+                                            let ins = format!(
+                                                "INSERT INTO {} VALUES\n{};",
+                                                target,
+                                                chunk.join(",\n")
+                                            );
+                                            let _ = d.run(&ins).await;
+                                        }
+                                        continue;
+                                    }
+                                }
+                            }
+                        }
+                        continue; // COPY 展开失败 → 静默跳过（不落 parser）
+                    }
                     // 静默重放：fixture 内不支持的语句（CREATE TABLESPACE/
                     // 域函数等）跳过，不让 fixture 自身报错打断被测文件
                     let _ = d.run(t).await;
@@ -8496,12 +8553,17 @@ mod sqlite_real_fmt_sci_tests {
 ///（供 fixture 重放；跳过期望块/注释/元命令行）。语义保守：只收
 /// `statement ok`/`statement error` 后的语句体与 `query …` 后首段 SQL，
 /// 期望块（`----` 之后）整段丢弃。
+/// plan71 ⑭补：psql 变量链物化——`\set var :abs_srcdir '/data/x'` 不入
+/// 语句流但登记进 vars，后续 `COPY t FROM :'var'` 替换为实路径
+///（data/ 文件缺失的置空 → COPY 语句丢弃）。
 fn extract_slt_statements(raw: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut expect_block = false;
     let mut in_stmt = false;
-    let mut buf: Vec<&str> = Vec::new();
-    let mut flush = |buf: &mut Vec<&str>, out: &mut Vec<String>| {
+    let mut buf: Vec<String> = Vec::new();
+    let mut vars: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    let mut flush = |buf: &mut Vec<String>, out: &mut Vec<String>| {
         let s = buf.join("\n").trim().to_string();
         if !s.is_empty() {
             out.push(s);
@@ -8510,7 +8572,36 @@ fn extract_slt_statements(raw: &str) -> Vec<String> {
     };
     for line in raw.lines() {
         let t = line.trim();
-        if t.starts_with("#") || t.is_empty() {
+        if t.is_empty() {
+            continue;
+        }
+        // \set var :abs_srcdir '/data/x.data'（变量登记，行不入流）
+        if let Some(rest) = t
+            .strip_prefix("# psql-cmd: ")
+            .unwrap_or(t)
+            .strip_prefix("\\set ")
+        {
+            let mut it = rest.split_whitespace();
+            if let (Some(var), Some(val)) = (it.next(), it.next()) {
+                if val == ":abs_srcdir" {
+                    if let Some(path_lit) = it.next() {
+                        let fname = path_lit.trim_matches('\'').rsplit('/').next().unwrap_or("");
+                        let full =
+                            std::path::Path::new(env_data_dir()).join("data").join(fname);
+                        if full.is_file() {
+                            vars.insert(
+                                var.to_string(),
+                                full.to_string_lossy().replace('\\', "/"),
+                            );
+                        } else {
+                            vars.insert(var.to_string(), String::new());
+                        }
+                    }
+                }
+            }
+            continue;
+        }
+        if t.starts_with("#") {
             continue;
         }
         if t == "----" {
@@ -8549,9 +8640,41 @@ fn extract_slt_statements(raw: &str) -> Vec<String> {
             if t.starts_with('\\') {
                 continue;
             }
-            buf.push(line);
+            // plan71 ⑭：COPY … FROM :'var' **就近物化**（\set 同名变量
+            // filename 复用 8 次，事后统一替换会全部取最后一次的
+            // streets.data——tk9 探针实锚）。此处按行序当场替换。
+            if t.contains(":'") && t.to_ascii_uppercase().starts_with("COPY ") {
+                let mut replaced = t.to_string();
+                let mut missing = false;
+                for (var, path) in &vars {
+                    let needle = format!(":'{var}'");
+                    if replaced.contains(&needle) {
+                        if path.is_empty() {
+                            missing = true;
+                        } else {
+                            replaced = replaced.replace(&needle, &format!("'{path}'"));
+                        }
+                    }
+                }
+                if !missing {
+                    buf.push(replaced);
+                }
+                continue;
+            }
+            buf.push(line.to_string());
         }
     }
     flush(&mut buf, &mut out);
     out
+}
+
+/// fixture 数据文件目录（与 replace_data_dir 同口径：corpus_root/data）。
+fn env_data_dir() -> &'static str {
+    // SLT_CORPUS_DIR 在测试进程内恒定；extract 期间用 OnceLock 缓存
+    use std::sync::OnceLock;
+    static DIR: OnceLock<String> = OnceLock::new();
+    DIR.get_or_init(|| {
+        std::env::var("SLT_CORPUS_DIR").unwrap_or_else(|_| "corpus/pg-regress-slt".to_string())
+    })
+    .as_str()
 }
