@@ -78,8 +78,21 @@ STORE/OBJECT 族（check_multi_script 单连接形态；键前置 DEL 防跨轮�
    残余已知差异：`WHERE name=75` 在 MySQL 严格模式（STRICT_TRANS_TABLES）
    报 Truncated incorrect DOUBLE 不落库，pks 按非严格语义落库——sql_mode
    会话面支持另批（harness 场景保留覆盖，FAIL 即分类账素材）。
-2. **XAUTOCLAIM 对拍环境**：WSL Redis 升 7.x 或容器起对照端后，2 条
-   FAIL 才有对照意义（现 pks 端比真端新）。
+2. ~~**XAUTOCLAIM 对拍环境**~~ **已收口（2026-10-27，Redis 8 对照批）**：
+   发现 WSL `/usr/local/bin/redis-server` 是**自编译 v8.10.2**（apt 6.0.16
+   只是 service 面板）——停 apt、8.10.2 守 6380 后真对照就位。收获：
+   - **XAUTOCLAIM 空拦游标修复**：扫尽（COUNT 未满即停）回 0-0——
+     对拍实锚 r8 回 0-0/pks 曾回最后扫描 id；
+   - 10 个原"环境不可对照"FAIL 获真对照转绿；harness 补两件：起跑前
+     双端 FLUSHALL（XGROUP/KEYS/DBSIZE/SELECT 族场景非幂等——残留态
+     伪 FAIL）+ XPENDING 区间明细 idle 毫秒列归一（paste 拼 4 列抹第 3
+     列——跨进程时差，与 TTL 容忍同族）；
+   - 终态 **184/1/7 两遍幂等**，唯一 FAIL = OBJECT ENCODING 的 list
+     编码名（r8 `listpack` 真实存储 vs pks `quicklist` 近似映射——§一
+     诚实边界"形态映射非存储真相"的已知面，非 bug）；
+   - 坑记档补：**对照端要用 `/usr/local/bin/redis-server`（8.10.2）而非
+     `service redis-server`（apt 6.0.16）**——同机双版本，service 面板
+     指旧版。
 
 ## 五、坑记档
 

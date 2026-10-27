@@ -691,8 +691,16 @@ pub(crate) fn cmd_xautoclaim(h: &RespHandler, rest: &[Vec<u8>]) -> Reply {
         claimed_ids.push(id);
     }
     if claimed_ids.is_empty() {
-        // 空回形：cursor = start（Redis 对无可领条目回原游标 0-0 或 start）
-        let cur = last_scanned.unwrap_or(start);
+        // 空回形：cursor 语义与 Redis 8 实测对齐——**扫尽回 0-0**（本轮扫描
+        // 已越过 PEL 末条：COUNT 未满即停 = 从 start 起已无更多待扫条目），
+        // 未扫尽（门槛拦下但后面还有）回最后扫描 id（下轮从此续扫）。
+        // 对拍锚：min-idle 拦场景 3 条 PEL 时 r8 回 0-0（此前 pks 回 2-2）。
+        let scanned_past_end = claimed_ids.len() < count;
+        let cur = if scanned_past_end {
+            (0u64, 0u64)
+        } else {
+            last_scanned.unwrap_or(start)
+        };
         return Reply::Array(vec![
             Reply::Bulk(Some(format!("{}-{}", cur.0, cur.1).into_bytes())),
             Reply::Array(vec![]),

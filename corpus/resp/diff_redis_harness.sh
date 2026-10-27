@@ -37,6 +37,12 @@ for _t in "$REDIS_HOST:$REDIS_PORT" "$PKS_HOST:$PKS_PORT"; do
   fi
 done
 
+# 起跑前双端净态（Redis 8 对照批新增）：XGROUP/KEYS/DBSIZE/SELECT 族场景
+# 非幂等（组 BUSYGROUP / 键累积 / db 残留），历史跑批残留态会造伪 FAIL
+# ——幂等验收门（连跑两遍同结果）要求起跑前 FLUSHALL 双端。
+timeout 3 "$RC_BIN" --raw </dev/null -h "$REDIS_HOST" -p "$REDIS_PORT" FLUSHALL >/dev/null 2>&1
+timeout 3 "$RC_BIN" --raw </dev/null -h "$PKS_HOST" -p "$PKS_PORT" FLUSHALL >/dev/null 2>&1
+
 needs_sort() {
   case "$1" in
     KEYS|SMEMBERS|SUNION|SDIFF|SINTER|HKEYS|HVALS|HGETALL) return 0 ;;
@@ -78,7 +84,10 @@ check() {
     fi
   fi
   # XPENDING 明细第 3 列 = 空闲毫秒——跨进程命令往返时差（≥1ms 恒不同），
-  # 与 TTL 抖动同类，小差值容忍（BATCH-139 对拍实测 1ms 级）
+  # 与 TTL 抖动同类，小差值容忍（BATCH-139 对拍实测 1ms 级）。
+  # 区间明细形（key id consumer idle deliveries）：多行非纯数字，上方
+  # 单值正则不匹配——比对前把两端的第 3 列（idle 毫秒）归零再比（Redis 8
+  # 对照升级批实锚：idle 列 r8=1/pks=0 纯时差，其余列全同）。
   if [[ "$desc" == XPENDING* ]]; then
     if [[ -n "$a" && -n "$b" && "$a" =~ ^[0-9]+$ && "$b" =~ ^[0-9]+$ ]]; then
       local d=$(( a > b ? a - b : b - a ))
@@ -86,6 +95,18 @@ check() {
         skip_c=$((skip_c+1)); return
       fi
     fi
+    # 区间明细形：--raw 模式下每条目是 4 个独立行（id/consumer/idle/
+    # deliveries）——paste 拼四列、抹第 3 列（idle 毫秒）再比
+    norm_xpending_range() {
+      paste -d" " - - - - | awk '{ $3 = 0; print }'
+    }
+    local a2 b2
+    a2=$(printf '%s\n' "$a" | norm_xpending_range)
+    b2=$(printf '%s\n' "$b" | norm_xpending_range)
+    if [[ "$a2" == "$b2" && "$a" != "$b" ]]; then
+      skip_c=$((skip_c+1)); return
+    fi
+    a="$a2"; b="$b2"
   fi
   if [[ "$a" == "$b" ]]; then
     pass=$((pass+1))
