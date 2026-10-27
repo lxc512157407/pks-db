@@ -194,3 +194,14 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
 - 深水定性更新：horology 剩 172err=arrow_cast 内错（time with tz 家
   族）+interval 解析+TZ 名/J 儒略日；multirange 剩 166mm=查询产物
   相邻合并语义。
+
+## 十五、零查询解锁⑫（2026-10-28 续二）
+
+- **geometry 子系统首批**（`f8e8a1c96`）：无 token 几何算符文本改写
+  （@-@/?|/?-/@@ 前缀、##/<-> 中缀、box 比较族 8 算符多字符优先序）+
+  UDF 族 9 个（length/center/vertical/horizontal/distance/closest/
+  box_compare/height/width，纯文本几何解析）+ 智能 fixture 链
+  （geometry 跑批自动并入 box/circle/lseg/polygon 建表段）。
+- 战果：geometry mm 0→36（err 141→105，表通+算子通）；box 51→48；
+  全量 2788 持平零负向。
+- 剩余：geometry 105err=polynomial/路径族深水；36mm=浮点渲染位差。
