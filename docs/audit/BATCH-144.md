@@ -151,3 +151,20 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
 - **geometry 定性**：剩余 = @@ 几何算子族 + point/center 函数族 = GIS
   子系统立项（PostGIS 面量级），非速修刀。
 - **全量 2700→2736（+36）**；plan71 累计 2617→2736（+119）。
+
+## 十二、零查询解锁⑥⑦⑧（2026-10-27 深夜）
+
+- **⑥ range cast needs 补口**（`f44ae74ca`）：剥壳分支已落地但
+  needs_jsonop_rewrite 未探测 range/multirange cast——裸字面量 cast
+  （36 条 Unsupported）从未进 rewrite。补探测后 multirange 51→61、
+  rangetypes 42→50（**needs 门与改写分支成对出现的教训**）。
+- **⑦ EXCLUDE NO OTHERS 剥离 + multirange 装载归一**（`281535e20`）：
+  sqlparser WindowSpec 无 exclude 字段——route 入口文本剥离恒等子句
+  （CURRENT ROW/GROUP/TIES 真排除语义不剥，err 诚实）；multirange
+  `{…}` 装载归一（内层逐 range + empty 剔除）。
+- **⑧ tsquery 规范形修正**（`09ccdad22`）：PG 源 out 铁证（lexeme 恒
+  引号 + 算子两侧空格）；内嵌算子单 token 按字符流拆分。tstypes 26→31。
+- **全量 2736→2759（+23，零负向）**；plan71 累计 2617→2759（+142）。
+- 剩余定性：multirange 186mm=查询产物碎矿（相邻合并语义深水）；window
+  63err→tenk1 数据缺的根=fixture point 列 INSERT（geometry 域）；两者
+  均非速修刀，留批。
