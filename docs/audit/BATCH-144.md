@@ -213,3 +213,15 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
   （T 剥/紧凑时刻补冒号/时区去空格；KW 大小写 starts_with bug 靠
   rustc 独立探针 30 秒定位，方法论入册）。horology 59→73（mm 27→13）。
 - **全量 2788→2799（+11）**；plan71 累计 2617→2799（+182）。
+
+## 十七、零查询解锁⑭（2026-10-28 续四，plan71 最大单刀）
+
+- **fixture COPY 文件装载**（`73a9e7a7c`）：tenk1/onek 等 8 表数据靠
+  `COPY FROM :'filename'`（data/*.data 15 文件在仓），fixture 重放绕过
+  主链——表结构在数据空，收编第一天就没装上。三 bug 探针定位：
+  join 缺 data 段 / 同名 filename 变量 8 次复用需就近物化 / 千行单条
+  INSERT 超 DF 表达式深度保护（16002>10000，分批 200）。
+- 战果：tenk1 10000 行回桌；**window 36→87（+51）**、create_index_spgist
+  +20、select_parallel +18、select/subselect/limit/join/aggregates 全升；
+  **全量 2799→2955（+156，零负向）**。
+- **plan71 累计 2617→2955（+338）**；pg-regress 32.9%→39.0%。
