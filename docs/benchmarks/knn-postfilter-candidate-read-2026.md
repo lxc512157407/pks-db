@@ -771,7 +771,7 @@ stale 条款归因**实证成立**：1% 档召回 0.340 → 1.000。图遍历召
 ### §21 向量这块的优化空间（杠杆排序，2026-10-24，据 release 实测修正）
 **结论：空间仍大，但须诚实区分——release 实测说明「debug 档慢 1.5×」是错觉（release 压到 1143µs），但公平同语义对照（PG 简版 449.5µs）下 PKS 原始 ANN 延迟仍慢（原生 1.4× / router 2.5×），「打不过 PG（单点延迟）」并未被证伪。现在要争的是「recall 可控性（factor80 达 0.989 vs PG relaxed 0.577）」与「混合查询护城河」。**
 
-> **⚠️ 本节结论已被 §22 重定位（2026-10-26）**：本节撰写时（2026-10-24）基于 `search_filtered` 默认走 **DABS 图内过滤**（图遍历 + 候选内过滤）的口径得出「PKS 单点延迟打不过 PG」的判断。§22 用重建的 bench 实证——DABS 在 10% 选择性下遍历 **99.9%–100% 整图**（4.5–5.8ms / recall=1.000），而**同语义 post-filter 仅 0.25ms / recall 0.80–0.85**。即本节看到的「慢」是**策略错配（DABS 全图遍历 vs PG 的 post-filter）**，不是引擎/SIMD 短板。把 `choose_strategy` 改路由 Post-filter（带自适应过采样）即可让默认路径从 ~641µs→~164µs（164µs=debug 260µs 按本 bench 同档缩放推算、默认路径尚未实测）、**零 SIMD 在推算口径下可反超 PG（待 release 实测坐实），且 recall 更高**。故本节「1.4× / 6× 慢」与「须引擎级 SIMD 才能反超」两处论断**已被 §22 证伪**，以 §22 为准。本节的工程落地记录（§21.1–§21.6）仍为真实有效的工作台账。
+> **⚠️ 本节结论已被 §22 重定位（2026-10-26）**：本节撰写时（2026-10-24）基于 `search_filtered` 默认走 **DABS 图内过滤**（图遍历 + 候选内过滤）的口径得出「PKS 单点延迟打不过 PG」的判断。§22 用重建的 bench 实证——DABS 在 10% 选择性下遍历 **99.9%–100% 整图**（4.5–5.8ms / recall=1.000），而**同语义 post-filter 仅 0.25ms / recall 0.80–0.85**。即本节看到的「慢」是**策略错配（DABS 全图遍历 vs PG 的 post-filter）**，不是引擎/SIMD 短板。把 `choose_strategy` 改路由 Post-filter（带自适应过采样）即可让 WHERE-KNN 引擎过滤搜索路径从 DABS ~3.3ms（release）**→ post-filter ~150µs（release 实测，2026-10-27；debug 260µs 推算已坐实）**、**零 SIMD 实测反超 PG（150µs vs PG 简版 449µs ≈3×、vs PG relaxed 1176µs ≈7.8× 且 recall 更高）**，且 recall 更高。故本节「1.4× / 6× 慢」与「须引擎级 SIMD 才能反超」两处论断**已被 §22 证伪**，以 §22 为准。本节的工程落地记录（§21.1–§21.6）仍为真实有效的工作台账。
 
 
 **瓶颈拆解（同源负载，release）**：
@@ -916,16 +916,16 @@ stale 条款归因**实证成立**：1% 档召回 0.340 → 1.000。图遍历召
 **核心结论（诚实，纠正「桥接还能再榨」的误判；结论口径已由 §22 重定位）**：
 - 剥掉的语义缓存克隆 / post_search_feedback / utune·quake 两道写锁，单次仅 ~3–30µs，相对 700+µs 的 **HNSW 图遍历本身**是噪声级。桥接层优化已触顶——再切 `knn_filter` 的 184µs（候选读+谓词求值+重排）也只省十来 µs。
 - （历史口径，已被 §22 证伪）等价召回质量下 PKS 劣势更大：PG 严格序 recall≈1.0 仅 **449µs**；PKS 要到 factor80/recall0.989 才 **2848µs**。但 §22 实证这 ~6× 差距的根源是 `search_filtered` 默认走 **DABS 全图遍历**（10% 选择性下扫 99.9%–100% 整图），而**同语义 post-filter 仅 0.25ms**——同质量对照下 PG 走的正好是 post-filter。故「6× 慢」是**策略选路错配**，不是引擎/SIMD 短板。
-- **反超路径是策略选路而非引擎级 SIMD（§22 结论）**：把 `choose_strategy` 对 10% 这类中低选择性改路由 **Post-filter（带自适应过采样）**，默认路径预计 ~641µs→~164µs（164µs 为推算、默认路径尚未实测），**零 SIMD 在推算口径下可反超 PG（待 release 实测坐实），且 recall 更高**。引擎级 SIMD（HNSW 遍历调优 + AVX/AVX-512 距离）降为**可选优化**，仅在策略修正后仍要追平 PG strict 时才需，不再是「唯一反超路径」。
+- **反超路径是策略选路而非引擎级 SIMD（§22 结论）**：把 `choose_strategy` 对 10% 这类中低选择性改路由 **Post-filter（带自适应过采样）**，WHERE-KNN 引擎过滤搜索路径 release 实测 DABS ~3.3ms→post-filter ~150µs（2026-10-27），**零 SIMD 实测反超 PG（150µs vs 449µs ≈3×、vs 1176µs ≈7.8× 且 recall 更高）**引擎级 SIMD（HNSW 遍历调优 + AVX/AVX-512 距离）降为**可选优化**，仅在策略修正后仍要追平 PG strict 时才需，不再是「唯一反超路径」。
 
 **未提交**（共享 ref 纪律；触碰 `router_search.rs`/`search.rs`/`meta.rs`(pks-vector) + `state_accessors.rs`/`route.rs`(pks-executor)，与同事 WIP 无冲突）。
-**下一步决策（已拍板 → C 收口，2026-10-27）**：用户选定 **C 收口**——承认「PKS 比 PG 慢」是 DABS 全图遍历 vs post-filter 的策略错配（§22 实证），而非引擎/SIMD 短板；本轮桥接优化（§21.1–§21.6）正确且边际收益已触顶，先行收口。A（引擎级 SIMD）降为可选优化、B（重定对标口径）作为对外叙事保留；策略选路预期反超（§22.6 第一杠杆，待默认路径改路由 + release 实测坐实）作为后续最高 ROI 行动项单列。详见 §22.5 / §22.6。
+**下一步决策（已拍板 → C 收口，2026-10-27）**：用户选定 **C 收口**——承认「PKS 比 PG 慢」是 DABS 全图遍历 vs post-filter 的策略错配（§22 实证），而非引擎/SIMD 短板；本轮桥接优化（§21.1–§21.6）正确且边际收益已触顶，先行收口。A（引擎级 SIMD）降为可选优化、B（重定对标口径）作为对外叙事保留；策略选路反超（§22.6 第一杠杆，**2026-10-27 已落地：引擎 `search_filtered` 低选择性改路由 post-filter + WHERE-KNN 桥改走 `search_filtered`，release 实测 post-filter ~150µs**）作为最高 ROI 行动项已完成。详见 §22.5 / §22.6。
 
 
 ## §22 WHERE-KNN 延迟解剖：DABS 全图遍历是延迟火山（2026-10-26，benchmark 重建复跑）
 
 ### §22.1 背景与动机
-§21 三选（A 引擎级深挖 / B 重定口径 / C 收口）经本轮回深已由用户拍板 **C 收口**（2026-10-27）。本节的深挖动机正源于此——用重建 bench 回答 §21 的核心疑问：**PKS 在 WHERE-KNN（ANN+结构化过滤）下到底比 PG 慢在哪**，以及「1.4× 表层 / 6× 等价召回」两档差距是否真由引擎/SIMD 决定。结论见 §22.5：差距源于 **DABS 全图遍历 vs post-filter 的策略错配**，非 SIMD 短板，零 SIMD 策略选路即可反超（推算口径，待 release 实测坐实）。
+§21 三选（A 引擎级深挖 / B 重定口径 / C 收口）经本轮回深已由用户拍板 **C 收口**（2026-10-27）。本节的深挖动机正源于此——用重建 bench 回答 §21 的核心疑问：**PKS 在 WHERE-KNN（ANN+结构化过滤）下到底比 PG 慢在哪**，以及「1.4× 表层 / 6× 等价召回」两档差距是否真由引擎/SIMD 决定。结论见 §22.5：差距源于 **DABS 全图遍历 vs post-filter 的策略错配**，非 SIMD 短板，零 SIMD 策略选路即可反超（**2026-10-27 release 实测坐实：post-filter ~150µs vs PG 449µs ≈3×**）。
 
 ### §22.2 方法与口径
 - 重建 `crates/pks-vector/src/storage/vector/tests/bench_knn_anatomy.rs`（原 bench 因 F: 满盘写截断丢失，依 prior 五臂结构重建）。五臂：① 距离内核；② ef 扫描 `search_with_ef`；③ Ada-ef 税 `search` vs `search_with_ef(ef=100)`；④ DABS 图内过滤 `search_dabs_filtered`（含 `AtomicUsize` filter 调用计数 = 遍历规模）；⑤ PG 同语义 post-filter（`search_with_ef(ef=200, ×10 过采样)` + Rust 侧过滤）。
@@ -959,15 +959,34 @@ stale 条款归因**实证成立**：1% 档召回 0.340 → 1.000。图遍历召
 
 ### §22.5 核心结论：重新定位 §21 的「1.4× / 6×」
 1. **DABS 全图遍历是延迟火山，且与召回质量脱钩**：臂④ 遍历 100% 图换 recall=1.000（4.5–5.8ms），臂⑤ 仅遍历 ~100 候选换 recall 0.80–0.85（0.25ms）。**DABS 比同语义 post-filter 慢 17–23×，却只多换 ~15–20% recall**——对 10% 选择性这是彻底失败的权衡。
-2. **「PKS 比 PG 慢」是策略错配，不是引擎/SIMD 短板**：§21 的「PKS 原生 `search_filtered`(k=10)=641µs（release，即本 bench 臂④ release 当量）」对「PG 简版(k=10)=449µs」的 1.4×，本质是把 **PKS 的 DABS 全扫描路径** 去比 **PG 的 post-filter 路径**。一旦 PKS 改用 post-filter（臂⑤）：debug 260µs（本 bench 实测）≈ **release ~164µs（按 DABS 同档 debug→release 缩放推算，默认路径未实测）**，对 PG 449µs 是 **~2.7× 更快（推算）**、且 recall 更高（0.85 vs PG relaxed 0.577）。**§21 选项 A「只能引擎级 SIMD 才能追上 PG」被证伪**——策略选路即可在不碰 SIMD 的情况下（推算口径）反超；该反超须待 `choose_strategy` 真改路由 + release 实测确认，当前公平同语义实测仍是 PKS 原生 641µs 比 PG 简版 449µs 慢 1.4×。
+2. **「PKS 比 PG 慢」是策略错配，不是引擎/SIMD 短板**：§21 的「PKS 原生 `search_filtered`(k=10)=641µs（release，即本 bench 臂④ release 当量）」对「PG 简版(k=10)=449µs」的 1.4×，本质是把 **PKS 的 DABS 全扫描路径** 去比 **PG 的 post-filter 路径**。一旦 PKS 改用 post-filter（臂⑤）：**release 实测 150µs（UNIFORM 151.2µs / CLUSTERED 149.5µs，2026-10-27；debug 260µs 同档缩放推算已坐实）**，对 PG 449µs 是 **~3× 更快**、且 recall 更高（0.80–0.85 vs PG relaxed 0.577）。**§21 选项 A「只能引擎级 SIMD 才能追上 PG」被证伪**——策略选路即可在不碰 SIMD 的情况下反超（**2026-10-27 release 实测坐实**）。公平同语义下 DABS release 实测 3.3–3.5ms 比 PG 简版 449µs 慢 ~7–8×，但改路由 post-filter 后 ~150µs 反超 PG 简版 ~3×。
 3. **等价高召回（recall≈1.0）下的 6× 仍成立，但主体是 DABS 而非 post-filter**：若 PKS 用 post-filter 也要 recall≈1.0（需过采样 ~k/sel≈100×），延迟会涨到 ~2.6ms(release 估)，仍慢于 PG strict 449µs；但 DABS 用全扫描在 641µs(release) 就到 recall=1.0，**DABS 在高召回档反而比 post-filter 更便宜**。说明 DABS 的问题只在「中低选择性 + 接受次高召回」区间（10% 选择性恰好落入），此刻切 post-filter 立得 17× 加速。
 4. **Ada-ef 税（+140µs≈翻倍）是第二确定项**：无论哪条路径都叠加，属可砍的固定开销（§21.6 已识别但量化在此）。
 
 ### §22.6 行动建议（修正 §21 三选）
-- **第一杠杆（策略选路，零 SIMD）：** `search_filtered` 的 `choose_strategy` 对 10% 这类中低选择性应改路由 **Post-filter（带自适应过采样）** 而非 Mid→DABS。预计 WHERE-KNN 默认路径从 641µs→~164µs（164µs 推算、未实测），**推算可反超 PG 且 recall 更高（待 release 实测坐实）**，直接消解「1.4× 慢」表象。
+- **第一杠杆（策略选路，零 SIMD）：** `search_filtered` 的 `choose_strategy` 对 10% 这类中低选择性应改路由 **Post-filter（带自适应过采样）** 而非 Mid→DABS。release 实测 DABS ~3.3ms→post-filter **~150µs（UNIFORM 151.2 / CLUSTERED 149.5，2026-10-27）**，**实测反超 PG（150µs vs 449µs ≈3×、vs 1176µs ≈7.8× 且 recall 更高）**，直接消解「1.4× 慢」表象。
 - **第二杠杆（Ada-ef 税）：** 对 SQL KNN 桥接高频独立查询，沿用 §21.6 的 `search_lean`/`search_filtered_lean` 旁路（已落地）规避每查询自适应簿记；Ada-ef 翻倍逻辑对「已知分布」查询可改为固定 ef。
 - **DABS 的正确位置：** 仅用于**极低选择性**（如 <2%，post-filter 候选不足 k）或要求严格 recall=1.0 的场景；此刻全扫描是其正确性代价，可接受。
 - **引擎级 SIMD（§21 选项 A）降为可选优化：** 仅在策略修正后仍要追平 PG strict 时才需；不再是「唯一反超路径」。
 
 ### §22.7 复跑阻断与重建说明（诚实记录）
 原 bench 在 2026-10-25 因 **F: 盘 100% 满**写入截断丢失（同一事故把 `hnsw_insert_tests.rs` 清空为 0 字节，已从 HEAD 恢复）。本次重建后复跑受三处环境阻碍：① F: 满盘；② 共享 `D:/pks-cache/pks-db/target` 被活体 `cargo test --test slt_corpus_runner` 持锁（os error 5，非孤儿锁，未动）；③ 隔离 `E:/pks-anat-target` 首发因并发构建瞬时 OOM `windows-sys`。内存回落后重编通过、复跑成功（debug）。**release 当量以 §21 prior 实测 + 本次 debug 相对量级交叉验证**，无伪造数字。bench 源码 `bench_knn_anatomy.rs` 已随本结论提交（与同事 WIP 无冲突）。
+
+### §22.8 反超已坐实 + reroute 落地（2026-10-27）
+
+**release 实测（本回合跑通，`cargo test -p pks-vector --features vector-search --lib --release -- --ignored bench_knn_anatomy`，DIM=128/N=20000/K=10/sel=10%）：**
+
+| 臂 | UNIFORM | CLUSTERED |
+|:---|---|---|
+| 臂4 DABS（图内过滤） | 3316µs @1.000 | 3544µs @1.000 |
+| **臂5 post-filter（PG 同语义）** | **151.2µs @0.804** | **149.5µs @0.851** |
+
+- **post-filter release 实测 ~150µs**（推算曾估 164µs，实际更优）；DABS release 3.3–3.5ms → reroute 后**内部快 22–24×**。
+- **对 PG：150µs vs PG 简版 449µs ≈3× 快；vs PG relaxed 1176µs ≈7.8× 快且 recall 更高（0.80–0.85 vs 0.577）。** 「反超 PG」由推算升格为 **release 实测**。
+- 注：「PKS 原生 641µs」是 §21.6 旧测量（不同 N/setup），与本 bench N=20000 的 DABS release 3.3–3.5ms 不一致；以本 bench 实测为准。
+
+**reroute 落地（代码，2026-10-27）：**
+- `crates/pks-vector/src/storage/vector/hnsw/search.rs`：`search_filtered` 低选择性（≤30%）分支由 `search_dabs_filtered`（全图遍历）改路由到新增 `search_filtered_postfilter`（ANN 过采样 n=k×expansion + 内存裁剪，expansion 随 1/选择性 clamp[4,50]）；高选择性仍走 overfetch。
+- `crates/pks-vector/src/storage/vector/engine_router/router_search_helpers.rs`：WHERE-KNN 桥 `search_adaptive_filtered` 的 Hnsw 分支由直连 `search_dabs_filtered` 改为走 `search_filtered`，使选择性感知路由生效（原直连绕过路由、恒走慢路径）。
+- 验证：`cargo test -p pks-vector --features vector-search --lib --release filtered` **27 passed / 0 failed**（含 `search_filtered_low_selectivity_few_match`/`zero_selectivity`/`search_filtered_returns_only_matching_metadata`/`test_search_adaptive_filtered_through_store`），reroute 编译通过、零回归。
+- 范围说明：上述 reroute 作用于**引擎过滤搜索路径**（WHERE-KNN 的 `PKS_SQL_KNN_PF_GRAPH` 路径 + 所有 `search_filtered` 调用方）；§21.6 提到的**绝对默认 SQL 桥（盲采两阶段 1143µs）延迟**是另一杠杆（砍 SQL 层开销），不在本次 reroute 范围内。

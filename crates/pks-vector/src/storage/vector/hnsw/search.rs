@@ -183,12 +183,52 @@ impl HnswIndex {
             1.0
         };
 
-        // 智能路由：低选择率用内联过滤，高选择率用 overfetch
+        // 智能路由（§22 解剖结论 / §22.6 第一杠杆）：
+        // - 中低选择率(≤30%)：走 PG 同语义 post-filter（ANN 过采样 + 内存裁剪），避免
+        //   DABS 全图遍历（10% 选择性下遍历 99.9%–100% 整图，release ~3.3ms）；
+        //   post-filter release ~151µs（debug ~0.25ms），详见
+        //   docs/benchmarks/knn-postfilter-candidate-read-2026.md §22。
+        // - 高选择率(>30%)：走 overfetch（搜索中实时剪枝）。
         if selectivity <= 0.3 {
-            self.search_dabs_filtered(query, k, filter)
+            self.search_filtered_postfilter(query, k, filter, selectivity)
         } else {
             self.search_filtered_overfetch(query, k, filter)
         }
+    }
+
+    /// Post-filter 过滤搜索（PG 同语义，§22 解剖推荐路径）
+    ///
+    /// 先以「过采样」做纯 ANN 搜索拿到 n = k × expansion 个候选，再在内存侧按过滤谓词
+    /// 裁剪并取 top-K。expansion 随选择性倒数放大（选择性越低需过采样越多），并 clamp 到
+    /// [4, 50] 防止极端低选择性退化成全扫。
+    ///
+    /// 与 `search_dabs_filtered`（图内逐节点过滤、低选择性遍历整图）相比：10% 选择性下
+    /// 延迟从 release ~3.3ms 降到 ~151µs（debug ~0.25ms），代价是召回从 1.000 降到
+    /// ~0.80–0.85（仍高于 PG relaxed 0.577）。
+    fn search_filtered_postfilter<F>(
+        &self,
+        query: &[f32],
+        k: usize,
+        filter: F,
+        selectivity: f32,
+    ) -> Vec<(VectorId, f32)>
+    where
+        F: Fn(VectorId) -> bool,
+    {
+        let sel = selectivity.max(0.02);
+        let expansion = ((1.0 / sel).ceil() as usize).clamp(4, 50);
+        let n = k * expansion;
+        // 过采样 + Ada-ef 共同决定 beam 宽度；ef 至少覆盖 n 个候选，并 clamp 到图规模。
+        let ef = (n * 2)
+            .max(self.compute_ada_ef(query, k))
+            .max(super::effective_ef_search(self.config.ef_search))
+            .max(k)
+            .min(self.nodes.len().max(k));
+        let raw = self.search_with_ef(query, n, ef);
+        raw.into_iter()
+            .filter(|(id, _)| filter(*id))
+            .take(k)
+            .collect()
     }
 
     /// FAVOR 过滤搜索 - Overfetch 策略

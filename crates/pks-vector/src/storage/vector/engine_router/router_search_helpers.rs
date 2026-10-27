@@ -32,7 +32,10 @@ impl VectorEngineRouter {
         F: Fn(VectorId) -> bool,
     {
         match self.active_engine {
-            EngineType::Hnsw => self.hnsw.search_dabs_filtered(query, k, filter),
+            // §22 解剖结论：默认走 search_filtered（选择性感知路由）——中低选择性经
+            // post-filter 路径避免 DABS 全图遍历；原直连 search_dabs_filtered 会绕过
+            // 路由、恒走慢路径（release 下 3.3ms vs post-filter 151µs）。
+            EngineType::Hnsw => self.hnsw.search_filtered(query, k, filter),
             EngineType::IvfPq => {
                 let candidates = self.search_adaptive(query, k * 5);
                 let mut result: Vec<(VectorId, f32)> = candidates
