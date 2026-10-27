@@ -483,6 +483,32 @@ mod tests {
     }
 
     #[test]
+    fn iso_date_part_preserves_negative_year_bc_date() {
+        // plan70 ③ 回归护栏：负年 ISO（`-4713-11-24 00:00:00`）日期段为 11 字符，
+        // 旧 `iso.get(..10)` 会静默吞掉日末位（`24`→`2`）致 BC 日期错日；
+        // `split(' ')` 对正负年均正确保留完整日期段。
+        assert_eq!(
+            super::iso_date_part("-4713-11-24 00:00:00").as_deref(),
+            Some("-4713-11-24")
+        );
+        // 正年无回归
+        assert_eq!(
+            super::iso_date_part("2020-01-01 00:00:00").as_deref(),
+            Some("2020-01-01")
+        );
+        // 裸日期（无空格）原样返回
+        assert_eq!(
+            super::iso_date_part("1969-12-31").as_deref(),
+            Some("1969-12-31")
+        );
+        // 多空格理论防护：取首段
+        assert_eq!(
+            super::iso_date_part("2020-01-01  00:00:00").as_deref(),
+            Some("2020-01-01")
+        );
+    }
+
+    #[test]
     fn comments_untouched() {
         let sql = "-- timestamp with time zone 'today'\n/* TIMESTAMPTZ 'now' */\nSELECT 1";
         assert_eq!(rewrite_temporal_special_literals(sql), sql);
