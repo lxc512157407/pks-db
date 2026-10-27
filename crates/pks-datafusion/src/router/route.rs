@@ -1119,8 +1119,21 @@ impl PksSqlRouter {
         // >>）的文本级预改写——sqlparser 无这些 Token，parse 前在 route
         // 入口替换为函数调用（引号/注释感知扫描，无命中零分配）。stmt 参数
         // 为 None 形态时由调用方按新文本重 parse（改写仅发生在文本层）。
-        let range_op_buf: Option<String> = super::df_jsonop::rewrite_range_text_ops(sql);
-        let sql: &str = match &range_op_buf {
+        // plan71 零查询解锁⑦：window `EXCLUDE NO OTHERS` 子句剥离（恒等
+        // 语义——sqlparser 0.62 WindowSpec 无 exclude 字段，ParserError 拦
+        // 在 parse 前；window.slt:781 族 9 条。`EXCLUDE CURRENT ROW/GROUP/
+        // TIES` 是真排除语义，DF 无法表达，不剥留 err 诚实拒）。
+        let text_rewrite_buf: Option<String> = {
+            let r = super::df_jsonop::rewrite_range_text_ops(sql);
+            match r {
+                Some(s) => Some(s),
+                None if sql.to_ascii_uppercase().contains("EXCLUDE NO OTHERS") => {
+                    Some(strip_exclude_no_others(sql))
+                }
+                None => None,
+            }
+        };
+        let sql: &str = match &text_rewrite_buf {
             Some(s) => s.as_str(),
             None => sql,
         };
@@ -1235,6 +1248,9 @@ impl PksSqlRouter {
                 let mut s2 = s.clone();
                 super::df_jsonop::rewrite_jsonop(&mut s2);
                 let text = super::df_compat::sanitize_rendered_sql(&s2.to_string());
+                if std::env::var("SLT_DEBUG_CELL").is_ok() && text.contains("isempty") {
+                    eprintln!("[jsonop-dbg] rewritten: {text}");
+                }
                 Some((text, s2))
             }
             _ => None,
@@ -8298,4 +8314,49 @@ fn knn_profile_scope(stage: &'static str) -> Option<KnProfileGuard> {
 /// 取回并清空累计；返回各阶段耗时样本列表（调用方算 p50/avg）。
 pub(crate) fn knn_profile_drain() -> std::collections::HashMap<String, Vec<std::time::Duration>> {
     KN_PROFILE_ACC.lock().unwrap().take().unwrap_or_default()
+}
+
+/// plan71 零查询解锁⑦：window `EXCLUDE NO OTHERS` 子句文本剥离（恒等
+/// 语义；引号/注释感知）。`… exclude no others)` → `…)`。
+fn strip_exclude_no_others(sql: &str) -> String {
+    const NEEDLE: &str = "exclude no others";
+    let up = sql.to_ascii_uppercase();
+    let mut out = String::with_capacity(sql.len());
+    let b = sql.as_bytes();
+    let ub = up.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        if up[i..].starts_with(NEEDLE) {
+            let before_ok = i == 0 || (b[i - 1] as char).is_ascii_whitespace();
+            let after = i + NEEDLE.len();
+            let after_ok = after >= b.len() || (b[after] as char).is_ascii_whitespace() || b[after] == b')';
+            if before_ok && after_ok {
+                // 跳过 needle + 紧随空白
+                i = after;
+                while i < b.len() && (b[i] as char).is_ascii_whitespace() {
+                    i += 1;
+                }
+                continue;
+            }
+        }
+        // 引号串整体拷贝（避免串内误命中）
+        if b[i] == b'\'' || b[i] == b'"' {
+            let q = b[i];
+            out.push(b[i] as char);
+            i += 1;
+            while i < b.len() && b[i] != q {
+                out.push(b[i] as char);
+                i += 1;
+            }
+            if i < b.len() {
+                out.push(b[i] as char);
+                i += 1;
+            }
+            continue;
+        }
+        let _ = ub;
+        out.push(b[i] as char);
+        i += 1;
+    }
+    out
 }

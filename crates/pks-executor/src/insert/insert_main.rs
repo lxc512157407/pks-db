@@ -867,8 +867,45 @@ mod f64_string_cast_tests {
 /// plan71 P0-④：range 文本装载归一化（与 pks-sql-compat
 /// normalize_range_text 同源——executor 无该依赖，内联）：
 /// `[, 5)`→`[,5)`、`[3,]`→`[3,)`、去界内空白；解析失败原样返回。
+/// plan71 零查询解锁⑦扩展：multirange 文本 `{…}`——内层逐 range 归一
+///（去空白/无穷界括号规范/empty 剔除），外壳保留 `{…}`（相邻合并是
+/// 语义级操作，装载层只做形态归一）。
 fn normalize_range_value(s: &str) -> String {
     let t = s.trim();
+    // multirange 外壳：{} 包裹的逗号序列（元素含括号组，括号内逗号不算）
+    if t.starts_with('{') && t.ends_with('}') && t.len() >= 2 {
+        let inner = &t[1..t.len() - 1];
+        if inner.trim().is_empty() {
+            return "{}".to_string();
+        }
+        let mut parts: Vec<String> = Vec::new();
+        let mut depth = 0i32;
+        let mut start = 0usize;
+        let bytes = inner.as_bytes();
+        for (i, &c) in bytes.iter().enumerate() {
+            match c {
+                b'(' | b'[' => depth += 1,
+                b')' | b']' => depth -= 1,
+                b',' if depth == 0 => {
+                    let seg = inner[start..i].trim();
+                    let norm_seg = normalize_range_value(seg);
+                    if norm_seg.eq_ignore_ascii_case("empty") || norm_seg.is_empty() {
+                        // empty 元素剔除（PG multirange 不含空区间）
+                    } else {
+                        parts.push(norm_seg);
+                    }
+                    start = i + 1;
+                }
+                _ => {}
+            }
+        }
+        let last = inner[start..].trim();
+        let norm_last = normalize_range_value(last);
+        if !(norm_last.eq_ignore_ascii_case("empty") || norm_last.is_empty()) {
+            parts.push(norm_last);
+        }
+        return format!("{{{}}}", parts.join(","));
+    }
     let b = t.as_bytes();
     if t.eq_ignore_ascii_case("empty") || b.len() < 3 {
         return s.to_string();
