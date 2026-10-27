@@ -9,6 +9,7 @@ mod hnsw_search_tests;
 mod bench_hybrid;
 mod bench_scale;
 mod bench_pg_compare;
+mod bench_knn_anatomy;
 mod distance_basic;
 mod hnsw_ops;
 mod pgvector_distance;

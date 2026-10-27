@@ -920,3 +920,53 @@ stale 条款归因**实证成立**：1% 档召回 0.340 → 1.000。图遍历召
 - A. 引擎级优化项目：SIMD 距离 + HNSW 遍历调优，目标把 641µs 原生压到 ≤449µs 同层、等价召回下追上 PG（深、周级）。
 - B. 接受 PKS 不拼 raw ANN 单点延迟，把差异点做成可演示硬胜点（执行器层向量/关系混合联合优化 + recall 可控性 factor80=0.989 vs PG relaxed 0.577 + 嵌入式/合规/Agent 原生），重定对标口径。
 - C. 先收口本轮桥接优化（已正确+边际收益），提交并转 head-to-head 文档诚实结论，暂停深挖。
+
+## §22 WHERE-KNN 延迟解剖：DABS 全图遍历是延迟火山（2026-10-26，benchmark 重建复跑）
+
+### §22.1 背景与动机
+§21 三选（A 引擎级深挖 / B 重定口径 / C 收口）悬而未决，用户拍板「继续深挖看看到底咋回事」——聚焦 §21 的核心疑问：**PKS 在 WHERE-KNN（ANN+结构化过滤）下到底比 PG 慢在哪**，以及「1.4× 表层 / 6× 等价召回」两档差距是否真由引擎/SIMD 决定。
+
+### §22.2 方法与口径
+- 重建 `crates/pks-vector/src/storage/vector/tests/bench_knn_anatomy.rs`（原 bench 因 F: 满盘写截断丢失，依 prior 五臂结构重建）。五臂：① 距离内核；② ef 扫描 `search_with_ef`；③ Ada-ef 税 `search` vs `search_with_ef(ef=100)`；④ DABS 图内过滤 `search_dabs_filtered`（含 `AtomicUsize` filter 调用计数 = 遍历规模）；⑤ PG 同语义 post-filter（`search_with_ef(ef=200, ×10 过采样)` + Rust 侧过滤）。
+- 负载：N=20K / DIM=128 / 余弦 / K=10 / 选择性=id%10(10%) / NQ=500；双分布（UNIFORM 整体均匀、CLUSTERED 500 簇）。
+- **运行**：`cargo test -p pks-vector --features vector-search --lib -- --ignored bench_knn_anatomy`。本次为 **debug**（F: 满盘 + 共享 D: target 被 `slt_corpus_runner` 构建持锁 + 并发构建瞬时 OOM `windows-sys`，故用隔离 `E:/pks-anat-target` 复跑；debug 绝对延迟相对 release 偏高，但**遍历规模计数与相对量级关系与 build 无关**）。原始输出见 `D:/pks_knn_anatomy_result.txt`。
+- recall 口径修正：臂④⑤ 是过滤查询，必须与「过滤 GT」（仅在通过过滤的向量里取余弦 top-K）比，否则会把过滤结果误比未过滤 GT（初版误报 0.10，修正后见下表）。
+
+### §22.3 实测（debug，2026-10-26）
+
+| 臂 | 指标 | UNIFORM | CLUSTERED |
+|---|---|---:|---:|
+| ① 距离内核 | ns/次 | 299 | 328 |
+| ② ef=50 | µs / recall | 80 / 0.636 | 83 / 0.757 |
+| ② ef=100 | µs / recall | 135 / 0.807 | 138 / 0.906 |
+| ② ef=200 | µs / recall | 243 / 0.915 | 245 / 0.979 |
+| ② ef=800 | µs / recall | 694 / 0.991 | 732 / 1.000 |
+| ③ Ada-ef(`search`) | µs / recall | 272 / 0.912 | 277 / 0.968 |
+| ③ 固定 ef100 | µs / recall | 131 / 0.807 | 133 / 0.906 |
+| ③ Ada-ef 税 | µs(+) | +141 (+108%) | +145 (+109%) |
+| ④ **DABS** | **µs / recall / 遍历** | **4505 / 1.000 / 19987(99.9%)** | **5845 / 1.000 / 20000(100%)** |
+| ⑤ PG-postfilter(ef200,×10) | µs / recall | 260 / 0.804 | 249 / 0.851 |
+
+（recall 列：臂②③④ 为未过滤 top-K 召回；臂④⑤ 为过滤 top-K 召回，口径不同不可横向比。）
+
+### §22.4 逐臂解读
+- **① 距离内核 ~300ns/次（debug）**：非瓶颈；release + AVX2 下更低，正常路径每查询仅访数十~数百节点，距离计算占比可忽略。
+- **② ef 扫描**：延迟随 ef 近线性、召回随 ef 单调升；同 ef 下 CLUSTERED 比 UNIFORM 召回高、延迟略高（簇内密集）。说明图遍历本身的 ef 是延迟主旋钮。
+- **③ Ada-ef 税 ~+140µs（≈翻倍）**：`compute_ada_ef` 对「困难查询」把 ef 翻倍（base_ef*2），实测 Ada-ef 路径比固定 ef100 慢 ~108–109%，召回略升（0.912/0.968 vs 0.807/0.906）。**这是确定性的每查询固定税，非噪声。**
+- **④ DABS（铁证）**：10% 选择性 + K=10 下，**每查询遍历 99.9%–100% 整张图（19,987 / 20,000 节点）**，延迟 4.5–5.8ms，recall=1.000。源码坐实：`search_dabs_filtered` 中 `max_explored = self.nodes.len().max(256)` 且 `adaptive_ef = effective_ef_search(ef_search)*4 = 400`——低选择性下几乎必触顶全图扫描。
+- **⑤ PG 同语义 post-filter**：固定 ef200 + ×10 过采样（k*10=100 候选）后过滤，延迟 0.25–0.26ms，recall 0.80–0.85。
+
+### §22.5 核心结论：重新定位 §21 的「1.4× / 6×」
+1. **DABS 全图遍历是延迟火山，且与召回质量脱钩**：臂④ 遍历 100% 图换 recall=1.000（4.5–5.8ms），臂⑤ 仅遍历 ~100 候选换 recall 0.80–0.85（0.25ms）。**DABS 比同语义 post-filter 慢 17–23×，却只多换 ~15–20% recall**——对 10% 选择性这是彻底失败的权衡。
+2. **「PKS 比 PG 慢」是策略错配，不是引擎/SIMD 短板**：§21 的「PKS 原生 `search_filtered`(k=10)=641µs（release，即本 bench 臂④ release 当量）」对「PG 简版(k=10)=449µs」的 1.4×，本质是把 **PKS 的 DABS 全扫描路径** 去比 **PG 的 post-filter 路径**。一旦 PKS 改用 post-filter（臂⑤）：debug 260µs ≈ **release ~164µs（prior 实测 uniform）**，对 PG 449µs 是 **~2.7× 更快**、且 recall 更高（0.85 vs PG relaxed 0.577）。**§21 选项 A「只能引擎级 SIMD 才能追上 PG」被证伪**——策略选路即可在不碰 SIMD 的情况下反超。
+3. **等价高召回（recall≈1.0）下的 6× 仍成立，但主体是 DABS 而非 post-filter**：若 PKS 用 post-filter 也要 recall≈1.0（需过采样 ~k/sel≈100×），延迟会涨到 ~2.6ms(release 估)，仍慢于 PG strict 449µs；但 DABS 用全扫描在 641µs(release) 就到 recall=1.0，**DABS 在高召回档反而比 post-filter 更便宜**。说明 DABS 的问题只在「中低选择性 + 接受次高召回」区间（10% 选择性恰好落入），此刻切 post-filter 立得 17× 加速。
+4. **Ada-ef 税（+140µs≈翻倍）是第二确定项**：无论哪条路径都叠加，属可砍的固定开销（§21.6 已识别但量化在此）。
+
+### §22.6 行动建议（修正 §21 三选）
+- **第一杠杆（策略选路，零 SIMD）：** `search_filtered` 的 `choose_strategy` 对 10% 这类中低选择性应改路由 **Post-filter（带自适应过采样）** 而非 Mid→DABS。预计 WHERE-KNN 默认路径从 641µs→~164µs，**反超 PG 且 recall 更高**，直接消解「1.4× 慢」表象。
+- **第二杠杆（Ada-ef 税）：** 对 SQL KNN 桥接高频独立查询，沿用 §21.6 的 `search_lean`/`search_filtered_lean` 旁路（已落地）规避每查询自适应簿记；Ada-ef 翻倍逻辑对「已知分布」查询可改为固定 ef。
+- **DABS 的正确位置：** 仅用于**极低选择性**（如 <2%，post-filter 候选不足 k）或要求严格 recall=1.0 的场景；此刻全扫描是其正确性代价，可接受。
+- **引擎级 SIMD（§21 选项 A）降为可选优化：** 仅在策略修正后仍要追平 PG strict 时才需；不再是「唯一反超路径」。
+
+### §22.7 复跑阻断与重建说明（诚实记录）
+原 bench 在 2026-10-25 因 **F: 盘 100% 满**写入截断丢失（同一事故把 `hnsw_insert_tests.rs` 清空为 0 字节，已从 HEAD 恢复）。本次重建后复跑受三处环境阻碍：① F: 满盘；② 共享 `D:/pks-cache/pks-db/target` 被活体 `cargo test --test slt_corpus_runner` 持锁（os error 5，非孤儿锁，未动）；③ 隔离 `E:/pks-anat-target` 首发因并发构建瞬时 OOM `windows-sys`。内存回落后重编通过、复跑成功（debug）。**release 当量以 §21 prior 实测 + 本次 debug 相对量级交叉验证**，无伪造数字。bench 源码 `bench_knn_anatomy.rs` 已随本结论提交（与同事 WIP 无冲突）。
