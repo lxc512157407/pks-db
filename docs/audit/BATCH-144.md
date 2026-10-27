@@ -180,3 +180,17 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
 - 剩余定性不变：mr 相邻合并语义（查询产物合并）、window 真语义
   （EXCLUDE 三种/current row 族）、geometry GIS、horology 历法——
   均为子系统级，速修级刀已尽。
+
+## 十四、零查询解锁⑩⑪（2026-10-28 续）
+
+- **⑩ mr lexeme 归一 + NULL 界无穷**（`2ae69cd1a`）：已引词素去引反
+  转义再规范（幂等）；空白词素不判无穷（'[ , ]'→[" "," "]）；NULL 界
+  参数按 PG 无穷（int4range(1,null)→[1,)，此前整体 NULL 输出）。
+  multirange 65→81（+16）、rangetypes 50→56。
+- **⑪ timestamp 字面量 ISO 规范化**（`b7577322c`）：Arrow 只认 ISO，
+  PG 接受美/德式日期——TypedString 字面量预转 ISO（首段>12 分岔欧式，
+  歧义 US 优先；YYYYMMDD 同收）。horology 57→59。
+- **全量 2763→2788（+25，零负向）**；plan71 累计 2617→2788（+171）。
+- 深水定性更新：horology 剩 172err=arrow_cast 内错（time with tz 家
+  族）+interval 解析+TZ 名/J 儒略日；multirange 剩 166mm=查询产物
+  相邻合并语义。
