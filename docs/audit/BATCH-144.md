@@ -168,3 +168,15 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
 - 剩余定性：multirange 186mm=查询产物碎矿（相邻合并语义深水）；window
   63err→tenk1 数据缺的根=fixture point 列 INSERT（geometry 域）；两者
   均非速修刀，留批。
+
+## 十三、零查询解锁⑨（2026-10-28）
+
+- **multirange 字面量规范形**（`958707d14`）：cast 剥壳分支内 mr 类型
+  分流——empty 段剔除/无穷界开括号/text 词素按需引号（multirangetypes
+  :56-141 全谱铁锚）。落点教训：**mr 也在剥壳白名单先到先剥**，规范化
+  必须并入该分支而非独立分支。
+- 战果：multirange 61→65；**全量 2759→2763（+4）**；plan71 累计
+  2617→2763（+146）。
+- 剩余定性不变：mr 相邻合并语义（查询产物合并）、window 真语义
+  （EXCLUDE 三种/current row 族）、geometry GIS、horology 历法——
+  均为子系统级，速修级刀已尽。
