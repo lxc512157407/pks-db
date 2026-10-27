@@ -2734,8 +2734,76 @@ fn sort_wrongtype_and_missing() {
     assert_eq!(h.dispatch(&cmd(&["SORT", "none"])).encode(), b"*0\r\n");
 }
 
+/// BATCH-146：WRONGTYPE 类型闸门（写侧 io 闸门 + 读侧命令闸门）——
+/// `SET k str` 后结构操作必须报错（差分实测曾静默落结构/返空）。
 #[test]
-fn object_subcommands() {
+fn wrongtype_gates() {
+    let h = handler();
+    h.dispatch(&cmd(&["SET", "k", "str"]));
+    // 写侧（store 闸门）：LPUSH/RPUSH/HSET/SADD/ZADD/XADD 对 string 键
+    // （闸门错误走 raw_err：`-WRONGTYPE …` 无 ERR 前缀——协议错误码词）
+    assert!(h.dispatch(&cmd(&["LPUSH", "k", "x"])).encode().starts_with(b"-WRONGTYPE"));
+    assert!(h.dispatch(&cmd(&["HSET", "k", "f", "v"])).encode().starts_with(b"-WRONGTYPE"));
+    assert!(h.dispatch(&cmd(&["SADD", "k", "m"])).encode().starts_with(b"-WRONGTYPE"));
+    assert!(h.dispatch(&cmd(&["ZADD", "k", "1", "m"])).encode().starts_with(b"-WRONGTYPE"));
+    assert!(h.dispatch(&cmd(&["RPUSH", "k", "x"])).encode().starts_with(b"-WRONGTYPE"));
+    // 读侧（命令闸门）：HGET/LRANGE 对 string 键
+    assert!(h.dispatch(&cmd(&["HGET", "k", "f"])).encode().starts_with(b"-WRONGTYPE"));
+    assert!(h.dispatch(&cmd(&["LRANGE", "k", "0", "-1"])).encode().starts_with(b"-WRONGTYPE"));
+    // 错误文案与 Redis 同款
+    let r = h.dispatch(&cmd(&["LPUSH", "k", "x"])).encode();
+    let s = String::from_utf8_lossy(&r);
+    assert!(s.contains("WRONGTYPE"), "文案应含 WRONGTYPE：{s}");
+    // 不存在的键放行（nil 语义）；正确类型放行
+    let h2 = handler();
+    assert_eq!(
+        h2.dispatch(&cmd(&["HGET", "none", "f"])).encode(),
+        b"$-1\r\n"
+    );
+    h2.dispatch(&cmd(&["HSET", "hk", "f", "v"]));
+    assert!(h2.dispatch(&cmd(&["HGET", "hk", "f"])).encode().starts_with(b"$1"));
+    // 跨 TAG：list 键上 HSET 也拒
+    let h3 = handler();
+    h3.dispatch(&cmd(&["RPUSH", "lk", "a"]));
+    assert!(h3.dispatch(&cmd(&["HSET", "lk", "f", "v"])).encode().starts_with(b"-WRONGTYPE"));
+    // TTL/SGROUP 元数据共存不受拦（回归锚：18/6 单测红教训）
+    h3.dispatch(&cmd(&["EXPIRE", "lk", "100"]));
+    assert_eq!(h3.dispatch(&cmd(&["LLEN", "lk"])).encode(), b":1\r\n");
+}
+
+/// BATCH-146：INCRBYFLOAT 定标渲染——f64 尾差（1.5+0.14 曾得
+/// 1.6400000000000001）与 r8 long double 对齐。
+#[test]
+fn incrbyfloat_scaled_render() {
+    let h = handler();
+    h.dispatch(&cmd(&["SET", "f", "1.5"]));
+    assert!(strc(
+        &h.dispatch(&cmd(&["INCRBYFLOAT", "f", "0.14"])).encode(),
+        "1.64"
+    ));
+    assert!(strc(&h.dispatch(&cmd(&["GET", "f"])).encode(), "1.64"));
+    // 0.1+0.2 定点对齐
+    h.dispatch(&cmd(&["SET", "g", "0.1"]));
+    assert!(strc(
+        &h.dispatch(&cmd(&["INCRBYFLOAT", "g", "0.2"])).encode(),
+        "0.3"
+    ));
+    // 整数结果无小数点
+    h.dispatch(&cmd(&["SET", "i", "2.5"]));
+    assert!(strc(
+        &h.dispatch(&cmd(&["INCRBYFLOAT", "i", "0.5"])).encode(),
+        "3"
+    ));
+    // 负值
+    h.dispatch(&cmd(&["SET", "n", "1.0"]));
+    assert!(strc(
+        &h.dispatch(&cmd(&["INCRBYFLOAT", "n", "-2.25"])).encode(),
+        "-1.25"
+    ));
+}
+
+    #[test]
+    fn object_subcommands() {
     let h = handler();
     h.dispatch(&cmd(&["SET", "s", "123"]));
     assert!(strc(&h.dispatch(&cmd(&["OBJECT", "ENCODING", "s"])).encode(), "int"));

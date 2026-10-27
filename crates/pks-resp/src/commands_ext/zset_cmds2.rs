@@ -150,6 +150,7 @@ pub(crate) fn cmd_zremrangebyrank(h: &crate::handlers::RespHandler, rest: &[Vec<
     items.drain(s..e);
     match io(h).zset_store(key, &items) {
         Ok(()) => Reply::Integer(removed as i64),
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("zremrangebyrank failed: {e}")),
     }
 }

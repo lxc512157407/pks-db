@@ -4,8 +4,43 @@ pub struct StructureIo<'a> {
     pub ns: &'a str,
 }
 
+/// WRONGTYPE 语义常量（Redis 同款文案，store/store_raw 闸门与命令层共用）。
+pub(crate) const WRONGTYPE_MSG: &str =
+    "WRONGTYPE Operation against a key holding the wrong kind of value";
+
 
 impl<'a> StructureIo<'a> {
+    /// BATCH-146 类型闸门（WRONGTYPE，Redis 同款）：结构写入口统一检查——
+    /// 键已以**别的形态**存在（string 值键 / 别的结构 TAG）即拒。广度差分
+    /// 实测：`SET k str` 后 LPUSH/HGET/ZADD 对 k，真 Redis 全报 WRONGTYPE，
+    /// 此前 pks 静默落结构/返空（形态混用 = 数据损坏面）。相符或不存在放行。
+    /// TTL TAG 不在此列（元数据键，由 ttl_* 系列自管）。
+    pub fn wrongtype_guard(&self, want: u8, key: &[u8]) -> Result<(), String> {
+        // string 值键占位（engine.get 原生键）：任何结构操作都拒——但
+        // 元数据 TAG 例外：TAG_TTL（与值键共存：`SET k v`+`EXPIRE k`）与
+        // TAG_SGROUP（与同名的 TAG_STREAM 共存：消费组元数据挂流键名下，
+        // 6 单测红实锚：XGROUP/XCLAIM/XREADGROUP 全链曾被拦）。
+        if want != super::TAG_TTL
+            && want != super::TAG_SGROUP
+            && self
+                .engine
+                .get(self.ns, key)
+                .map(|v| v.is_some())
+                .unwrap_or(false)
+        {
+            return Err(WRONGTYPE_MSG.to_string());
+        }
+        // 异 TAG 结构检查：SGROUP 宿主是同键名的 STREAM——写 SGROUP 时
+        // STREAM 存在是合法态，不构成 WRONGTYPE
+        for tag in [TAG_HASH, TAG_LIST, TAG_SET, TAG_ZSET, TAG_STREAM] {
+            let host_ok = want == super::TAG_SGROUP && tag == TAG_STREAM;
+            if tag != want && !host_ok && self.exists(tag, key) {
+                return Err(WRONGTYPE_MSG.to_string());
+            }
+        }
+        Ok(())
+    }
+
     /// 分片读：chunk 0 带 `MAGIC(2B) + chunk_count(u32)` 头；无魔数即旧
     /// 单键格式，整体解码。存量数据零迁移。
     pub(crate) fn shard_load<T>(
@@ -84,6 +119,7 @@ impl<'a> StructureIo<'a> {
 
     /// 裸写内部键（不区分结构存在性——分片内部用）
     pub(crate) fn store_raw(&self, tag: u8, key: &[u8], val: &[u8]) -> Result<(), String> {
+        self.wrongtype_guard(tag, key)?;
         let ik = internal_key(tag, key);
         self.engine
             .insert(self.ns, &ik, val)
@@ -116,6 +152,7 @@ impl<'a> StructureIo<'a> {
 
     /// 写整个结构（None = 删除结构键）
     pub fn store(&self, tag: u8, key: &[u8], encoded: Option<&[u8]>) -> Result<(), String> {
+        self.wrongtype_guard(tag, key)?;
         let ik = internal_key(tag, key);
         match encoded {
             Some(v) => self

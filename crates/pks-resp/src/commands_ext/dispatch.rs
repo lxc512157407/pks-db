@@ -331,3 +331,19 @@ pub(crate) fn check_not_reserved(key: &[u8]) -> Result<(), Reply> {
     }
     Ok(())
 }
+
+/// BATCH-146 读侧类型闸门：结构**读**命令对"存在但形态不符"的键报
+/// WRONGTYPE（Redis 同款；差分实测 HGET/LRANGE 对 string 键曾返空）。
+/// 键不存在放行（nil 语义）；相符放行。写侧闸门在 StructureIo::store。
+pub(crate) fn wrongtype_if_present(
+    h: &crate::handlers::RespHandler,
+    key: &[u8],
+    want: u8,
+) -> Result<(), Reply> {
+    if let Err(msg) = io(h).wrongtype_guard(want, key) {
+        // WRONGTYPE 是协议错误码词（raw_err 不加 ERR 前缀——客户端按
+        // 错误码分派，BATCH-146 差分对拍：r8 报 `-WRONGTYPE …`）
+        return Err(Reply::raw_err(msg));
+    }
+    Ok(())
+}

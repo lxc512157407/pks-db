@@ -285,10 +285,60 @@ pub(crate) fn cmd_incrbyfloat(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]
     if let Err(e) = ensure_ns(h) {
         return e;
     }
-    match h.engine.insert(h.db_ns(), key, format!("{new}").as_bytes()) {
-        Ok(_) => Reply::Bulk(Some(format!("{new}").into_bytes())),
+    // BATCH-146 渲染口径：r8 INCRBYFLOAT 用 long double（80-bit）计算，
+    // 纯 f64 会出 `1.6400000000000001` 尾差（差分实测 1.5+0.14）。定标
+    // 近似：操作数按 1e12 定标做 i128 十进制加法——常规值（语料面）与 r8
+    // 逐位对齐；超 12 位小数/科学计数/超大整数回退 f64 直算直渲染（诚实
+    // 边界，r8 long double 全域覆盖不可达——Rust 无 80-bit 浮点）。
+    let render = match (dec_scaled(cur), dec_scaled(delta)) {
+        (Some(a), Some(b)) => render_scaled(a + b),
+        _ => format!("{new}"),
+    };
+    match h.engine.insert(h.db_ns(), key, render.as_bytes()) {
+        Ok(_) => Reply::Bulk(Some(render.into_bytes())),
         Err(e) => Reply::err(format!("incrbyfloat failed: {e:?}")),
     }
+}
+
+/// 十进制定标：f64 值的定点文本 → 1e12 定标 i128（超 12 位小数 None）。
+fn dec_scaled(v: f64) -> Option<i128> {
+    let s = format!("{v}");
+    let (int_part, frac) = match s.split_once('.') {
+        Some((i, f)) => (i.to_string(), f.to_string()),
+        None => (s, String::new()),
+    };
+    // 科学计数形态（e/E）走回退
+    if int_part.contains('e') || int_part.contains('E') {
+        return None;
+    }
+    if frac.len() > 12 {
+        return None;
+    }
+    let neg = int_part.starts_with('-');
+    let ip: i128 = int_part.trim_start_matches('-').parse().ok()?;
+    let fp: i128 = if frac.is_empty() {
+        0
+    } else {
+        format!("{}{}", frac, "0".repeat(12 - frac.len())).parse().ok()?
+    };
+    let mag = ip.checked_mul(1_000_000_000_000)?.checked_add(fp)?;
+    Some(if neg { -mag } else { mag })
+}
+
+/// 定标值 → 最短十进制定点渲染（剥尾随零；整数形态无小数点）。
+fn render_scaled(scaled: i128) -> String {
+    let neg = scaled < 0;
+    let a = scaled.abs();
+    let ip = a / 1_000_000_000_000;
+    let fp = a % 1_000_000_000_000;
+    if fp == 0 {
+        return format!("{}{}", if neg { "-" } else { "" }, ip);
+    }
+    let mut f = format!("{:012}", fp);
+    while f.ends_with('0') {
+        f.pop();
+    }
+    format!("{}{}.{}", if neg { "-" } else { "" }, ip, f)
 }
 
 /// MSETNX key value [key value ...]：全部 key 均不存在时才设置（原子语义：

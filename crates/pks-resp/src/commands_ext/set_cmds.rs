@@ -19,6 +19,7 @@ pub(crate) fn cmd_sadd(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
     }
     match io(h).set_store(key, &set) {
         Ok(()) => Reply::Integer(added),
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("sadd failed: {e}")),
     }
 }
@@ -157,6 +158,7 @@ pub(crate) fn cmd_set_op_store(h: &crate::handlers::RespHandler, rest: &[Vec<u8>
     let n = result.len() as i64;
     match io(h).set_store(&rest[0], &result) {
         Ok(()) => Reply::Integer(n),
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("store failed: {e}")),
     }
 }

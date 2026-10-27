@@ -10,6 +10,11 @@ pub(crate) fn cmd_hset(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
     if let Err(e) = ensure_ns(h) {
         return e;
     }
+    // BATCH-146：hset_mixed 是 Option 链路（闸门 Err 被吞 None）——写前
+    // 在命令层显式闸（差分实测：string 键上 HSET 曾报 internal error）
+    if let Err(e) = wrongtype_if_present(h, key, crate::structures::TAG_HASH) {
+        return e;
+    }
     // plan47 W3：单 field 对走摊平点写 O(1)（member key 直写引擎）；
     // 多 field 对（HMSET 形态）保持整读写——批量摊薄后整写成本可接受，
     // 且多 field 可能跨 chunk，逐对增量反而多轮读。
@@ -34,6 +39,7 @@ pub(crate) fn cmd_hset(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
     }
     match io(h).hash_store(key, &map) {
         Ok(()) => Reply::Integer(added),
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("hset failed: {e}")),
     }
 }
@@ -44,6 +50,10 @@ pub(crate) fn cmd_hget(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
+    // BATCH-146：string 值键/异 TAG 键报 WRONGTYPE（差分实测曾静默返空）
+    if let Err(e) = wrongtype_if_present(h, key, crate::structures::TAG_HASH) {
+        return e;
+    }
     // plan47 W3：摊平点读 O(1)（member key 直查引擎哈希索引）
     match io(h).hget_mixed(key, &rest[1]) {
         Some(v) => Reply::Bulk(Some(v)),
@@ -179,6 +189,7 @@ pub(crate) fn cmd_hincrbyfloat(h: &crate::handlers::RespHandler, rest: &[Vec<u8>
     }
     match io(h).hash_store(k, &map) {
         Ok(()) => Reply::Bulk(Some(new_val)),
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("hincrbyfloat failed: {e}")),
     }
 }

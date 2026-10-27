@@ -30,6 +30,7 @@ pub(crate) fn cmd_expire(h: &crate::handlers::RespHandler, rest: &[Vec<u8>], ms:
     }
     match ttl_set(h, key, deadline) {
         Ok(()) => Reply::Integer(1),
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("expire failed: {e}")),
     }
 }
@@ -108,6 +109,7 @@ pub(crate) fn cmd_setex(h: &crate::handlers::RespHandler, rest: &[Vec<u8>], ms: 
     let deadline = stru::now_ms().saturating_add(ttl_ms);
     match ttl_set(h, key, deadline) {
         Ok(()) => Reply::ok(),
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("setex failed: {e}")),
     }
 }

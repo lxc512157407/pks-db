@@ -139,6 +139,7 @@ pub(crate) fn cmd_xadd(h: &RespHandler, rest: &[Vec<u8>]) -> Reply {
             crate::blocking::key_notify_waiters(db, key);
             Reply::Bulk(Some(entry_id_string(ms, seq)))
         }
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("xadd failed: {e}")),
     }
 }

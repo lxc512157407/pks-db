@@ -19,6 +19,8 @@ pub(crate) fn cmd_lpush(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> R
             notify_list_write(h, key);
             Reply::Integer(items.len() as i64)
         }
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("lpush failed: {e}")),
     }
 }
@@ -41,6 +43,8 @@ pub(crate) fn cmd_rpush(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> R
             notify_list_write(h, key);
             Reply::Integer(items.len() as i64)
         }
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("rpush failed: {e}")),
     }
 }
@@ -88,6 +92,10 @@ pub(crate) fn cmd_lrange(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> 
     }
     let key = &rest[0];
     expire_if_due_indexed(h, key);
+    // BATCH-146：string 值键/异 TAG 键报 WRONGTYPE（差分实测曾静默返空数组）
+    if let Err(e) = wrongtype_if_present(h, key, crate::structures::TAG_LIST) {
+        return e;
+    }
     // A.16 List 收尾：区间读 O(范围)，不再整表 load（list_range 内部处理负索引/越界）
     let Ok(start) = String::from_utf8_lossy(&rest[1]).parse::<i64>() else {
         return Reply::err("value is not an integer or out of range");
@@ -173,6 +181,7 @@ pub(crate) fn cmd_lset(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
     items[idx as usize] = rest[2].clone();
     match io(h).list_store(key, &items) {
         Ok(()) => Reply::ok(),
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("lset failed: {e}")),
     }
 }
@@ -205,6 +214,7 @@ pub(crate) fn cmd_linsert(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) ->
             notify_list_write(h, key);
             Reply::Integer(items.len() as i64)
         }
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("linsert failed: {e}")),
     }
 }
@@ -277,6 +287,7 @@ pub(crate) fn cmd_rpoplpush(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) 
     dst_items.insert(0, v.clone());
     match io(h).list_store(dst, &dst_items) {
         Ok(()) => Reply::Bulk(Some(v)),
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("rpoplpush failed: {e}")),
     }
 }
@@ -308,6 +319,7 @@ pub(crate) fn cmd_lpushx(h: &crate::handlers::RespHandler, rest: &[Vec<u8>], lef
             notify_list_write(h, key);
             Reply::Integer(items.len() as i64)
         }
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("lpushx failed: {e}")),
     }
 }

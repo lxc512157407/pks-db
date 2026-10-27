@@ -10,13 +10,28 @@ pub(crate) fn cmd_zadd(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
     if let Err(e) = ensure_ns(h) {
         return e;
     }
+    // BATCH-146：score 校验**先于** WRONGTYPE 闸（差分实测顺序面：真
+    // Redis 对 `ZADD <string键> nan s` 报 not a valid float 而非
+    // WRONGTYPE——参数校验在键类型检查之前）。nan 能被 Rust parse 成功
+    // 但 Redis 拒收，显式拒。
+    for pair in rest[1..].chunks(2) {
+        let score_str = String::from_utf8_lossy(&pair[0]);
+        match score_str.parse::<f64>() {
+            Ok(s) if s.is_nan() => return Reply::err("value is not a valid float"),
+            Ok(_) => {}
+            Err(_) => return Reply::err("value is not a valid float"),
+        }
+    }
+    // BATCH-146：zadd_mixed 是 Option 链路（闸门 Err 被吞 None）——写前
+    // 命令层显式闸（差分实测：string 键上 ZADD 曾报 internal error）
+    if let Err(e) = wrongtype_if_present(h, key, crate::structures::TAG_ZSET) {
+        return e;
+    }
     // plan47 W3：单 score/member 对走摊平点写 O(1)（member key + 计数器）；
     // 多对保持整读写（排序语义由 zset_load/store 统一保证）。
     if rest.len() == 3 {
         let score_str = String::from_utf8_lossy(&rest[1]);
-        let Ok(score) = score_str.parse::<f64>() else {
-            return Reply::err("value is not a float");
-        };
+        let score = score_str.parse::<f64>().unwrap();
         return match io(h).zadd_mixed(key, score, &rest[2]) {
             Some(added) => Reply::Integer(added),
             None => Reply::err("zadd failed: internal error"),
@@ -26,9 +41,7 @@ pub(crate) fn cmd_zadd(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
     let mut added = 0i64;
     for pair in rest[1..].chunks(2) {
         let score_str = String::from_utf8_lossy(&pair[0]);
-        let Ok(score) = score_str.parse::<f64>() else {
-            return Reply::err("value is not a float");
-        };
+        let score = score_str.parse::<f64>().unwrap(); // 前置批量校验已滤非法/nan
         let member = pair[1].clone();
         match items.iter_mut().find(|(_, m)| *m == member) {
             Some(slot) => {
@@ -43,6 +56,7 @@ pub(crate) fn cmd_zadd(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
     // zset_load 已排序
     match io(h).zset_store(key, &items) {
         Ok(()) => Reply::Integer(added),
+        Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("zadd failed: {e}")),
     }
 }
@@ -235,10 +249,10 @@ pub(crate) fn cmd_zincrby(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) ->
         return e;
     }
     let Ok(incr) = String::from_utf8_lossy(&rest[1]).parse::<f64>() else {
-        return Reply::err("value is not a float");
+        return Reply::err("value is not a valid float");
     };
     if incr.is_nan() {
-        return Reply::err("value is not a float");
+        return Reply::err("value is not a valid float");
     }
     // plan47 W3：混合路径 O(1)（member key 读改写；miss fallback chunk 扫描）
     let member = &rest[2];
