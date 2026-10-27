@@ -3165,6 +3165,42 @@ fn normalize_multirange_literal(s: &str) -> String {
         }
         segs.push(inner[start..].trim());
     }
+    // 界值归一（plan71 零查询解锁⑩修正，:61/:96/:101-:111 实锚）：
+    // - 已引词素（`"…"`）：去外层引号 + 反转义（`""`→`"`、`\\`→`\`），
+    //   再走按需引号（幂等）；
+    // - 非引号词素：trim 首尾空白；**trim 后空但原文含空白** → 词素是
+    //   空白串（`'[ , ]'` 期望 `[" "," "]`），不能当无穷界。
+    let lexeme = |raw: &str| -> String {
+        let r = raw.trim();
+        if r.len() >= 2 && r.starts_with('"') && r.ends_with('"') {
+            let inner_l = &r[1..r.len() - 1];
+            let mut out = String::with_capacity(inner_l.len());
+            let mut ch = inner_l.chars();
+            while let Some(c) = ch.next() {
+                match c {
+                    '"' => {
+                        if ch.clone().next() == Some('"') {
+                            ch.next();
+                            out.push('"');
+                        }
+                    }
+                    '\\' => {
+                        if ch.clone().next() == Some('\\') {
+                            ch.next();
+                        }
+                        out.push('\\');
+                    }
+                    _ => out.push(c),
+                }
+            }
+            return out;
+        }
+        if r.is_empty() && !raw.is_empty() {
+            // 原文非空但 trim 空：空白词素——取原文（首空白字符语义）
+            return raw.to_string();
+        }
+        r.to_string()
+    };
     let quote_lexeme = |v: &str| -> String {
         let needs = !v.chars().all(|c| c.is_ascii_alphanumeric());
         if !needs || v.is_empty() {
@@ -3202,12 +3238,12 @@ fn normalize_multirange_literal(s: &str) -> String {
             }
         }
         let Some(sp) = split else { continue };
-        let lo = seg[1..sp].trim();
-        let hi = seg[sp + 1..sb.len() - 1].trim();
+        let lo = lexeme(&seg[1..sp]);
+        let hi = lexeme(&seg[sp + 1..sb.len() - 1]);
         let lo_b = if lo.is_empty() { '(' } else if lo_inc { '[' } else { '(' };
         let hi_b = if hi.is_empty() { ')' } else if up_inc { ']' } else { ')' };
-        let lo_q = quote_lexeme(lo);
-        let hi_q = quote_lexeme(hi);
+        let lo_q = quote_lexeme(&lo);
+        let hi_q = quote_lexeme(&hi);
         parts.push(format!("{lo_b}{lo_q},{hi_q}{hi_b}"));
     }
     format!("{{{}}}", parts.join(","))

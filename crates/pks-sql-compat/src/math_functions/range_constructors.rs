@@ -112,9 +112,13 @@ fn columnar_to_rows(args: &[ColumnarValue]) -> Result<Vec<Vec<ScalarValue>>> {
 /// 区间文本：按 lo/hi 与边界包含性拼 `[lo,hi)` / `[lo,hi]` / `(lo,hi)` / `(lo,hi]`。
 #[cfg(feature = "datafusion-integration")]
 fn format_range(elem: RangeElem, lo: &str, hi: &str, lower_inc: bool, upper_inc: bool) -> String {
-    let lo_b = if lower_inc { '[' } else { '(' };
-    let hi_b = if upper_inc { ']' } else { ')' };
+    // 无穷界（空串）恒渲染开括号（PG 渲染语义，rangetypes.out 铁证）
+    let lo_b = if lo.is_empty() { '(' } else if lower_inc { '[' } else { '(' };
+    let hi_b = if hi.is_empty() { ')' } else if upper_inc { ']' } else { ')' };
     let render = |s: &str| -> String {
+        if s.is_empty() {
+            return String::new();
+        }
         if elem_is_text(elem) {
             format!("\"{}\"", s)
         } else {
@@ -269,23 +273,36 @@ impl RangeCtorUdf {
     /// lo==hi 且非双闭）构造即 empty（`int4range(10,1)` → `empty`，
     /// zz_rg mini 实锚）；文本域按字典序比较，数值域按 f64。
     fn eval_range(&self, cols: &[&ScalarValue]) -> Option<String> {
+        // plan71 零查询解锁⑩：NULL 界 = PG 的**无穷界**（int4range(1, null)
+        // → `[1,)`，multirangetypes.slt:251/256 实锚）——此前 `?` 直接
+        // 整体 None（NULL 输出）。界值空串走无穷渲染路径。
+        let bound = |v: &ScalarValue| -> Option<String> {
+            match sv_to_opt_string(v) {
+                Some(s) => Some(s),
+                None => Some(String::new()),
+            }
+        };
         match cols.len() {
             0 => Some("empty".to_string()),
             2 => {
-                let lo = sv_to_opt_string(cols[0])?;
-                let hi = sv_to_opt_string(cols[1])?;
-                if range_is_empty(self.elem, &lo, &hi, true, false) {
+                let lo = bound(cols[0])?;
+                let hi = bound(cols[1])?;
+                if !lo.is_empty() && !hi.is_empty()
+                    && range_is_empty(self.elem, &lo, &hi, true, false)
+                {
                     return Some("empty".to_string());
                 }
                 Some(format_range(self.elem, &lo, &hi, true, false))
             }
             3 => {
-                let lo = sv_to_opt_string(cols[0])?;
-                let hi = sv_to_opt_string(cols[1])?;
+                let lo = bound(cols[0])?;
+                let hi = bound(cols[1])?;
                 let flags = sv_to_opt_string(cols[2]).unwrap_or_else(|| "[)".to_string());
                 let lower_inc = flags.chars().next() == Some('[');
                 let upper_inc = flags.chars().last() == Some(']');
-                if range_is_empty(self.elem, &lo, &hi, lower_inc, upper_inc) {
+                if !lo.is_empty() && !hi.is_empty()
+                    && range_is_empty(self.elem, &lo, &hi, lower_inc, upper_inc)
+                {
                     return Some("empty".to_string());
                 }
                 Some(format_range(self.elem, &lo, &hi, lower_inc, upper_inc))
