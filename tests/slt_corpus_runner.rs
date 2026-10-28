@@ -3001,6 +3001,9 @@ async fn run_file(
             });
             // 非共享库（每文件新库）才重放 fixture；共享库由 sweep 级
             // test_setup.slt 前缀统一负责（避免每文件重复 INSERT 叠数据）。
+            // plan71 ⑳：fixture 建表失败表名集合（RefCell——闭包内可变）
+            let fixture_failed_tables: std::cell::RefCell<std::collections::HashSet<String>> =
+                std::cell::RefCell::new(std::collections::HashSet::new());
             if let (Some(joined), Ok(d)) = (fx.as_deref(), built.as_mut()) {
                 for s in joined.split('\u{1e}') {
                     let t = s.trim();
@@ -3073,7 +3076,41 @@ async fn run_file(
                         continue; // COPY 展开失败 → 静默跳过（不落 parser）
                     }
                     // 静默重放：fixture 内不支持的语句（CREATE TABLESPACE/
-                    // 域函数等）跳过，不让 fixture 自身报错打断被测文件
+                    // 域函数等）跳过，不让 fixture 自身报错打断被测文件。
+                    // plan71 ⑳：**建表冲突守卫**——被测文件（如 int8.slt）
+                    // 自建同名表时 fixture 的 CREATE 会 already exists 失败
+                    // （静默），但后续 INSERT 若照跑会**双插**（int8 got
+                    // 12 行=2×5+2 坏行实锚）。跟踪建表结果：CREATE 失败
+                    // 的表名记入 skip 集合，其 INSERT 跳过。
+                    let up2 = t.to_ascii_uppercase();
+                    if up2.starts_with("CREATE TABLE") || up2.starts_with("CREATE TEMP TABLE") {
+                        let tbl_name: String = t
+                            .split_whitespace()
+                            .skip_while(|w| !w.eq_ignore_ascii_case("table"))
+                            .skip(1)
+                            .next()
+                            .map(|w| {
+                                w.trim_matches(['(', '"']).to_ascii_lowercase()
+                            })
+                            .unwrap_or_default();
+                        let ok = d.run(t).await.is_ok();
+                        if !ok && !tbl_name.is_empty() {
+                            fixture_failed_tables.borrow_mut().insert(tbl_name);
+                        }
+                        continue;
+                    }
+                    if up2.starts_with("INSERT INTO") {
+                        let tgt: Option<String> = t
+                            .split_whitespace()
+                            .nth(2)
+                            .map(|w| w.trim_matches(['(', '"']).to_ascii_lowercase());
+                        if tgt
+                            .as_deref()
+                            .is_some_and(|tn| fixture_failed_tables.borrow().contains(tn))
+                        {
+                            continue; // 表是文件自建的——数据由文件自己装
+                        }
+                    }
                     let _ = d.run(t).await;
                 }
             }
