@@ -81,8 +81,11 @@ fn sv_to_opt_string(v: &ScalarValue) -> Option<String> {
         ScalarValue::UInt16(Some(x)) => Some(x.to_string()),
         ScalarValue::UInt32(Some(x)) => Some(x.to_string()),
         ScalarValue::UInt64(Some(x)) => Some(x.to_string()),
-        ScalarValue::Float32(Some(x)) => Some(x.to_string()),
-        ScalarValue::Float64(Some(x)) => Some(x.to_string()),
+        // plan71 ㉑：整值浮点保留 ".0"（PG 渲染语义，rangetypes.out
+        // `numrange(1.1,2.2)-numrange(2.0,3.0)`→`[1.1,2.0)` 铁证）——
+        // Rust `2.0_f64.to_string()` 产 "2" 丢尾；`{:?}` 恒保 "2.0"。
+        ScalarValue::Float32(Some(x)) => Some(format!("{x:?}")),
+        ScalarValue::Float64(Some(x)) => Some(format!("{x:?}")),
         other => Some(format!("{:?}", other)),
     }
 }
