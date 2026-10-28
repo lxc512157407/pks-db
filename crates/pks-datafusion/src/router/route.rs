@@ -1123,11 +1123,13 @@ impl PksSqlRouter {
         // 语义——sqlparser 0.62 WindowSpec 无 exclude 字段，ParserError 拦
         // 在 parse 前；window.slt:781 族 9 条。`EXCLUDE CURRENT ROW/GROUP/
         // TIES` 是真排除语义，DF 无法表达，不剥留 err 诚实拒）。
+        let insert_unq: Option<String> = strip_numeric_quotes_for_insert(sql);
+        let insert_unquote_hit = insert_unq.is_some();
         let text_rewrite_buf: Option<String> = {
             let r = super::df_jsonop::rewrite_range_text_ops(sql)
                 .or_else(|| super::df_jsonop::rewrite_geometry_text_ops(sql))
                 .or_else(|| strip_timetz_prefix(sql))
-                .or_else(|| strip_numeric_quotes_for_insert(sql));
+                .or(insert_unq);
             match r {
                 Some(s) => Some(s),
                 None if sql.to_ascii_uppercase().contains("EXCLUDE NO OTHERS") => {
@@ -1140,14 +1142,28 @@ impl PksSqlRouter {
             Some(s) => s.as_str(),
             None => sql,
         };
-        // plan71 ⑲修正：文本改写命中时调用方传入的 stmt 是**旧 AST**——
-        // sql 文本已换而 AST 未换，下游按旧 AST 执行（zz_i10 mini 实锚：
-        // 剥引后仍走引号路径）。置 None 强制下游按新文本重 parse
-        //（pivot/variadic 缓冲同款协议）。
-        let stmt: Option<&sqlparser::ast::Statement> = if text_rewrite_buf.is_some() {
-            None
+        // plan71 ⑲修正 v3：文本改写命中时调用方传入的 stmt 是**旧 AST**。
+        // v1 置 None → jsonop 等下游重 parse 走 DF 方言偏离（jsonb −71）；
+        // v2 全量本地重 parse → 方言面仍有损（full25 −90）。收窄：仅
+        // **本刀新增的 INSERT 剥引**命中时本地重 parse（其消费方是 DF
+        // insert，不依赖 jsonop 方言链）；range/geometry/exclude/timetz
+        // 等既有改写保持旧 AST 协议不变（它们要么无 AST 消费方要么已
+        // 适配）。
+        let reparsed_stmt: Option<sqlparser::ast::Statement> = if insert_unquote_hit {
+            crate::sql_compat::parser::parse_sql(sql).ok().and_then(|mut v| {
+                if v.len() == 1 {
+                    v.pop()
+                } else {
+                    None
+                }
+            })
         } else {
-            stmt
+            None
+        };
+        let stmt: Option<&sqlparser::ast::Statement> = match &reparsed_stmt {
+            Some(st) => Some(st),
+            None if insert_unquote_hit => None,
+            None => stmt,
         };
         // 会话启动一次性重注册持久化视图（CREATE VIEW 持久化 #19）：首次 route 调用
         // 触发，据 PksDb.views 把磁盘上的视图定义重注册进当前 DF catalog（跨重启可见可查）。
@@ -8442,6 +8458,15 @@ fn strip_numeric_quotes_for_insert(sql: &str) -> Option<String> {
     let mut i = 0usize;
     while i < b.len() {
         if b[i] == b'\'' {
+            // 前缀字母紧邻引号（B'..' 位串/X'..' 十六进制/E'..' escape）不剥
+            let prev_alpha = i > 0
+                && b[i - 1].is_ascii_alphabetic()
+                && (i < 2 || !(b[i - 2] as char).is_ascii_alphanumeric());
+            if prev_alpha {
+                out.push_str(&tail[i..i + 1]);
+                i += 1;
+                continue;
+            }
             // 找串尾
             let mut j = i + 1;
             while j < b.len() && b[j] != b'\'' {
