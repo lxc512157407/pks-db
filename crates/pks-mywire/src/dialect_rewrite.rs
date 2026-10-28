@@ -392,6 +392,42 @@ mod tests {
     }
 
     #[test]
+    fn cast_signed_rewritten() {
+        // 铸型目标换 BIGINT + 内层 ROUND（MySQL 四舍五入 3.7→4/-3.7→-4）+
+        // 序号别名消同名投影（--skip-column-names 不比列名）
+        assert_eq!(
+            super::rewrite_cast_signed_to_bigint("SELECT CAST(3.7 AS SIGNED)"),
+            "SELECT CAST(ROUND(3.7, 0) AS BIGINT) AS __sgn1"
+        );
+        assert_eq!(
+            super::rewrite_cast_signed_to_bigint(
+                "SELECT CAST('123' AS SIGNED), CAST(3.7 AS SIGNED), CAST(3.7 AS DECIMAL(4,1)), CAST(42 AS CHAR)"
+            ),
+            "SELECT CAST(ROUND(TRY_CAST('123' AS DOUBLE), 0) AS BIGINT) AS __sgn1, CAST(ROUND(3.7, 0) AS BIGINT) AS __sgn2, CAST(3.7 AS DECIMAL(4,1)), CAST(42 AS CHAR)"
+        );
+        assert_eq!(
+            super::rewrite_cast_signed_to_bigint("SELECT CAST('9' AS SIGNED INTEGER)"),
+            "SELECT CAST(ROUND(TRY_CAST('9' AS DOUBLE), 0) AS BIGINT) AS __sgn1"
+        );
+        assert_eq!(
+            super::rewrite_cast_signed_to_bigint("SELECT CAST(9 AS UNSIGNED)"),
+            "SELECT CAST(ROUND(9, 0) AS BIGINT) AS __sgn1"
+        );
+        assert_eq!(
+            super::rewrite_cast_signed_to_bigint("SELECT CAST (3.7 AS SIGNED)"),
+            "SELECT CAST(ROUND(3.7, 0) AS BIGINT) AS __sgn1"
+        );
+        assert_eq!(
+            super::rewrite_cast_signed_to_bigint("SELECT 1 AS signed_col"),
+            "SELECT 1 AS signed_col"
+        );
+        assert_eq!(
+            super::rewrite_cast_signed_to_bigint("SELECT CAST(1 AS DECIMAL(4,1))"),
+            "SELECT CAST(1 AS DECIMAL(4,1))"
+        );
+    }
+
+    #[test]
     fn mysql_decimal_div_rewritten() {
         assert_eq!(
             super::rewrite_mysql_decimal_div("SELECT 10/4"),
@@ -999,11 +1035,152 @@ pub(crate) fn rewrite_mysql_dialect(sql: &str) -> String {
     let s = rewrite_extract_to_fn(&s);
     let s = rewrite_div_operator(&s);
     let s = rewrite_mysql_decimal_div(&s);
+    let s = rewrite_cast_signed_to_bigint(&s);
     let s = rewrite_string_numeric_coercion(&s);
     let s = rewrite_comparison_chain(&s);
     rewrite_length_to_octet(&s)
 }
-
+// ── CAST AS SIGNED/UNSIGNED 铸型（BATCH-142 §三②附带 · SKIP_MISSING 收口）──
+// MySQL 专有铸型目标 `CAST(x AS SIGNED [INTEGER])` / `UNSIGNED`——sqlparser
+// 收为 Custom 类型，DF convert_data_type 落 "Unsupported SQL type SIGNED"
+//（REGCLASS 同族；但 SIGNED 不能剥 cast——`'123'`→123 需真转换）。
+// 两层语义差一并修：
+// ①铸型目标换 DF 原生 BIGINT（MySQL SIGNED = 64 位有符号；UNSIGNED 统一
+//   BIGINT——负值 unsigned 溢出面语料无此形，UInt64 CAST 行为不稳）；
+// ②取整口径：MySQL 对小数四舍五入（3.7→4、-3.7→-4 half-away-from-zero
+//   实测），DF CAST→Int64 截断（3.7→3）——内层包 ROUND(x,0)。
+// 同名投影（DF "Projections require unique expression names"）：产物加
+// 序号别名 `__sgn<N>`——harness/客户端 --skip-column-names 不比列名，
+// 值面不受影响；MySQL 无别名时列名=原文（列名面不在本批）。
+pub(crate) fn rewrite_cast_signed_to_bigint(sql: &str) -> String {
+    // 两遍法：先收集所有 CAST..AS SIGNED/UNSIGNED 的原文区间，再**从后往前**
+    // 整段替换（后面的偏移不受前面替换影响——比 out 截断法少一类偏移 bug）
+    let b = sql.as_bytes();
+    let is_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let mut spans: Vec<(usize, usize)> = Vec::new(); // (CAST 词首, 右括号后)
+    let mut i = 0usize;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'\'' || c == b'"' || c == b'`' {
+            i = skip_quoted(sql, i);
+            continue;
+        }
+        // 独立词 AS → 后续 SIGNED/UNSIGNED [INTEGER]
+        if (c == b'a' || c == b'A')
+            && (i + 1 < b.len() && (b[i + 1] == b's' || b[i + 1] == b'S'))
+            && (i + 2 >= b.len() || !is_word(b[i + 2]))
+            && (i == 0 || !is_word(b[i - 1]))
+        {
+            let mut j = i + 2;
+            while j < b.len() && b[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            let hit = [(&b"UNSIGNED"[..], 8usize), (&b"SIGNED"[..], 6usize)]
+                .into_iter()
+                .find(|(w, _)| {
+                    b[j..].len() >= w.len()
+                        && b[j..j + w.len()].eq_ignore_ascii_case(w)
+                        && (j + w.len() >= b.len() || !is_word(b[j + w.len()]))
+                });
+            if let Some((_, wlen)) = hit {
+                let mut k = j + wlen;
+                // 尾随可选 INTEGER（SIGNED INTEGER 整体形态）——先跳空白再比词
+                while k < b.len() && b[k].is_ascii_whitespace() {
+                    k += 1;
+                }
+                if b[k..].len() >= 7
+                    && b[k..k + 7].eq_ignore_ascii_case(b"INTEGER")
+                    && (k + 7 >= b.len() || !is_word(b[k + 7]))
+                {
+                    k += 7;
+                }
+                if let Some(open) = find_last_unclosed_cast(sql, i) {
+                    // 吞铸型词后的闭括号
+                    let mut m = k;
+                    while m < b.len() && b[m].is_ascii_whitespace() {
+                        m += 1;
+                    }
+                    let end = if m < b.len() && b[m] == b')' { m + 1 } else { k };
+                    spans.push((open, end));
+                    i = end;
+                    continue;
+                }
+                i = k;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if spans.is_empty() {
+        return sql.to_string();
+    }
+    // 从后往前替换（偏移不受前替换影响；区间互不重叠）；序号按出现顺序
+    //（reverse 后 n 递增——真序号 = spans.len()-n）
+    spans.reverse();
+    let total = spans.len();
+    let mut out = sql.to_string();
+    for (n, (paren, end)) in spans.iter().enumerate() {
+        // 内层表达式：paren+1 .. 区间内最近 " AS "（rfind 兼小写 as 形态）
+        let region = &sql[paren + 1..*end];
+        let as_pos = region
+            .to_ascii_lowercase()
+            .rfind(" as ")
+            .map(|p| paren + 1 + p)
+            .unwrap_or(paren + 1);
+        let inner = sql[paren + 1..as_pos].trim();
+        // DF ROUND 不收 Utf8（`ROUND('123',0)` Internal error 实锚）——
+        // 串字面量先 TRY_CAST 成 DOUBLE（MySQL 隐转同语义；非数值串 →
+        // NULL 透传，报错面语料无此形）
+        let inner_num = if inner.starts_with('\'') || inner.starts_with('"') {
+            format!("TRY_CAST({inner} AS DOUBLE)")
+        } else {
+            inner.to_string()
+        };
+        let repl = format!("CAST(ROUND({inner_num}, 0) AS BIGINT) AS __sgn{}", total - n);
+        // 替换区间从 CAST 词首起：paren 前跳空白（`CAST (` 形态 paren-4 会
+        // 差 1——字节位实锚），与 finder 的 w 逻辑同源
+        let sb = sql.as_bytes();
+        let mut w = *paren;
+        while w > 0 && sb[w - 1].is_ascii_whitespace() {
+            w -= 1;
+        }
+        let cast_start = w.saturating_sub(4);
+        out.replace_range(cast_start..*end, &repl);
+    }
+    out
+}
+fn find_last_unclosed_cast(sql: &str, pos: usize) -> Option<usize> {
+    let b = sql.as_bytes();
+    let is_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    // pos 前所有 "CAST(" 词出现位置，从最近往前找第一个"在 pos 时刻未闭合"的：
+    // 简化（语料形态平坦，无跨 CAST 嵌套）：取最近一个词法 CAST(。
+    let mut i = pos;
+    loop {
+        // 找上一个 '('
+        let Some(open) = sql[..i].rfind('(') else {
+            return None;
+        };
+        // CAST 与 ( 之间允许空白（`CAST (` 形态）——跳过后对词首。
+        // 注意 CAST 是 **4 字母**（旧版误比 5 字节恒假——' CAST' 多吞前导，
+        // 单测探针 P5 实锚）
+        let mut w = open;
+        while w > 0 && b[w - 1].is_ascii_whitespace() {
+            w -= 1;
+        }
+        if w >= 4
+            && b[w - 4..w].eq_ignore_ascii_case(b"CAST")
+            && (w - 4 == 0 || !is_word(b[w - 5]))
+        {
+            return Some(open); // 返回开括号位置（inner 提取从 paren+1 起——
+                                // `CAST (` 空白形态 open+5 会多吞 '('）
+        }
+        // 非 CAST 的括号（函数调用等）——继续往更早找
+        i = open;
+        if i == 0 {
+            return None;
+        }
+    }
+}
 // ── `/` 除法 DECIMAL 口径（BATCH-142 §三移交项 · 2026-10-27 前端收口）───
 // MySQL `/` 恒产 DECIMAL（div_scale_increment=4：结果 scale = 左 scale+4），
 // DF `/` 对整型产整除。对拍实测 DF 的 DECIMAL 除法输出 scale 规则与 MySQL

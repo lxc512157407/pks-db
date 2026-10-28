@@ -70,6 +70,23 @@
    探询**不带 LIMIT**（DF 流式早停会让 UDF 漏评估后续行——行序依赖
    实测同语句两次一错一静默）。终账：mysql harness **34/0 首次全绿**；
    e2e 四形态验证（UPDATE 1292 拒/回读不变/SELECT 宽容/全数值数据正常）。
+6. **SKIP_MISSING（SELECT CAST 的 SIGNED 铸型）已收口（2026-10-28 第二刀，
+   harness 35/0）**：`CAST(x AS SIGNED/UNSIGNED [INTEGER])` 是 MySQL 专有
+   铸型目标——sqlparser 收为 Custom 类型，DF convert 落 "Unsupported SQL
+   type SIGNED"（REGCLASS 同族；但 SIGNED 不能剥 cast）。新规则
+   `rewrite_cast_signed_to_bigint`（span 收集+从后往前整段替换）：
+   ①铸型目标换 DF 原生 BIGINT；②取整口径——MySQL 四舍五入（3.7→4/
+   -3.7→-4，DF CAST→Int64 是截断），内层包 ROUND(x,0)，串字面量再包
+   TRY_CAST(.. AS DOUBLE)（DF ROUND 不收 Utf8，Internal error 实锚）；
+   ③序号别名 `__sgn<N>` 消 DF 同名投影（"Projections require unique
+   expression names"——多 CAST 同内核句；--skip-column-names 不比列名，
+   值面不受影响）。**实现三坑**（字节位实锚）：CAST 是 4 字母（旧版误比
+   5 字节切片恒假）；`CAST (`（空格形态）paren-4 差 1 需跳空白回词首；
+   多替换用原句位切 out 缓冲会错乱——span 法从后往前替换。值面八形态
+   （含负数/UNSIGNED/SIGNED INTEGER/CAST 空格形/非 SIGNED 的 AS 不动）
+   双端逐字对齐；mywire 68/68。
+   **mysql harness 终态 35/0 · SKIP_MISSING=0**（仅余 3 个 META 身份面
+   SKIP_NOT_COMP——形态同构设计，非差异）。
 
 ## 四、边界（诚实面）
 
