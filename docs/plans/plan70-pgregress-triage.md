@@ -439,3 +439,27 @@ v13（2026-10-27）：第三刀 BC→timestamp **范围**修复**落地**（comm
   含 v14 新增的 BC 回归护栏，26 条全 `ok`。
 - **三条排查铁律（本窗口代价换来的，已写入 MEMORY.md）**：① `cargo test` 必须带 `-p <crate>` + `--lib` 限域，严禁在根裸跑；② 构建"卡住/进程消失/无输出"**先查链接错误**，须**前台跑 + `> log 2>&1` 重定向**再 grep `^error|LNK`，**勿用管道 grep**（缓冲吞输出、超时被 SIGTERM 拿假空结果，本窗口被骗多次）；③ 后台 `nohup cargo` 会在 bash 工具调用间隙被清理，进程消失且无报错、`test result` 永远等不到。
 - **被推翻的四个错误假设**（记录以免重蹈）：F: 满盘 / datafusion 被迫重编（实测 rlib mtime 未变、已复用）/ "环境病灶" / "沙箱限制"。均系**未打日志、凭现象臆断**所致。
+
+**[v16]** 三处修复全部落地后的**端到端复测**（horology 定向 ledger，当前代码实际跑出的水位，非推演）。
+
+- **跑法（可复用，本窗口实证可行）**：
+  ```
+  export CARGO_HOME=/d/cargo CARGO_NET_OFFLINE=true \
+         CARGO_TARGET_DIR=/f/datachain/pks-iso-target-maintree CARGO_INCREMENTAL=0
+  cargo build --test slt_corpus_runner --features sql-full      # 限域；首次 ~10min，增量 3m14s
+  SLT_CORPUS_DIR=<abs>/corpus/pg-regress-slt \                  # 必须显式给，默认探测会落错目录
+  SLT_FILES=test_setup.slt,horology.slt SLT_BOOL_STYLE=tf SLT_SHARED_CATALOG=1 \
+  SLT_MAX_ENTRIES_PER_FILE=400 SLT_LEDGER_DIR=<每批新目录> <exe>
+  ```
+  坑①：不设 `SLT_CORPUS_DIR` 会解析出 0 文件并 panic（`无可执行文件`）。坑②：`PKS_TIMEZONE=PST8PDT` 在本次复现里让 test_setup 大量 `table xxx already exists`、statements 掉到 39/133、queries 归零 ⇒ **该跑次作废**，不可采信。
+- **实测水位**（台账 `/d/pks-iso-ledger-horology-v15`，语料根 main tree，未设 PKS_TIMEZONE）：queries 258 / **pass 45** / result_mismatch 41 / query_exec_error **172** / stmt 87 ok-46 err / **通过率 17.4%**。
+- **与 fixB3（21.3%）不可直接横比**：fixB3 语料根是 `D:\pks-iso-wt2\corpus`（WT2 快照），且当时环境变量已不可考。逐条 diff 显示 v15 相对 fixB3 的"新破"主要是 **L4~L136 一批时区名差异**——`expected [Wed Dec 26 12:05:06 2001 PST] got [Wed Dec 26 20:05:06 2001 UTC]`，**两值等价**（PST=UTC-8），属渲染口径而非语义回归。故 21.3%→17.4% **不能简单归因为代码回归**。
+- **确证成效（本次实测，非推断）**：`iso_date_part`（`57935a64b`）对 L2137 生效——
+  - fixB3：`got [Sun Nov 23 16:07:02 -4713 LMT]`（日被截 `24`→`2`、时间错）
+  - v15 ：`got [Mon Nov 24 00:00:00 -4713 UTC]`（**日 `24` 完整、`00:00:00` 正确**）
+  - 即 BC 日期**值**已正确，剩余差异纯属显示层：BC 年号写法（`4714 BC` vs `-4713`）+ 时区名（`LMT` vs `UTC`）。
+- **〔自查纠错〕** 本窗口一度误报"`-4713-11-24` error parsing date 类错误已归零"——实为 grep 大小写失误（文本是 `Error parsing`，模式写成小写 `error parsing`）。**该类错误未消除**，见下开放项。
+- **开放项（三族，均①功能缺口，挂账，非本次范围）**：
+  1. **比较中的隐式 ns cast**：L2148 / L2153（`Cannot cast Date32 value -2440588 to Timestamp(ns)`）。直接 cast（L2137）已被 `TimestamptzMicrosCastRule` 修好，但**比较运算触发的类型提升不走该改写**——正是此前回退的 `unify_comparison_ts_operands_to_us` 的目标面。回退判据（修 3 破 3、净 0）在旧配置下得出，`iso_date_part` 落地后**值得重评**。
+  2. **Arrow/chrono 负年字符串解析**：L470 / L2158 / L2163（`Error parsing timestamp from '-4713-11-24 00:00:00'`）、L2901 / L2911 / L2916 / L2926（`to_date` / `to_timestamp` 的 `BC` 格式）。属第三方 parser 不支持负年/BC 字面量，**与 `iso_date_part` 无关**，需独立方案。
+  3. **L2137 显示层**：BC 年号写法 + 时区名（`PKS_TIMEZONE` 口径，见 v13「25 条 tz 渲染翻转」）。
