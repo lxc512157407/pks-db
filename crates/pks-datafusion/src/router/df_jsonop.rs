@@ -1372,10 +1372,14 @@ pub(crate) fn needs_jsonop_rewrite(stmt: &Statement) -> bool {
                     &ts.data_type,
                     sqlparser::ast::DataType::Timestamp(_, _)
                         | sqlparser::ast::DataType::Time(Some(_), _)
+                        | sqlparser::ast::DataType::Date
                 )
                 && matches!(&ts.value.value, sqlparser::ast::Value::SingleQuotedString(v) if {
-                    let is_ts = matches!(&ts.data_type, sqlparser::ast::DataType::Timestamp(_, _));
-                    if is_ts {
+                    let dt = &ts.data_type;
+                    if matches!(dt, sqlparser::ast::DataType::Date) {
+                        normalize_pg_datetime_literal(v).is_some()
+                            || normalize_pg_date_word_literal(v).is_some()
+                    } else if matches!(dt, sqlparser::ast::DataType::Timestamp(_, _)) {
                         normalize_pg_datetime_literal(v).is_some()
                     } else {
                         normalize_timetz_literal(v).is_some()
@@ -2164,8 +2168,20 @@ pub(crate) fn rewrite_jsonop(stmt: &mut Statement) -> bool {
                 self.changed = true;
                 return ControlFlow::Continue(());
             } else if let Expr::TypedString(ts) = &replaced
-                && matches!(&ts.data_type, sqlparser::ast::DataType::Timestamp(_, _))
-                && let Some(iso) = match &ts.value.value { sqlparser::ast::Value::SingleQuotedString(v) => normalize_pg_datetime_literal(v), _ => None }
+                && matches!(
+                    &ts.data_type,
+                    sqlparser::ast::DataType::Timestamp(_, _) | sqlparser::ast::DataType::Date
+                )
+                && let Some(iso) = match &ts.value.value {
+                    sqlparser::ast::Value::SingleQuotedString(v) => {
+                        // ㉒续：Date 家族同款——`date '1/8/1999'`（美式 M/D/Y）
+                        // /`'18-Jan-1999'`（DD-Mon-YYYY）/`'990108'` 紧凑——
+                        // Arrow Date32 只认 ISO（date.slt 45 条 stmt_error 实锚）。
+                        normalize_pg_datetime_literal(v)
+                            .or_else(|| normalize_pg_date_word_literal(v))
+                    }
+                    _ => None,
+                }
             {
                 // plan71 零查询解锁⑪：`timestamp with time zone '12/27/2001…'`
                 // 美/德式日期字面量 → ISO 规范形（Arrow parser 只认 ISO，
@@ -3523,4 +3539,52 @@ fn normalize_timetz_literal(s: &str) -> Option<String> {
         return Some(format!("{iso}{tz}"));
     }
     Some(out)
+}
+
+/// plan71 ㉒续：PG 词形日期 → ISO（`18-Jan-1999`/`January 8, 99`/
+/// `99-Jan-08`——date.slt 45 条 stmt_error 主体词形）。紧凑 6/8 位数字
+/// 由 normalize_pg_datetime_literal 的 YYYYMMDD 分支覆盖，此处只收
+/// 月名/短横线变体。两千年系缩写年（<100）按 PG 规则：1~49 加 2000，
+/// 50~99 加 1900。
+fn normalize_pg_date_word_literal(s: &str) -> Option<String> {
+    let t = s.trim().trim_end_matches(',');
+    const MONTHS: [(&str, u32); 12] = [
+        ("jan", 1), ("feb", 2), ("mar", 3), ("apr", 4),
+        ("may", 5), ("jun", 6), ("jul", 7), ("aug", 8),
+        ("sep", 9), ("oct", 10), ("nov", 11), ("dec", 12),
+    ];
+    let find_month = |w: &str| -> Option<u32> {
+        let wl = w.to_ascii_lowercase();
+        MONTHS.iter().find(|(m, _)| wl.starts_with(m)).map(|(_, n)| *n)
+    };
+    let norm_year = |y: i32| -> i32 {
+        if (1..=49).contains(&y) { 2000 + y } else if (50..=99).contains(&y) { 1900 + y } else { y }
+    };
+    // DD-Mon-YYYY / DD-Mon-YY
+    let parts: Vec<&str> = t.split('-').collect();
+    if parts.len() == 3 {
+        if let (Ok(d), Some(m)) = (parts[0].trim().parse::<u32>(), find_month(parts[1])) {
+            if let Ok(y) = parts[2].trim().parse::<i32>() {
+                let (y, d) = (norm_year(y), d);
+                if (1..=12).contains(&m) && (1..=31).contains(&d) {
+                    return Some(format!("{:04}-{:02}-{:02}", y, m, d));
+                }
+            }
+        }
+    }
+    // Mon DD, YYYY / Mon DD YYYY（逗号已剥）
+    let parts: Vec<&str> = t.split_ascii_whitespace().collect();
+    if parts.len() == 3 {
+        if let (Some(m), Ok(d), Ok(y)) = (
+            find_month(parts[0]),
+            parts[1].trim_end_matches(',').parse::<u32>(),
+            parts[2].parse::<i32>(),
+        ) {
+            let (y, d) = (norm_year(y), d);
+            if (1..=12).contains(&m) && (1..=31).contains(&d) {
+                return Some(format!("{:04}-{:02}-{:02}", y, m, d));
+            }
+        }
+    }
+    None
 }
