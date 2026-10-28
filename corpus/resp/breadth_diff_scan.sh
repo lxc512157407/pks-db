@@ -340,7 +340,57 @@ for i in $IDX; do
   echo "ZCARD $k" >> "$f"
   echo "ZRANGE $k 0 -1 WITHSCORES" >> "$f"
   run_seq "zset-extended#$i" "$f"
+
+  # SCAN 迭代完备性（BATCH-146 第二批）：灌 30 键 → SCAN COUNT 7 循环到
+  # cursor 0 → 收键集合比。游标值双端实现不同（r8 反转二进制迭代、pks
+  # 顺序扫描）**不比**——断言两件事：①终止性（有限步内回 0）②集合等。
+  # 脚本级（非 run_seq）：scan_collect 在宿主循环收集键名单。
+  :
 done
+
+# SCAN 族（脚本级，N 展开 3 组形态：COUNT 7 / COUNT 1 / 无 COUNT）
+scan_collect() {
+  # $1 = "host port"；$2..$n = SCAN 附加参数；stdin 前已灌键
+  local host="$1" port="$2"; shift 2
+  local cur=0 out="" resp
+  for _ in $(seq 1 500); do   # 硬上限防死循环（500 页足够暴露不完备）
+    resp=$(timeout 3 $RC --raw -h "$host" -p "$port" SCAN "$cur" "$@" </dev/null 2>&1)
+    cur=$(echo "$resp" | sed -n '1p')
+    echo "$resp" | tail -n +2
+    [[ "$cur" == "0" ]] && return 0
+  done
+  echo "__SCAN_NO_TERMINATE__"
+  return 0
+}
+
+for grp in 1 2 3; do
+  case $grp in
+    1) scan_args=(COUNT 7);;
+    2) scan_args=(COUNT 1);;
+    3) scan_args=();;
+  esac
+  $RC --raw -h 127.0.0.1 -p 6381 FLUSHALL >/dev/null 2>&1
+  $RC --raw -h "$PKS_HOST" -p 7640 FLUSHALL >/dev/null 2>&1
+  for i in $(seq 1 30); do
+    $RC --raw -h 127.0.0.1 -p 6381 SET "sc$i" v >/dev/null 2>&1
+    $RC --raw -h "$PKS_HOST" -p 7640 SET "sc$i" v >/dev/null 2>&1
+  done
+  a=$(scan_collect 127.0.0.1 6381 "${scan_args[@]}" | sort -u | grep -v '^$')
+  b=$(scan_collect "$PKS_HOST" 7640 "${scan_args[@]}" | sort -u | grep -v '^$')
+  if [[ "$a" == "$b" ]]; then
+    pass=$((pass+1))
+  else
+    fail=$((fail+1))
+    { echo "── [scan-completeness#$grp args=${scan_args[*]}]"
+      echo "r8 集: $(echo "$a" | tr '\n' ' ')"
+      echo "pks 集: $(echo "$b" | tr '\n' ' ')"
+      echo ""
+    } >> /tmp/breadth_fail.log
+  fi
+done
+# 扫后净态还原（后续跑批不受 30 键残留影响）
+$RC --raw -h 127.0.0.1 -p 6381 FLUSHALL >/dev/null 2>&1
+$RC --raw -h "$PKS_HOST" -p 7640 FLUSHALL >/dev/null 2>&1
 
 echo "=========================================="
 echo "BREADTH SCAN: family×$N  pass=$pass fail=$fail tol-skip=$skip"
