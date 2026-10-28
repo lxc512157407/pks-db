@@ -2269,14 +2269,36 @@ async fn knn_postfilter_graph_selectivity_correctness() {
             // 内存（cat_of[pk]）——与 storage 臂（route.rs live-row）同图、同 dabs
             // 遍历，只换谓词求值来源。实测「召回与谓词来源无关」在 1% 档同样成立
             // （§18 自查结论：A 治延迟、治不了召回悬崖——悬崖在终止条件里）。
-            let m_ids = db
+            //
+            // 关键对齐（2026-10-28，召回悬崖修复后必改）：storage 臂走 route.rs →
+            // `knn_graph_filtered_search(eff_k=(k*20).max(200))` 过采样后再由
+            // `knn_filter_candidates` 按余弦精确距离重排取 top-K。若内存臂仍只传
+            // K=10，会落在召回悬崖里（遍历只走 10 步、低选择性下只命中少数节点），
+            // 与 storage 臂的过采样结果集必然不等 → 破坏下方「逐元素相等」断言。
+            // 故此处对齐 eff_k，并在内存侧用同一余弦精确距离（`<=>` 算子 / knn_exact_gold
+            // 同度量）重排到 top-K，确保「谓词求值来源不改变结果」这一判定前提成立。
+            let eff_k = (K * 20).max(200);
+            let m_raw = db
                 .executor
-                .knn_graph_filtered_search(&tname, "embedding", &parse_vec_lit(&q.lit), K, |pk| {
+                .knn_graph_filtered_search(&tname, "embedding", &parse_vec_lit(&q.lit), eff_k, |pk| {
                     Some(cat_of.get(pk as usize).copied() == Some(cat))
                 })
                 .ok()
                 .flatten()
                 .unwrap_or_default();
+            // 内存侧精确距离重排到 top-K（余弦，与 storage 臂 `knn_rank_rows(metric=cosine)` 同度量）。
+            let m_q = parse_vec_lit(&q.lit);
+            let mut m_scored: Vec<(f64, i64)> = m_raw
+                .iter()
+                .filter_map(|&id| {
+                    emb_of.get(id as usize).map(|v| {
+                        let dot = v.iter().zip(&m_q).map(|(a, b)| a * b).sum::<f32>() as f64;
+                        ((1.0 - dot).max(0.0), id)
+                    })
+                })
+                .collect();
+            m_scored.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+            let m_ids: Vec<i64> = m_scored.into_iter().take(K).map(|(_, id)| id).collect();
             for id in &m_ids {
                 assert!(
                     *id >= 0 && id % m as i64 == cat,
