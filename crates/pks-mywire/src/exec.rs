@@ -108,9 +108,34 @@ impl MyErr {
         Self { code: 1105, sqlstate: "HY000", msg: msg.into() }
     }
     /// 消息里含表不存在指纹时升格 1146/42S02（驱动据此判别）。
+    /// 1292（Truncated incorrect DOUBLE，BATCH-142 §三②写路径严格预检）：
+    /// 提为真 MySQL 错误码 1292/22007 + 消息净化为 MySQL 行（去 DF
+    /// "Execution error:" 前缀与重复码段）——harness 逐字对拍实锚要求
+    /// `ERROR 1292 (22007) ... Truncated incorrect DOUBLE value: 'x'`。
     pub fn from_exec(msg: String) -> Self {
         let lower = msg.to_ascii_lowercase();
-        if lower.contains("not found") || lower.contains("no such table") || lower.contains("不存在") {
+        if lower.contains("truncated incorrect double") {
+            // 提取 value 部分：DF 消息 "...value: 'x'"——value 自带引号，剥净
+            // 再按 MySQL 行包一层单引号（对拍实锚：''abc'' 曾双层引）
+            let value = msg
+                .split("Truncated incorrect DOUBLE")
+                .nth(1)
+                .and_then(|tail| {
+                    let t = tail.trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+                    let t = t.trim_start_matches("value").trim();
+                    let t = t.trim_start_matches(':').trim();
+                    Some(t.trim_matches('\'').to_string())
+                })
+                .unwrap_or_default();
+            Self {
+                code: 1292,
+                sqlstate: "22007",
+                msg: format!("Truncated incorrect DOUBLE value: '{value}'"),
+            }
+        } else if lower.contains("not found")
+            || lower.contains("no such table")
+            || lower.contains("不存在")
+        {
             Self { code: 1146, sqlstate: "42S02", msg }
         } else {
             Self { code: 1105, sqlstate: "HY000", msg }
@@ -341,6 +366,15 @@ async fn route_sql(exec: &mut ConnExec, sql: &str, max_rows: usize) -> Result<Ex
     match stmt {
         Statement::Query(_) => exec_query(exec, sql, max_rows).await,
         Statement::Insert(_) | Statement::Update(_) | Statement::Delete(_) => {
+            // BATCH-142 §三②：写路径严格模式预检——UPDATE/DELETE 的 WHERE
+            // 串列数值比较，真 MySQL（STRICT_TRANS_TABLES）对非数值文本报
+            // ERROR 1292 且整句不落库；DSQP 直译按非严格命中。改写层产物
+            // 只对 DF 路径生效（DSQP 用原 stmt），故在 DML 入口预检：
+            // 探询 SELECT count(*) WHERE <宽松包裹> != <值>（截断差存在
+            // 即有非数值行）→ 命中报 1292 拒执行（=MySQL 回滚语义）。
+            if let Err(e) = strict_mode_precheck(exec, sql).await {
+                return Err(e);
+            }
             exec_dml(exec, &stmt).await
         }
         // DDL/MERGE：与 pgwire 同道（SqlCompatPlugin 内部按 DDL_STATEMENT 分流）
@@ -457,6 +491,91 @@ async fn exec_dml(exec: &mut ConnExec, stmt: &Statement) -> Result<ExecOutcome, 
     }
     let affected = resp.rows_affected.unwrap_or(0);
     Ok(ExecOutcome::Ok { affected, insert_id: 0 })
+}
+
+/// BATCH-142 §三②：UPDATE/DELETE 写路径的 MySQL 严格模式预检（1292 面）。
+/// 形态门：语句含 WHERE + 串列数值比较（复用 `rewrite_string_column_coercion`
+/// 的宽松改写形态探测——产物含 `COALESCE(TRY_CAST(...AS DOUBLE),0)` 即命中）。
+/// 预检探询：把 UPDATE/DELETE 的 WHERE 段改写为 SELECT 探询
+/// `SELECT 1 WHERE <宽松比较> AND <严格数值化 IS NULL> LIMIT 1`——
+/// 直接发 `strict_double(...)` 探询（DF 路径 UDF 求值期抛 1292）。
+/// 探询失败形态即 1292 本体；其它失败（表不存在等）放行给真执行报准确错。
+/// BATCH-142 §三②：UPDATE/DELETE 写路径的 MySQL 严格模式预检（1292 面）。
+/// 真行为（MySQL 实测）：`UPDATE..WHERE name=75`（串列数值比较，表内存在
+/// 非数值文本）→ ERROR 1292 Truncated incorrect DOUBLE 且整句不落库；
+/// SELECT 同条件只容忍截断。实现：execute() 的改写链已把 UPDATE/DELETE
+/// WHERE 的串列比较包成 `strict_double(col)`（见 dialect_rewrite），本预检
+/// 在 DML 入口扫 WHERE 段——含 strict_double 标记即发 DF 探询（UDF 求值
+/// 期对非数值文本抛 1292）：失败透传拒执行（=MySQL 回滚语义）；成功或
+/// 其它错误（表不存在等留给真执行报准确面）放行。
+/// 探询**不带 LIMIT**——DF 流式执行在首匹配行后早停会让 strict_double
+/// 漏评估后续行（行序依赖，实测同语句两次一错一静默）。
+async fn strict_mode_precheck(exec: &ConnExec, sql: &str) -> Result<(), MyErr> {
+    let head = sql.trim_start().to_ascii_lowercase();
+    if !(head.starts_with("update ") || head.starts_with("delete ")) {
+        return Ok(());
+    }
+    let lower = sql.to_ascii_lowercase();
+    let Some(wpos) = lower.find(" where ") else {
+        return Ok(());
+    };
+    let where_clause = &sql[wpos + 7..];
+    // 改写链已先行（execute 层）——WHERE 含 strict_double 标记即本预检面；
+    // 无标记 = 无串列数值比较（或表不在 catalog），放行
+    if !where_clause.contains("strict_double(") {
+        return Ok(());
+    }
+    // 表名提取：UPDATE 后首词 / DELETE FROM 后首词
+    let table: String = if head.starts_with("update ") {
+        sql.trim_start()
+            .split_whitespace()
+            .nth(1)
+            .unwrap_or("")
+            .trim_matches('`')
+            .to_string()
+    } else {
+        lower
+            .find(" from ")
+            .map(|p| {
+                sql[p + 6..]
+                    .trim_start()
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .trim_matches('`')
+                    .to_string()
+            })
+            .unwrap_or_default()
+    };
+    if table.is_empty() {
+        return Ok(());
+    }
+    let probe = format!("SELECT 1 FROM {table} WHERE {where_clause}");
+    // DF 惰性求值：UDF 错误在 collect 期抛（sql_dataframe 只建 plan 返回
+    // Ok）——错误面必须以 collect 结果为准（trace 实锚：probe Ok + collect
+    // Err(1292) 曾被丢导致静默放行）
+    let df = match exec.ctx().sql_dataframe(&probe).await {
+        Ok(df) => df,
+        Err(e) => {
+            let msg = e.to_string();
+            return if msg.contains("Truncated incorrect DOUBLE") {
+                Err(MyErr::from_exec(msg))
+            } else {
+                Ok(()) // plan 期其它错误放行给真执行
+            };
+        }
+    };
+    match df.collect().await {
+        Ok(_) => Ok(()), // 全部串值可数值化——放行
+        Err(e) => {
+            let msg = e.to_string();
+            if msg.contains("Truncated incorrect DOUBLE") {
+                Err(MyErr::from_exec(msg))
+            } else {
+                Ok(()) // 执行期其它错误放行给真执行报准确面
+            }
+        }
+    }
 }
 
 /// DML 的 DataFusion 回退臂（BATCH-145 §四收口）：DSQP 翻译自述需 DF 的形态

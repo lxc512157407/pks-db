@@ -49,10 +49,27 @@
    commit 0f5a51c90）**。
 3. **stmt_prepare_execute_select**：score 值空串 vs 75.0，stash 对照实锤
    预存（同事域；占位符插值路径列值编码）。
-4. （2026-10-27 增记）sql-compat `range_constructors::tests::
-   null_bound_yields_null` 红：同事 2ae69cd1a（plan71 零查询⑩）改
-   eval_range 的 NULL 界语义（NULL=无穷界）未同步旧断言——plan71 域
-   待同步，非本线改动。
+4. ~~（2026-10-27 增记）sql-compat `range_constructors::tests::
+   null_bound_yields_null` 红~~（同事 plan71 后续提交已同步）。
+5. **~~sql_mode 承诺面（UPDATE WHERE 隐转）~~ 已收口（2026-10-28 §三②
+   终刀，"harness 34/0 全绿"）**：原定性"需 sql_mode 会话面支持另批"
+   被实测推翻——MySQL 严格模式是**读写不对称**单点语义：SELECT 容忍
+   截断（pks 已对齐），UPDATE/DELETE 的 WHERE 串列数值比较遇非数值文本
+   报 ERROR 1292 且整句不落库。三件套落地：
+   - `strict_double` UDF（pks-sql-compat/math_functions/strict_double.rs，
+     3 单测）：非数值文本 → DF 求值期抛 `1292 Truncated incorrect
+     DOUBLE: '<v>'`（inf/nan 文本同拒）；NULL 透传；
+   - 改写层读写分叉（dialect_rewrite）：UPDATE/DELETE WHERE 串列比较包
+     `strict_double(col)`，SELECT 保持 `COALESCE(TRY_CAST(..),0)` 宽松
+     ——三形态单测锚；
+   - DML 入口预检（exec.rs `strict_mode_precheck`）：WHERE 含 strict_
+     double 标记即发 DF 探询；**DF 惰性求值坑（trace 实锚）：UDF 错误在
+     collect 期抛，sql_dataframe 只建 plan 返 Ok——错误面必须以 collect
+     结果为准**，否则静默放行；MyErr.from_exec 消息指纹升 1292/22007，
+     value 提取剥引（文案逐字对齐 MySQL，harness 逐字比对过门）。
+   探询**不带 LIMIT**（DF 流式早停会让 UDF 漏评估后续行——行序依赖
+   实测同语句两次一错一静默）。终账：mysql harness **34/0 首次全绿**；
+   e2e 四形态验证（UPDATE 1292 拒/回读不变/SELECT 宽容/全数值数据正常）。
 
 ## 四、边界（诚实面）
 

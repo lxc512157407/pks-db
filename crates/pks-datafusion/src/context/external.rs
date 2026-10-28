@@ -64,6 +64,9 @@ impl PksSessionContext {
         ctx.register_udf(create_typeof_udf().expect("typeof_udf"));
         // hex（MySQL 口径：整数→大写十六进制，字符串→逐字节十六进制；BATCH-11 第二批）
         ctx.register_udf(create_hex_udf().expect("hex_udf"));
+        // strict_double（BATCH-142 §三②：MySQL 严格模式写路径串数值化——
+        // UPDATE/DELETE WHERE 隐转 1292 对齐；mywire dialect_rewrite 消费方）
+        ctx.register_udf(create_strict_double_udf().expect("strict_double_udf"));
         // bin（MySQL 口径：整数→二进制字符串；BATCH-11 第二批）
         ctx.register_udf(create_bin_udf().expect("bin_udf"));
         // unhex（MySQL 口径：hex 串→字节串；BATCH-16 第二批）

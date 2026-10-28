@@ -128,12 +128,12 @@ check "表操作 DROP 重建" "DROP TABLE IF EXISTS smy_t3"
 check "表操作 建带默认" "CREATE TABLE smy_t3(a INT, b VARCHAR(10) DEFAULT 'z')"
 check "表操作 INSERT 部分列" "INSERT INTO smy_t3 (a) VALUES (7)"
 check "表操作 UPDATE" "UPDATE smy_t3 SET b='q' WHERE a=7"
-# UPDATE WHERE 列隐转（name=75）：BATCH-145 §四收口后场景——链路全通
-#（列隐转改写→DSQP 翻译 Err→mywire DF 回退→provider.update 行复核→
-# score=100 落库）。预期 FAIL（已知 sql_mode 语义差，分类账素材）：MySQL
-# 严格模式（STRICT_TRANS_TABLES）对 String 列数值比较报 Truncated
-# incorrect DOUBLE 且不落库；pks 按非严格语义落库（MySQL 5.6/关闭严格
-# 模式的默认行为）。对齐需 sql_mode 会话面支持，另批。
+# UPDATE WHERE 列隐转（name=75）：BATCH-142 §三②收口（2026-10-28）——
+# MySQL 严格模式读写不对称：SELECT 同条件容忍截断（仅警告），UPDATE/
+# DELETE 的 WHERE 串列数值比较对非数值文本报 ERROR 1292 且整句不落库。
+# pks 对齐：改写层 UPDATE/DELETE WHERE 包 strict_double(col)（SELECT 保持
+# COALESCE 宽松）+ DML 入口预检（DF 探询 collect 期抛 1292 → 拒执行）
+# + MyErr.from_exec 升 1292/22007 文案逐字对齐。本场景现为 PASS。
 check "表操作 UPDATE WHERE 隐转" "UPDATE smy_t1 SET score=100 WHERE name=75"
 check "表操作 UPDATE WHERE 数值列" "UPDATE smy_t1 SET score=100 WHERE id=2"
 check "表操作 DELETE" "DELETE FROM smy_t3 WHERE a=99"

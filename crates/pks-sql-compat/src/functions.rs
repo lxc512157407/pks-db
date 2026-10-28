@@ -1056,3 +1056,11 @@ pub fn create_name_ctor_udf() -> Result<ScalarUDF, String> {
 pub fn create_pg_size_pretty_udf() -> Result<ScalarUDF, String> {
     Ok(crate::math_functions::pg_size_pretty_udf())
 }
+
+/// strict_double UDF（BATCH-142 §三②收口）：MySQL 严格模式写路径串数值
+/// 化——非数值文本报 1292（UPDATE/DELETE WHERE 隐转对齐；SELECT 保持
+/// COALESCE 宽松）。见 math_functions/strict_double.rs。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_strict_double_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::strict_double_udf())
+}

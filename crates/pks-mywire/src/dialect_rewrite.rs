@@ -546,13 +546,31 @@ mod tests {
             ),
             "UPDATE ct SET name = 'x' WHERE id = 1"
         );
-        // WHERE 区的列比较仍改写（SET 透传只限赋值区）
+        // WHERE 区的列比较仍改写（SET 透传只限赋值区）——写路径（UPDATE）
+        // 用 strict_double 形态（BATCH-142 §三②：MySQL 严格模式读写不对称，
+        // WHERE 串列数值比较非数值文本报 1292）
         assert_eq!(
             super::rewrite_string_column_coercion(
                 "UPDATE ct SET name = 'x' WHERE name = 75",
                 &ct_name()
             ),
-            "UPDATE ct SET name = 'x' WHERE COALESCE(TRY_CAST(name AS DOUBLE),0)= 75"
+            "UPDATE ct SET name = 'x' WHERE strict_double(name)= 75"
+        );
+        // 读路径（SELECT）保持宽松形态——读写不对称锚
+        assert_eq!(
+            super::rewrite_string_column_coercion(
+                "SELECT id FROM ct WHERE name = 75",
+                &ct_name()
+            ),
+            "SELECT id FROM ct WHERE COALESCE(TRY_CAST(name AS DOUBLE),0)= 75"
+        );
+        // DELETE WHERE 同 UPDATE（写路径严格）
+        assert_eq!(
+            super::rewrite_string_column_coercion(
+                "DELETE FROM ct WHERE name = 75",
+                &ct_name()
+            ),
+            "DELETE FROM ct WHERE strict_double(name)= 75"
         );
     }
 
@@ -1266,6 +1284,14 @@ pub(crate) fn rewrite_string_column_coercion(sql: &str, str_cols: &[String]) -> 
     if str_cols.is_empty() {
         return sql.to_string();
     }
+    // BATCH-142 §三②：MySQL 严格模式写路径读写不对称——SELECT 容忍截断
+    // （COALESCE 宽松形态）；UPDATE/DELETE 的 WHERE 串列数值比较遇非数值
+    // 文本报 1292（真 MySQL 实测：UPDATE..WHERE name=75 → ERROR 1292
+    // Truncated incorrect DOUBLE: 'abc' 且不落库；SELECT 同条件只警告）。
+    // 写路径的 WHERE 包裹产物换 strict_double(col)（DF 求值期抛错 = 整句
+    // 失败 = 不落库，与回滚语义同构）。SET 赋值区仍透传（set_zone 判定）。
+    let lower_head = sql.trim_start().to_ascii_lowercase();
+    let is_write_stmt = lower_head.starts_with("update ") || lower_head.starts_with("delete ");
     // UPDATE 透传：SET 赋值区的 = 非比较。词法定位 " set " 词到句尾/ WHERE
     // 前（MySQL UPDATE 单 SET 子句，近似足够）。
     let b0 = sql.as_bytes();
@@ -1405,11 +1431,21 @@ pub(crate) fn rewrite_string_column_coercion(sql: &str, str_cols: &[String]) -> 
             let left_is_lit = l
                 .map(|s| starts_lit(work[s..i].trim()))
                 .unwrap_or(false);
+            // 包裹产物：读路径宽松（COALESCE 截断为 0）；写路径严格
+            // （strict_double 非数值文本抛 1292——MySQL 读写不对称实锚）。
+            // in_set_zone 拦 SET 赋值；写路径只对 WHERE 语义生效。
+            let wrap = |seg: &str| -> String {
+                if is_write_stmt && !in_set_zone(i) {
+                    format!("strict_double({seg})")
+                } else {
+                    format!("COALESCE(TRY_CAST({} AS DOUBLE),0)", seg)
+                }
+            };
             // 左侧列
             if left_col == Some(true) && !right_is_lit {
                 let l = l.unwrap();
-                let seg = work[l..i].trim();
-                let newl = format!("COALESCE(TRY_CAST({} AS DOUBLE),0)", seg);
+                let seg = work[l..i].trim().to_string();
+                let newl = wrap(&seg);
                 work = format!("{}{}{}", &work[..l], newl, &work[i..]);
                 replaced = true;
                 break;
@@ -1417,8 +1453,8 @@ pub(crate) fn rewrite_string_column_coercion(sql: &str, str_cols: &[String]) -> 
             // 右侧列
             if right_col == Some(true) && !left_is_lit {
                 let (rs, re) = r.unwrap();
-                let seg = work[rs..re].trim();
-                let newr = format!("COALESCE(TRY_CAST({} AS DOUBLE),0)", seg);
+                let seg = work[rs..re].trim().to_string();
+                let newr = wrap(&seg);
                 work = format!("{}{}{}", &work[..rs], newr, &work[re..]);
                 replaced = true;
                 break;
