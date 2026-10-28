@@ -298,3 +298,14 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
   rangetypes 63→68（+5）；全量 3028→3033。
 - **plan71 累计 2617→3033（+416 查询）**；pg-regress 2492→3033
   （32.9%→40.0%）。
+
+## 二十四、mm 簇逐簇定性（2026-10-28 续十一）
+
+- **aggregates 35**：nan 簇 12（PG var_samp 单点=NULL 而非 NaN——DF
+  内置聚合语义，改写层不可达）；浮点位差 ~8（extra_float_digits 渲染
+  位，runner 渲染层批）。登记：聚合渲染批。
+- **tsdicts 46**：全簇=英文词干化（bookings→booking/book）——Snowball
+  词典真实现，全文检索子系统批。
+- mm 簇地图余量：int8 44（执行器 cast 严格化）/tstypes 35（ts 引号
+  渲染）/union 30/int2·int4 50（同 int8 根）——**三大根：执行器 cast
+  严格化 / 词干化 / 聚合渲染**，全部子系统级立项在册。
