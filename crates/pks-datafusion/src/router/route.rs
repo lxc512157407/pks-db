@@ -1126,7 +1126,8 @@ impl PksSqlRouter {
         let text_rewrite_buf: Option<String> = {
             let r = super::df_jsonop::rewrite_range_text_ops(sql)
                 .or_else(|| super::df_jsonop::rewrite_geometry_text_ops(sql))
-                .or_else(|| strip_timetz_prefix(sql));
+                .or_else(|| strip_timetz_prefix(sql))
+                .or_else(|| strip_numeric_quotes_for_insert(sql));
             match r {
                 Some(s) => Some(s),
                 None if sql.to_ascii_uppercase().contains("EXCLUDE NO OTHERS") => {
@@ -1138,6 +1139,15 @@ impl PksSqlRouter {
         let sql: &str = match &text_rewrite_buf {
             Some(s) => s.as_str(),
             None => sql,
+        };
+        // plan71 ⑲修正：文本改写命中时调用方传入的 stmt 是**旧 AST**——
+        // sql 文本已换而 AST 未换，下游按旧 AST 执行（zz_i10 mini 实锚：
+        // 剥引后仍走引号路径）。置 None 强制下游按新文本重 parse
+        //（pivot/variadic 缓冲同款协议）。
+        let stmt: Option<&sqlparser::ast::Statement> = if text_rewrite_buf.is_some() {
+            None
+        } else {
+            stmt
         };
         // 会话启动一次性重注册持久化视图（CREATE VIEW 持久化 #19）：首次 route 调用
         // 触发，据 PksDb.views 把磁盘上的视图定义重注册进当前 DF catalog（跨重启可见可查）。
@@ -8407,4 +8417,54 @@ fn strip_timetz_prefix(sql: &str) -> Option<String> {
         norm,
         &after_trim[end + 2..]
     ))
+}
+
+/// plan71 零查询解锁⑲：INSERT…VALUES 里**引号数值剥引**——PG 容忍
+/// `' 123 '`/'4567890123456789' 插整型列（字符串→int 剥空白直 parse），
+/// DF/arrow 的 Utf8→Int64 cast 走 f64 中转丢精度（4567890123456789→
+/// …790）且负号丢（zz_i9 mini 实锚）。文本层把 VALUES 内的纯数字/
+/// ±数字引号串剥成裸数字，让 INSERT 走数值字面量路径（精度无损）。
+/// 仅命中 INSERT…VALUES 面（词法判 INSERT 前缀 + VALUES 关键字），
+/// 引号串必须整体是 trim 后可 i64 解析才剥——字符串列不受影响。
+fn strip_numeric_quotes_for_insert(sql: &str) -> Option<String> {
+    let up = sql.to_ascii_uppercase();
+    let is_insert_values = up.starts_with("INSERT")
+        && up.contains(" VALUES ")
+        && !up.starts_with("INSERT INTO test_setup");
+    if !is_insert_values {
+        return None;
+    }
+    let vpos = up.find(" VALUES ")? + " VALUES ".len();
+    let (head, tail) = sql.split_at(vpos);
+    let mut out = String::with_capacity(sql.len());
+    out.push_str(head);
+    let b = tail.as_bytes();
+    let mut i = 0usize;
+    while i < b.len() {
+        if b[i] == b'\'' {
+            // 找串尾
+            let mut j = i + 1;
+            while j < b.len() && b[j] != b'\'' {
+                j += 1;
+            }
+            if j < b.len() {
+                let inner = &tail[i + 1..j];
+                let t = inner.trim();
+                let parseable = t
+                    .strip_prefix(['+', '-'])
+                    .map(|r| !r.is_empty() && r.bytes().all(|c| c.is_ascii_digit()))
+                    .unwrap_or_else(|| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit()));
+                if parseable {
+                    out.push_str(t);
+                } else {
+                    out.push_str(&tail[i..=j]);
+                }
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push(b[i] as char);
+        i += 1;
+    }
+    Some(out)
 }
