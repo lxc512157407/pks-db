@@ -279,3 +279,14 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
   3028 持平零负向。
 - **int8 残余定性**：fixture 与文件自建同名表双插（10 行=2×5）+值内
   空格剥引未生效——fixture 面批。
+
+## 二十二、mm 修复靶首采（2026-10-28 续九）
+
+- **int8 簇定性闭环**（`cb34e548a`）：fixture 单跑 INT8_TBL=5 行且值对
+  （⑲剥引在 fixture 链生效）；文件内 12 行=5+2 合法+5 **坏值静默进表**
+  （'xxx'→I64 NULL）——真根是执行器 cast 严格化（'invalid input syntax'
+  应报错），expected_error_not_raised 151 条同根，**登记执行器子系统批**。
+- **⑳ fixture 建表冲突守卫**：CREATE 失败表名的后续 INSERT 跳过。
+  全量 3028 持平零负向。
+- mm 修复靶地图：tsdicts 46/int8 44/rangetypes 43/aggregates 35/
+  tstypes 35/union 30/int2 25/int4 25/…逐簇语义比对面。
