@@ -128,6 +128,11 @@ impl PksSessionContext {
         ctx.register_udf(create_range_not_extend_left_udf().expect("range_not_extend_left_udf"));
         ctx.register_udf(create_to_tsquery_udf().expect("to_tsquery_udf"));
         ctx.register_udf(create_ts_lexize_udf().expect("ts_lexize_udf"));
+        // plan71 ⑰：类型构造/杂项 UDF（分类台账 full20：box 43/name 14/pg_size_pretty 6/circle 5）
+        ctx.register_udf(create_box_ctor_udf().expect("box_ctor_udf"));
+        ctx.register_udf(create_circle_ctor_udf().expect("circle_ctor_udf"));
+        ctx.register_udf(create_name_ctor_udf().expect("name_ctor_udf"));
+        ctx.register_udf(create_pg_size_pretty_udf().expect("pg_size_pretty_udf"));
         ctx.register_udf(create_range_not_extend_right_udf().expect("range_not_extend_right_udf"));
         // if（MySQL 口径：if(cond, then, else)；BATCH-13 第二批）
         ctx.register_udf(create_if_udf().expect("if_udf"));

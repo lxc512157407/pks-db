@@ -1037,3 +1037,22 @@ pub fn create_to_tsquery_udf() -> Result<ScalarUDF, String> {
 pub fn create_ts_lexize_udf() -> Result<ScalarUDF, String> {
     Ok(crate::math_functions::ts_lexize_udf())
 }
+
+// plan71 零查询解锁⑰：类型构造函数/杂项 UDF（box 43 / name 14 / circle
+// 5 / pg_size_pretty 6，分类台账 full20）。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_box_ctor_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::box_ctor_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_circle_ctor_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::circle_ctor_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_name_ctor_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::name_ctor_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_pg_size_pretty_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::pg_size_pretty_udf())
+}

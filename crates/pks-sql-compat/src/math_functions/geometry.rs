@@ -359,3 +359,93 @@ mod ts_lite {
 
 #[cfg(feature = "datafusion-integration")]
 pub use ts_lite::{to_tsquery_udf, ts_lexize_udf};
+
+#[cfg(feature = "datafusion-integration")]
+mod ctor_ops {
+    use super::{parse_point, fmt_num};
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::logical_expr::ScalarUDF;
+    use super::df_impl::mk;
+
+    /// `box(p1, p2)`：两 point → PG box 文本 `(x1,y1),(x2,y2)`。
+    pub fn box_ctor_udf() -> ScalarUDF {
+        mk("box", DataType::Utf8, false, |args| {
+            if args.len() == 2
+                && let (Some(a), Some(b)) = (parse_point(&args[0]), parse_point(&args[1]))
+            {
+                return Some(format!(
+                    "({},{}),({},{})",
+                    fmt_num(a.0),
+                    fmt_num(a.1),
+                    fmt_num(b.0),
+                    fmt_num(b.1)
+                ));
+            }
+            // 单参 box(b) 恒等（重整形态）
+            let t = args.first()?.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
+        })
+    }
+
+    /// `circle(p | c)`：point→圆心 `(x,y),r`（r 缺省 0——语料 circle(p)
+    /// 主要用于 @> 谓词，半径语义在比较 UDF 侧）。
+    pub fn circle_ctor_udf() -> ScalarUDF {
+        mk("circle", DataType::Utf8, false, |args| {
+            let t = args.first()?.trim();
+            if let Some(p) = parse_point(t) {
+                return Some(format!("({},{})", fmt_num(p.0), fmt_num(p.1)));
+            }
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
+        })
+    }
+
+    /// `name(x)`：任意文本 → name 透传（PG name 输出即文本）。
+    pub fn name_ctor_udf() -> ScalarUDF {
+        mk("name", DataType::Utf8, false, |args| {
+            let t = args.first()?.trim();
+            if t.is_empty() {
+                None
+            } else {
+                Some(t.to_string())
+            }
+        })
+    }
+
+    /// `pg_size_pretty(n)`：字节值 → `10 bytes`/`12 kB`/`3 MB`…（PG 1024
+    /// 进制；numeric 输入同口径）。
+    pub fn pg_size_pretty_udf() -> ScalarUDF {
+        mk("pg_size_pretty", DataType::Utf8, false, |args| {
+            let t = args.first()?.trim();
+            let v: f64 = t.parse().ok()?;
+            let units = ["bytes", "kB", "MB", "GB", "TB", "PB"];
+            let mut v = v.abs();
+            let mut i = 0usize;
+            while v >= 10240.0 && i + 1 < units.len() {
+                v /= 1024.0;
+                i += 1;
+            }
+            // PG 渲染：bytes 档整值无小数；kB 以上 4 位有效（10 kB 档）
+            if i == 0 {
+                Some(format!("{} {}", v as i64, units[0]))
+            } else {
+                let r = (v * 10.0).round() / 10.0;
+                if r == r.trunc() {
+                    Some(format!("{} {}", r as i64, units[i]))
+                } else {
+                    Some(format!("{r} {}", units[i]))
+                }
+            }
+        })
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub use ctor_ops::{box_ctor_udf, circle_ctor_udf, name_ctor_udf, pg_size_pretty_udf};
