@@ -4606,6 +4606,12 @@ impl PksSqlRouter {
         txn_id: &Option<String>,
         name: &str,
     ) -> Result<RouteResult, RouterError> {
+        // 保存点只作用于"当前活跃事务"——无活跃事务则明确报错
+        //（fail-closed）。plan71 ⑯尝试过隐式 BEGIN（PG BEGIN-less
+        // SAVEPOINT 语义），全量实测 3019→3006 净负——事务态改变让
+        // 后续语句期望差扩大（privileges/combocid 级联），回退保留
+        // fail-closed 原口径；SAVEPOINT 面的收益依赖完整隐式事务
+        // 生命周期（COMMIT 语义/行可见性），属事务子系统批。
         let txn_id = txn_id
             .as_ref()
             .ok_or_else(|| RouterError::Dsqp(crate::error::PksError::TransactionError(
