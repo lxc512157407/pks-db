@@ -1017,3 +1017,23 @@ pub fn create_geometry_height_udf() -> Result<ScalarUDF, String> {
 pub fn create_geometry_width_udf() -> Result<ScalarUDF, String> {
     Ok(crate::math_functions::geometry_width_udf())
 }
+
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_strictly_right_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_strictly_right_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_range_not_extend_left_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::range_not_extend_left_udf())
+}
+
+// plan71 零查询解锁⑮③：ts_lexize/to_tsquery 轻量 UDF（Invalid function
+// 83 条；值级词干化留批——全文检索子系统）。
+#[cfg(feature = "datafusion-integration")]
+pub fn create_to_tsquery_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::to_tsquery_udf())
+}
+#[cfg(feature = "datafusion-integration")]
+pub fn create_ts_lexize_udf() -> Result<ScalarUDF, String> {
+    Ok(crate::math_functions::ts_lexize_udf())
+}

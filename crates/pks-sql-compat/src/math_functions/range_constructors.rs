@@ -1085,6 +1085,33 @@ impl ScalarUDFImpl for RangeCmpUdf {
                 (Some(a), Some(b)) => {
                     if a.is_empty || b.is_empty {
                         Some(false)
+                    } else if self.name == "range_strictly_right" {
+                        // `>>`：a.lo > b.hi（相等且双侧皆闭不算严格右；
+                        // ⑮②——此前壳只覆盖左向，右向 26 条 Invalid 后
+                        // 补注册的语义分派）
+                        match (&a.lo, &b.hi) {
+                            (Some(al), Some(bh)) => match bound_ord(al, bh) {
+                                Some(std::cmp::Ordering::Greater) => Some(true),
+                                Some(std::cmp::Ordering::Equal) => {
+                                    Some(!(a.lower_inc && b.upper_inc))
+                                }
+                                _ => Some(false),
+                            },
+                            (None, _) | (_, None) => Some(false),
+                        }
+                    } else if self.name == "range_not_extend_left" {
+                        // `&>`：a.lo >= b.lo（不越 b 的左界）
+                        match (&a.lo, &b.lo) {
+                            (Some(al), Some(bl)) => match bound_ord(al, bl) {
+                                Some(std::cmp::Ordering::Greater) => Some(true),
+                                Some(std::cmp::Ordering::Equal) => {
+                                    Some(!(!a.lower_inc && b.lower_inc))
+                                }
+                                _ => Some(false),
+                            },
+                            (None, _) => Some(false),
+                            (_, None) => Some(true),
+                        }
                     } else if self.strictly {
                         // `<<`：a.hi < b.lo（相等且双侧皆闭不算严格左）
                         match (&a.hi, &b.lo) {
@@ -1158,4 +1185,25 @@ pub fn normalize_range_text(s: &str) -> String {
         }
         _ => s.to_string(),
     }
+}
+
+// plan71 零查询解锁⑮②：改写目标函数注册缺漏——rewrite_range_text_ops
+// OPS 五目标中 range_strictly_right（`>>`）/ range_not_extend_left（`&>`）
+// 此前无 UDF（`>>` 26 条 Invalid function 实锚，分类台账 full19）。
+/// `>>`：a 整体在 b 右侧（a.lo > b.hi；相等且双侧皆闭不算严格右）。
+#[cfg(feature = "datafusion-integration")]
+pub fn range_strictly_right_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(RangeCmpUdf {
+        name: "range_strictly_right",
+        strictly: true,
+    })
+}
+
+/// `&>`：a 不越 b 左界（a.lo >= b.lo）。
+#[cfg(feature = "datafusion-integration")]
+pub fn range_not_extend_left_udf() -> ScalarUDF {
+    ScalarUDF::new_from_impl(RangeCmpUdf {
+        name: "range_not_extend_left",
+        strictly: false,
+    })
 }

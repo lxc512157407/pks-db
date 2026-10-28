@@ -124,6 +124,10 @@ impl PksSessionContext {
         ctx.register_udf(create_range_intersect_udf().expect("range_intersect_udf"));
         ctx.register_udf(create_range_minus_udf().expect("range_minus_udf"));
         ctx.register_udf(create_range_strictly_left_udf().expect("range_strictly_left_udf"));
+        ctx.register_udf(create_range_strictly_right_udf().expect("range_strictly_right_udf"));
+        ctx.register_udf(create_range_not_extend_left_udf().expect("range_not_extend_left_udf"));
+        ctx.register_udf(create_to_tsquery_udf().expect("to_tsquery_udf"));
+        ctx.register_udf(create_ts_lexize_udf().expect("ts_lexize_udf"));
         ctx.register_udf(create_range_not_extend_right_udf().expect("range_not_extend_right_udf"));
         // if（MySQL 口径：if(cond, then, else)；BATCH-13 第二批）
         ctx.register_udf(create_if_udf().expect("if_udf"));

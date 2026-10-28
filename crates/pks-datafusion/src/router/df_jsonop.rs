@@ -181,7 +181,22 @@ fn is_range_family_type(dt: &sqlparser::ast::DataType) -> bool {
         sqlparser::ast::DataType::Custom(ObjectName(parts), _) => {
             matches!(parts.as_slice(), [ObjectNamePart::Identifier(id)] if {
                 let n = id.value.to_ascii_lowercase();
+                // plan71 零查询解锁⑮：白名单扩容——range/multirange 之外，
+                // 文本承载的 registry/网络/几何/杂项类型族一并恒等剥壳
+                //（`'pg_class'::regclass`→'pg_class'；pg_catalog 里 oid 列
+                // 本就是名字文本，剥壳后比对语义正确。Unsupported SQL type
+                // 330 条主簇：regclass72/regtype35/money35/cidr24/regproc21
+                // /name14/pg_lsn14/oid12/box11/macaddr8/point6…full19 实锚）。
                 n.ends_with("range") || n.ends_with("multirange")
+                    || matches!(
+                        n.as_str(),
+                        "regclass" | "regtype" | "regproc" | "regnamespace" | "regrole"
+                            | "oid" | "name" | "xid" | "xid8" | "cid" | "tid" | "refcursor"
+                            | "money" | "cidr" | "inet" | "macaddr" | "macaddr8"
+                            | "pg_lsn" | "aclitem"
+                            | "box" | "point" | "lseg" | "line" | "circle"
+                            | "polygon" | "path"
+                    )
             })
         }
         _ => false,

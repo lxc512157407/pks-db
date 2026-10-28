@@ -311,3 +311,51 @@ mod box_ops {
 
 #[cfg(feature = "datafusion-integration")]
 pub use box_ops::{geometry_box_compare_udf, geometry_height_udf, geometry_width_udf};
+
+#[cfg(feature = "datafusion-integration")]
+mod ts_lite {
+    use datafusion::arrow::datatypes::DataType;
+    use datafusion::logical_expr::ScalarUDF;
+    use super::df_impl::mk;
+
+    /// `to_tsquery('cfg', 'qwe & sKies')`：轻量规范化——词素引号化
+    ///（⑧ tsquery 规范形同款；无词干化，english 词根归并是全文检索
+    /// 子系统深水，输出形态先对齐 `'qwe' & 'sky'` 的结构面）。
+    pub fn to_tsquery_udf() -> ScalarUDF {
+        mk("to_tsquery", DataType::Utf8, false, |args| {
+            let q = args.last().map(|s| s.trim().to_string()).unwrap_or_default();
+            if q.is_empty() {
+                return None;
+            }
+            let toks: Vec<String> = q
+                .split_ascii_whitespace()
+                .map(|t| {
+                    if matches!(t, "&" | "|" | "!" | "(" | ")") {
+                        t.to_string()
+                    } else if t.starts_with('\'') {
+                        t.to_string()
+                    } else {
+                        format!("'{t}'")
+                    }
+                })
+                .collect();
+            Some(toks.join(" "))
+        })
+    }
+
+    /// `ts_lexize('dict', 'word')`：恒等透传 `{word}` 数组文本形态
+    ///（无词典面——english_stem 词根化是全文检索子系统深水；
+    /// 结构形态 `{word}` 对齐 PG 数组渲染，值级归批）。
+    pub fn ts_lexize_udf() -> ScalarUDF {
+        mk("ts_lexize", DataType::Utf8, false, |args| {
+            let w = args.get(1).map(|s| s.trim().to_string()).unwrap_or_default();
+            if w.is_empty() {
+                return None;
+            }
+            Some(format!("{{{}}}", w.to_ascii_lowercase()))
+        })
+    }
+}
+
+#[cfg(feature = "datafusion-integration")]
+pub use ts_lite::{to_tsquery_udf, ts_lexize_udf};
