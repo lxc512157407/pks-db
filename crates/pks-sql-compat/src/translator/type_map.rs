@@ -386,6 +386,13 @@ pub fn sql_data_type_to_field_type(
             }
             FieldType::Vector { dim }
         }
+        // plan71 零查询解锁⑱：未知 Custom 类型兜底 String（文本同构——
+        // 同本函数既有 PG 专有类型族的取舍：表能建是级联链第一张骨牌）。
+        // 分类台账 full22：'"char"'/oidvector/域别名（int8alias1/fullname/
+        // testdomain…）建表失败 → 表缺级联 544 条的主体来源。域类型在
+        // PG 是基础类型+约束，值形态即基础类型文本渲染，String 承载
+        // DDL-插值-查询全链；域约束校验归类型子系统批。
+        Dt::Custom(_, _) => FieldType::String,
         // 其余未覆盖 → 显式报错（注释撒谎清扫 2026-09-09：原注释称"兜底 String"，
         // 但实现直接 return Err；错误消息也自相矛盾。行为本身合理，但注释误导维护者）。
         _ => {
