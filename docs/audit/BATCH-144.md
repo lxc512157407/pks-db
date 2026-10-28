@@ -309,3 +309,14 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
 - mm 簇地图余量：int8 44（执行器 cast 严格化）/tstypes 35（ts 引号
   渲染）/union 30/int2·int4 50（同 int8 根）——**三大根：执行器 cast
   严格化 / 词干化 / 聚合渲染**，全部子系统级立项在册。
+
+## 二十五、执行器 cast 严格化首刀（2026-10-29）
+
+- **㉒ I64 列字符串矫正**（`4a12680e3`）：DSQP Insert 的 I64 列字符串
+  原样落库（'xxx' 进 bigint）——STMT-DBG 探针破案（返回 Query rows 含
+  原样字符串，executor 宽容装载实锤）。Bool/F64 同款刀法：可 parse 转
+  数值，不可 parse 报 invalid input syntax。
+- **战果：全量 3033→3123（+90！）**——int8 +27/join +21/union +18/
+  int4 +11/int2 +9；**pg-regress 破 41.2%**（2492→3123,32.9%→41.2%）。
+- 同根余量：Bool/F64 已有刀，剩余 **I32/U8-16/Date/Timestamp 列同款
+  矫正**（mm 靶地图 int 族外还有 60+ 条值级差）。
