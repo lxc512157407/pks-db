@@ -487,6 +487,35 @@ impl DsqpExecutor {
                 }
             }
         }
+        // plan71 ㉒（BATCH-144）：I64 列同款矫正——int8/int4/int2/oid 等
+        // 整型列的字符串值按 PG cast 语义处理：trim 后可 i64 解析 → 转
+        // 数值；不可解析（'xxx'/'- 123'/超界）→ invalid input syntax
+        // 报错拒行。此前字符串原样落库（int8.slt 前置 5 条 statement
+        // error 全部成功进表→全文件 50 条 mm 实锚；STMT-DBG 探针破案）。
+        // 注意 '+123' 带号合法（PG 认），Rust i64 parse 不认 '+' 前缀——
+        // 显式剥；纯空白 PG 报错（Rust parse 空 Err）不对齐——空白非
+        // 空 Err 即拒 ✓（'      ' 六空格实锚语句预期 error）。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if field.field_type == crate::entity::field::FieldType::I64 {
+                    if let Some(Value::String(s)) = values.get(&field.name) {
+                        let t = s.trim();
+                        let core = t.strip_prefix('+').unwrap_or(t);
+                        match core.parse::<i64>() {
+                            Ok(v) => {
+                                values.insert(field.name.clone(), json!(v));
+                            }
+                            Err(_) => {
+                                return Err(PksError::ValidationError(format!(
+                                    "invalid input syntax for type bigint: \"{s}\" ({}.{}",
+                                    req.table, field.name
+                                )));
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // plan71 P1-①（BATCH-144）：窄浮点域检查——float4/real 列（DDL 侧
         // narrow_float 置位）的值超 f32 域报 PG 同款 out of range 拒行，
         // 不再静默收（float4.slt:23 `10e70` 实锚：PG 拒、17 行 vs 期望 5）。
