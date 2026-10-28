@@ -225,3 +225,20 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
   +20、select_parallel +18、select/subselect/limit/join/aggregates 全升；
   **全量 2799→2955（+156，零负向）**。
 - **plan71 累计 2617→2955（+338）**；pg-regress 32.9%→39.0%。
+
+## 十八、分类台账驱动（2026-10-28 续五，用户拍板方法论）
+
+> 用户指示："pg 那么多应该先分类然后根据分类一类一类处理"——从逐文件
+> 采样改为**全量归一化指纹聚类**，逐类定刀。
+
+- **台账**（full19 json，6493 失败）：Invalid function 911 / 表缺 542 /
+  Unsupported type 330 / ParserError 220+ / 行数值差 117 / 方言宽 106 /
+  SAVEPOINT 59 / 游标 45 / 日期 cast 49 / …全类目清单在案。
+- **⑮ 三刀**（`e2adea925`）：①类型白名单扩容（regclass/regtype/oid/
+  money/cidr/inet/macaddr/pg_lsn/几何 6 型…恒等剥壳——Unsupported
+  330 主簇）②range_strictly_right/not_extend_left 漏注册补（右向语义
+  分派）③to_tsquery/ts_lexize 轻量 UDF。
+- **战果：全量 2955→3019（+64）**——tsdicts +65、money +24、inet +14、
+  multirange +13、rangetypes +12、geometry +9；唯一负向 spgist −1
+  （文件序级联噪声）。
+- **plan71 累计 2617→3019（+402）；pg-regress 32.9%→39.8%。**
