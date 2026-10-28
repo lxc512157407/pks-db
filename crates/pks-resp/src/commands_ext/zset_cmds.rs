@@ -397,3 +397,89 @@ pub(crate) fn cmd_zcount(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> 
     };
     Reply::Integer(n as i64)
 }
+
+/// ZRANGEBYLEX/ZREVRANGEBYLEX key min max [LIMIT o c]：字典序区间
+/// （BATCH-146 广度差分补命令面；语义锚 r8 实测：`-`=负无穷、`+`=正无穷、
+/// `[x`=含、`(x`=不含；同分集合用，异分结果按字典序过滤——与 Redis 一致
+/// ZRANGEBYLEX/ZREVRANGEBYLEX key min max [LIMIT o c]：字典序区间
+/// （BATCH-146 广度差分补命令面；语义锚 r8 实测：`-`=负无穷、`+`=正无穷、
+/// `[x`=含、`(x`=不含——成员按字节序比较，score 不参与过滤）。
+pub(crate) fn cmd_zrangebylex(h: &crate::handlers::RespHandler, rest: &[Vec<u8>], rev: bool) -> Reply {
+    let name = if rev { "zrevrangebylex" } else { "zrangebylex" };
+    if rest.len() < 3 {
+        return Reply::err(format!("wrong number of arguments for '{name}'"));
+    }
+    let key = &rest[0];
+    expire_if_due_indexed(h, key);
+    // 正序 min max；逆序版 max min——解析后按 rev 换序
+    let (min_b, max_b) = if rev { (&rest[2], &rest[1]) } else { (&rest[1], &rest[2]) };
+    // (值, 含否, 是无穷端点)
+    let parse = |b: &[u8]| -> Result<(Option<Vec<u8>>, bool), Reply> {
+        if b == b"-" || b == b"+" {
+            return Ok((None, true)); // 无穷：min 的 - / max 的 + 都不设界
+        }
+        match b.first() {
+            Some(b'[') => Ok((Some(b[1..].to_vec()), true)),
+            Some(b'(') => Ok((Some(b[1..].to_vec()), false)),
+            _ => Err(Reply::err("min or max not valid string range item")),
+        }
+    };
+    let (min_v, min_inc) = match parse(min_b) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let (max_v, max_inc) = match parse(max_b) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let mut out: Vec<Vec<u8>> = io(h)
+        .zset_load(key)
+        .into_iter()
+        .filter(|(_, m)| {
+            let ge = match &min_v {
+                None => true,
+                Some(lo) => {
+                    if min_inc {
+                        m.as_slice() >= lo.as_slice()
+                    } else {
+                        m.as_slice() > lo.as_slice()
+                    }
+                }
+            };
+            let le = match &max_v {
+                None => true,
+                Some(hi) => {
+                    if max_inc {
+                        m.as_slice() <= hi.as_slice()
+                    } else {
+                        m.as_slice() < hi.as_slice()
+                    }
+                }
+            };
+            ge && le
+        })
+        .map(|(_, m)| m)
+        .collect();
+    if rev {
+        out.reverse();
+    }
+    // LIMIT offset count（可选）
+    let mut items = out;
+    if let (Some(o), Some(c)) = (rest.get(3), rest.get(4)) {
+        if String::from_utf8_lossy(o).eq_ignore_ascii_case("limit") {
+            let Ok(off) = String::from_utf8_lossy(c).parse::<usize>() else {
+                return Reply::err("value is not an integer or out of range");
+            };
+            let cnt: usize = match rest.get(5) {
+                Some(v) => match String::from_utf8_lossy(v).parse::<i64>() {
+                    Ok(n) if n < 0 => items.len(),
+                    Ok(n) => n as usize,
+                    Err(_) => return Reply::err("value is not an integer or out of range"),
+                },
+                None => return Reply::err("syntax error"),
+            };
+            items = items.into_iter().skip(off).take(cnt).collect();
+        }
+    }
+    Reply::Array(items.into_iter().map(|v| Reply::Bulk(Some(v))).collect())
+}

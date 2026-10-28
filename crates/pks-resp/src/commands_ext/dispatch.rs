@@ -93,6 +93,8 @@ pub fn dispatch(h: &crate::handlers::RespHandler, name: &str, rest: &[Vec<u8>]) 
         "object" => Some(cmd_object(h, rest)),
         "linsert" => Some(cmd_linsert(h, rest)),
         "lrem" => Some(cmd_lrem(h, rest)),
+        // LPOS：元素位置查询（BATCH-146 广度差分补命令面）
+        "lpos" => Some(cmd_lpos(h, rest)),
         "rpoplpush" => Some(cmd_rpoplpush(h, rest)),
         // Set
         "sadd" => Some(cmd_sadd(h, rest)),
@@ -114,11 +116,18 @@ pub fn dispatch(h: &crate::handlers::RespHandler, name: &str, rest: &[Vec<u8>]) 
         "zrank" => Some(cmd_zrank(h, rest, false)),
         "zrevrank" => Some(cmd_zrank(h, rest, true)),
         "zrangebyscore" => Some(cmd_zrangebyscore(h, rest, false)),
+        // ZRANGEBYLEX/ZREVRANGEBYLEX：字典序区间（BATCH-146 广度差分补命令面）
+        "zrangebylex" => Some(cmd_zrangebylex(h, rest, false)),
+        "zrevrangebylex" => Some(cmd_zrangebylex(h, rest, true)),
         "zrevrangebyscore" => Some(cmd_zrangebyscore(h, rest, true)),
         "zcount" => Some(cmd_zcount(h, rest)),
         // TTL
         "expire" => Some(cmd_expire(h, rest, false)),
         "pexpire" => Some(cmd_expire(h, rest, true)),
+        // EXPIREAT/PEXPIREAT：unix 秒/毫秒时间戳形（BATCH-146 广度差分
+        // 补命令面——r8 有 pks 无）
+        "expireat" => Some(cmd_expireat(h, rest, false)),
+        "pexpireat" => Some(cmd_expireat(h, rest, true)),
         "ttl" => Some(cmd_ttl(h, rest, false)),
         "pttl" => Some(cmd_ttl(h, rest, true)),
         "persist" => Some(cmd_persist(h, rest)),

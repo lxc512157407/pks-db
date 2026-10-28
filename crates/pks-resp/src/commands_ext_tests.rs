@@ -1769,8 +1769,9 @@ fn a20_server_info_config_time_client_command() {
     // COMMAND COUNT
     let r = h.dispatch(&cmd(&["COMMAND", "COUNT"])).encode();
     // 计数随命令面增长（BATCH-139 复核 145；XCLAIM/XAUTOCLAIM/SORT/OBJECT
-    // 收敛批 +4 = 149；TOTAL_COMMANDS 同源）
-    assert_eq!(r, b":149\r\n");
+    // 收敛批 +4 = 149；BATCH-146 广度扩面 +5：EXPIREAT/PEXPIREAT/LPOS/
+    // ZRANGEBYLEX/ZREVRANGEBYLEX = 154；TOTAL_COMMANDS 同源）
+    assert_eq!(r, b":154\r\n");
 }
 
 /// A.20 复核回工：随机语义命令的**契约不变量**验证（Redis 只承诺"返回

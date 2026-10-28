@@ -60,3 +60,31 @@
 - INCRBYFLOAT 定标边界（>12 位小数）与 long double 全域差——极端精度
   另案（语料无此面）；
 - MySQL 侧 MTR 语料 query 断言面（现只有 statement 口径）——另立项。
+
+## 五、扩面（2026-10-27 同日第二刀）：9→18 族，450/450 全绿
+
+新 9 族：bitmap（SETBIT/GETBIT/BITCOUNT/BITPOS 稀疏位）、hll（PFADD/
+PFCOUNT/PFMERGE）、multi-key（MSET/MGET 保序/DEL 批量）、rename-getset、
+special-chars（空格/引号/UTF-8）、expire-bounds（PEXPIRE/PERSIST/
+EXPIREAT 时间戳形/EXPIRE 0）、list-extended（LPOS/LINSERT/LPUSHX）、
+hash-numeric（HINCRBY/HSETNX/HINCRBYFLOAT）、zset-extended（ZINCRBY/
+ZRANGEBYLEX/ZREMRANGEBYSCORE/ZSCORE 缺成员）。
+
+**全一次全绿 4 族**（bitmap/hll/multi-key/special-chars——首刀三面
+修复已把结构/编码/错误面全对齐）。
+
+**扩面挖出并收口**：
+1. **EXPIRE 0 语义**（真 bug）：`EXPIRE k 0` r8=立即删返 1（键没了），
+   pks 曾拒收返 0——修 cmd_expire：0 命中即全形态清除（值键+四结构
+   TAG+TTL 元数据）。
+2. **LINSERT -1 语义**（真 bug）：pivot 不在时 r8 返 -1、键不存在返 0
+   （两态），pks 曾统一返 0。
+3. **命令面 +5**：EXPIREAT/PEXPIREAT（unix 时间戳形，复用 cmd_expire
+   核心相对化）、LPOS（RANK/COUNT/MAXLEN 全参）、ZRANGEBYLEX/
+   ZREVRANGEBYLEX（字典序区间 `-`/`+`/`[x`/`(x`+LIMIT，语义锚 r8 逐项
+   实测）——TOTAL_COMMANDS 149→154（scan_info + COMMAND COUNT 断言
+   同步）。
+4. 大数值 TTL 秒级差（EXPIREAT 9999999999 双端差 1-2s）= r8 秒形向上
+   取整 + 跨进程毫秒差，容差窗归一（非语义差）。
+
+终账：**广度 450/450（18 族×25）、深度 184/0、pks-resp lib 255/255**。

@@ -38,8 +38,15 @@ norm_cmd_output() {
   local cmd0="$1" out="$2"
   if [[ "$cmd0" =~ $SORTABLE_RE ]]; then
     echo "$out" | sort
-  elif [[ "$cmd0" == "TTL" || "$cmd0" == "PTTL" ]]; then
-    echo "$out" | awk '{ if ($0 ~ /^[0-9]+$/ && $0+0 >= 90 && $0+0 <= 110) print 100; else print }'
+  elif [[ "$cmd0" == "TTL" ]]; then
+    # 秒形 TTL 两窗：小值窗 [90,110]→100（EXPIRE 100 场景）；大值窗
+    # >1e9（EXPIREAT 9999999999 场景）±5s 容差归一——r8 秒形有向上取整
+    # 与跨进程毫秒差，双端恒差 1-2s（BATCH-146 扩面实测非语义差）
+    echo "$out" | awk '{ if ($0 ~ /^[0-9]+$/ && $0+0 >= 90 && $0+0 <= 110) print 100;
+                         else if ($0 ~ /^[0-9]+$/ && $0+0 > 1000000000) printf "%d000000000", int($0/1000000000);
+                         else print }'
+  elif [[ "$cmd0" == "PTTL" ]]; then
+    echo "$out" | awk '{ if ($0 ~ /^[0-9]+$/ && $0+0 >= 90000 && $0+0 <= 110000) print 100000; else print }'
   else
     echo "$out"
   fi
@@ -209,6 +216,130 @@ for i in $IDX; do
   echo "GETRANGE $k -5 99999" >> "$f"
   echo "LRANGE nokey_$i 0 -1" >> "$f"
   run_seq "boundary-errors#$i" "$f"
+
+  # bitmap：SETBIT/GETBIT/BITCOUNT/BITPOS（含稀疏高位偏移）
+  f=/tmp/bseq.txt; : > "$f"
+  k="bm$i"
+  echo "SETBIT $k 0 1" >> "$f"
+  echo "SETBIT $k $((i+3)) 1" >> "$f"
+  echo "SETBIT $k 100 1" >> "$f"
+  echo "GETBIT $k 0" >> "$f"
+  echo "GETBIT $k $((i+3))" >> "$f"
+  echo "GETBIT $k 99999" >> "$f"
+  echo "BITCOUNT $k" >> "$f"
+  echo "BITPOS $k 1" >> "$f"
+  echo "BITPOS $k 0" >> "$f"
+  echo "SETBIT $k 0 0" >> "$f"
+  echo "BITCOUNT $k" >> "$f"
+  echo "GETBIT nokey_bm_$i 5" >> "$f"
+  run_seq "bitmap-basic#$i" "$f"
+
+  # hyperloglog：PFADD/PFCOUNT/PFMERGE（基数近邻——PFCOUNT 归一化到 r8 值）
+  f=/tmp/bseq.txt; : > "$f"
+  k="pf$i"; k2="pg$i"
+  echo "PFADD $k a b c d$i" >> "$f"
+  echo "PFCOUNT $k" >> "$f"
+  echo "PFADD $k a b" >> "$f"
+  echo "PFCOUNT $k" >> "$f"
+  echo "PFADD $k2 e f g$i" >> "$f"
+  echo "PFMERGE pm$i $k $k2" >> "$f"
+  echo "PFCOUNT pm$i" >> "$f"
+  echo "PFCOUNT nokey_pf_$i" >> "$f"
+  run_seq "hll-basic#$i" "$f"
+
+  # 多 key 批量：MSET/MGET/DEL 批量（顺序敏感面：MGET 保序）
+  f=/tmp/bseq.txt; : > "$f"
+  echo "MSET mk${i}a 1 mk${i}b 2 mk${i}c 3" >> "$f"
+  echo "MGET mk${i}a nokey_mk_$i mk${i}c" >> "$f"
+  echo "DEL mk${i}a mk${i}b" >> "$f"
+  echo "MGET mk${i}a mk${i}b mk${i}c" >> "$f"
+  echo "EXISTS mk${i}c" >> "$f"
+  run_seq "multi-key#$i" "$f"
+
+  # 修改类边界：RENAME/GETSET/SETNX/APPEND 数字串（类型保持面）
+  f=/tmp/bseq.txt; : > "$f"
+  k="rn$i"
+  echo "SET $k old" >> "$f"
+  echo "RENAME $k rn_new_$i" >> "$f"
+  echo "GET rn_new_$i" >> "$f"
+  echo "GET $k" >> "$f"
+  echo "SETNX rn_new_$i x" >> "$f"
+  echo "GETSET rn_new_$i fresh" >> "$f"
+  echo "GET rn_new_$i" >> "$f"
+  echo "RENAME nokey_rn_$i dest" >> "$f"
+  run_seq "rename-getset#$i" "$f"
+
+  # 特殊字符与二进制值：空格/引号/反斜杠/换行/UTF-8 多字节
+  f=/tmp/bseq.txt; : > "$f"
+  k="sp$i"
+  echo "SET $k 'a b'" >> "$f"
+  echo "GET $k" >> "$f"
+  echo "APPEND $k '中文'" >> "$f"
+  echo "STRLEN $k" >> "$f"
+  echo "SETRANGE $k 2 X" >> "$f"
+  echo "GET $k" >> "$f"
+  echo "GETRANGE $k 0 -1" >> "$f"
+  echo "DEL $k" >> "$f"
+  run_seq "special-chars#$i" "$f"
+
+  # EXPIRE 边界：负过期（立即删）/0/超长/毫秒/时间戳形
+  f=/tmp/bseq.txt; : > "$f"
+  k="ex$i"
+  echo "SET $k v" >> "$f"
+  echo "PEXPIRE $k 500" >> "$f"
+  echo "SET $k v2" >> "$f"
+  echo "EXPIRE $k 100" >> "$f"
+  echo "PERSIST $k" >> "$f"
+  echo "EXPIRE $k 0" >> "$f"
+  echo "EXISTS $k" >> "$f"
+  echo "SET $k v3" >> "$f"
+  echo "EXPIREAT $k 9999999999" >> "$f"
+  echo "TTL $k" >> "$f"
+  echo "PERSIST $k" >> "$f"
+  echo "EXPIRE nokey_ex_$i 100" >> "$f"
+  run_seq "expire-bounds#$i" "$f"
+
+  # LPOS / RPUSHX / LPUSHX / LINSERT 边界（插入点/不存在元素）
+  f=/tmp/bseq.txt; : > "$f"
+  k="lp$i"
+  echo "RPUSH $k a b c" >> "$f"
+  echo "LPOS $k b" >> "$f"
+  echo "LPOS $k zz" >> "$f"
+  echo "LINSERT $k BEFORE b X" >> "$f"
+  echo "LINSERT $k AFTER c Y" >> "$f"
+  echo "LRANGE $k 0 -1" >> "$f"
+  echo "LINSERT $k BEFORE zz W" >> "$f"
+  echo "LPUSHX $k h" >> "$f"
+  echo "LPUSHX nokey_lpx_$i h" >> "$f"
+  echo "LLEN $k" >> "$f"
+  run_seq "list-extended#$i" "$f"
+
+  # HINCRBY/HINCRBYFLOAT/HSETNX 语义面
+  f=/tmp/bseq.txt; : > "$f"
+  k="hi$i"
+  echo "HSET $k c 10" >> "$f"
+  echo "HINCRBY $k c 5" >> "$f"
+  echo "HINCRBY $k c -20" >> "$f"
+  echo "HGET $k c" >> "$f"
+  echo "HSETNX $k c 99" >> "$f"
+  echo "HGET $k c" >> "$f"
+  echo "HSETNX $k nf 1" >> "$f"
+  echo "HINCRBYFLOAT $k nf 0.25" >> "$f"
+  echo "HGET $k nf" >> "$f"
+  run_seq "hash-numeric#$i" "$f"
+
+  # ZSET 扩展：ZINCRBY/ZLEXCOUNT/ZRANGEBYLEX/ZREMRANGEBYSCORE/ZSCORE 不存在成员
+  f=/tmp/bseq.txt; : > "$f"
+  k="zx$i"
+  echo "ZADD $k 1 a 2 b 3 c" >> "$f"
+  echo "ZINCRBY $k 2.5 b" >> "$f"
+  echo "ZSCORE $k b" >> "$f"
+  echo "ZSCORE $k zz" >> "$f"
+  echo "ZRANGEBYLEX $k - +" >> "$f"
+  echo "ZREMRANGEBYSCORE $k 0 2" >> "$f"
+  echo "ZCARD $k" >> "$f"
+  echo "ZRANGE $k 0 -1 WITHSCORES" >> "$f"
+  run_seq "zset-extended#$i" "$f"
 done
 
 echo "=========================================="

@@ -15,24 +15,41 @@ pub(crate) fn cmd_expire(h: &crate::handlers::RespHandler, rest: &[Vec<u8>], ms:
     let Some(ttl_ms) = ttl else {
         return Reply::err("value is not an integer or out of range");
     };
+    // Redis 契约：键存在判定（string 值键或任一结构 TAG；STREAM 亦算）
+    let key_exists = key_exists_any(h, key);
+    // BATCH-146 广度差分：`EXPIRE k 0` / 负 ttl = **立即删除**（r8 实测返
+    // 1 且键没了——此前 pks 返 0 拒收）。注意解析是 u64，负数在此已 err
+    //（与 Redis 负数收窄语义近似；0 是唯一可表达的立即删形态）。
     if ttl_ms == 0 {
+        if key_exists {
+            let _ = h.engine.remove(h.db_ns(), key);
+            for tag in [stru::TAG_HASH, stru::TAG_LIST, stru::TAG_SET, stru::TAG_ZSET] {
+                let _ = io(h).shard_remove(tag, key);
+            }
+            ttl_drop(h, key);
+            return Reply::Integer(1);
+        }
         return Reply::Integer(0);
     }
-    let deadline = stru::now_ms().saturating_add(ttl_ms);
-    // Redis 契约：EXPIRE 对不存在的 key 返回 0（key 存在 = string 或任一结构键）
-    let key_exists = h.engine.get(h.db_ns(), key).map(|v| v.is_some()).unwrap_or(false)
-        || io(h).exists(stru::TAG_HASH, key)
-        || io(h).exists(stru::TAG_LIST, key)
-        || io(h).exists(stru::TAG_SET, key)
-        || io(h).exists(stru::TAG_ZSET, key);
     if !key_exists {
         return Reply::Integer(0);
     }
+    let deadline = stru::now_ms().saturating_add(ttl_ms);
     match ttl_set(h, key, deadline) {
         Ok(()) => Reply::Integer(1),
         Err(e) if e.contains("WRONGTYPE") => Reply::raw_err(e),
         Err(e) => Reply::err(format!("expire failed: {e}")),
     }
+}
+
+/// 键存在判定（string 值键 + 五结构 TAG——cmd_ttl 同源口径，含 STREAM）。
+pub(crate) fn key_exists_any(h: &crate::handlers::RespHandler, key: &[u8]) -> bool {
+    h.engine.get(h.db_ns(), key).map(|v| v.is_some()).unwrap_or(false)
+        || io(h).exists(stru::TAG_HASH, key)
+        || io(h).exists(stru::TAG_LIST, key)
+        || io(h).exists(stru::TAG_SET, key)
+        || io(h).exists(stru::TAG_ZSET, key)
+        || io(h).exists(stru::TAG_STREAM, key)
 }
 
 pub(crate) fn cmd_ttl(h: &crate::handlers::RespHandler, rest: &[Vec<u8>], ms: bool) -> Reply {
@@ -304,4 +321,24 @@ pub(crate) fn cmd_move(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
         }
     }
     Reply::Integer(1)
+}
+
+/// EXPIREAT/PEXPIREAT key unix_ts（秒/毫秒）：绝对时间戳过期（BATCH-146
+/// 广度差分补命令面）。语义复用 cmd_expire 的键判定/立即删/回落路径——
+/// 把时间戳换算成相对 ttl 后走同一核心。过去时间戳 = 立即删（Redis 同款）。
+pub(crate) fn cmd_expireat(h: &crate::handlers::RespHandler, rest: &[Vec<u8>], ms: bool) -> Reply {
+    if rest.len() != 2 {
+        return Reply::err("wrong number of arguments for 'expireat'");
+    }
+    let Ok(ts) = String::from_utf8_lossy(&rest[1]).parse::<u64>() else {
+        return Reply::err("value is not an integer or out of range");
+    };
+    let now = stru::now_ms();
+    let deadline = if ms { ts } else { ts.saturating_mul(1000) };
+    // 相对化成毫秒 ttl 走 cmd_expire 同一核心（0/过去 → 立即删语义）
+    let ttl_ms = deadline.saturating_sub(now);
+    let mut args = vec![rest[0].clone()];
+    // 注意：cmd_expire 的秒形会 ×1000——这里已是毫秒，借 pexpire 臂
+    args.push(ttl_ms.to_string().into_bytes());
+    cmd_expire(h, &args, true)
 }

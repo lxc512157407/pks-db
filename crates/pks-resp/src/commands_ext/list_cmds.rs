@@ -187,7 +187,8 @@ pub(crate) fn cmd_lset(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Re
 }
 
 /// LINSERT key BEFORE|AFTER pivot value：在 pivot 之前/后插入 value。
-/// pivot 不存在返 0；成功返新 list 长度。
+/// pivot 不存在返 **-1**（r8 实测；BATCH-146 广度差分曾返 0）；键不存在
+/// 返 0；成功返新 list 长度。
 pub(crate) fn cmd_linsert(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
     if rest.len() != 4 {
         return Reply::err("wrong number of arguments for 'linsert'");
@@ -204,7 +205,12 @@ pub(crate) fn cmd_linsert(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) ->
     let items = io(h).list_load(key);
     let idx = items.iter().position(|e| e == pivot);
     let Some(i) = idx else {
-        return Reply::Integer(0);
+        // 键存在但 pivot 不在 → -1；键不存在 → 0（r8 实测两态）
+        return if io(h).exists(crate::structures::TAG_LIST, key) {
+            Reply::Integer(-1)
+        } else {
+            Reply::Integer(0)
+        };
     };
     let mut items = items;
     let insert_at = if pos < 0 { i } else { i + 1 };
@@ -499,6 +505,97 @@ pub(crate) async fn blpop_wait(
             .is_err()
         {
             return Reply::NullArray;
+        }
+    }
+}
+
+/// LPOS key element [RANK r] [COUNT n] [MAXLEN m]：元素位置查询
+/// （BATCH-146 广度差分补命令面）。r8 语义：默认首个匹配下标；不存在
+/// 返 nil；RANK 负 = 从尾数；COUNT 返回多位置数组；MAXLEN 限制扫描深度。
+/// 实现收敛面：RANK/COUNT 支持，MAXLEN 接受并按扫描上限处理。
+pub(crate) fn cmd_lpos(h: &crate::handlers::RespHandler, rest: &[Vec<u8>]) -> Reply {
+    if rest.len() < 2 {
+        return Reply::err("wrong number of arguments for 'lpos'");
+    }
+    let key = &rest[0];
+    let element = &rest[1];
+    expire_if_due_indexed(h, key);
+    // 参数解析：RANK/COUNT/MAXLEN（大小写不敏感，无值报错）
+    let mut rank: i64 = 1;
+    let mut count: Option<i64> = None;
+    let mut maxlen: Option<usize> = None;
+    let mut i = 2usize;
+    let arg_err = "syntax error";
+    while i < rest.len() {
+        let opt = String::from_utf8_lossy(&rest[i]).to_lowercase();
+        let Some(v) = rest.get(i + 1) else {
+            return Reply::err(arg_err);
+        };
+        match opt.as_str() {
+            "rank" => {
+                let Ok(r) = String::from_utf8_lossy(v).parse::<i64>() else {
+                    return Reply::err("value is not an integer or out of range");
+                };
+                if r == 0 {
+                    return Reply::err("RANK can't be zero");
+                }
+                rank = r;
+            }
+            "count" => {
+                let Ok(c) = String::from_utf8_lossy(v).parse::<i64>() else {
+                    return Reply::err("value is not an integer or out of range");
+                };
+                if c < 0 {
+                    return Reply::err("COUNT can't be negative");
+                }
+                count = Some(c);
+            }
+            "maxlen" => {
+                let Ok(m) = String::from_utf8_lossy(v).parse::<i64>() else {
+                    return Reply::err("value is not an integer or out of range");
+                };
+                if m < 0 {
+                    return Reply::err("MAXLEN can't be negative");
+                }
+                maxlen = Some(m as usize);
+            }
+            _ => return Reply::err(arg_err),
+        }
+        i += 2;
+    }
+    let items = io(h).list_load(key);
+    let limit = maxlen.unwrap_or(items.len()).min(items.len());
+    // 收集匹配下标（按扫描方向）
+    let mut hits: Vec<i64> = Vec::new();
+    if rank > 0 {
+        for (idx, e) in items.iter().enumerate().take(limit) {
+            if e == element {
+                hits.push(idx as i64);
+            }
+        }
+    } else {
+        for (idx, e) in items.iter().enumerate().take(limit).rev() {
+            if e == element {
+                hits.push(idx as i64);
+            }
+        }
+    }
+    // RANK 选第 |rank| 个匹配
+    let pick = rank.unsigned_abs() as usize;
+    match count {
+        None => match hits.get(pick.saturating_sub(1)) {
+            Some(&pos) => Reply::Integer(pos),
+            None => Reply::Bulk(None), // 无匹配 → nil（r8 同款）
+        },
+        Some(c) => {
+            let start = if rank > 0 { pick - 1 } else { 0 };
+            let out: Vec<Reply> = hits
+                .iter()
+                .skip(start)
+                .take(c as usize)
+                .map(|&p| Reply::Integer(p))
+                .collect();
+            Reply::Array(out)
         }
     }
 }
