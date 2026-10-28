@@ -290,3 +290,11 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
   全量 3028 持平零负向。
 - mm 修复靶地图：tsdicts 46/int8 44/rangetypes 43/aggregates 35/
   tstypes 35/union 30/int2 25/int4 25/…逐簇语义比对面。
+
+## 二十三、mm 修复靶首刀（2026-10-28 续十）
+
+- **㉑ 整值浮点保留 .0**（`0bc8d1ad7`）：sv_to_opt_string 的 Float 分支
+  `to_string()`→`{:?}`——Rust 丢 .0 而 PG 恒保（rangetypes 差集铁证）。
+  rangetypes 63→68（+5）；全量 3028→3033。
+- **plan71 累计 2617→3033（+416 查询）**；pg-regress 2492→3033
+  （32.9%→40.0%）。
