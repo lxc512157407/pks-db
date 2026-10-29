@@ -1129,6 +1129,7 @@ impl PksSqlRouter {
             let r = super::df_jsonop::rewrite_range_text_ops(sql)
                 .or_else(|| super::df_jsonop::rewrite_geometry_text_ops(sql))
                 .or_else(|| strip_timetz_prefix(sql))
+                .or_else(|| rewrite_copy_to_stdout(sql))
                 .or(insert_unq);
             match r {
                 Some(s) => Some(s),
@@ -8492,4 +8493,31 @@ fn strip_numeric_quotes_for_insert(sql: &str) -> Option<String> {
         i += 1;
     }
     Some(out)
+}
+
+/// plan71 ㉕：`COPY <t> TO stdout;` → `SELECT * FROM <t>;`（纯表形态；
+/// PG 把表内容写 stdout，SLT 语料里是 statement ok 无期望——执行成功
+/// 即 stmt_ok。`COPY (query) TO stdout` 与带 WITH/列清单变体不碰
+///（DML 返回形态/选项面复杂，留批）。
+fn rewrite_copy_to_stdout(sql: &str) -> Option<String> {
+    let trimmed = sql.trim().trim_end_matches(';');
+    let up = trimmed.to_ascii_uppercase();
+    if !up.starts_with("COPY ") || !up.ends_with("TO STDOUT") {
+        return None;
+    }
+    // 排除带选项/列清单/query 源：`TO STDOUT;` 前、`COPY ` 后必须是
+    // 纯标识符（无 '('、无 WITH）
+    let core = &trimmed["COPY ".len()..trimmed.len() - "TO STDOUT".len()];
+    let core_t = core.trim_end();
+    if core_t.is_empty() || core.contains(['(', ';']) {
+        return None;
+    }
+    if up[.."COPY ".len() + core.len()].to_string().contains(" WITH ") {
+        return None;
+    }
+    let tbl = core_t;
+    if tbl.split_whitespace().count() != 1 {
+        return None; // 多词 = schema.table 等形态外的东西，保守不碰
+    }
+    Some(format!("SELECT * FROM {tbl};"))
 }
