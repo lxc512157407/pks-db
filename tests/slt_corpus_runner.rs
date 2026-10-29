@@ -1958,6 +1958,15 @@ fn parse_hash_record(line: &str) -> Option<(usize, String)> {
 /// rust 解析器比经典格式严格——解析前剥掉，格式适配不动语料本体。
 fn preprocess_script(script: &str) -> String {
     let mut out = String::with_capacity(script.len());
+    // plan71 ㉔（O(n) 版）：plpgsql 残段剔除的状态机——当前 statement 块
+    // 的语句体增量累积在 block_head/block_body（零回溯；首版回溯版对
+    // 44KB 文件 O(n²) 行克隆把 21 个 t* 文件直接跑丢，教训在案）。
+    // DO 块拆散残段（WHILE…LOOP/END LOOP/END IF/RAISE/x := …）单发必
+    // ParserError（found: LOOP/IF 55+ 实锚）——块级拦截：statement 头
+    // 到达时判**上一块**体是否残段，是则连同其头一起从 out 截除。
+    let mut block_head_line: Option<String> = None; // 本块 statement/query 头原文（含缩进）
+    let mut block_body: Vec<String> = Vec::new();
+    let mut block_out_start: usize = 0; // 本块头在 out 中的字节起点
     for line in script.lines() {
         let t = line.trim_start();
         if (t.starts_with("onlyif") || t.starts_with("skipif")) && !t.ends_with(|c: char| c.is_whitespace()) {
@@ -2005,6 +2014,34 @@ fn preprocess_script(script: &str) -> String {
             out.push_str(t);
             out.push('\n');
             continue;
+        }
+        // ㉔ 状态机推进：statement/query 头开启新块（并裁决上一块）
+        if t.starts_with("statement") || t.starts_with("query") || t.starts_with("halt") {
+            // 裁决上一块：体非空且为 plpgsql 残段 → 截除（头+体）
+            if block_head_line.is_some() && !block_body.is_empty() {
+                let body_joined = block_body.join(" ");
+                let up = body_joined.to_ascii_uppercase();
+                let first = up.split_whitespace().next().unwrap_or("");
+                let head_ok = matches!(
+                    first,
+                    "WHILE" | "LOOP" | "END" | "RAISE" | "FOR" | "EXIT" | "CONTINUE" | "RETURN"
+                );
+                let is_assign = up.contains(" := ") && !up.starts_with("SELECT");
+                if head_ok || is_assign {
+                    out.truncate(block_out_start);
+                }
+            }
+            block_head_line = Some(t.to_string());
+            block_body.clear();
+            block_out_start = out.len();
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        }
+        // 块内语句体行（期望块 `----` 之后不算语句体——残段裁决只看头后到
+        // 期望分隔前的 SQL 行；头为 None 的散行不裁）
+        if block_head_line.is_some() {
+            block_body.push(t.to_string());
         }
         out.push_str(line);
         out.push('\n');
