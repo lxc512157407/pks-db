@@ -3483,6 +3483,18 @@ fn parse_pg_date(d: &str) -> Option<String> {
         }
         return Some(format!("{y:04}-{m:02}-{day:02}"));
     }
+    // `YYMMDD` 紧凑格式（date.slt:115 `990108`——PG 两字节年，1~49→2000+，
+    // 50~99→1900+，同 word 形规则）
+    if d.len() == 6 && d.chars().all(|c| c.is_ascii_digit()) {
+        let y2: i32 = d[0..2].parse().ok()?;
+        let m: u32 = d[2..4].parse().ok()?;
+        let day: u32 = d[4..6].parse().ok()?;
+        let y = if y2 <= 49 { 2000 + y2 } else { 1900 + y2 };
+        if !(1..=12).contains(&m) || !(1..=31).contains(&day) {
+            return None;
+        }
+        return Some(format!("{y:04}-{m:02}-{day:02}"));
+    }
     None
 }
 
@@ -3560,7 +3572,8 @@ fn normalize_pg_date_word_literal(s: &str) -> Option<String> {
     let norm_year = |y: i32| -> i32 {
         if (1..=49).contains(&y) { 2000 + y } else if (50..=99).contains(&y) { 1900 + y } else { y }
     };
-    // DD-Mon-YYYY / DD-Mon-YY
+    // DD-Mon-YYYY / DD-Mon-YY / YY-Mon-DD（date.slt:133 `99-Jan-08`——
+    // 首段两位数字年 + 中段月名；PG DateStyle 语境词形首数字段按年）
     let parts: Vec<&str> = t.split('-').collect();
     if parts.len() == 3 {
         if let (Ok(d), Some(m)) = (parts[0].trim().parse::<u32>(), find_month(parts[1])) {
@@ -3571,10 +3584,25 @@ fn normalize_pg_date_word_literal(s: &str) -> Option<String> {
                 }
             }
         }
+        if let (Ok(y), Some(m), Ok(d)) = (
+            parts[0].trim().parse::<i32>(),
+            find_month(parts[1]),
+            parts[2].trim().parse::<u32>(),
+        ) {
+            if parts[0].trim().len() == 2 {
+                let (y, d) = (norm_year(y), d);
+                if (1..=12).contains(&m) && (1..=31).contains(&d) {
+                    return Some(format!("{:04}-{:02}-{:02}", y, m, d));
+                }
+            }
+        }
     }
-    // Mon DD, YYYY / Mon DD YYYY（逗号已剥）
-    let parts: Vec<&str> = t.split_ascii_whitespace().collect();
+    // Mon DD, YYYY / Mon DD YYYY / Mon-DD-YY / YY Mon DD（逗号已剥；
+    // date.slt:149 `Jan-08-99` 横线词形/`:163` `99 Jan 08` 空格前年）
+    let hyphen_word = t.replace('-', " ");
+    let parts: Vec<&str> = hyphen_word.split_ascii_whitespace().collect();
     if parts.len() == 3 {
+        // Mon DD YY
         if let (Some(m), Ok(d), Ok(y)) = (
             find_month(parts[0]),
             parts[1].trim_end_matches(',').parse::<u32>(),
@@ -3583,6 +3611,19 @@ fn normalize_pg_date_word_literal(s: &str) -> Option<String> {
             let (y, d) = (norm_year(y), d);
             if (1..=12).contains(&m) && (1..=31).contains(&d) {
                 return Some(format!("{:04}-{:02}-{:02}", y, m, d));
+            }
+        }
+        // YY Mon DD（首段两位数字年）
+        if let (Ok(y), Some(m), Ok(d)) = (
+            parts[0].parse::<i32>(),
+            find_month(parts[1]),
+            parts[2].parse::<u32>(),
+        ) {
+            if parts[0].len() == 2 {
+                let (y, d) = (norm_year(y), d);
+                if (1..=12).contains(&m) && (1..=31).contains(&d) {
+                    return Some(format!("{:04}-{:02}-{:02}", y, m, d));
+                }
             }
         }
     }
