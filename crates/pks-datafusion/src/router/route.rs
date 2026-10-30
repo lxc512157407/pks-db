@@ -8497,23 +8497,59 @@ fn strip_numeric_quotes_for_insert(sql: &str) -> Option<String> {
 
 /// plan71 ㉕：`COPY <t> TO stdout;` → `SELECT * FROM <t>;`（纯表形态；
 /// PG 把表内容写 stdout，SLT 语料里是 statement ok 无期望——执行成功
-/// 即 stmt_ok。`COPY (query) TO stdout` 与带 WITH/列清单变体不碰
-///（DML 返回形态/选项面复杂，留批）。
+/// 即 stmt_ok。㉕b：列清单变体 `COPY t (a,b) TO stdout` → `SELECT a,b
+/// FROM t`（copy2.slt rls_t1 族 7 条）。`COPY (query) TO stdout`（DML
+/// 源，写副作用+输出面）与带 WITH 选项变体不碰（留批）。
 fn rewrite_copy_to_stdout(sql: &str) -> Option<String> {
     let trimmed = sql.trim().trim_end_matches(';');
     let up = trimmed.to_ascii_uppercase();
     if !up.starts_with("COPY ") || !up.ends_with("TO STDOUT") {
         return None;
     }
-    // 排除带选项/列清单/query 源：`TO STDOUT;` 前、`COPY ` 后必须是
-    // 纯标识符（无 '('、无 WITH）
     let core = &trimmed["COPY ".len()..trimmed.len() - "TO STDOUT".len()];
     let core_t = core.trim_end();
-    if core_t.is_empty() || core.contains(['(', ';']) {
+    if core_t.is_empty() || core.contains(';') {
         return None;
     }
     if up[.."COPY ".len() + core.len()].to_string().contains(" WITH ") {
         return None;
+    }
+    // ㉕b 列清单：`t (a, b)` → SELECT a, b FROM t（列名仅取 [A-Za-z0-9_]
+    // 词集，含引号/表达式/默认值的 PG 深形态不碰）
+    if let Some(paren) = core_t.find('(') {
+        let tbl = core_t[..paren].trim();
+        let cols = core_t[paren..].trim_matches(|c| c == '(' || c == ')');
+        if tbl.is_empty() || tbl.contains(['(', ')', ' ']) {
+            return None;
+        }
+        let col_list: Vec<&str> = cols.split(',').map(|c| c.trim()).collect();
+        if col_list.is_empty() || col_list.iter().any(|c| {
+            c.is_empty()
+                || !c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+        }) {
+            return None;
+        }
+        return Some(format!("SELECT {} FROM {tbl};", col_list.join(", ")));
+    }
+    if core.contains('(') {
+        // ㉕c：`copy (DML ... returning id) to stdout` → 裸 DML（RETURNING
+        // 保留——执行成功即 stmt_ok；slt 语料对 PG 的 RETURNING 输出
+        // 吞期望（statement ok）。无 RETURNING 的 DML 源 PG 也报错
+        //（COPY query must have a RETURNING clause），不碰留诚实拒。
+        if up.starts_with("COPY (") {
+            let raw_inner = &trimmed["COPY (".len()..];
+            if let Some(rpos) = raw_inner.to_ascii_lowercase().rfind(") to stdout") {
+                let inner = raw_inner[..rpos].trim();
+                let iup = inner.to_ascii_uppercase();
+                let is_dml = iup.starts_with("INSERT INTO")
+                    || iup.starts_with("UPDATE ")
+                    || iup.starts_with("DELETE FROM");
+                if is_dml && iup.contains(" RETURNING ") {
+                    return Some(format!("{inner};"));
+                }
+            }
+        }
+        return None; // (query) 源等深形态
     }
     let tbl = core_t;
     if tbl.split_whitespace().count() != 1 {
