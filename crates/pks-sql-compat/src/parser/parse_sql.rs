@@ -55,6 +55,18 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     // df_jsonop 的 QuestionPipe 改写无从发生。转 make_array(…)（与
     // rewrite_array_constructor 的 ARRAY[..] 形态同宿）。引号感知、未命中零扰动。
     let sql = super::rewrite_pg_array_cast::rewrite_pg_array_cast(&sql);
+    // ④-g `CREATE PROCEDURE … AS $$…$$` 体剥壳（plan71 ㉙）：sqlparser 要求
+    // AS 后是语句序列，PG dollar-quote 体是单 token → ParserError（probe
+    // 实锚）。剥 $tag$ 外壳（同刀剥 `BEGIN ATOMIC` 的 ATOMIC 词），body 进
+    // CreateProcedure AST 供 handle_create_procedure 登记。窄化：仅语句头
+    // CREATE [OR REPLACE] PROCEDURE；未命中零扰动。
+    let sql = super::rewrite_dollar_procedure::rewrite_dollar_procedure(&sql);
+    // ④-h FETCH 方向词无 count 补全（plan71 ㉘）：sqlparser 0.62 的
+    // BACKWARD/FORWARD 后必跟数字，PG 省略形态（`FETCH BACKWARD FROM c`）
+    // ParserError → 语句进不了 AST，router 的 handle_fetch 分发无从发生。
+    // 必须在 parse 链（此处置于 route_inner 文本链之前生效）；补 ` 1`
+    // 与 PG 缺省语义一致。
+    let sql = super::rewrite_fetch_direction::rewrite_fetch_direction(&sql);
     // ④-f3 `array(<subquery>)` 构造器（BATCH-120）：sqlparser 解析成普通函数
     // 调用 `array(..)`，DF 无同名函数 → Invalid function 'array'（json.slt:205
     // 实锚）。窄化为纯投影 SELECT → `(select array_agg(__c) from (…) __pks_arrx(__c))`

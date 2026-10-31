@@ -163,6 +163,76 @@ def _ends_semicolon(s: str) -> bool:
     return tail == "" or tail.startswith("--")
 
 
+# plan71 ㉙：CREATE PROCEDURE 白名单（体形态窄化保留，见 convert_file 内注）
+_PROC_CREATE_START = re.compile(
+    r"^\s*CREATE\s+(?:OR\s+REPLACE\s+)?PROCEDURE\b", re.IGNORECASE
+)
+_PROC_BODY_KEEP = re.compile(
+    r"\$\w*\$[\s\S]*?\$\w*\$|BEGIN\s+ATOMIC\b", re.IGNORECASE
+)
+_PROC_BODY_DROP = re.compile(
+    # plpgsql 体（引擎无 plpgsql 语句执行面）与空体（剥壳后 `AS ;` 必炸）
+    r"LANGUAGE\s+PLPGSQL\b|\$\w*\$\s*\$\w*\$",
+    re.IGNORECASE,
+)
+# BEGIN ATOMIC 未配对（贪婪末次配对：末个 BEGIN ATOMIC 之后无 END 才算开）
+_ATOMIC_OPEN = re.compile(
+    r"BEGIN\s+ATOMIC\b(?!(?:(?!\bEND\b)[\s\S])*\bEND\b)", re.IGNORECASE
+)
+
+
+def _dollar_open(text: str) -> bool:
+    """buffer 是否处于**未闭合**的 $tag$ 串内（跨行判定，plan71 ㉙）。
+
+    单行 `_ends_semicolon` 无法感知前几行开的 dollar 壳——`AS $$` 后的
+    `INSERT …;`（体内分号）会被误判语句结束，CREATE PROCEDURE 体拦腰
+    切断。扫全 buffer：遇 $tag$ 开壳记录 tag，遇**同 tag** 闭合复位；
+    行注释/单引号串内的 $ 不算（与 _last_top_semicolon 同款状态机）。
+    """
+    i, n = 0, len(text)
+    in_str = False
+    in_line_comment = False
+    in_dollar = None
+    while i < n:
+        c = text[i]
+        if in_line_comment:
+            if c == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+        if in_dollar is not None:
+            if text.startswith(in_dollar, i):
+                i += len(in_dollar)
+                in_dollar = None
+            else:
+                i += 1
+            continue
+        if in_str:
+            if c == "'":
+                if i + 1 < n and text[i + 1] == "'":
+                    i += 2
+                    continue
+                in_str = False
+            i += 1
+            continue
+        if c == "'":
+            in_str = True
+            i += 1
+            continue
+        if c == "-" and i + 1 < n and text[i + 1] == "-":
+            in_line_comment = True
+            i += 2
+            continue
+        if c == "$":
+            m = re.match(r"\$[A-Za-z_0-9]*\$", text[i:])
+            if m:
+                in_dollar = m.group(0)
+                i += len(in_dollar)
+                continue
+        i += 1
+    return in_dollar is not None
+
+
 def parse_expected(out_path: Path) -> dict[str, tuple[bool, list[str] | None]]:
     """解析 expected/*.out：返回 {规范化语句: (期望 error, 结果行 or None)}。
 
@@ -420,9 +490,59 @@ def convert_file(sql_path: Path, expected_map: dict[str, tuple[bool, list[str] |
             stmts += 1
 
     in_skipped_stmt = False
+    # plan71 ㉙：CREATE PROCEDURE 白名单收集态——引擎已有过程目录（PROC_CATALOG
+    # + handle_call，G-09）与体剥壳（rewrite_dollar_procedure），CALL 依赖定义
+    # 语句先落地；此前整段跳过使 create_procedure.slt 31 条 CALL 全级联
+    # "not registered"。proc_buf 积累到体终点（$$ 闭合 / END;）后按体形态
+    # 判去留：dollar 体 / BEGIN ATOMIC → 保留；引号体（privileges
+    # `AS 'select 1'`）/ plpgsql 体（drop_if_exists）仍丢（引擎不支持）。
+    in_proc_stmt = False
+    proc_buf: list[str] = []
+    proc_skipped = 0
+
+    def _proc_decide(joined: str) -> None:
+        """体形态判去留：KEEP → 进正常 flush 流水；否则丢弃计数。"""
+        nonlocal proc_skipped
+        if _PROC_BODY_KEEP.search(joined) and not _PROC_BODY_DROP.search(joined):
+            buf.append(joined)
+            flush()
+        else:
+            proc_skipped += 1
+
     for line in lines:
         stripped = line.strip()
         if not stripped or stripped.startswith("--"):
+            continue
+        # ①CREATE PROCEDURE 多行体收集（最高优先——`END;`/体内分号都会被
+        # 后面的 SKIP_LINE/flush 误吞，必须先于此判定）
+        if in_proc_stmt:
+            proc_buf.append(line)
+            joined = "\n".join(proc_buf)
+            # 终点判定用**全 buffer**：`$$;` 单行判 _ends_semicolon 会因本行
+            # 内开壳未闭合而假 False（v1 实锚：体拦腰截断）；BEGIN ATOMIC 体
+            # 的体内分号不是终点（v2 实锚：ptest1s 截在 INSERT 行），终点 =
+            # `END;` 行。
+            if _ATOMIC_OPEN.search(joined):
+                if re.match(r"^END\s*;", stripped, re.IGNORECASE):
+                    _proc_decide(joined)
+                    in_proc_stmt = False
+                    proc_buf = []
+            elif (not _dollar_open(joined)) and _last_top_semicolon(joined) >= 0:
+                _proc_decide(joined)
+                in_proc_stmt = False
+                proc_buf = []
+            continue
+        # ②CREATE PROCEDURE 语句头（独立于 SKIP_LINE——`CREATE OR REPLACE
+        # PROCEDURE` 因 OR REPLACE 间隔不匹配 SKIP_LINE 的 CREATE 组，v3
+        # 实锚：ptest5 落空走主路径被体内分号切碎）
+        if _PROC_CREATE_START.match(stripped):
+            in_proc_stmt = True
+            proc_buf = [line]
+            joined = "\n".join(proc_buf)
+            if (not _dollar_open(joined)) and _last_top_semicolon(joined) >= 0:
+                _proc_decide(joined)
+                in_proc_stmt = False
+                proc_buf = []
             continue
         if in_skipped_stmt:
             # 跳过语句的后续行（多行 CREATE TYPE 等的字段体）——不追加缓冲，
@@ -452,6 +572,7 @@ def convert_file(sql_path: Path, expected_map: dict[str, tuple[bool, list[str] |
         if _ends_semicolon(stripped):
             flush()
     flush()
+    skipped += proc_skipped
     return "\n".join(out), stmts, queries, skipped
 
 

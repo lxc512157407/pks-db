@@ -377,3 +377,46 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
   aggregates 35→44（+9）；**全量 3138→3147（41.5%）**。
 - 剩二清：FETCH 游标 45 / CALL 过程 31（均跨语句状态/过程执行，
   工作量大，新会话续）。
+
+## 三十三、二清收官：FETCH 解析面 + CALL 过程链全通（2026-10-31/11-01）
+
+- **㉘ FETCH 方向词无 count 补全**（`rewrite_fetch_direction.rs` 新模块，
+  parse 链 ④-h）：sqlparser 0.62 的 BACKWARD/FORWARD 后必跟数字，PG
+  省略形态（`FETCH BACKWARD FROM c`）ParserError → 进不了 AST →
+  handle_fetch 分发无从发生。文本补 ` 1`（PG 缺省语义）。**初版长驻
+  route_inner 文本链无效**（parse 失败 stmt=None 恒落 DF 兜底）——迁入
+  pks-sql-compat parse 链才真生效（v1 `BACKWARD` 词长误写 9→8 是二重
+  假绿，单测抓出）。tuplesort 解析错 12→0。
+- **㉙ CALL 过程链四刀**（create_procedure.slt 38→25，stmts_ok +28）：
+  ①runner 块级预拆 dollar/ATOMIC 感知（体内分号不再是语句边界；开壳
+  窄化=前随标识符的孤儿闭合 `end$$` 不开壳——full43 select_parallel +1
+  回归实锚后修复）；②`rewrite_dollar_procedure.rs` 新模块（parse 链
+  ④-g）：`AS $$…$$` 剥壳（体无分号则补、闭合后残留 `;` 吞掉）、
+  `BEGIN ATOMIC`→`AS BEGIN`（sqlparser 必需 AS 引导+BEGIN…END 面）、
+  `OR REPLACE` 剥除（PG 方言限 TABLE/VIEW/FUNCTION，目录 insert 本就
+  覆盖）、形参后置模式重排（`a OUT int`→`OUT a int`）；③execute_block
+  裸参名替换 `substitute_bare_params`（PG LANGUAGE SQL 体宏代入语义，
+  probe 实锚 `VALUES (1, x)` 的 x→"No field named x"）；④转换器
+  CREATE PROCEDURE 白名单保留（dollar 感知 flush 跨行状态机 + BEGIN
+  ATOMIC END 终点 + plpgsql/空体/引号体丢弃守卫），create_procedure.slt
+  重生成（23 定义回填，四体形态完整；drop_if_exists/object_address/
+  privileges 零 diff）。
+- **probe 方法论**：`SLT_CORPUS_DIR` 指向临时单文件目录跑全链路，比单测
+  更接近到达态（runner 折叠/拆分后形态），probe1→4 四轮逐层定位
+  （预拆→parse→参数绑定）。
+- **已知缺口挂账**：ptest5（`c int default 100`——sqlparser 形参无
+  DEFAULT 面）、ptest11（`VARIADIC b int[]` 数组型形参）、tuplesort
+  UUID 链（DF 55 无 UUID SQL 类型，INSERT 拒→表空→DECLARE 物化坏→
+  28 条 not-declared 级联）、WITH TIES（FETCH FIRST n WITH TIES 需
+  nth-key 子查询改写，~5 条）、`EXPLAIN (COSTS OFF) DECLARE`（DF 硬拒
+  声明语句）。单测 `#[ignore]` 标注 2 项。
+- **全量 full44**：queries 7579 / **pass 3144（-3）**/ 文件 210。
+  -3 = horology 2 条（`tz 'today' == tz 'tomorrow' - 1d` 跨午夜翻转，
+  full42 跑于 23 时 full44 跑于 01 时——语料时间敏感非代码回归）+
+  window 1（已知 ±2 波动）。**stmts_ok 16502→16530（+28），文件级
+  回归 0**（select_parallel +1 已由开壳窄化修复后再全量验证归零）。
+- **行尾纪律**（新教训入册）：Edit 工具在 CRLF 文件上写 LF 行/procedural
+  整文件翻 CRLF，git diff 虚胖 5946 行——CR 归一化后净 diff 仅 42 行
+  （裸参替换）。收尾必查 `git diff --stat` 与真实内容 diff 的量级差。
+- 剩余（五清候选）：UUID 类型链 / WITH TIES / EXPLAIN DECLARE /
+  ptest5/11 形参面 / 事务-SAVEPOINT 59（未动）。

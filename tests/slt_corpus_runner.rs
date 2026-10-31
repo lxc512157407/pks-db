@@ -310,50 +310,168 @@ impl AsyncDB for PksSltDb {
                 // AST 拆分（apis.rs 多语句分支）语义对齐的文本级近似；
                 // 切错最坏后果 = 多吞一条真 SET（其产品语义本就是会话级
                 // 配置，吞吐与 DF 拒绝同为"未生效"，无静默语义差）。
+                // plan71 ㉙：dollar-quote 感知——PG `AS $$ body; $$` 的函数/
+                // 过程体内分号是**字符串内容**不是语句边界，此前不认 dollar
+                // 状态把 CREATE PROCEDURE 体拦腰切断（probe_proc 实锚：
+                // 'AS $$ INSERT ... VALUES (1, x);' 后被切，TokenizerError
+                // "Unterminated dollar-quoted string"）。$tag$..$tag$ 开合
+                // 与 apis.rs 拆分同口径：开 tag 记录、遇同 tag 闭合。
                 let mut parts = Vec::new();
                 let mut cur = String::new();
                 let mut in_squote = false;
                 let mut in_dquote = false;
                 let mut in_line_comment = false;
                 let mut in_block_comment = false;
-                for ch in sql.chars() {
-                    match ch {
-                        '\'' if !in_dquote && !in_line_comment && !in_block_comment => {
-                            in_squote = !in_squote;
-                            cur.push(ch);
-                        }
-                        '"' if !in_squote && !in_line_comment && !in_block_comment => {
-                            in_dquote = !in_dquote;
-                            cur.push(ch);
-                        }
-                        '-' if !in_squote && !in_dquote && !in_block_comment
-                            && cur.ends_with('-') =>
+                let mut dollar_tag: Option<String> = None;
+                // plan71 ㉙补：BEGIN ATOMIC 深度——SQL 标准过程体（`BEGIN
+                // ATOMIC … END;`）内的分号同 dollar 体一样不是语句边界
+                //（mini8 实锚：ptest1s 体被切两段，CREATE 半体落 DF 报
+                // "Expected: AS, found: BEGIN"，CALL 全级联 not registered）。
+                // 只在语句头为 CREATE [OR REPLACE] PROCEDURE 时启用（窄化：
+                // 普通事务 BEGIN…COMMIT 块的分号仍是边界）。
+                let atomic_depth: usize = 0;
+                let mut atomic_depth = atomic_depth;
+                {
+                    let head_ok = {
+                        let t = sql.trim_start().to_ascii_uppercase();
+                        t.starts_with("CREATE PROCEDURE")
+                            || t.starts_with("CREATE OR REPLACE PROCEDURE")
+                    };
+                    let b = sql.as_bytes();
+                    let n = b.len();
+                    let mut i = 0usize;
+                    let starts_with_dollar_tag =
+                        |sql: &str, i: usize, b: &[u8], n: usize| -> Option<String> {
+                            if b[i] != b'$' {
+                                return None;
+                            }
+                            for close in i + 1..n {
+                                match b[close] {
+                                    b'$' => return Some(sql[i + 1..close].to_string()),
+                                    c if c.is_ascii_alphanumeric() || c == b'_' => {}
+                                    _ => return None,
+                                }
+                            }
+                            None
+                        };
+                    while i < n {
+                        let ch = sql[i..].chars().next().unwrap();
+                        if head_ok
+                            && dollar_tag.is_none()
+                            && atomic_depth == 0
+                            && !in_squote
+                            && !in_dquote
+                            && !in_line_comment
+                            && !in_block_comment
+                            && sql[i..].to_ascii_uppercase().starts_with("BEGIN ATOMIC")
                         {
-                            in_line_comment = true;
-                            cur.push(ch);
+                            atomic_depth += 1;
+                            cur.push_str(&sql[i..i + 12]);
+                            i += 12;
+                            continue;
                         }
-                        '\n' if in_line_comment => {
-                            in_line_comment = false;
-                            cur.push(ch);
-                        }
-                        '/' if !in_squote && !in_dquote && !in_line_comment
-                            && cur.ends_with('*') =>
+                        if head_ok
+                            && dollar_tag.is_none()
+                            && atomic_depth > 0
+                            && !in_squote
+                            && !in_dquote
+                            && !in_line_comment
+                            && !in_block_comment
                         {
-                            in_block_comment = true;
+                            // ATOMIC 体内：只认 END 词收深度，其余（含分号）透传
+                            let word_end = ch.is_ascii_alphanumeric() || ch == '_';
+                            if !word_end && sql[i..].to_ascii_uppercase().starts_with("END")
+                                && (i + 3 >= n
+                                    || !(sql.as_bytes()[i + 3].is_ascii_alphanumeric()
+                                        || sql.as_bytes()[i + 3] == b'_'))
+                            {
+                                atomic_depth -= 1;
+                                cur.push_str(&sql[i..i + 3]);
+                                i += 3;
+                                continue;
+                            }
+                            if atomic_depth > 0 {
+                                cur.push(ch);
+                                i += ch.len_utf8();
+                                continue;
+                            }
+                        }
+                        if dollar_tag.is_none()
+                            && !in_squote
+                            && !in_dquote
+                            && !in_line_comment
+                            && !in_block_comment
+                        {
+                            // 开壳判定窄化（full43 实锚 select_parallel +1 回归）：
+                            // pg-regress 尸块含**孤儿闭合 tag**（`end$$ language
+                            // plpgsql...; CREATE TABLE fooarr...`）——无脑开壳会把
+                            // 后续真语句全吞进"串内"，CREATE 不执行 → INSERT
+                            // not found。真开壳（`AS $$`）前必是空白/行首；前随
+                            // 标识符字符的 $$ 是闭合残片，按字面量透传。
+                            let prev_ok = i == 0
+                                || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_');
+                            if prev_ok {
+                                if let Some(tag) = starts_with_dollar_tag(sql, i, b, n) {
+                                    cur.push_str(&sql[i..i + tag.len() + 2]);
+                                    i += tag.len() + 2;
+                                    dollar_tag = Some(tag);
+                                    continue;
+                                }
+                            }
+                        }
+                        if let Some(tag) = &dollar_tag {
+                            let marker = format!("${tag}$");
+                            if sql[i..].starts_with(&marker) {
+                                dollar_tag = None;
+                                cur.push_str(&marker);
+                                i += marker.len();
+                            } else {
+                                cur.push(ch);
+                                i += ch.len_utf8();
+                            }
+                            continue;
+                        }
+                        let chb = ch as u32 as u8;
+                        if ch.len_utf8() == 1 {
+                            match chb {
+                                b'\'' if !in_dquote && !in_line_comment && !in_block_comment => {
+                                    in_squote = !in_squote;
+                                    cur.push(ch);
+                                }
+                                b'"' if !in_squote && !in_line_comment && !in_block_comment => {
+                                    in_dquote = !in_dquote;
+                                    cur.push(ch);
+                                }
+                                b'-' if !in_squote && !in_dquote && !in_block_comment
+                                    && cur.ends_with('-') =>
+                                {
+                                    in_line_comment = true;
+                                    cur.push(ch);
+                                }
+                                b'\n' if in_line_comment => {
+                                    in_line_comment = false;
+                                    cur.push(ch);
+                                }
+                                b'/' if !in_squote && !in_dquote && !in_line_comment
+                                    && cur.ends_with('*') =>
+                                {
+                                    in_block_comment = true;
+                                    cur.push(ch);
+                                }
+                                b'*' if in_block_comment && cur.ends_with('/') => {
+                                    // 保持 in_block_comment，等 '/' 收尾
+                                    cur.push(ch);
+                                }
+                                b';' if !in_squote && !in_dquote && !in_line_comment && !in_block_comment => {
+                                    parts.push(std::mem::take(&mut cur));
+                                }
+                                _ => cur.push(ch),
+                            }
+                            i += 1;
+                        } else {
                             cur.push(ch);
+                            i += ch.len_utf8();
                         }
-                        '*' if in_block_comment && cur.ends_with('/') => {
-                            // 保持 in_block_comment，等 '/' 收尾
-                            cur.push(ch);
-                        }
-                        '/' if in_block_comment && cur.ends_with('*') => {
-                            in_block_comment = false;
-                            cur.push(ch);
-                        }
-                        ';' if !in_squote && !in_dquote && !in_line_comment && !in_block_comment => {
-                            parts.push(std::mem::take(&mut cur));
-                        }
-                        _ => cur.push(ch),
                     }
                 }
                 if !cur.trim().is_empty() {

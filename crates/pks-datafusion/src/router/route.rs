@@ -8694,3 +8694,4 @@ fn rewrite_samp_null_guard(sql: &str) -> Option<String> {
         None
     }
 }
+

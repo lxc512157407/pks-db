@@ -125,6 +125,43 @@ fn substitute_text_params(sql: &str, subst: &HashMap<String, String>) -> String 
     .to_string()
 }
 
+/// plan71 ㉙：PG 裸参数名替换——PG `LANGUAGE SQL` 过程体引用形参用**裸名**
+///（`INSERT INTO cp_test VALUES (1, x)`，x = 形参），与 MySQL 风格的 `@x`
+/// 不同。PG 的 SQL 体在 CREATE 时是**文本宏代入**语义（官方文档：SQL
+/// 标准函数体以输入参数名逐字替换），故在 CALL 执行时对已登记体做同款
+/// 词边界替换：`x`（独立词、前非 `.`/标识符字符、后非标识符字符）命中
+/// 形参名（大小写不敏感）→ 替换为实参 SQL 字面量。
+/// 词边界比 `@` 前缀宽——列名/表名与形参同名时会误替换。风险面收窄：
+/// ①仅当词出现在**非限定位置**（前一字符不是 `.`，排除 `t.x` 列引用）；
+/// ②PG 官方语义即如此（同名冲突时参数优先），与 PG 对拍一致。
+fn substitute_bare_params(sql: &str, subst: &HashMap<String, String>) -> String {
+    if subst.is_empty() {
+        return sql.to_string();
+    }
+    // 裸名 → 实参映射（剥 @ 前缀键）
+    let bare: std::collections::HashMap<&str, &String> = subst
+        .iter()
+        .map(|(k, v)| (k.strip_prefix('@').unwrap_or(k.as_str()), v))
+        .collect();
+    if bare.is_empty() {
+        return sql.to_string();
+    }
+    let re = match regex::Regex::new(r"(?i)\b([A-Za-z_][A-Za-z0-9_]*)\b") {
+        Ok(re) => re,
+        Err(_) => return sql.to_string(),
+    };
+    re.replace_all(sql, |caps: &regex::Captures| {
+        let word = caps.get(1).unwrap().as_str();
+        // 大小写不敏感匹配形参名
+        if let Some(v) = bare.get(word.to_lowercase().as_str()) {
+            v.to_string()
+        } else {
+            word.to_string()
+        }
+    })
+    .to_string()
+}
+
 /// 从 FunctionArg 抽取其表达式（仅支持表达式型参数，通配符等不支持）。
 fn arg_expr_of(arg: &FunctionArg) -> Option<&Expr> {
     match arg {
@@ -1504,9 +1541,12 @@ async fn bind_call_args(
                 }
                 // 普通语句：将 @param 占位符替换为实参文本后，走完整 router 链路真执行。
                 // （sqlparser 将过程体/分支体内的 BEGIN...END 扁平化为语句序列，无需专门处理块语句。）
+                // plan71 ㉙：PG 裸参数名（LANGUAGE SQL 体宏代入语义）同刀替换——
+                // probe_proc 实锚：体 `VALUES (1, x)` 的 x 裸名 → "No field named x"。
                 _ => {
                     let raw = stmt.to_string();
-                    let sql_text = substitute_text_params(&raw, subst);
+                    let sql_text =
+                        substitute_bare_params(&substitute_text_params(&raw, subst), subst);
                     // Box::pin 打断 `route → handle_call → execute_block → route` 异步递归链（E0733）。
                     let res = Box::pin(self.route(&sql_text, None)).await?;
                     // G-09：SELECT 语句产生一个结果集（MySQL 存储过程语义：

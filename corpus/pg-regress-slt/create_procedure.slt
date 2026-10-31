@@ -11,7 +11,13 @@ statement ok
 CREATE TABLE cp_test (a int, b text);
 
 statement ok
+CREATE PROCEDURE ptest1(x text)
+LANGUAGE SQL
+AS $$
+INSERT INTO cp_test VALUES (1, x);
 $$;
+
+statement ok
 \df ptest1
 SELECT pg_get_functiondef('ptest1'::regproc);
 
@@ -33,6 +39,13 @@ statement ok
 SELECT * FROM cp_test ORDER BY b COLLATE "C";
 
 statement ok
+CREATE PROCEDURE ptest1s(x text)
+LANGUAGE SQL
+BEGIN ATOMIC
+  INSERT INTO cp_test VALUES (1, x);
+END;
+
+statement ok
 \df ptest1s
 SELECT pg_get_functiondef('ptest1s'::regproc);
 
@@ -43,29 +56,64 @@ statement ok
 SELECT * FROM cp_test ORDER BY b COLLATE "C";
 
 statement ok
+CREATE PROCEDURE ptestx()
+LANGUAGE SQL
+BEGIN ATOMIC
+  CREATE TABLE x (a int);
+END;
+
+statement ok
+CREATE PROCEDURE ptest2()
+LANGUAGE SQL
+AS $$
+SELECT 5;
 $$;
+
+statement ok
 CALL ptest2();
 
 statement ok
 TRUNCATE cp_test;
 
 statement ok
+CREATE PROCEDURE ptest3(y text)
+LANGUAGE SQL
+AS $$
+CALL ptest1(y);
 CALL ptest1($1);
+$$;
 
 statement ok
-$$;
 CALL ptest3('b');
 
 statement ok
 SELECT * FROM cp_test;
 
 statement ok
+CREATE PROCEDURE ptest4a(INOUT a int, INOUT b int)
+LANGUAGE SQL
+AS $$
+SELECT 1, 2;
 $$;
+
+statement ok
 CALL ptest4a(NULL, NULL);
 
 statement ok
+CREATE PROCEDURE ptest4b(INOUT b int, INOUT a int)
+LANGUAGE SQL
+AS $$
+CALL ptest4a(a, b);  -- error, not supported
 $$;
+
+statement ok
+CREATE PROCEDURE ptest4c(INOUT comp int8_tbl)
+LANGUAGE SQL
+AS $$
+SELECT ROW(1, 2);
 $$;
+
+statement ok
 CALL ptest4c(NULL);
 
 statement ok
@@ -73,12 +121,10 @@ CREATE OR REPLACE PROCEDURE ptest5(a int, b text, c int default 100)
 LANGUAGE SQL
 AS $$
 INSERT INTO cp_test VALUES(a, b);
-
-statement ok
 INSERT INTO cp_test VALUES(c, b);
+$$;
 
 statement ok
-$$;
 TRUNCATE cp_test;
 
 statement ok
@@ -97,33 +143,68 @@ statement ok
 SELECT * FROM cp_test;
 
 statement ok
+CREATE PROCEDURE ptest6(a int, b anyelement)
+LANGUAGE SQL
+AS $$
+SELECT NULL::int;
 $$;
+
+statement ok
 CALL ptest6(1, 2);
 
 statement ok
+CREATE PROCEDURE ptest6a(inout a anyelement, out b anyelement)
+LANGUAGE SQL
+AS $$
+SELECT $1, $1;
 $$;
+
+statement ok
 CALL ptest6a(1, null);
 
 statement ok
 CALL ptest6a(1.1, null);
 
 statement ok
+CREATE PROCEDURE ptest6b(a anyelement, out b anyelement, out c anyarray)
+LANGUAGE SQL
+AS $$
+SELECT $1, array[$1];
 $$;
+
+statement ok
 CALL ptest6b(1, null, null);
 
 statement ok
 CALL ptest6b(1.1, null, null);
 
 statement ok
+CREATE PROCEDURE ptest6c(inout a anyelement, inout b anyelement)
+LANGUAGE SQL
+AS $$
+SELECT $1, 1;
 $$;
+
+statement ok
 CALL ptest6c(1, null);
 
 statement ok
 CALL ptest6c(1.1, null);  -- fails before v13
 
 statement ok
+CREATE PROCEDURE ptest7(a text, b text)
+LANGUAGE SQL
+AS $$
+SELECT a = b;
 $$;
+
+statement ok
 CALL ptest7(least('a', 'b'), 'a');
+
+statement ok
+CREATE PROCEDURE ptest8(x text)
+BEGIN ATOMIC
+END;
 
 statement ok
 \df ptest8
@@ -133,17 +214,25 @@ statement ok
 CALL ptest8('');
 
 statement ok
+CREATE PROCEDURE ptest9(OUT a int)
+LANGUAGE SQL
+AS $$
+INSERT INTO cp_test VALUES (1, 'a');
 SELECT 1;
+$$;
 
 statement ok
-$$;
 CALL ptest9(NULL);
 
 statement ok
 CALL ptest9(1/0);  -- no error
 
-statement error
+statement ok
 CALL ptest9(1./0.);  -- error
+
+statement ok
+CREATE PROCEDURE ptest10(OUT a int, IN b int, IN c int)
+LANGUAGE SQL AS $$ SELECT b - c $$;
 
 statement ok
 CALL ptest10(null, 7, 4);
@@ -161,7 +250,15 @@ statement ok
 CALL ptest10(b => 8, c => 2, a => 0);
 
 statement ok
+CREATE PROCEDURE ptest11(a OUT int, VARIADIC b int[]) LANGUAGE SQL
+  AS $$ SELECT b[1] + b[2] $$;
+
+statement ok
 CALL ptest11(null, 11, 12, 13);
+
+statement ok
+CREATE PROCEDURE ptest10(IN a int, IN b int, IN c int)
+LANGUAGE SQL AS $$ SELECT a + b - c $$;
 
 statement ok
 \df ptest10
@@ -171,6 +268,20 @@ CALL version();  -- error: not a procedure
 
 statement error
 CALL sum(1);  -- error: not a procedure
+
+statement error
+CREATE PROCEDURE ptestx() LANGUAGE SQL WINDOW AS $$ INSERT INTO cp_test VALUES (1, 'a') $$;
+
+statement error
+CREATE PROCEDURE ptestx() LANGUAGE SQL STRICT AS $$ INSERT INTO cp_test VALUES (1, 'a') $$;
+
+statement error
+CREATE PROCEDURE ptestx(a VARIADIC int[], b OUT int) LANGUAGE SQL
+  AS $$ SELECT a[1] $$;
+
+statement error
+CREATE PROCEDURE ptestx(a int DEFAULT 42, b OUT int) LANGUAGE SQL
+  AS $$ SELECT a $$;
 
 statement error
 ALTER PROCEDURE ptest1(text) STRICT;

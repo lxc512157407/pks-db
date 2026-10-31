@@ -28,6 +28,8 @@ pub mod rewrite_temporal_special;
 pub mod rewrite_variadic;
 pub mod rewrite_srf_alias;
 pub mod rewrite_pg_array_cast;
+pub mod rewrite_dollar_procedure;
+pub mod rewrite_fetch_direction;
 pub mod rewrite_array_subquery;
 pub mod rewrite_from_repeat;
 pub mod rewrite_mysql;
