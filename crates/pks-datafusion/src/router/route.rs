@@ -1130,6 +1130,7 @@ impl PksSqlRouter {
                 .or_else(|| super::df_jsonop::rewrite_geometry_text_ops(sql))
                 .or_else(|| strip_timetz_prefix(sql))
                 .or_else(|| rewrite_copy_to_stdout(sql))
+                .or_else(|| rewrite_extract_era(sql))
                 .or(insert_unq);
             match r {
                 Some(s) => Some(s),
@@ -8556,4 +8557,84 @@ fn rewrite_copy_to_stdout(sql: &str) -> Option<String> {
         return None; // 多词 = schema.table 等形态外的东西，保守不碰
     }
     Some(format!("SELECT * FROM {tbl};"))
+}
+
+/// plan71 ㉖：`EXTRACT(CENTURY/MILLENNIUM/DECADE FROM <expr>)` →
+/// `pg_century(<expr>::text)` 族（date.slt 22 条 Date part not supported
+/// plan71 ㉖：`EXTRACT(CENTURY/MILLENNIUM/DECADE FROM <expr>)` -> DF 内置
+/// year() 算术表达式（date.slt 22 条 Date part not supported 实锚）。
+/// PG 语义（date.out 锚点反推）：
+/// - CENTURY：y>=1 -> floor((y-1)/100)+1；负年（BC，Date32 天文计数）
+///   0101-12-31 BC(-100)->-2、0100-12-31 BC(-99)->-1 -> -(floor((-y-1)/100)+1)
+/// - MILLENNIUM：同式除数 1000
+/// - DECADE：floor(y/10)（Rust 负除向零，需手 floor）
+/// `BC`/`AD` 后缀字面量先剥（'0001-01-01 AD'->'0001-01-01'，Arrow 拒后缀）。
+fn rewrite_extract_era(sql: &str) -> Option<String> {
+    let up = sql.to_ascii_uppercase();
+    if !up.contains("EXTRACT(") {
+        return None;
+    }
+    let mut work = sql.to_string();
+    let mut changed = false;
+    // BC/AD 后缀剥除（Arrow Date32 cast 只认纯 ISO）
+    loop {
+        let w_up = work.to_ascii_uppercase();
+        let Some(pos) = w_up.find(" BC'").or_else(|| w_up.find(" AD'")) else { break };
+        work = format!("{}'{}", &work[..pos + 1], &work[pos + 4..]);
+        changed = true;
+    }
+    let formulas: [(&str, &str); 3] = [
+        (
+            "CENTURY",
+            "CASE WHEN year({inner}) >= 1 THEN floor((year({inner})-1)/100)+1 ELSE -(floor(((-year({inner}))-1)/100)+1) END",
+        ),
+        (
+            "MILLENNIUM",
+            "CASE WHEN year({inner}) >= 1 THEN floor((year({inner})-1)/1000)+1 ELSE -(floor(((-year({inner}))-1)/1000)+1) END",
+        ),
+        (
+            "DECADE",
+            "CASE WHEN year({inner}) >= 0 THEN floor(year({inner})/10) ELSE -ceiling((-year({inner}))/10) END",
+        ),
+    ];
+    for (part, tmpl) in formulas {
+        loop {
+            let w_up = work.to_ascii_uppercase();
+            let needle = format!("EXTRACT({part} FROM ");
+            let Some(pos) = w_up.find(&needle) else { break };
+            let rest = &work[pos + needle.len()..];
+            let b = rest.as_bytes();
+            let mut depth = 1i32;
+            let mut end = 0usize;
+            let mut i = 0usize;
+            let mut in_q = false;
+            while i < b.len() {
+                match b[i] {
+                    0x27_u8 => in_q = !in_q,
+                    b')' if !in_q => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = i;
+                            break;
+                        }
+                    }
+                    b'(' if !in_q => depth += 1,
+                    _ => {}
+                }
+                i += 1;
+            }
+            if depth != 0 {
+                break;
+            }
+            let inner = rest[..end].trim();
+            let repl = tmpl.replace("{inner}", inner);
+            work = format!("{}{}{}", &work[..pos], repl, &rest[end + 1..]);
+            changed = true;
+        }
+    }
+    if changed {
+        Some(work)
+    } else {
+        None
+    }
 }
