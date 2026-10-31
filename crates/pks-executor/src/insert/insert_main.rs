@@ -516,6 +516,59 @@ impl DsqpExecutor {
                 }
             }
         }
+        // plan71 三十一（BATCH-144）：uuid 列同款矫正——字符串值按 PG cast
+        // 语义校验：去 dash 后 32 hex 位即合法（`{…}` 大括号包裹 PG 也认，
+        // 剥壳后再验；32 hex 串无 dash 也认——uuid.slt:48 实锚）。非法格式
+        //（'11+11111-…'/'{2222… ' 尾空格/G 混入等，uuid.slt 六条 statement
+        // error 实锚）此前静默落库为文本 → 表 9 行 vs 期望 3 行。
+        // 合法值转 hex 规范形式落库（Engine 侧 Uuid 值域统一 16 字节承载）。
+        if let Some(entity) = self.get_entity(&req.table) {
+            for field in &entity.fields {
+                if field.field_type == crate::entity::field::FieldType::Uuid {
+                    if let Some(Value::String(s)) = values.get(&field.name) {
+                        let t = s.trim();
+                        let core = t
+                            .strip_prefix('{')
+                            .and_then(|x| x.strip_suffix('}'))
+                            .unwrap_or(t);
+                        // PG 合法形态三选一：32 hex 无 dash / 8-4-4-4-12
+                        // dash 分组 / 上述两者的 {} 包裹。仅验"32 hex 位"
+                        // 会放行错位 dash（'111-11111-…' 3+5+4+4+4+12=32 数位
+                        // 实锚：PG 拒分组错误）。
+                        let grouped = core.split('-').collect::<Vec<_>>();
+                        let grouped_ok = grouped.len() == 5
+                            && [8usize, 4, 4, 4, 12]
+                                .iter()
+                                .zip(&grouped)
+                                .all(|(n, g)| g.len() == *n && g.chars().all(|c| c.is_ascii_hexdigit()));
+                        let no_dash_ok = !core.contains('-')
+                            && core.len() == 32
+                            && core.chars().all(|c| c.is_ascii_hexdigit());
+                        if !grouped_ok && !no_dash_ok {
+                            return Err(PksError::ValidationError(format!(
+                                "invalid input syntax for type uuid: \"{s}\" ({}.{}",
+                                req.table, field.name
+                            )));
+                        }
+                        // 规范化落库：8-4-4-4-12 小写 dashed（PG 显示与排序
+                        // 口径；32-hex 无 dash 形态同样转此形——uuid.slt
+                        // '3f3e…' 32 位进表后渲染无 dash → rowsort 行序错位
+                        // 实锚）。大写 hex 输入也转小写（PG 输出小写）。
+                        let hex: String =
+                            core.chars().filter(|c| *c != '-').collect::<String>().to_lowercase();
+                        let canonical = format!(
+                            "{}-{}-{}-{}-{}",
+                            &hex[0..8],
+                            &hex[8..12],
+                            &hex[12..16],
+                            &hex[16..20],
+                            &hex[20..32]
+                        );
+                        values.insert(field.name.clone(), json!(canonical));
+                    }
+                }
+            }
+        }
         // plan71 P1-①（BATCH-144）：窄浮点域检查——float4/real 列（DDL 侧
         // narrow_float 置位）的值超 f32 域报 PG 同款 out of range 拒行，
         // 不再静默收（float4.slt:23 `10e70` 实锚：PG 拒、17 行 vs 期望 5）。

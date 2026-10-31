@@ -3,8 +3,9 @@ use crate::entity::{FieldDef, FieldType};
 use crate::storage::pks_backend::decimal::parse_decimal_to_i128;
 use crate::storage::pks_backend::{CompactValue, Row};
 use datafusion::arrow::array::{
-    ArrayRef, BinaryArray, BooleanArray, Date32Array, Decimal128Array, Float64Array, Int64Array,
-    StringArray, Time64MicrosecondArray, TimestampMicrosecondArray, UInt8Array,
+    ArrayRef, BinaryArray, BooleanArray, Date32Array, Decimal128Array, FixedSizeBinaryArray,
+    Float64Array, Int64Array, StringArray, Time64MicrosecondArray, TimestampMicrosecondArray,
+    UInt8Array,
 };
 use datafusion::arrow::datatypes::{DataType, Field};
 use datafusion::arrow::error::Result as ArrowResult;
@@ -311,18 +312,34 @@ pub(super) fn build_column(ft: &FieldType, values: &[Option<&CompactValue>]) -> 
             )
         }
         FieldType::Uuid => {
-            // UUID 类型作为 16字节固定二进制存储
-            let v: Vec<Option<Vec<u8>>> = values
+            // UUID 类型作为 16字节固定二进制存储（plan71 三十一根修）：
+            // 此前误建 BinaryArray（变长 Binary）而 schema 侧
+            // fields_to_schema 映射为 FixedSizeBinary(16)——投影路径走
+            // provider 另一转换侥幸对齐，过滤路径（WHERE/JOIN 输入批）
+            // RecordBatch::try_new 直接 "column types must match" 拒
+            //（uuid.slt 六比较 + 两 join 实锚）。FixedSizeBinaryArray 与
+            // schema 同型；解析失败行落 null（与原语义一致）。
+            let v: Vec<Option<[u8; 16]>> = values
                 .iter()
                 .map(|opt| {
                     opt.and_then(|c| {
                         let hex_str = c.to_string();
-                        // 尝试解析为UUID字符串
                         parse_uuid_from_string(&hex_str)
+                            .and_then(|b| <[u8; 16]>::try_from(b).ok())
                     })
                 })
                 .collect();
-            Arc::new(v.into_iter().collect::<BinaryArray>())
+            // try_from_sparse_iter：Option<[u8;16]> → null 槽自动补（Arrow
+            // 55 API），尺寸由首元素推断恒 16。构建失败（理论不可达：值已
+            // 全 16 字节）按全 null 列兜底（build_column 无错误通道，与其
+            // 余类型臂的"解析失败落 null"同语义）。
+            let arr = FixedSizeBinaryArray::try_from_sparse_iter(
+                v.into_iter().map(|o| o.map(|b| b.to_vec())),
+            )
+            .unwrap_or_else(|_| {
+                FixedSizeBinaryArray::new_null(16, values.len())
+            });
+            Arc::new(arr)
         }
         FieldType::Serial => {
             // Serial 类型作为 Int64 存储

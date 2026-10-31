@@ -420,3 +420,29 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
   （裸参替换）。收尾必查 `git diff --stat` 与真实内容 diff 的量级差。
 - 剩余（五清候选）：UUID 类型链 / WITH TIES / EXPLAIN DECLARE /
   ptest5/11 形参面 / 事务-SAVEPOINT 59（未动）。
+
+## 三十四、五清：uuid SQL 面根修（2026-11-01）
+
+- **三十、uuid 刀**（四件套，uuid.slt 14→4 失败，queries pass +15）：
+  ①`rewrite_uuid_ops.rs` 新模块（parse 链 ④-i + route_inner 文本链双挂
+  ——probe2 实锚 parse 链只效 AST，落 DF 语句吃原文本；双挂后命中即置
+  uuid_rewrite_hit 本地重 parse，旧 AST 仍带原字面量）：`expr::uuid` /
+  `CAST(.. AS uuid)` → `arrow_cast(decode(replace(..,'-',''),'hex'),
+  'FixedSizeBinary(16)')`；uuid 字面量比较（dashed + 32-hex 两形态）
+  右值同链。②insert_main.rs Uuid 矫正臂（同 Bool/F64/I64 模式）：非法
+  字面量拒行（8-4-4-4-12 分组或 32-hex，`{}` 包裹剥壳；仅验 32 数位会
+  放行错位 dash——'111-11111-…' 实锚）+ 规范化落库（8-4-4-4-12 小写
+  dashed；32-hex 形态不规范化则渲染无 dash → rowsort 行序错位实锚）。
+  ③**rows_batch.rs Uuid 臂根修**：UUID 列误建 BinaryArray（变长）而
+  schema 侧 FixedSizeBinary(16)——投影路径侥幸对齐，WHERE/JOIN 输入批
+  RecordBatch::try_new "column types must match"（uuid.slt 六比较+两
+  join 实锚）；改 FixedSizeBinaryArray::try_from_sparse_iter 与 schema
+  同型。④比较正则交替序修正（`<|<=` 会先吃 `<` 留 `>` 不匹配——
+  `<>|!=|<=|>=` 两字符先行）。
+- **方法论补强**：cargo fingerprint 假 Fresh 二度实锚（新模块文件在册
+  仍 Fresh）——`cargo clean -p <crate>` 强制重建是解；probe 单文件语料
+  （SLT_CORPUS_DIR 指临时目录）四轮逐层定位（cast→compare→join→scan）。
+- 全量 **full45：pass 3159（+15）**，文件级回归 0，uuid.slt 独揽 +11
+  （queries 4→12/13）。
+- uuid.slt 剩余挂账：gen_random_uuid() 函数注册（2 条）、guid 索引
+  计数面（1 条 pg_class 查询）。

@@ -67,6 +67,12 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     // 必须在 parse 链（此处置于 route_inner 文本链之前生效）；补 ` 1`
     // 与 PG 缺省语义一致。
     let sql = super::rewrite_fetch_direction::rewrite_fetch_direction(&sql);
+    // ④-i PG uuid SQL 面（plan71 三十）：`expr::uuid` / `CAST(.. AS uuid)`
+    // 在 DF 55 not_impl（"Unsupported SQL type UUID"），FSB(16) 列与
+    // '…-…' 字面量比较 type_coercion 拒。改写为
+    // arrow_cast(decode(replace(...),'hex'),'FixedSizeBinary(16)') 链
+    //（tuplesort INSERT..SELECT 13 条 / uuid.slt 比较 6 条实锚）。
+    let sql = super::rewrite_uuid_ops::rewrite_uuid_ops(&sql);
     // ④-f3 `array(<subquery>)` 构造器（BATCH-120）：sqlparser 解析成普通函数
     // 调用 `array(..)`，DF 无同名函数 → Invalid function 'array'（json.slt:205
     // 实锚）。窄化为纯投影 SELECT → `(select array_agg(__c) from (…) __pks_arrx(__c))`

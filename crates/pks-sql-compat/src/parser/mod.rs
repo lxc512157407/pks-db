@@ -30,6 +30,7 @@ pub mod rewrite_srf_alias;
 pub mod rewrite_pg_array_cast;
 pub mod rewrite_dollar_procedure;
 pub mod rewrite_fetch_direction;
+pub mod rewrite_uuid_ops;
 pub mod rewrite_array_subquery;
 pub mod rewrite_from_repeat;
 pub mod rewrite_mysql;
@@ -52,6 +53,7 @@ pub use rewrite_variadic::*;
 pub use rewrite_mysql::*;
 pub use rewrite_partition::*;
 pub use rewrite_pgvector_ops::*;
+pub use rewrite_uuid_ops::*;
 pub use rewrite_pg_fulltext::*;
 pub use rewrite_lateral::*;
 

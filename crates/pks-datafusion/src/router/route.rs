@@ -1132,6 +1132,16 @@ impl PksSqlRouter {
                 .or_else(|| rewrite_copy_to_stdout(sql))
                 .or_else(|| rewrite_extract_era(sql))
                 .or_else(|| rewrite_samp_null_guard(sql))
+                // plan71 三十：uuid 双挂之二（DF 兜底文本面）——parse 链改写只
+                // 效 AST，INSERT..SELECT 等落 DF 的语句吃**原文本**，必须在此
+                // 同刀改写（probe2 实锚：INSERT ::uuid 落 DF 仍 Unsupported）。
+                // 命中即置 uuid_rewrite_hit：旧 AST 仍带原字面量（uuid9 实锚
+                // 比较语句 Arrow Binary/FSB 失配），需同 insert_unq 一样本地
+                // 重 parse 换新 AST。
+                .or_else(|| {
+                    let rewritten = crate::sql_compat::parser::rewrite_uuid_ops(sql);
+                    (rewritten != sql).then_some(rewritten)
+                })
                 .or(insert_unq);
             match r {
                 Some(s) => Some(s),
@@ -1145,6 +1155,10 @@ impl PksSqlRouter {
             Some(s) => s.as_str(),
             None => sql,
         };
+        // plan71 三十：uuid 改写命中判定（改写产物特征串在场；insert_unq
+        // 已被 or() 移交，不在此引用）。
+        let uuid_rewrite_hit =
+            text_rewrite_buf.is_some() && sql.contains("arrow_cast(decode(");
         // plan71 ⑲修正 v3：文本改写命中时调用方传入的 stmt 是**旧 AST**。
         // v1 置 None → jsonop 等下游重 parse 走 DF 方言偏离（jsonb −71）；
         // v2 全量本地重 parse → 方言面仍有损（full25 −90）。收窄：仅
@@ -1152,7 +1166,7 @@ impl PksSqlRouter {
         // insert，不依赖 jsonop 方言链）；range/geometry/exclude/timetz
         // 等既有改写保持旧 AST 协议不变（它们要么无 AST 消费方要么已
         // 适配）。
-        let reparsed_stmt: Option<sqlparser::ast::Statement> = if insert_unquote_hit {
+        let reparsed_stmt: Option<sqlparser::ast::Statement> = if uuid_rewrite_hit || insert_unquote_hit {
             crate::sql_compat::parser::parse_sql(sql).ok().and_then(|mut v| {
                 if v.len() == 1 {
                     v.pop()
@@ -1165,7 +1179,7 @@ impl PksSqlRouter {
         };
         let stmt: Option<&sqlparser::ast::Statement> = match &reparsed_stmt {
             Some(st) => Some(st),
-            None if insert_unquote_hit => None,
+            None if insert_unquote_hit || uuid_rewrite_hit => None,
             None => stmt,
         };
         // 会话启动一次性重注册持久化视图（CREATE VIEW 持久化 #19）：首次 route 调用
