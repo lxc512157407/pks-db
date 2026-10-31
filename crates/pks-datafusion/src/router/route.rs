@@ -1131,6 +1131,7 @@ impl PksSqlRouter {
                 .or_else(|| strip_timetz_prefix(sql))
                 .or_else(|| rewrite_copy_to_stdout(sql))
                 .or_else(|| rewrite_extract_era(sql))
+                .or_else(|| rewrite_samp_null_guard(sql))
                 .or(insert_unq);
             match r {
                 Some(s) => Some(s),
@@ -8630,6 +8631,61 @@ fn rewrite_extract_era(sql: &str) -> Option<String> {
             let repl = tmpl.replace("{inner}", inner);
             work = format!("{}{}{}", &work[..pos], repl, &rest[end + 1..]);
             changed = true;
+        }
+    }
+    if changed {
+        Some(work)
+    } else {
+        None
+    }
+}
+
+/// plan71 ㉗：var_samp/stddev_samp 单点守卫——PG n<2 返回 NULL（样本方差
+/// 无定义），DF 0/0=NaN（aggregates.slt var_pop=NaN/var_samp=空 12 条
+/// 实锚：got [nan nan] vs exp [nan]）。文本层包裹：
+/// `SAMP(expr)` → `CASE WHEN count(expr) < 2 THEN NULL ELSE SAMP(expr) END`
+///（count 同聚合面，分组查询下按组语义一致）。
+fn rewrite_samp_null_guard(sql: &str) -> Option<String> {
+    let up = sql.to_ascii_uppercase();
+    if !up.contains("VAR_SAMP(") && !up.contains("STDDEV_SAMP(") {
+        return None;
+    }
+    let mut work = sql.to_string();
+    let mut changed = false;
+    for fname in ["var_samp", "stddev_samp"] {
+        // 每函数只换首处（替换体内含原函数名，循环替换会死循环）
+        let w_up = work.to_ascii_uppercase();
+        let needle = format!("{}(", fname.to_ascii_uppercase());
+        if let Some(pos) = w_up.find(&needle) {
+            let rest = &work[pos + needle.len()..];
+            let b = rest.as_bytes();
+            let mut depth = 1i32;
+            let mut end = 0usize;
+            let mut i = 0usize;
+            let mut in_q = false;
+            while i < b.len() {
+                match b[i] {
+                    0x27_u8 => in_q = !in_q,
+                    b')' if !in_q => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = i;
+                            break;
+                        }
+                    }
+                    b'(' if !in_q => depth += 1,
+                    _ => {}
+                }
+                i += 1;
+            }
+            if depth == 0 {
+                let inner = rest[..end].trim();
+                let repl = format!(
+                    "CASE WHEN count({inner}) < 2 THEN NULL ELSE {fname}({inner}) END"
+                );
+                work = format!("{}{}{}", &work[..pos], repl, &rest[end + 1..]);
+                changed = true;
+            }
         }
     }
     if changed {
