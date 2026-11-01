@@ -199,6 +199,27 @@ pub(crate) async fn insert_into_impl(
             }
         }
     }
+    // plan71 三十二（BATCH-144）：DF 通道窄整型域检查——int2/int4 列折 I64
+    // 后经此通道落库的数值同样要守 i16/i32 域（与 insert_main 同口径，
+    // narrow_float DF 旁路封堵同款教训）。
+    for field in &provider.entity.fields {
+        if field.narrow_int_bits > 0 {
+            let (lo, hi, ty) = match field.narrow_int_bits {
+                16 => (i16::MIN as i64, i16::MAX as i64, "smallint"),
+                _ => (i32::MIN as i64, i32::MAX as i64, "integer"),
+            };
+            for (_, row) in &rows {
+                if let Some(serde_json::Value::Number(n)) = row.get(&field.name)
+                    && let Some(v) = n.as_i64()
+                    && !(lo..=hi).contains(&v)
+                {
+                    return Err(DataFusionError::External(
+                        format!("\"{n}\" is out of range for type {ty} ({}.{}", provider.table, field.name).into(),
+                    ));
+                }
+            }
+        }
+    }
     // plan71 P1-②（BATCH-144）：DF 通道外键强制——DSQP 通道已有
     // enforce_foreign_keys（insert_main:219），本通道此前绕过
     //（cluster.slt clstr_tst_con 引用不存在 b 的 INSERT 静默收，

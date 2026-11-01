@@ -3149,6 +3149,20 @@ impl PksSqlRouter {
                         &resolved.base,
                         sqlparser::ast::DataType::Float4 | sqlparser::ast::DataType::Real
                     );
+                    // plan71 三十二（BATCH-144）：窄整型位宽——int2/int4 列
+                    // type_map 折 I64 存储，此位保真窄域事实，INSERT 域检查
+                    //（超 i16/i32 报 out of range for type smallint/integer）
+                    // 在 insert_main 与 DF insert_impl。
+                    let narrow_int_bits: u8 = {
+                                                match &resolved.base {
+                        sqlparser::ast::DataType::SmallInt(_)
+                        | sqlparser::ast::DataType::Int2(_) => 16,
+                        sqlparser::ast::DataType::Int(_)
+                        | sqlparser::ast::DataType::Integer(_)
+                        | sqlparser::ast::DataType::Int4(_) => 32,
+                        _ => 0,
+                    }
+                    };
                     // plan71 P0-④：range/multirange 列标记（装载侧归一化
                     // 驱动——`[, 5)` 装载 → `[,5)` 渲染、`[3,]`→`[3,)`，
                     // rangetypes.out 源铁证）。与 type_map 的 DDL 白名单
@@ -3353,6 +3367,7 @@ impl PksSqlRouter {
                         default_expr: default_expr_text,
                         auto_increment,
                         narrow_float,
+                        narrow_int_bits,
                         range_text,
                         // plan71 P1-③（BATCH-144）：定长 BIT(n) 复用 max_length
                         // 位承载长度域——装载侧长度≠n 报 PG 同款 bit string

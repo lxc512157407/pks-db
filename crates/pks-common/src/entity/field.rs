@@ -230,6 +230,14 @@ pub struct FieldDef {
     /// 尾部 + serde(default)，理由同 auto_increment。
     #[serde(default)]
     pub range_text: bool,
+    /// 窄整型位宽（plan71 三十二，BATCH-144）：int2/smallint→16、
+    /// int4/integer→32，type_map 折 I64 存储后此位保真窄域事实——
+    /// INSERT 值越域报 PG 同款 `out of range for type
+    /// smallint/integer`（int2.slt:8 `'100000'`/int4 `'1000000000000'`
+    /// 应拒而非静默收，行数差 1 级联全文件实锚）。0 = 非窄整型。
+    /// 加在字段尾部 + serde(default)，理由同 narrow_float。
+    #[serde(default)]
+    pub narrow_int_bits: u8,
 }
 
 impl Default for FieldDef {
@@ -251,6 +259,7 @@ impl Default for FieldDef {
             default_expr: None,
             narrow_float: false,
             range_text: false,
+            narrow_int_bits: 0,
         }
     }
 }
@@ -454,6 +463,7 @@ mod tests {
             auto_increment: false,
             narrow_float: false,
             range_text: false,
+            narrow_int_bits: 0,
         };
         let v = serde_json::to_value(&f).unwrap();
         let back: FieldDef = serde_json::from_value(v).unwrap();

@@ -498,19 +498,51 @@ impl DsqpExecutor {
         if let Some(entity) = self.get_entity(&req.table) {
             for field in &entity.fields {
                 if field.field_type == crate::entity::field::FieldType::I64 {
-                    if let Some(Value::String(s)) = values.get(&field.name) {
-                        let t = s.trim();
-                        let core = t.strip_prefix('+').unwrap_or(t);
-                        match core.parse::<i64>() {
-                            Ok(v) => {
-                                values.insert(field.name.clone(), json!(v));
+                    // 窄域判定值提取：String（带引号直译）与 Number（insert_unq
+                    // 剥引号改写后的裸数字——'100000' 经此路径已是 Number，
+                    // 只查 String 会放行，probe-int17/20 双探针实锚）都收。
+                    let int_val: Option<(i64, Option<String>)> =
+                        match values.get(&field.name) {
+                            Some(Value::String(s)) => {
+                                let t = s.trim();
+                                let core = t.strip_prefix('+').unwrap_or(t);
+                                match core.parse::<i64>() {
+                                    Ok(v) => Some((v, Some(s.clone()))),
+                                    Err(_) => {
+                                        return Err(PksError::ValidationError(format!(
+                                            "invalid input syntax for type bigint: \"{s}\" ({}.{}",
+                                            req.table, field.name
+                                        )));
+                                    }
+                                }
                             }
-                            Err(_) => {
-                                return Err(PksError::ValidationError(format!(
-                                    "invalid input syntax for type bigint: \"{s}\" ({}.{}",
-                                    req.table, field.name
-                                )));
-                            }
+                            Some(Value::Number(n)) => n.as_i64().map(|v| (v, None)),
+                            _ => None,
+                        };
+                    if let Some((v, orig)) = int_val {
+                        // plan71 三十二（BATCH-144）：窄整型域检查
+                        //（narrow_int_bits，同 narrow_float 模式）——
+                        // int2/int4 列折 I64 存储，越 i16/i32 域报
+                        // PG 同款 out of range 拒行（int2.slt:8
+                        // '100000' / int4 '1000000000000' 此前静默
+                        // 收 → 行数差 1 级联全文件 mm 实锚）。
+                        if field.narrow_int_bits == 16
+                            && !(i16::MIN as i64..=i16::MAX as i64).contains(&v)
+                            || field.narrow_int_bits == 32
+                                && !(i32::MIN as i64..=i32::MAX as i64).contains(&v)
+                        {
+                            let ty = if field.narrow_int_bits == 16 { "smallint" } else { "integer" };
+                            let shown = match orig.as_deref() {
+                                Some(s) => s.to_string(),
+                                None => v.to_string(),
+                            };
+                            return Err(PksError::ValidationError(format!(
+                                "\"{shown}\" is out of range for type {ty} ({}.{}",
+                                req.table, field.name
+                            )));
+                        }
+                        if orig.is_some() {
+                            values.insert(field.name.clone(), json!(v));
                         }
                     }
                 }

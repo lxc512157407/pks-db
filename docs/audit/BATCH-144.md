@@ -446,3 +446,26 @@ plan70 v11 定性三侧面，均无批量面、逐族小工程：
   （queries 4→12/13）。
 - uuid.slt 剩余挂账：gen_random_uuid() 函数注册（2 条）、guid 索引
   计数面（1 条 pg_class 查询）。
+
+## 三十五、六清：窄整型域检查（2026-11-01 续）
+
+- **三十二、int2/int4 窄域拒收**（int2 30→16 / int4 31→19 失败，
+  **全量 3159→3182（+23）**，文件级回归 0，float4/int8/oid 零扰动）：
+  ①`FieldDef.narrow_int_bits`（serde(default) 尾部追加，同
+  narrow_float 模式）：int2/smallint→16、int4/integer→32，type_map
+  折 I64 后保真窄域事实；②insert_main I64 矫正段扩窄域判定。
+- **破案链（三层洋葱）**：v1 只查 String 值零效果→probe 逐层探针四轮
+  无输出→**两层迷障**：㊙cargo test 默认吞测试内 stderr（须 `--nocapture`
+  才见 eprintln，三轮白跑）；㊙cargo 假 Fresh 第三/四形态（改动后
+  `Finished 0.6s` 无 Compiling——**clean -p 或显式 utime+重跑验证
+  Compiling 行**是铁纪律）。穿透后 route 侧探针证 CREATE bits=16 落位
+  ✓、dispatch panic 探针证 DSQP execute_insert 在跑 ✓——真凶是
+  **insert_unq 剥引号改写**：`VALUES ('100000')` 在 parse 前被剥成裸
+  `100000`，到 insert_main 已是 Number，矫正段只 match String → 直通。
+  修：窄域值提取收 String+Number 双形态（String 保 invalid-syntax 拒
+  行语义不变，Number 直查域）。
+- 方法论沉淀（双条入册）：①probe 时代 cargo test 必带 `--nocapture`；
+  ②"探针零输出"先验编译事实（Compiling 行/binary 符号）再怀疑代码路径。
+- 剩余挂账不变（gen_random_uuid / guid 索引 / WITH TIES / EXPLAIN
+  DECLARE / SAVEPOINT 59 / float 渲染精度（aggregates 22 条 avg/sum
+  显示位数）。
