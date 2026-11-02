@@ -83,6 +83,12 @@ function Test-WatcherAlive {
 function Test-HeartbeatStale {
     if (-not (Test-Path $HeartbeatFile)) { return $true }
     $age = ((Get-Date) - (Get-Item $HeartbeatFile).LastWriteTime).TotalMinutes
+    # FIX 2026-11-01 时钟回拨盲区（10-31 夜实锤）：CMOS/时间同步把系统时钟拨回后，
+    # 心跳 mtime 落在"未来"，$age 为负 → 永不满足 -gt $StaleMinutes → 补拉被静默
+    # 锁死（10-31 20:01-11-01 08:26 夜巡缺位 12.5h 的真因；当晚 Kernel-General
+    # id=16 时间变更事件 20:14 x4 + 23:32）。负年龄=时钟回拨=心跳不可信，视同
+    # stale 交给双确认第二关（进程在则仍不补拉，不产生误判）。
+    if ($age -lt 0) { return $true }
     return ($age -gt $StaleMinutes)
 }
 function Test-InRespawnWindow {
