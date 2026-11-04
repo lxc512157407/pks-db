@@ -140,6 +140,18 @@ function Run-Guarded {
         $psi.WorkingDirectory = 'F:\datachain\pks-db'
         $psi.UseShellExecute = $false
         $child = [System.Diagnostics.Process]::Start($psi)
+        # FIX 2026-11-04（BATCH-148 防守层）：运行中内存看门狗。
+        # 根因：slt_corpus_runner 的 hardkill 池按超时语句数无上限补 spawn worker
+        # （每个 2MB 栈 + thread_local tokio runtime），毒语料下线程/内存线性爬升
+        # → 0xC00000FD 栈溢出或整机 commit 耗尽 0x1A 蓝屏（11-04 02:54/04:39
+        # 两崩实录，崩点全在 duckdb_sweep 家族）。起跑门（free<8GB skip）是一次
+        # 性检查拦不住运行中爬升——起跑时 36.9GB 照样 3 分钟压死。
+        # 本看门狗：等待循环内每轮（15s）查整机 free，跌破 6GB 先 taskkill 本任务
+        # 进程树保整机（任务红一晚 + exit 125 记账，好过机器崩一夜夜巡断）。
+        # 阈值口径：8 核 rustc 并行编译峰 ~16GB + OS 常驻 ~9GB，6GB 线以下意味着
+        # 任务本体（非编译）在吃满剩余——正是泄漏形态。exit 125 对齐 GNU timeout
+        # 的 124 系（124=时长超时，125=内存护栏，语义可区分）。
+        $memGuardTripped = $false
         while (-not $child.HasExited) {
             if ($sw.Elapsed.TotalMinutes -ge $TimeoutMin) {
                 taskkill /F /T /PID $child.Id 2>$null | Out-Null
@@ -152,6 +164,25 @@ function Run-Guarded {
                 Start-Sleep -Seconds 60
                 $global:LASTEXITCODE = 124
                 return 124
+            }
+            # 内存看门狗（每轮 15s 采样一次，双确认防瞬时谷误杀）
+            $freeNow = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
+            if ($freeNow -lt 6) {
+                Start-Sleep -Seconds 20
+                $freeConfirm = (Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory / 1MB
+                if ($freeConfirm -lt 6) {
+                    $memGuardTripped = $true
+                    taskkill /F /T /PID $child.Id 2>$null | Out-Null
+                    Start-Sleep -Seconds 3
+                    if (-not $child.HasExited) { Stop-Process -Id $child.Id -Force -ErrorAction SilentlyContinue }
+                    try { $child.WaitForExit() } catch {}
+                    $ErrorActionPreference='SilentlyContinue'
+                    Write-Host "[$Label] MEM-GUARD: free ${freeNow}GB->${freeConfirm}GB below 6GB, task killed to protect machine (exit 125, BATCH-148) (log: $taskLog)"
+                    Write-Host "=== $Label done: $(Get-Date -Format HH:mm:ss)"
+                    Start-Sleep -Seconds 60
+                    $global:LASTEXITCODE = 125
+                    return 125
+                }
             }
             Start-Sleep -Seconds 15
         }
