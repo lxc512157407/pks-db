@@ -212,6 +212,23 @@ impl PksSessionContext {
             let aliased = regexp_match().as_ref().clone().with_aliases(["regexp_matches"]);
             ctx.register_udf(aliased);
         }
+        // 批次二：含 backref/lookaround 的 ~ 族表达式由 rewrite_backref_regex 改写
+        // 为 pks_regex_match（fancy-regex 引擎，支持 \1..\9 反向引用与 lookaround）；
+        // 其余模式仍走 DF 内建 regex 快路径。注册 UDF 供改写层调用。
+        ctx.register_udf(crate::sql_compat::regex_backref::pks_regex_match_udf());
+        // 函数位同款：`regexp_match(es)(s, p)` 含 lookaround 时由改写层改到
+        // pks_regexp_match（fancy-regex，返回 List<Utf8>，与 DF 内建 regexp_match 同型）。
+        ctx.register_udf(crate::sql_compat::regex_backref::pks_regexp_match_udf());
+        // 批次三：SUBSTRING ... SIMILAR ... / SUBSTRING ... FROM ... FOR ...（SIMILAR 子串提取）、
+        // SUBSTRING(... FROM <regex>)（POSIX 正则子串）、`x SIMILAR TO y [ESCAPE z]`
+        // 运算符，由 rewrite_substring_similar 改写到以下三个 UDF（引擎原本不识别 SIMILAR）。
+        ctx.register_udf(crate::sql_compat::substring_similar::pks_substring_similar_udf());
+        ctx.register_udf(crate::sql_compat::substring_similar::pks_substring_regex_udf());
+        ctx.register_udf(crate::sql_compat::substring_similar::pks_similar_to_udf());
+        // 批次（LIKE ESCAPE）：`X [I]LIKE Y ESCAPE 'z'`（任意转义符）由 rewrite_like_escape
+        // 改写到 pks_like / pks_ilike（DF 内建 LIKE 仅支持反斜杠转义）。
+        ctx.register_udf(crate::sql_compat::like_escape::pks_like_udf());
+        ctx.register_udf(crate::sql_compat::like_escape::pks_ilike_udf());
         // etag（MySQL HeatWave 列指纹，确定性哈希；BATCH-28）
         ctx.register_udf(create_etag_udf().expect("etag_udf"));
         // like_range_min/max（MySQL 模式范围扫描边界；BATCH-28）

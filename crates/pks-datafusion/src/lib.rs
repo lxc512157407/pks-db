@@ -99,6 +99,8 @@ pub mod read_parquet_table_fn;
 pub mod read_json_table_fn;
 pub mod check_estimated_rows_table_fn;
 #[cfg(feature = "sql-compat")]
+pub mod regexp_match_all_table_fn;
+#[cfg(feature = "sql-compat")]
 pub mod router;
 #[cfg(feature = "sql-compat")]
 pub mod router_projection;

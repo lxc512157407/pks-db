@@ -3568,6 +3568,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
+name = "fancy-regex"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b95f7c0680e4142284cf8b22c14a476e87d61b004a3a0861872b32ef7ead40a2"
+dependencies = [
+ "bit-set 0.5.3",
+ "regex",
+]
+
+[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6586,6 +6596,7 @@ dependencies = [
  "chrono",
  "csv",
  "datafusion 55.1.0",
+ "fancy-regex",
  "pks-auth",
  "pks-common",
  "pks-engine",
@@ -6593,6 +6604,8 @@ dependencies = [
  "pks-protocol",
  "proptest",
  "regex",
+ "regex-automata",
+ "rust-stemmers",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -7491,6 +7504,16 @@ dependencies = [
  "hashlink",
  "libsqlite3-sys",
  "smallvec",
+]
+
+[[package]]
+name = "rust-stemmers"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e46a2036019fdb888131db7a4c847a1063a7493f971ed94ea82c67eada63ca54"
+dependencies = [
+ "serde",
+ "serde_derive",
 ]
 
 [[package]]

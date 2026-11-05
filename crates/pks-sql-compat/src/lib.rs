@@ -159,6 +159,9 @@ pub mod jsonpath_functions;
 /// jsonb_to_tsvector。分词器+simple/english 词典+JSON 遍历计价器非门控
 /// （同 jsonpath 决策 2），UDF 桥在模块内 `datafusion-integration` 门控。
 pub mod tsvector_functions;
+pub mod regex_backref;
+pub mod substring_similar;
+pub mod like_escape;
 #[cfg(feature = "datafusion-integration")]
 pub mod date_functions;
 pub mod decimal_functions;

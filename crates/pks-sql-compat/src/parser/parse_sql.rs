@@ -73,6 +73,14 @@ pub fn parse_sql(sql: &str) -> Result<Vec<Statement>, String> {
     // arrow_cast(decode(replace(...),'hex'),'FixedSizeBinary(16)') 链
     //（tuplesort INSERT..SELECT 13 条 / uuid.slt 比较 6 条实锚）。
     let sql = super::rewrite_uuid_ops::rewrite_uuid_ops(&sql);
+    // ④-j 批次二：含反向引用 / lookaround 的 ~ 族正则表达式改写到 pks_regex_match
+    // UDF（fancy-regex 引擎）。仅命中此类模式，其余走 DF 内建 regex 快路径。
+    let sql = super::rewrite_backref_regex::rewrite_backref_regex(&sql);
+    // ④-f4 批次三：PG SIMILAR 子串 / `SIMILAR TO` 运算符改写到 pks_substring_similar /
+    // pks_substring_regex / pks_similar_to UDF（DF 原生不识别 SIMILAR 语法）。
+    // 仅命中 SUBSTRING(...SIMILAR.../FROM...FOR.../FROM <str>) 与 `x SIMILAR TO y`，
+    // 整数形态 SUBSTRING(x FROM n FOR n) 与无法识别形态保持原样（零回归）。
+    let sql = super::rewrite_substring_similar::rewrite_substring_similar(&sql);
     // ④-f3 `array(<subquery>)` 构造器（BATCH-120）：sqlparser 解析成普通函数
     // 调用 `array(..)`，DF 无同名函数 → Invalid function 'array'（json.slt:205
     // 实锚）。窄化为纯投影 SELECT → `(select array_agg(__c) from (…) __pks_arrx(__c))`

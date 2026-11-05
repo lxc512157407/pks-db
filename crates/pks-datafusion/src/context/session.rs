@@ -198,6 +198,21 @@ impl PksSessionContext {
             // analyzer/optimizer 规则层不可达——文本预处理层是唯一挂点
             //（三层探针实录见 mysql_type_bridge.rs 头）
             let s = self.rewrite_bit_arith_text(sql);
+            // 批次三：PG SIMILAR 子串 / `SIMILAR TO` 运算符改写到 pks_substring_similar /
+            // pks_substring_regex / pks_similar_to UDF（DF 原生不识别 SIMILAR 语法）。
+            // 必须挂链首——其下的 rewrite_from_file_literal / copy_*_dialect /
+            // read_csv_args 会把 `FROM '字面量'` 误识为文件读改写为 read_csv(...)，
+            // 若不先抽走 SUBSTRING(... FROM 'p' FOR 'e') / `x SIMILAR TO y`，这些
+            // FROM-文件改写会把 SUBSTRING 的 FROM 字面量一并劫持成 read_csv（语料
+            // strings.slt:311/374/379/384 实锤）。与 parse_sql 第四级-f4 同源。
+            let s = crate::sql_compat::parser::rewrite_substring_similar::rewrite_substring_similar(&s);
+            // 批次二：含反向引用 / lookaround 的 ~ 族正则表达式改写到 pks_regex_match
+            // UDF（fancy-regex 引擎）。必须与 parse_sql 第四级-④j 同源挂入执行链——
+            // 此前只挂 parse_sql 路由链，执行态（ctx.sql 重解析原串）不重放 → 带
+            // 反向引用的 `~`（语料 regex.slt:5/10/15..55、342、399-475）撞 DF 原生
+            // regex::Regex 报 "Regular expression did not compile"。仅命中此类模式，
+            // 其余 `~` 保持原样走 DF 内建快路径（零回归）。
+            let s = crate::sql_compat::parser::rewrite_backref_regex::rewrite_backref_regex(&s);
             let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(&s);
             // 窗口帧 EXCLUDE 手术（gap-map §仍缺-1）：sqlparser 0.62/DF 54 均不认
             // EXCLUDE 尾段——不解除则本管道内依赖 parse 的后续改写（order_by_all
@@ -235,6 +250,14 @@ impl PksSessionContext {
             // ARRAY[a,b,c] → make_array(a,b,c)（pgvector/cast 语料 ARRAY 构
             // 造器；sqlparser 按下标切片解析报 ParserError）
             let s = crate::sql_compat::parser::rewrite_array_constructor(&s);
+            // 双链审计（2026-11-04）：曾在此补挂 rewrite_lateral / variadic /
+            // srf_alias / pg_array_cast / array_subquery / from_repeat /
+            // fetch_direction / jsonb_subscript_assign 共 8 项查询级改写。实测
+            // 撤销——json.slt+jsonb.slt 开关对照 890/863/22/2 逐项全等，定向探针
+            // （INSERT..SELECT 承载 VARIADIC / array(subquery) / FROM repeat /
+            // `?| '{}'::text[]`）也全等：这些语句的改写随 AST 重渲染
+            // （insert.source.to_string()）+ route 的 query.to_string() 存活，
+            // 不存在 backref 那种死改写。留此记录，避免重复"补挂"。
             let s = crate::sql_compat::parser::rewrite_match_against(&s);
             // numeric ±Infinity/NaN 降级（pg-olap-gap-map §修复路线②）：
             // Decimal128 无法表示 inf/nan，字面量 cast 折叠/执行双失败
@@ -300,6 +323,21 @@ impl PksSessionContext {
             // analyzer/optimizer 规则层不可达——文本预处理层是唯一挂点
             //（三层探针实录见 mysql_type_bridge.rs 头）
             let s = self.rewrite_bit_arith_text(sql);
+            // 批次三：PG SIMILAR 子串 / `SIMILAR TO` 运算符改写到 pks_substring_similar /
+            // pks_substring_regex / pks_similar_to UDF（DF 原生不识别 SIMILAR 语法）。
+            // 必须挂链首——其下的 rewrite_from_file_literal / copy_*_dialect /
+            // read_csv_args 会把 `FROM '字面量'` 误识为文件读改写为 read_csv(...)，
+            // 若不先抽走 SUBSTRING(... FROM 'p' FOR 'e') / `x SIMILAR TO y`，这些
+            // FROM-文件改写会把 SUBSTRING 的 FROM 字面量一并劫持成 read_csv（语料
+            // strings.slt:311/374/379/384 实锤）。与 parse_sql 第四级-f4 同源。
+            let s = crate::sql_compat::parser::rewrite_substring_similar::rewrite_substring_similar(&s);
+            // 批次二：含反向引用 / lookaround 的 ~ 族正则表达式改写到 pks_regex_match
+            // UDF（fancy-regex 引擎）。必须与 parse_sql 第四级-④j 同源挂入执行链——
+            // 此前只挂 parse_sql 路由链，执行态（ctx.sql 重解析原串）不重放 → 带
+            // 反向引用的 `~`（语料 regex.slt:5/10/15..55、342、399-475）撞 DF 原生
+            // regex::Regex 报 "Regular expression did not compile"。仅命中此类模式，
+            // 其余 `~` 保持原样走 DF 内建快路径（零回归）。
+            let s = crate::sql_compat::parser::rewrite_backref_regex::rewrite_backref_regex(&s);
             let s = crate::sql_compat::parser::rewrite_table_function_column_aliases(&s);
             // 窗口帧 EXCLUDE 手术：见 sql() 同款注释（gap-map §仍缺-1）
             let s = crate::sql_compat::parser::rewrite_frame_exclude(&s);
@@ -326,6 +364,14 @@ impl PksSessionContext {
             // ARRAY[a,b,c] → make_array(a,b,c)（pgvector/cast 语料 ARRAY 构
             // 造器；sqlparser 按下标切片解析报 ParserError）
             let s = crate::sql_compat::parser::rewrite_array_constructor(&s);
+            // 双链审计（2026-11-04）：曾在此补挂 rewrite_lateral / variadic /
+            // srf_alias / pg_array_cast / array_subquery / from_repeat /
+            // fetch_direction / jsonb_subscript_assign 共 8 项查询级改写。实测
+            // 撤销——json.slt+jsonb.slt 开关对照 890/863/22/2 逐项全等，定向探针
+            // （INSERT..SELECT 承载 VARIADIC / array(subquery) / FROM repeat /
+            // `?| '{}'::text[]`）也全等：这些语句的改写随 AST 重渲染
+            // （insert.source.to_string()）+ route 的 query.to_string() 存活，
+            // 不存在 backref 那种死改写。留此记录，避免重复"补挂"。
             let s = crate::sql_compat::parser::rewrite_match_against(&s);
             // OLAP 追评 gap1：mode() 无参 WITHIN GROUP 形态改写为带参（DF 55
             // 的 builtin ordered-set 名单拦无参形态，见 rewrite_mode_within_group.rs）

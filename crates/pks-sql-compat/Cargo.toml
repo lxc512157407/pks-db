@@ -25,6 +25,19 @@ sha2 = "0.10"
 base64 = "0.22"
 # duckdb 函数第四组（duckdb_fn_batch4）：regexp_extract_all 正则面
 regex = "1"
+# PG 最左最长（regex.slt:448 `.|...` → xyz）：regex crate 只有 leftmost-first，
+# 用同门的 regex-automata 锚定 DFA + MatchKind::All 取最长端点。本已是 regex 的
+# 传递依赖（Cargo.lock 0.4.18），此处仅提升为直接依赖，不新增外部 crate。
+regex-automata = "0.4"
+# 批次二：SQL 正则 backref/lookaround 支持（PG ARE 的 \1 反向引用，标准
+# regex crate 不支持）。仅把含反向引用的 ~ 族表达式改写到 pks_regex_match UDF
+# （fancy-regex 引擎）。缓存于 F:/rust/cargo 与 D:/cargo（CARGO_HOME=F:/rust/cargo），
+# 离线可解析。
+fancy-regex = "0.11"
+# 批次四：英文 Snowball 词干化（PG to_tsvector('english',...) 的 bookings→book）。
+# 替换 tsvector_functions::english_stem 的弱手写规则。缓存于 F:/rust/cargo，
+# 离线可解析。
+rust-stemmers = "1.2"
 # G-18：FULLTEXT/SPATIAL 约束注册的 warn 日志（与 route 侧同款语义分层日志）
 tracing = "0.1"
 

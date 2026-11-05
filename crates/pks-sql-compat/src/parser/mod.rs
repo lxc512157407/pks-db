@@ -36,6 +36,9 @@ pub mod rewrite_from_repeat;
 pub mod rewrite_mysql;
 pub mod rewrite_partition;
 pub mod rewrite_pgvector_ops;
+pub mod rewrite_backref_regex;
+pub mod rewrite_substring_similar;
+pub mod rewrite_like_escape;
 
 pub use dialect::*;
 pub use extract_table::*;

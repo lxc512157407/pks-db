@@ -234,6 +234,9 @@ impl PksSessionContext {
                 // check_estimated_rows（plan63 批 E-1，2026-10-12）：PG 回归辅助
                 // UDTF，stats_ext.slt 380 条最大单项；恒等估算器口径见模块头。
                 .chain(crate::datafusion::check_estimated_rows_table_fn::table_functions())
+                // pks_regexp_match_all（regex setof 'g'）：PG regexp_matches(...,'g')
+                // 多行返回，复用 fancy-regex 引擎 + 表函数机制（plan 引擎级深水项）。
+                .chain(crate::datafusion::regexp_match_all_table_fn::table_functions())
             {
                 ctx.register_udtf(tf.name(), Arc::clone(tf.function()));
             }

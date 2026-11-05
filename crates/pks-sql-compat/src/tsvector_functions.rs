@@ -26,6 +26,8 @@
 
 // ── 核心求值（无 cfg：纯逻辑，单测不依赖 DF）──
 
+use rust_stemmers::{Algorithm, Stemmer};
+
 /// english 停用词（PG english 词典高频子集，语料实证 `in`/`the`；全表对齐
 /// PG src/backend/snowball/stopwords/english.stop 高频段，其余条目不会被
 /// 语料命中，多收无害——只影响"占位不输出"行为）。
@@ -61,31 +63,15 @@ fn tokenize(text: &str) -> Vec<String> {
     out
 }
 
-/// english 弱词干化（语料实证规则，jsonb.slt:4337 `false→fals`；规则集刻意
-/// 最小化——没有语料锚的后缀不猜）：①复数 s（sses/ss/ies 特例）；
-/// ②尾 e 摆——e 前是辅音且 e 前词中还有元音则去 e（false→fals、foxes→
-/// s 剥→foxe→fox；true 保留：e 前是元音 u）。
+/// english 词干化：PG `to_tsvector('english', ...)` 使用 Snowball English 词典，
+/// 与 `rust_stemmers` 的 Snowball 实现完全一致（bookings→book、false→fals、
+/// running→run）。替换原弱手写规则（只剥复数 s + 尾 e），直接命中 PG 词位，
+/// 消解 tstypes/tsrf mm 簇。词干器惰性单例（SnowballStemmer 构建代价一次性）。
 fn english_stem(word: &str) -> String {
-    fn is_vowel(b: u8) -> bool {
-        matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y')
-    }
-    let mut w = word.to_string();
-    if w.ends_with("sses") {
-        w.truncate(w.len() - 2); // sses → ss
-    } else if w.ends_with("ies") && w.len() > 3 {
-        w = format!("{}i", &w[..w.len() - 3]);
-    } else if w.ends_with('s') && !w.ends_with("ss") && w.len() > 1 {
-        w.pop();
-    }
-    let b = w.as_bytes();
-    if w.len() > 2
-        && b[w.len() - 1] == b'e'
-        && !is_vowel(b[w.len() - 2])
-        && b[..w.len() - 2].iter().any(|&c| is_vowel(c))
-    {
-        w.pop();
-    }
-    w
+    use std::sync::OnceLock;
+    static ENGLISH: OnceLock<Stemmer> = OnceLock::new();
+    let stemmer = ENGLISH.get_or_init(|| Stemmer::create(Algorithm::English));
+    stemmer.stem(word).into_owned()
 }
 
 fn apply_stem(config: &str, word: String) -> String {
@@ -358,16 +344,29 @@ mod udf {
                     }
                 },
                 "json_to_tsvector" | "jsonb_to_tsvector" => {
-                    if vals.len() != 3 {
-                        return Err(DataFusionError::Execution(format!(
-                            "{}() takes 3 arguments, got {}",
-                            self.name,
-                            vals.len()
-                        )));
-                    }
-                    let cfg = utf8(0).unwrap_or_else(|| "simple".into());
-                    let doc = utf8(1).unwrap_or_default();
-                    let filter = utf8(2).unwrap_or_default();
+                    // PG 双形态：`(json, filter)` 二参（走 default_text_search_config）
+                    // 与 `(config, json, filter)` 三参。二参形态此前被本层按三参
+                    // 硬拒 → json.slt:2008/2011/2014/2017 与 jsonb.slt 同族共 4+4
+                    // 条 `statement ok` 落 stmt_error（语料期望「成功」，非错误）。
+                    // PG 默认配置 = pg_catalog.english。
+                    let (cfg, doc, filter) = match vals.len() {
+                        3 => (
+                            utf8(0).unwrap_or_else(|| "simple".into()),
+                            utf8(1).unwrap_or_default(),
+                            utf8(2).unwrap_or_default(),
+                        ),
+                        2 => (
+                            "english".to_string(),
+                            utf8(0).unwrap_or_default(),
+                            utf8(1).unwrap_or_default(),
+                        ),
+                        n => {
+                            return Err(DataFusionError::Execution(format!(
+                                "{}() takes 2 or 3 arguments, got {n}",
+                                self.name
+                            )))
+                        }
+                    };
                     json_to_tsvector_eval(&cfg, &doc, &filter).map_err(DataFusionError::Execution)?
                 }
                 "ts_headline" | "ts_headline_jsonb" => {
