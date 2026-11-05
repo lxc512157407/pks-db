@@ -55,30 +55,52 @@ pks-mywire / pks-pgwire / pks-resp 等）不在此表——零标记 ≠ 零成�
   定位性拒绝 ~192-255 处是**设计决定不是缺陷**（EXPLAIN 形态/锁服务/
   正则方言/字符串 PK 等，逐类见登记册 §四）。
 
-## 五、实现路线取舍 / 待补齐项（2026-11-06 口径修正）
+## 五、现状与真残余（2026-11-06 按 git 提交 + 代码 grep 重核）
 
-> **口径修正**：旧版本页把「替代存量 MySQL 主库」列进"明确不做的能力边界"，并把它与
-> PG L3 / SSI 并列。该表述**已作废**——按 [通用 OLTP 路线决策评估](design/oltp-track-decision-20261002.md)
-> §一 结论 1 的复议修正，通用 OLTP 必须补到**能承载业务主数据的水位**，"业务主数据放别的库"
-> 是待补齐的能力缺口，不是设计边界。双栈 / 外挂 / 数据同步仅为迁移期过渡形态。
+> **⚠️ 本节 2026-11-06 首版的「必须补齐清单」已作废**：那份清单抄自 2026-10-02 决策文档与旧版本页，
+> 未核对提交历史，把 10 月已落地的批次又列成了缺口。**本仓现状判定准则**：以
+> [传统功能完备性矩阵（代码实证版 v4）](feature-inventory/traditional-feature-matrix.md)（2026-10-21，
+> 明写「旧文档与本矩阵冲突处以本矩阵为准」）与 `git log` / 代码 grep 为准；本节每条结论必须带
+> commit hash 或符号锚点 + 复核日期，不带锚点的"缺口"不作数。
+>
+> **口径修正**：旧版本页把「替代存量 MySQL 主库」列进"明确不做的能力边界"——该表述**已作废**。
+> 通用 OLTP 必须补到**能承载业务主数据的水位**，"业务主数据放别的库"是待补齐缺口，不是设计边界；
+> 双栈 / 外挂 / 数据同步仅为迁移期过渡形态。用户 2026-10-19 已拍板"传统 + 向量原生合一"（见矩阵版本行）。
 
-**实现路线上的有意取舍**（不追平，但也不等于传统库能力可以不做）：
+### 5.1 已落地（git 实证，不要再当缺口排产）
 
-- **PG L3 完整平替 / PAX v6 / SSI / 行级 MVCC 版本链**：走 OCC + RR + 2PL 等价覆盖与
-  热区 Delta 路线，以约 32 人月的组合路线换取 `通用 OLTP × 强多模态`，而非逐项追平 PG。
-  详见 [docs/roadmap.md](roadmap.md) 与决策文档 §四。
+| 能力 | 落地证据（commit / 符号） | 说明 |
+|:---|:---|:---|
+| 真 ALTER、列类型物理重编码、崩溃安全 | `f9c82077`、`0199deb93`、`05db7dbe8`；`alter_column_type__shell` | 热区排干 + 全块 schema 驱动重建 + failpoint 验证 + schema.json 原子写；SQL 端到端回归在 `alter_col_type_regression.rs` |
+| 隔离级可声明 + wait-for 死锁检测 | `ac5ed419`（plan61 P1.1）；`IsolationLevel`、`check_wait_cycle` | SET TRANSACTION ISOLATION LEVEL 落态；READ UNCOMMITTED / SNAPSHOT 诚实拒绝 |
+| 权威持久化索引（等价物） | `42db6393`、`c42eef455`（.idxdelta）、`2fa03bc4f`（稳态 2.76~2.88×）；`index_recovery_keys`、`correct_loaded_cache_from_recovery` | **B+tree 是已否决的实现路线**（写放大，见存储形态选型 §四），不是能力缺口；`PKS_INDEX_CACHE_DIR` 默认关是 opt-in 开关，非"未实现" |
+| WAL / manifest / AS OF 三线 | `0ae97a965`（plan64 文件级快照 AS OF 全链）、`0e5326f8b`（AS OF 双语法接 SQL 面）、`7d3b23376`、`0a1af2126` | `plan64_snapshot_asof_tests` 覆盖精确代回溯 / 代间热区戳 / 墓碑 / 跨重启 / retention |
+| 窗口函数（含 PG EXCLUDE）、递归 CTE、FULL OUTER JOIN、UPSERT、SEQUENCE、视图 | 矩阵 §一 v4 三方实证；`281535e20`（EXCLUDE NO OTHERS） | 功能本体已具备，不是"复杂分析长尾缺席" |
+| CHECK / FK 全写路径强制（含 MERGE 旁路） | `3e7ad0d3c`、`e314a9d2d`；矩阵 v2 勘误（v1 定罪为误判） | 子表 `enforce_foreign_keys` + 父表 `referential.rs` 五动作 + 存量行预检 |
+| PL/pgSQL 解释器 / CALL 过程链 | `9bc0883af`、`2645797c2`、`647ac82b8` | 存储过程不是空白 |
+| pg_catalog / 线协议 / COPY / 用户管理 DDL | `8ee4fe911`、`ec0da0fff`、`604ab430a`、`a95d6ee3a` | 内省面与生态面持续在补 |
+| ANALYZE 表级/列级统计 | `analyze_table`（plan64 切片5，引擎侧统计注册表） | 快照语义（写入不自动失效），与 PG 同款需重跑 ANALYZE |
 
-**必须补齐（当前缺口，不是边界）**：
+### 5.2 真残余（2026-11-06 复核，均带锚点）
 
-- 事务性 DDL、真 ALTER 与类型物理重编码
-- 行级并发与隔离级完整性（当前实为 RC + 部分 RR）
-- B+tree / 权威持久化索引（`PKS_INDEX_CACHE_DIR` 默认关，全仓 PAX-SSTable/LSM 化）
-- 本地 WAL 恢复语义与 manifest / AS OF 三条线的收口
-- 复杂分析：CBO、窗口函数/递归 CTE 长尾、存储过程
-- pgwire / mywire 线协议边角与 PG catalog 内省面
+- **隐式事务生命周期 / SAVEPOINT 面**：`377c2a14a` 隐式 BEGIN 净负回退（全量 3019→3006），
+  `route_savepoint_stmt` 注释明记「SAVEPOINT 面收益依赖完整隐式事务生命周期，属事务子系统批」。
+  SAVEPOINT 功能本体 2026-09-30 已闭环（`txn_savepoint.rs`），残的是生命周期与行可见性。
+- **时间 / 时区深水区**：DateStyle 会话变量渲染语义（矩阵 v4 §二）；plan70 / plan71 持续清偿
+  horology / range / timestamptz 族，数字以当批 ledger 为准，**不按 10 月旧快照复述**。
+- **语料级语义磨平**：pg-regress 严格 tf 口径下的渲染 / cast 长尾（plan70 三分类 ① 类挂账），
+  属"功能在、边缘语义差"，不是功能缺席。
+- **规模化与生态成熟度**：数千并发、TB 级分析、成熟 HA / 复制 / PITR 生态——是**实测水位差距**，
+  需按具体负载对拍，不得按清单断言功能缺失。
+
+### 5.3 实现路线上的有意取舍
+
+PG L3 逐项追平 / PAX v6 / SSI 谓词锁 / 行级 MVCC 版本链 → 走 OCC + RR + 2PL 等价覆盖与热区
+Delta 路线，以约 32 人月的组合路线换取 `通用 OLTP × 强多模态`，而非逐项追平 PG。
+这是**手段取舍，不等于传统库能力可以不做**，详见 [roadmap.md](roadmap.md) 与决策文档 §四。
 
 **判定标准**：用户能否**只部署 PKS-DB 一个库**就承接业务主数据 + 向量/全文混合查询。
-在达到该标准前，上表是差距清单，不是对外承诺；达到后，§四 的兼容数字才构成竞争力证据。
+§5.2 是排产输入，不是设计边界；§四 的兼容数字须按同批次 ledger 复核后才构成竞争力证据。
 
 ## 六、复核方式（本页数字的可验证性）
 

@@ -449,16 +449,19 @@ COMMIT;
 
 ### 7.2 当前仍需选 PostgreSQL 的差距项（待补齐，不是永久分工）
 
-!!! warning "现状差距：组合路线的排产输入"
-    以下场景今天 PG 更成熟，但一律是 `通用 OLTP × 强多模态` 组合路线的**待补齐项**，逐项见 [兼容性矩阵](../compatibility-matrix.md) §五：
+!!! warning "现状差距：组合路线的排产输入（2026-11-06 按 git 提交复核）"
+    以下一律是 `通用 OLTP × 强多模态` 组合路线的**待补齐项**，逐项证据见 [兼容性矩阵](../compatibility-matrix.md) §5.1 / §5.2。
 
-    - **企业级业务系统**：ERP / CRM / SaaS 需要的完整 ACID 与事务性 DDL
-    - **复杂关系查询**：多表 JOIN、子查询、窗口函数、递归 CTE、CBO
-    - **高并发场景**：数千到数万并发用户、行级并发控制
-    - **大数据量分析**：TB 级数据仓库、并行 OLAP
-    - **高可用要求**：成熟主从复制、故障切换、备份/PITR 生态
-    - **数据完整性**：外键 / 触发器 / 约束的完整 enforcement
-    - **复杂类型**：JSONB / 数组 / 地理空间 / 自定义类型长尾
+    **已从差距清单移除的已落地项**（避免按旧文档重复排产）：事务性 DDL / 真 ALTER 与类型物理重编码、
+    隔离级声明与 wait-for 死锁检测、权威持久化索引等价物、WAL / manifest / AS OF、
+    窗口函数与递归 CTE / FULL OUTER JOIN、CHECK·FK 全写路径强制、PL/pgSQL 与 CALL、
+    pg_catalog 内省面与 COPY、ANALYZE 表级/列级统计。
+
+    - **规模化实测水位**：数千至数万并发、TB 级并行 OLAP、成熟查询优化器计划质量（须按具体负载对拍）
+    - **高可用与运维生态**：成熟主从复制、故障切换、备份 / PITR 生态
+    - **事务生命周期完整性**：隐式 BEGIN 与 SAVEPOINT 面（`377c2a14a` 净负回退后挂事务子系统批）
+    - **时间 / 时区语义深水**：DateStyle 会话变量渲染、特殊字面量（plan70 / plan71 清偿中）
+    - **语料级边缘语义**：渲染 / cast 长尾（功能在、语义差），非功能缺席
 
 ### 7.3 迁移期共存（非终态）
 
@@ -488,7 +491,7 @@ COMMIT;
 | 混合检索 | 内置 RRF | 需手动融合 | **PKS-DB** |
 | AI Agent 记忆 | 内置 remember/recall | 需自建方案 | **PKS-DB** |
 | ACID 事务 | OCC 快照隔离 + Saga 补偿 | 完整 ACID + MVCC | **PostgreSQL** |
-| 复杂分析 | 基础聚合 | 窗口函数/并行聚合/物化视图 | **PostgreSQL** |
+| 复杂分析 | 窗口函数（含 EXCLUDE）/ 递归 CTE / FULL OUTER JOIN 已具备；并行聚合与计划质量仍弱 | 成熟 CBO / 并行聚合 / 物化视图 | **PostgreSQL**（规模与优化器水位） |
 | 高并发 | 单写多读 | MVCC 高并发 | **PostgreSQL** |
 | 高可用 | Raft 选举 + 故障切换 | 流复制 + 故障切换（更成熟） | **PostgreSQL** |
 | 零部署 | 嵌入式 | 需安装配置 | **PKS-DB** |
