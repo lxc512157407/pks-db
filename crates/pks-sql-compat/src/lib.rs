@@ -162,6 +162,7 @@ pub mod tsvector_functions;
 pub mod regex_backref;
 pub mod substring_similar;
 pub mod like_escape;
+pub mod normalize;
 #[cfg(feature = "datafusion-integration")]
 pub mod date_functions;
 pub mod decimal_functions;

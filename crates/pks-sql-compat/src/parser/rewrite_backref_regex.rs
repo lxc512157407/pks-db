@@ -177,9 +177,133 @@ fn rewrite_regexp_match_global_calls(sql: &str) -> String {
 /// 对外唯一入口：先改 setof 'g' 表函数，再改 `~` 运算符族，最后改 `regexp_match(es)` 函数位。
 /// 命名保持 `rewrite_backref_regex` 不变——两条执行链（session.rs sql()/sql_dataframe()）
 /// 与路由链（parse_sql.rs）已挂此入口，扩展自动生效。
+/// PG `normalize(x, NFC)` 的 form 是裸关键字，DataFusion 会当列名（No field
+/// named nfc）。转为字符串字面量后交给同名的 `normalize` UDF 求值。
+/// 只认四种标准 form；字符串 form（如 `"normalize"('abc','def')`）保持原样，
+/// 由 UDF 按 PG 语义报运行时错误。
+fn rewrite_normalize_forms() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\bnormalize\s*\(\s*(.*?)\s*,\s*(NFC|NFD|NFKC|NFKD)\s*\)")
+            .expect("rewrite_normalize_forms pattern compiles")
+    })
+}
+
+fn rewrite_normalize_form_calls(sql: &str) -> String {
+    rewrite_normalize_forms()
+        .replace_all(sql, |caps: &regex::Captures| {
+            format!(
+                "normalize({}, '{}')",
+                &caps[1],
+                caps[2].to_ascii_uppercase()
+            )
+        })
+        .into_owned()
+}
+
+/// PG/SQL 标准 `U&'...'` Unicode 转义字符串字面量 → 普通 `'...'`。
+/// sqlparser/DF 不认 `U&` 前缀（把 `u` 当列名 → `No field named u`），
+/// 而 `\XXXX` / `\+XXXXXX` 码点转义是纯词法层，文本改写即可精确落地。
+/// 非法形态（不足 4/6 位 hex、代理区、超 U+10FFFF）保持原样，由引擎如实
+/// 报错——语料 unicode.slt / strings.slt 有一批此类负向用例期望 error。
+fn unicode_escape_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)\bU&'((?:[^']|'')*)'(?:\s+UESCAPE\s+'([^']*)')?")
+            .expect("unicode escape pattern compiles")
+    })
+}
+
+fn decode_pg_unicode_escape(body: &str, esc: char) -> Option<String> {
+    let chars: Vec<char> = body.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' {
+            // 字面单引号在 SQL 串内写成 ''（正则已保证成对）
+            if i + 1 >= chars.len() || chars[i + 1] != '\'' {
+                return None;
+            }
+            out.push('\'');
+            i += 2;
+            continue;
+        }
+        if c == esc {
+            // 双转义符 = 一个字面转义符
+            if i + 1 < chars.len() && chars[i + 1] == esc {
+                out.push(esc);
+                i += 2;
+                continue;
+            }
+            let (n, start) = if i + 1 < chars.len() && chars[i + 1] == '+' {
+                (6, i + 2)
+            } else {
+                (4, i + 1)
+            };
+            if start + n > chars.len() {
+                return None;
+            }
+            let hex: String = chars[start..start + n].iter().collect();
+            let cp = u32::from_str_radix(&hex, 16).ok()?;
+            out.push(char::from_u32(cp)?); // 代理区 / 超范围 → None
+            i = start + n;
+            continue;
+        }
+        out.push(c);
+        i += 1;
+    }
+    Some(out)
+}
+
+fn rewrite_unicode_escape_literals(sql: &str) -> String {
+    unicode_escape_re()
+        .replace_all(sql, |caps: &regex::Captures| {
+            let esc = caps
+                .get(2)
+                .and_then(|m| m.as_str().chars().next())
+                .unwrap_or('\\');
+            match decode_pg_unicode_escape(&caps[1], esc) {
+                Some(s) => format!("'{}'", s.replace('\'', "''")),
+                None => caps[0].to_string(),
+            }
+        })
+        .into_owned()
+}
+
+/// PG `IS [form] NORMALIZED` 谓词 → `normalize(expr, 'form') = expr`。
+/// sqlparser 有 IsNormalized AST 节点但 DF 的 SQL→逻辑计划不实现，纯文本改写
+/// 即可精确表达同一语义（默认 form = NFC）。全语料仅 unicode.slt 6 处。
+fn rewrite_is_normalized(sql: &str) -> String {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)(?P<expr>[A-Za-z_][A-Za-z0-9_.]*|'(?:[^']|'')*')\s+IS\s+(?:(?P<form>NFC|NFD|NFKC|NFKD)\s+)?NORMALIZED\b",
+        )
+        .expect("rewrite_is_normalized pattern compiles")
+    });
+    re.replace_all(sql, |caps: &regex::Captures| {
+        let expr = &caps["expr"];
+        match caps.name("form") {
+            Some(f) => format!(
+                "normalize({}, '{}') = {}",
+                expr,
+                f.as_str().to_ascii_uppercase(),
+                expr
+            ),
+            None => format!("normalize({}) = {}", expr, expr),
+        }
+    })
+    .into_owned()
+}
+
 pub fn rewrite_backref_regex(sql: &str) -> String {
+    // U&'' 字面量先转普通串，避免后续改写把 u 当列名 / 把 \ 当位运算
+    let sql = rewrite_unicode_escape_literals(sql);
+    let sql = rewrite_is_normalized(&sql);
     // LIKE ... ESCAPE 任意转义符：先于正则改写路由到 pks_like / pks_ilike
-    let sql = crate::parser::rewrite_like_escape::rewrite_like_escape(sql);
+    let sql = crate::parser::rewrite_like_escape::rewrite_like_escape(&sql);
+    let sql = rewrite_normalize_form_calls(&sql);
     let sql = rewrite_regexp_match_global_calls(&sql);
     let sql = rewrite_tilde_ops(&sql);
     rewrite_regexp_match_calls(&sql)
@@ -188,6 +312,46 @@ pub fn rewrite_backref_regex(sql: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rewrites_is_normalized_predicate() {
+        assert_eq!(
+            rewrite_backref_regex("SELECT 'x' IS NORMALIZED AS t"),
+            "SELECT normalize('x') = 'x' AS t"
+        );
+        assert_eq!(
+            rewrite_backref_regex("SELECT val IS NFKC NORMALIZED AS NFKC"),
+            "SELECT normalize(val, 'NFKC') = val AS NFKC"
+        );
+    }
+
+    #[test]
+    fn rewrites_pg_unicode_escape_literals() {
+        assert_eq!(rewrite_backref_regex("SELECT U&'\\0061\\0308bc'"), "SELECT 'a\u{0308}bc'");
+        assert_eq!(rewrite_backref_regex("SELECT U&'\\+01F680'"), "SELECT '\u{1F680}'");
+        // UESCAPE '!' 后只有 ! 是转义符，\+000061 是普通文本
+        assert_eq!(
+            rewrite_backref_regex("SELECT U&'d!0061t\\+000061' UESCAPE '!'"),
+            "SELECT 'dat\\+000061'"
+        );
+        // 非法形态（代理区 / 超范围 / 位数不足）保持原样，交给引擎如实报错
+        assert_eq!(rewrite_backref_regex("SELECT U&'\\db99'"), "SELECT U&'\\db99'");
+        assert_eq!(rewrite_backref_regex("SELECT U&'wrong: \\061'"), "SELECT U&'wrong: \\061'");
+    }
+
+    #[test]
+    fn rewrites_normalize_bare_form_to_literal() {
+        assert_eq!(
+            rewrite_backref_regex("SELECT normalize(U&'\\0061\\0308bc', NFC)"),
+            "SELECT normalize('a\u{0308}bc', 'NFC')"
+        );
+        // 单参（默认 NFC）与字符串 form 保持原样
+        assert_eq!(rewrite_backref_regex("SELECT normalize('')"), "SELECT normalize('')");
+        assert_eq!(
+            rewrite_backref_regex("SELECT \"normalize\"('abc', 'def')"),
+            "SELECT \"normalize\"('abc', 'def')"
+        );
+    }
 
     #[test]
     fn rewrites_backref_tilde() {

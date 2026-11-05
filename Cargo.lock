@@ -6612,6 +6612,7 @@ dependencies = [
  "sqlparser",
  "tokio",
  "tracing",
+ "unicode-normalization",
 ]
 
 [[package]]

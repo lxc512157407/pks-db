@@ -229,6 +229,9 @@ impl PksSessionContext {
         // 改写到 pks_like / pks_ilike（DF 内建 LIKE 仅支持反斜杠转义）。
         ctx.register_udf(crate::sql_compat::like_escape::pks_like_udf());
         ctx.register_udf(crate::sql_compat::like_escape::pks_ilike_udf());
+        // PG normalize(text [, form])：Unicode 规范化（NFC/NFD/NFKC/NFKD）。
+        // form 裸关键字由 rewrite_normalize_forms 转成字符串字面量。
+        ctx.register_udf(crate::sql_compat::normalize::pks_normalize_udf());
         // etag（MySQL HeatWave 列指纹，确定性哈希；BATCH-28）
         ctx.register_udf(create_etag_udf().expect("etag_udf"));
         // like_range_min/max（MySQL 模式范围扫描边界；BATCH-28）

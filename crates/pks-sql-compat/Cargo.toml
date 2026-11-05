@@ -38,6 +38,9 @@ fancy-regex = "0.11"
 # 替换 tsvector_functions::english_stem 的弱手写规则。缓存于 F:/rust/cargo，
 # 离线可解析。
 rust-stemmers = "1.2"
+# PG normalize(text [, NFC/NFD/NFKC/NFKD])：Unicode 规范化。本已是
+# sqlparser 的传递依赖（Cargo.lock 0.1.25），仅提升为直接依赖。
+unicode-normalization = "0.1"
 # G-18：FULLTEXT/SPATIAL 约束注册的 warn 日志（与 route 侧同款语义分层日志）
 tracing = "0.1"
 
