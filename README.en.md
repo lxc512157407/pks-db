@@ -7,6 +7,12 @@
 </p>
 
 <p align="center">
+  <strong>General-purpose OLTP x native multimodality: traditional database capabilities and native vector / full-text / hybrid search in ONE database, on ONE copy of data, with zero sync</strong>
+</p>
+
+> **Positioning**: shipping vectors only and asking users to pair them with a separate traditional database is structurally weaker than PostgreSQL + pgvector. The goal is ONE PKS-DB deployment carrying both business master data and hybrid vector/full-text queries; gaps on the OLTP side are work items, not design boundaries. See [OLTP track decision](docs/design/oltp-track-decision-20261002.md).
+
+<p align="center">
   <img src="https://img.shields.io/badge/language-Rust-orange" alt="Rust">
   <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License">
   <img src="https://img.shields.io/badge/protocol-DSQP%20v1.5-green" alt="DSQP">
@@ -134,7 +140,7 @@ cargo build --release --features crypto-gm
 | **PaxBackend columnar storage** | PAX-format column store + bitcask L0 hot-tier row buffer |
 | **Multi-Raft distributed** | Per-shard independent election + automatic shard split + gRPC throughout |
 | **Full GM cryptography stack** | SM2/SM3/SM4/SM9 (packaged on demand via the `crypto-gm` feature) |
-| **Plugin-first architecture** | PksHook with 10 mount points; every cross-cutting concern is a plugin |
+| **Plugin-first architecture** | PksHook with 14 mount points; every cross-cutting concern is a plugin |
 | **Spatial indexing** | R*-Tree dynamic insert/delete + `.pksr` persistence + KNN/window/radius queries |
 | **Graph queries** | Cypher subset (MATCH/WHERE/variable-length paths) + GraphRAG |
 | **Vector search** | HNSW + DiskANN + GPU acceleration + BM25 full-text |
@@ -171,7 +177,8 @@ Existing plugin examples (`crates/pks-engine/src/hooks/adapters/`, one file per 
 ### Build
 
 ```bash
-# Default: all features (distributed + GM crypto + vector + graph + spatial)
+# Default feature set (distributed + GM crypto + vector + graph + spatial + full SQL;
+# excludes C/S HTTP, object-store cold tier, PG wire)
 cargo build --release
 
 # Minimal footprint (plaintext + API-key auth)
@@ -250,6 +257,22 @@ Plugin-first covers *runtime* opt-in (install a hook and it exists; don't instal
 | `spatial` | R*-Tree spatial index | not compiled |
 | `gpu` | GPU vector acceleration | CPU scalar path |
 | `sql-compat` | SQL compatibility layer | not compiled |
+| `http-server` | MCP HTTP/SSE server | in-process / stdio only |
+| `object-store` | S3/OSS/MinIO cold tier (cloud-native form) | LocalFile cold tier |
+| `pg-wire` | PostgreSQL wire protocol | native / HTTP entry only |
+| `pg-wire-tls` | PG wire TLS | plaintext (explicit opt-in) |
+
+Minimal feature set per deployment form:
+
+| Form | Minimal feature set |
+|---|---|
+| Embedded | `--no-default-features --features embedded` (vector + fulltext + graph + AI-native + SQL core) |
+| Traditional C/S | `--features http-server` (`distributed` implies `http-server`) |
+| Distributed | default (`distributed` is in `default`) |
+| AI-native | default (`ai-native` + `vector-search` are in `default`) |
+| Cloud-native | `--features "distributed,object-store"` (object-store cold tier + stateless compute) |
+
+These combinations are exercised in CI: ARM64 Xinchuang combo, a real MinIO job for `object-store`, and macOS `--no-default-features`.
 
 ```bash
 # Package only what you need
@@ -269,11 +292,11 @@ All 30+ CI gates are blocking (never decorative):
 | Security checks | 9 | info leak / concurrency / crypto / persistence / supply chain / secrets / license / backup |
 | Code quality | 4 | file length / test ratio / duplication / comment density |
 | Third-party tools | 4 | cargo-deny / jscpd / semgrep / typos |
-| Coverage | 1 | cargo-llvm-cov 98% threshold + regression detection |
+| Coverage | 1 | cargo-llvm-cov 60% floor + 1% drift regression (current baseline 75%) |
 | Timing security | 1 | dudect constant-time verification (SM4/SM2/SM3) |
 | Crash recovery | 1 | failpoint fault-injection tests |
 | Anti-regression | 2 | built-in-role guardrails + CLAIM invariant lints |
-| Fuzzing | 10 | cargo-fuzz targets (bitcask/pax/filter/sql/sm9) |
+| Fuzzing | 44 | cargo-fuzz targets (bitcask/pax/filter/sql/pgwire/resp/GM crypto…) |
 
 ## Performance Baselines
 
@@ -317,33 +340,30 @@ Full multi-dimensional baselines: [`benches/reports/baseline.json`](benches/repo
 
 ```
 pks-db/
-├── src/
+├── crates/                       # 31 workspace crates — domain logic lives here
+│   ├── pks-common/               # base types / DSQP protocol / storage traits
+│   ├── pks-hooks/                # PksHook trait + HookRegistry (14 mount points)
+│   ├── pks-storage/              # PaxBackend (PAX columnar) + hot/cold tiering
+│   ├── pks-bitcask/              # bitcask L0 hot-row buffer + GC
+│   ├── pks-vector/               # HNSW / DiskANN / IVF / BM25 / hybrid search
+│   ├── pks-graph/ pks-spatial/   # graph storage + Cypher / R*-Tree
+│   ├── pks-executor/             # DSQP direct executor (OCC transactions)
+│   ├── pks-datafusion/           # Arrow / DataFusion routing and adapters
+│   ├── pks-sql-compat/           # SQL dialect compatibility layer
+│   ├── pks-distributed/          # Multi-Raft + gRPC + disaggregated compute
+│   ├── pks-pgwire/ pks-mywire/ pks-resp/  # PG / MySQL / Redis wire protocols
+│   ├── pks-mcp/                  # MCP server (HTTP/SSE)
+│   └── pks-engine/ pks-auth/ pks-crypto/ …
+├── src/                          # root package pks-db: facade + bin/bench/cli + C ABI
 │   ├── lib.rs                    # library entry + C ABI exports
-│   ├── hooks/                    # unified PksHook pipeline (10 mount points)
-│   │   ├── mod.rs               # HookRegistry + PksHook trait
-│   │   └── adapters.rs          # 8 plugin implementations
-│   ├── protocol/                 # DSQP v1.5 protocol
-│   ├── executor/                 # DSQP direct executor
-│   │   ├── spatial_ops/         # spatial index operations (R-Tree)
-│   │   ├── aggregate/           # aggregation + approximate queries
-│   │   └── transaction.rs       # OCC transactions
-│   ├── storage/
-│   │   ├── bitcask/             # homegrown Bitcask engine
-│   │   ├── bitcask_backend/     # StorageBackend implementation
-│   │   ├── graph_store/         # graph storage + Cypher parser
-│   │   ├── rtree/               # R*-Tree spatial index
-│   │   ├── vector/              # HNSW + DiskANN vector index
-│   │   └── pax/                 # PAX columnar storage
-│   ├── distributed/             # Multi-Raft + gRPC
-│   ├── crypto/                  # SM2/SM3/SM4/SM9 GM cryptography
-│   ├── plugin/                  # index plugin system
-│   └── mcp/                     # MCP server (HTTP/SSE)
-├── fuzz/                        # cargo-fuzz targets (10)
-├── tests/                       # integration tests
-├── benches/                     # benchmarks
-├── docs/                        # full documentation
-├── .github/workflows/ci.yml    # CI/CD pipeline
-└── Cargo.toml
+│   ├── hooks/mod.rs              # re-exports pks-hooks (plugins live in that crate)
+│   └── protocol/ executor/ …     # thin forwarding layer
+├── tests/                        # integration tests (incl. SLT corpus runner)
+├── corpus/                       # SQL compatibility corpora (pg-regress / mysql-mtr / native)
+├── fuzz/                         # cargo-fuzz targets (44)
+├── benches/                      # benchmarks
+├── docs/                         # design / plans / audits / gates
+└── .github/workflows/            # CI/CD pipeline
 ```
 
 ---

@@ -1,5 +1,7 @@
 # plan-index.md — Plan 编号登记册（2026-10-08 立，check-repo-registry.sh 段2 对账源）
 
+> **★ 定位口径基准（2026-11-06 统一，优先于全部 plans 历史快照）**：PKS-DB 必须在**同一个库内**同时做到「传统数据库能力（通用 OLTP）能打」+「原生多模态/向量能打」，打 `通用 OLTP × 强多模态` 组合牌；只做向量再外挂一个传统库 = 与 PG+pgvector 同构且更弱，不成立。凡 plan 文档中的「非 PG/MySQL 平替」「替代存量 MySQL 主库不做」「业务主数据放外部库」「C 类不碰」「双栈/互补为终态」等表述，均为**写作时点记录**：按文档门禁豁免不改写历史，但**不得再作为定位或排产依据**。依据 [通用 OLTP 路线决策评估](design/oltp-track-decision-20261002.md) §一 结论 1（复议修正）与 §四 组合路线；现行权威口径见 [roadmap.md §项目定位](roadmap.md) 与 [兼容性矩阵 §五](compatibility-matrix.md)。
+>
 > **状态词表（唯一合法值）**：`done` / `in-progress` / `planned` / `dropped`。
 > - `done` 必须在"提交/crate"列给出 7+ 位 commit hash 或 `crate:名字` 证据，写 `-` 会被门禁举报。
 > - `dropped` 在备注写 superseded by 指向；每季度清一次，别让编号无限膨胀。

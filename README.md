@@ -7,6 +7,12 @@
 </p>
 
 <p align="center">
+  <strong>通用 OLTP × 强多模态：传统数据库能力与原生向量 / 全文 / 混合检索在同一个库内成立，同一份数据、零同步</strong>
+</p>
+
+> **定位口径**：只做向量、再外挂一个传统数据库，与 PG+pgvector 同构且更弱，不构成竞争力。PKS-DB 的目标是**只部署一个库**即可承接业务主数据 + 向量/全文混合查询；传统 OLTP 侧的现存差距是待补齐项，不是设计边界。详见 [通用 OLTP 路线决策评估](docs/design/oltp-track-decision-20261002.md) 与 [兼容性矩阵](docs/compatibility-matrix.md)。
+
+<p align="center">
   <img src="https://img.shields.io/badge/language-Rust-orange" alt="Rust">
   <img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License">
   <img src="https://img.shields.io/badge/protocol-DSQP%20v1.6-green" alt="DSQP">
@@ -127,15 +133,16 @@ cargo build --release --features crypto-gm
 
 ---
 
-## 三种生态直连（wire 协议兼容）
+## 三种生态直连（wire 协议兼容）+ Arrow Flight SQL
 
-除原生 API 外，同一内核可通过三个生态的标准 wire 协议直连，现有客户端、ORM、BI 工具无需更换驱动：
+除原生 API 外，同一内核可通过三个生态的标准 wire 协议直连，现有客户端、ORM、BI 工具无需更换驱动；另有 Arrow Flight SQL（gRPC 流式 SQL over Arrow，ADBC/pandas/polars 直连，第四生态线）：
 
 | 生态 | 实现 | 已支持（代码实况） | 明确边界 |
 |---|---|---|---|
 | PostgreSQL | `pks-pgwire` | simple + extended query（Parse/Bind/Execute，文本/二进制结果格式按 Bind 请求）、COPY 子协议（FROM STDIN 文本/CSV、TO STDOUT）、事务与保存点、pg_catalog / information_schema 网关、cleartext 或 SCRAM-SHA-256 认证、TLS（`pg-wire-tls` feature，BATCH-133 起支持客户端证书：client_ca 链校验 + Required 闸门 + 指纹身份映射）、多用户凭证表（`users`：按登录名取口令 + RBAC 角色/租户 → Principal 注入执行面） | 无运行时用户管理 DDL（静态配置表，CREATE USER 属 RBAC 管理面）；无证书吊销（OCSP/CRL）；参数类型按比较语境推断（字符串列 + 非字面量对端可能申报 INT8） |
 | MySQL | `pks-mywire` | COM_QUERY 文本协议、COM_STMT_PREPARE/EXECUTE/CLOSE/RESET/SEND_LONG_DATA（AST 层类型化参数替换 + EXECUTE 二进制结果行：列定义按 Arrow 类型声明具体类型码，行值按声明类型编码——数值定长小端/DATETIME 变长/字符串 lenenc，无符号列带 UNSIGNED_FLAG）、mysql_native_password + caching_sha2 认证（fast proof + full path 的 TLS 通道变体，BATCH-127）、TLS（`tls` feature，按配置宣告 CLIENT_SSL，SSLRequest 升级） | 单凭证；caching_sha2 full path 仅 TLS 通道变体（加密通道内明文口令，fail-closed 非 TLS；RSA-OAEP 裸通道不做）；二进制结果行列类型按 Arrow schema 映射（Arrow 无对应码的类型兜底 VAR_STRING） |
-| Redis | `pks-resp` | RESP2 + RESP3（HELLO 切换，Map/Set/Double/Boolean/Nil/Verbatim/BigNumber 专属帧，RESP2 官方降级）、130 命令面（BATCH-129~132 解锁：Bitmap 5 / HyperLogLog 3 / BLPOP·BRPOP / WATCH·UNWATCH CAS）、`maxmemory` + 八种淘汰策略（超限整 key 淘汰，noeviction 回 OOM）、差分对拍真 Redis 8.10.2 | 不做 cluster / Lua / Streams；HLL 无稀疏编码（恒稠密 12292B/key）；BLPOP 多等待者唤醒顺序不保证 FIFO；WATCH 为乐观 CAS（check-then-act 窗口见 `watch.rs`）；淘汰 LRU/LFU 为真实 per-key 统计（BATCH-126：跨连接共享访问时钟/频率；LFU 计数不衰减、时钟为毫秒戳） |
+| Redis | `pks-resp` | RESP2 + RESP3（HELLO 切换，Map/Set/Double/Boolean/Nil/Verbatim/BigNumber 专属帧，RESP2 官方降级）、135 命令面（BATCH-129~132 解锁：Bitmap 5 / HyperLogLog 3 / BLPOP·BRPOP / WATCH·UNWATCH CAS；P1-G +5：SAVE/BGSAVE/LASTSAVE/DUMP/RESTORE）、`maxmemory` + 八种淘汰策略（超限整 key 淘汰，noeviction 回 OOM）、差分对拍真 Redis 8.10.2 | 不做 cluster / Lua；HLL 无稀疏编码（恒稠密 12292B/key）；BLPOP 多等待者唤醒顺序不保证 FIFO；WATCH 为乐观 CAS（check-then-act 窗口见 `watch.rs`）；淘汰 LRU/LFU 为真实 per-key 统计（BATCH-126：跨连接共享访问时钟/频率；LFU 计数不衰减、时钟为毫秒戳）；SAVE/BGSAVE 统一同步 flush（bitcask journal 模型下前后台等价）；DUMP/RESTORE 为内部格式（跨 PKS-DB 实例迁移，非 RDB 互转） |
+| Arrow Flight SQL | `pks-flight` | gRPC 流式 SQL（`flight-sql` feature）：execute → FlightInfo（schema + ticket）→ do_get → RecordBatch IPC 流（引擎原生 Arrow 出口，无行协议/JSON 转换）；Bearer token 鉴权（ADBC/JDBC driver 均支持）；bin `pks-flight-server`（默认 127.0.0.1:50051） | 只读查询面；prepared statement / Substrait / do_put 写入不做（写入通道三线协议已覆盖）；目录浏览走 information_schema 查询（`SELECT * FROM information_schema.tables`）；TLS 后置 |
 
 > 口径说明：wire 兼容解决的是"接入"，不改变 SQL 语义面——PostgreSQL 客户端的语义边界仍以 pg-regress 账本为准；认证与 TLS 是生产部署的前置项。
 
@@ -238,7 +245,7 @@ cargo test --test dsqp_release_gate_e2e_tests --test dsqp_release_gate_intent_e2
 
 ### workspace 多 crate 布局与编译预期（Plan34）
 
-本仓库是 Cargo workspace：31 个成员 crate（`crates/pks-*`）+ 根包 `pks-db`
+本仓库是 Cargo workspace：32 个成员 crate（`crates/pks-*`）+ 根包 `pks-db`
 （facade——bins/benches/examples/跨域集成测试留根，`pub use pks_x as x`
 重导出使 `cargo add pks-db` 下游零感知）。
 
@@ -311,6 +318,7 @@ result = db.execute({
 | `object-store` | S3/OSS/MinIO 冷层（云原生形态） | LocalFile 本地冷层 |
 | `pg-wire` | PostgreSQL 线协议直连 | 仅原生 / HTTP 入口 |
 | `pg-wire-tls` | PG 线协议 TLS | 明文（需显式开启） |
+| `flight-sql` | Arrow Flight SQL（gRPC 流式 SQL over Arrow，ADBC/pandas/polars 直连） | 不编译（进程内 Arrow / Parquet 导出口不受影响） |
 
 五种部署形态对应的最小 feature 组合：
 
@@ -390,7 +398,7 @@ cargo build --no-default-features --features "crypto-gm,distributed"
 
 ```
 pks-db/
-├── crates/                       # 31 个成员 crate —— 域逻辑在这里
+├── crates/                       # 32 个成员 crate —— 域逻辑在这里
 │   ├── pks-common/               # 基础类型 / DSQP 协议 / 存储 trait
 │   ├── pks-hooks/                # PksHook trait + HookRegistry（14 挂载点）
 │   ├── pks-storage/              # PaxBackend（PAX 列存）+ 冷热分层
@@ -401,7 +409,7 @@ pks-db/
 │   ├── pks-datafusion/           # Arrow / DataFusion 路由与适配
 │   ├── pks-sql-compat/           # SQL 方言兼容层
 │   ├── pks-distributed/          # Multi-Raft + gRPC + 存算分离
-│   ├── pks-pgwire/ pks-mywire/ pks-resp/  # 三生态线协议直连
+│   ├── pks-pgwire/ pks-mywire/ pks-resp/  # 三生态线协议直连（+ pks-flight Arrow Flight SQL）
 │   ├── pks-mcp/                  # MCP Server（HTTP/SSE）
 │   └── pks-engine/ pks-auth/ pks-crypto/ …
 ├── src/                          # 根包 pks-db：facade + bin/bench/cli + C ABI
