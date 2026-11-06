@@ -39,6 +39,7 @@
 | pks-pgwire | PostgreSQL wire 协议接入层 | 无 description，本行即事实登记 |
 | pks-resp | RESP（Redis）wire 协议接入层 | 0.1.0 漂移豁免中 |
 | pks-mywire | MySQL wire 协议接入层（三生态矩阵入口，文本协议+真实 SQL 执行） | Cargo description；0.1.0 漂移豁免中 |
+| pks-flight | Arrow Flight SQL 服务端（gRPC 流式 SQL over Arrow，ADBC/pandas 直连；`flight-sql` feature 门控，bin pks-flight-server） | 无 description，本行即事实登记；2026-11-04 立 crate |
 | pks-mcp | MCP（Model Context Protocol）server 接入 | 无 description，本行即事实登记；plan24 宿主 |
 | obs-prometheus | Prometheus 指标导出插件（PksMetrics → 0.0.4 文本格式） | Cargo description；plugins/ |
 | sec-xinchuang | 信创合规增强插件（hedged nonce/safegcd/dudect/openHiTLS KAT） | Cargo description；plugins/ |

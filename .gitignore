@@ -254,3 +254,9 @@ v5_chunk*.txt
 agg_v5_ledger.py
 bench_v5*.sh
 run_bench.bat
+# 外部工具残留（铁律 28 归位豁免，非项目文件）：
+# - wfpstate.xml：Windows WFP 网络过滤诊断转储（2026-11-04 17:11 蓝屏排查当晚掉落，
+#   2.8MB，非源码；保留在磁盘备查，不入库）
+# - $1/：某数据工具的临时导出目录（42 个单列 CSV，随机名；同批掉落）
+wfpstate.xml
+$1/

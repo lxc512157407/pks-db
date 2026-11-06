@@ -163,6 +163,9 @@
 | `crates/pks-sql-compat/src/tsvector_functions.rs` | PG 全文检索 tsvector 求值族（plan68 第一批）：`to_tsvector([config,] text\|json\|jsonb)` / `json_to_tsvector` / `jsonb_to_tsvector`；tsvector 按文本承载（PG `'lexeme':pos` 形态），不做倒排/通用词典框架，只实现语料覆盖的 simple/english 两词典；分词器+词典+JSON 遍历计价器非门控 + UDF 桥门控（代录同事 plan68 WIP——crate-map 门拦提交时按模块 //! 头注释补行，同 jsonpath 行惯例） |
 | `crates/pks-sql-compat/src/json_value_render.rs` | ScalarValue → PG JSON 文本渲染（plan65 S14：json 紧凑 / jsonb 空格双口径、List/Struct 递归、json 保原文、NaN/±Infinity 带引号；供 json_agg 翻译层与 row_to_json 命名对象共用） |
 | `crates/pks-sql-compat/src/json_populate_render.rs` | populate_record 列值 PG 类型化渲染（plan65 S16：int[] 族 JSON→PG 数组文本、json/jsonb/text/数值/布尔分型、全空嵌套收缩、PG 数组文本再解析；`__pks_cols2` 带型提示编解码） |
+| `crates/pks-sql-compat/src/like_escape.rs` / `normalize.rs` / `regex_backref.rs` / `substring_similar.rs` | PG 正则/模式族四模块（b9c399140+67f070b52 批次）：LIKE/ILIKE 任意 ESCAPE 转义 UDF；`normalize(text[,form])` Unicode 规范化四形态；regex crate 不支持的 backref/lookaround 桥；`SUBSTRING ... SIMILAR/FROM` 子串提取 + `SIMILAR TO` 运算符（对齐 PG similar_escape 算法）（crate-map 门拦提交时按 //! 头注释代录补行） |
+| `crates/pks-datafusion/src/regexp_match_all_table_fn.rs` | `pks_regexp_match_all(text, pattern[, flags])` 表函数（setof 形态，正则全量匹配行展开）（crate-map 门拦提交时按 //! 头注释代录补行） |
+| `crates/pks-flight/src/lib_util.rs` | Flight SQL 服务装配与 serve 循环（build_server/serve——bin 与集成测试共用；2026-11-04 立 crate，`flight-sql` feature 门控） |
 | `crates/pks-sql-compat/src/math_functions/pg_input_functions.rs` | PG 输入校验函数族 `pg_input_is_valid` / `pg_input_error_info`（BATCH-95：65 类型分派校验器 + 标量 UDF + 4 列 SRF；PG 文案逐字对齐，199 条语料钉住单测；reg*/aclitem 名称解析诚实降级） |
 | `crates/pks-sql-compat/src/lib_impl/` | lib.rs 实现域（plugin 路径 = pgwire/MCP，只有 DSQP 执行层无 DataFusion）：`ddl` / `dml_enh`（转译器表达不了的 DML 引擎原语等价编排）/ `merge`（MERGE INTO 编排）/ `update_semantics`（plan62 F-03：0 行命中 no-op + 赋值列校验）/ `plugin` / 集成测试 |
 
