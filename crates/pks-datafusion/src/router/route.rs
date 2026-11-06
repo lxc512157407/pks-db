@@ -326,6 +326,132 @@ fn resolve_modify_column(
 /// 为约束生成的索引生成不重复名称：优先用显式名；否则
 /// `uniq_<table>_<cols>`（唯一）或 `idx_<table>_<cols>`（普通）。
 /// `used` 跟踪已占用名，冲突时追加 `_2/_3...`。
+/// plan71 三十三（BATCH-144）：从 CREATE TABLE 原始文本提取 `INHERITS (p1, p2)`
+/// 父表名列表（叶名小写）。引号感知（字符串字面量内的 INHERITS 不算）；
+/// 只对**本表名**的 CREATE 生效（调用方已限定）。sqlparser 0.62 CreateTable
+/// 无 inherits 字段（语法静默吞掉），AST 拿不到——文本级是唯一通道。
+fn parse_inherits_parents(sql: &str, table_name: &str) -> Option<Vec<String>> {
+    let up_table = table_name.to_ascii_uppercase();
+    let b = sql.as_bytes();
+    let mut i = 0usize;
+    let mut in_q = false;
+    let mut in_line_comment = false;
+    let mut in_block_comment = false;
+    let mut depth_ident_start: Option<usize> = None;
+    while i < b.len() {
+        let c = b[i];
+        if in_line_comment {
+            if c == b'\n' {
+                in_line_comment = false;
+            }
+            i += 1;
+            continue;
+        }
+        if in_block_comment {
+            if c == b'*' && i + 1 < b.len() && b[i + 1] == b'/' {
+                in_block_comment = false;
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if in_q {
+            if c == 0x27 {
+                in_q = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            0x27 => in_q = true,
+            b'-' if i + 1 < b.len() && b[i + 1] == b'-' => {
+                in_line_comment = true;
+                i += 1;
+            }
+            b'/' if i + 1 < b.len() && b[i + 1] == b'*' => {
+                in_block_comment = true;
+                i += 1;
+            }
+            _ => {
+                // 词起点：匹配 INHERITS（大小写不敏感、词边界）
+                let mut parents_scan_from: Option<usize> = None;
+                if (c == b'I' || c == b'i')
+                    && i + 8 <= b.len()
+                    && sql[i..].to_ascii_uppercase().starts_with("INHERITS")
+                    && (i == 0 || !is_ident_byte_rt(b[i - 1]))
+                    && {
+                        // INHERITS 与 '(' 之间允许空白（语料 `INHERITS (`）
+                        let mut k = i + 8;
+                        while k < b.len()
+                            && b[k].is_ascii_whitespace()
+                        {
+                            k += 1;
+                        }
+                        k < b.len() && b[k] == b'(' && {
+                            // BUG 修复（2026-11-06，集成测 5 红实锚）：括号内
+                            // 起点必须是 **'(' 之后**（k+1），而非硬编码 i+9——
+                            // i+9 只在 INHERITS 与 '(' 之间恰 0 空白时成立；
+                            // 标准写法 `INHERITS (p)` 的 i+9 落在 '(' 本身，
+                            // 非法字符分支直接 None——此前该提取器对标准
+                            // 写法从未生效（并入从未发生）。
+                            parents_scan_from = Some(k + 1);
+                            true
+                        }
+                    }
+                {
+                    // 词边界后验：前一字符非标识符
+                    if i > 0 && is_ident_byte_rt(b[i - 1]) {
+                        i += 8;
+                        continue;
+                    }
+                    // 提取括号内父表名列表（顶层逗号分隔，忽略空格）
+                    let mut j = parents_scan_from.take().expect("paren found above");
+                    let mut names: Vec<String> = Vec::new();
+                    let mut cur = String::new();
+                    while j < b.len() {
+                        let cj = b[j];
+                        if cj == b')' {
+                            if !cur.is_empty() {
+                                names.push(cur.to_ascii_lowercase());
+                            }
+                            // 确认这些父表名不是本表自身（自引用防御）
+                            let filtered: Vec<String> = names
+                                .into_iter()
+                                .filter(|n| n != &up_table.to_ascii_lowercase())
+                                .collect();
+                            return Some(filtered);
+                        }
+                        if cj == b',' {
+                            if !cur.is_empty() {
+                                names.push(cur.to_ascii_lowercase());
+                                cur = String::new();
+                            }
+                        } else if is_ident_byte_rt(cj) || cj == b'.' || cj == b'"' {
+                            if cj != b'"' {
+                                cur.push(cj as char);
+                            }
+                        } else if cj.is_ascii_whitespace() {
+                            // 空白：名字可能被切断（如 `a . b`），交给下一轮
+                        } else {
+                            return None; // 意外字符：非纯标识符列表，放弃
+                        }
+                        j += 1;
+                    }
+                    return None;
+                }
+                let _ = depth_ident_start;
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn is_ident_byte_rt(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_' || c == b'$'
+}
+
 fn gen_index_name(
     table: &str,
     hint: Option<&str>,
@@ -364,7 +490,14 @@ fn apply_sql_grant(
     registry: &crate::auth::rbac::RoleRegistry,
     grant: &Grant,
 ) -> Result<RouteResult, RouterError> {
-    let privileges = map_grant_privileges(&grant.privileges)?;
+    // P1-F：列级语法桥——`GRANT SELECT (c1, c2) ON t TO r` 的列清单在
+    // Action::Select.columns（map_action_to_privilege 此前以 `{ .. }` 丢弃）。
+    // 列授权落 RbacResource::Column(t, c)（registry 原生支持，动态增删；
+    // 不是 ColumnSecurityPolicy——那是 OnceLock 冻结的执行策略，不可增量写）。
+    // PG 语义：列语法只授权列，不产生表级授权（`GRANT SELECT (c) ON t` ≠
+    // `GRANT SELECT ON t`）——带列的动作从表级映射中剔除。
+    let column_targets = extract_grant_columns(&grant.privileges);
+    let privileges = map_grant_privileges_excluding_column_scoped(&grant.privileges)?;
     let resources = map_grant_objects(&grant.objects)?;
     for grantee in &grant.grantees {
         let role = grantee_role_name(grantee)?;
@@ -375,22 +508,86 @@ fn apply_sql_grant(
                     .map_err(RouterError::Dsqp)?;
             }
         }
+        // 列授权：仅表资源语义（Column(t,c) 需要具体表名）
+        if let Some(columns) = &column_targets {
+            let table = match resources.first() {
+                Some(RbacResource::Table(t)) => t.clone(),
+                _ => {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        "GRANT with column list requires a concrete table target (not schema/database scope)".into(),
+                    )))
+                }
+            };
+            for col in columns {
+                registry
+                    .grant_permission(&role, RbacPrivilege::Select, RbacResource::Column(table.clone(), col.clone()))
+                    .map_err(RouterError::Dsqp)?;
+            }
+        }
     }
     Ok(RouteResult::DataFusion(vec![]))
+}
+
+/// 表级权限映射（剔除带列清单的动作——列授权走 Column 资源，不落表级）。
+fn map_grant_privileges_excluding_column_scoped(p: &Privileges) -> Result<Vec<RbacPrivilege>, RouterError> {
+    match p {
+        Privileges::All { .. } => map_grant_privileges(p),
+        Privileges::Actions(actions) => {
+            let filtered: Vec<&sqlparser::ast::Action> = actions
+                .iter()
+                .filter(|a| !matches!(a, sqlparser::ast::Action::Select { columns: Some(_) }))
+                .collect();
+            let as_privileges = Privileges::Actions(filtered.into_iter().cloned().collect());
+            map_grant_privileges(&as_privileges)
+        }
+    }
+}
+
+/// 提取 GRANT/REVOKE 权限动作携带的列清单（`SELECT (a, b)` 形态）。
+/// 多动作混合（`SELECT (a), INSERT`）取首个带列的动作——列清单语义
+/// 按首个声明为准（PG 同口径：列授权只对单个动作有意义）。
+fn extract_grant_columns(p: &Privileges) -> Option<Vec<String>> {
+    match p {
+        Privileges::Actions(actions) => actions.iter().find_map(|a| match a {
+            sqlparser::ast::Action::Select { columns: Some(cols) } => Some(
+                cols.iter().map(|c| c.value.to_ascii_lowercase()).collect::<Vec<_>>(),
+            ),
+            _ => None,
+        }),
+        _ => None,
+    }
 }
 
 fn apply_sql_revoke(
     registry: &crate::auth::rbac::RoleRegistry,
     revoke: &Revoke,
 ) -> Result<RouteResult, RouterError> {
-    let privileges = map_grant_privileges(&revoke.privileges)?;
+    // P1-F：列语法动作同样不触碰表级（GRANT/REVOKE 对称）
+    let privileges = map_grant_privileges_excluding_column_scoped(&revoke.privileges)?;
     let resources = map_grant_objects(&revoke.objects)?;
+    // P1-F：列级语法桥（REVOKE 侧）——移除 Column(t,c) 授权，与 GRANT 对称
+    let column_targets = extract_grant_columns(&revoke.privileges);
     for grantee in &revoke.grantees {
         let role = grantee_role_name(grantee)?;
         for res in &resources {
             for pr in &privileges {
                 registry
                     .revoke_permission(&role, *pr, res)
+                    .map_err(RouterError::Dsqp)?;
+            }
+        }
+        if let Some(columns) = &column_targets {
+            let table = match resources.first() {
+                Some(RbacResource::Table(t)) => t.clone(),
+                _ => {
+                    return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                        "REVOKE with column list requires a concrete table target".into(),
+                    )))
+                }
+            };
+            for col in columns {
+                registry
+                    .revoke_permission(&role, RbacPrivilege::Select, &RbacResource::Column(table.clone(), col.clone()))
                     .map_err(RouterError::Dsqp)?;
             }
         }
@@ -429,6 +626,49 @@ fn apply_sql_create_role(
         registry.create_role(role).map_err(RouterError::Dsqp)?;
     }
     Ok(RouteResult::DataFusion(vec![]))
+}
+
+// ── P1-F：列级 GRANT 执行期辅助 ───────────────────────────────────────────
+
+/// 统一的 RBAC 拒绝错误（enforce_column_grants 用）。
+fn permission_denied(msg: &str) -> RouterError {
+    RouterError::Dsqp(crate::error::PksError::PermissionDenied(msg.to_string()))
+}
+
+/// SELECT 投影列提取（列级授权裁定的输入）。
+///
+/// 仅接受**纯标识符投影**（`SELECT c1, c2 FROM t`，含 `tbl.col` 限定形态取列名）。
+/// `*` / 表达式 / 函数 / 别名外的复杂形态返回 None——调用方 fail-closed
+/// （列级授权无法证明复杂投影的列域，宁可拒绝不可越权）。
+fn select_projection_columns(stmt: &sqlparser::ast::Statement) -> Option<Vec<String>> {
+    let sqlparser::ast::Statement::Query(q) = stmt else {
+        return None;
+    };
+    let body = q.body.as_ref();
+    let sqlparser::ast::SetExpr::Select(sel) = body else {
+        return None;
+    };
+    let mut out = Vec::with_capacity(sel.projection.len());
+    for item in &sel.projection {
+        match item {
+            sqlparser::ast::SelectItem::UnnamedExpr(sqlparser::ast::Expr::Identifier(id)) => {
+                out.push(id.value.clone());
+            }
+            sqlparser::ast::SelectItem::ExprWithAlias { expr: sqlparser::ast::Expr::Identifier(_), .. } => {
+                // `SELECT c AS x`——源列是 c，别名不影响列域判定；
+                // 但别名投影的输出域已超出授权列（消费方可按 x 引用），
+                // 列级授权语义下保守拒绝（返回 None）
+                return None;
+            }
+            sqlparser::ast::SelectItem::Wildcard(_) => return None,
+            _ => return None,
+        }
+    }
+    if out.is_empty() {
+        None
+    } else {
+        Some(out)
+    }
 }
 
 /// CREATE USER 的 PASSWORD 值提取（PASSWORD = 'literal'，key 忽略大小写）。
@@ -1052,12 +1292,23 @@ impl PksSqlRouter {
             return Ok(());
         }
         let registry = self.db.role_registry();
-        let authorizer = RbacAuthorizer::new(registry);
+        let authorizer = RbacAuthorizer::new(std::sync::Arc::clone(&registry));
+        // P1-F：SELECT 时把投影列带给授权器——列级授权（Column(t,c)）在
+        // 授权器内统一判定（投影列 ⊆ 授权列 ⇒ Allow）；投影不可解析（`*`/
+        // 表达式）传空 Vec ⇒ 走表级语义（列授权不覆盖 ⇒ 拒，fail-closed）。
+        // 判定集中在 RbacAuthorizer（executor dispatch_guard 同一授权器，
+        // 双层门禁一致——router 放行的列授权查询在 executor 不再被表级误拦）。
+        let requested_columns = if matches!(op, DsqpOperation::Select) {
+            select_projection_columns(stmt).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let ctx = AuthorizationContext {
             operation: op.clone(),
-            table: table.unwrap_or_default(),
+            table: table.clone().unwrap_or_default(),
             row_keys: vec![],
             row_owner_values: vec![],
+            requested_columns,
         };
         match authorizer.authorize(&principal, &ctx) {
             Ok(AuthzDecision::Allow) => Ok(()),
@@ -1127,6 +1378,7 @@ impl PksSqlRouter {
         let insert_unquote_hit = insert_unq.is_some();
         let text_rewrite_buf: Option<String> = {
             let r = super::df_jsonop::rewrite_range_text_ops(sql)
+                .or_else(|| super::df_jsonop::rewrite_range_compare_ops(sql))
                 .or_else(|| super::df_jsonop::rewrite_geometry_text_ops(sql))
                 .or_else(|| strip_timetz_prefix(sql))
                 .or_else(|| rewrite_copy_to_stdout(sql))
@@ -1879,9 +2131,63 @@ impl PksSqlRouter {
                         tracing::debug!(sql, "SET TIME ZONE 生效（会话时区落态）");
                         return Ok(RouteResult::DataFusion(vec![]));
                     }
+                    // plan71 批一：`SET SESSION AUTHORIZATION <user>`（PG 语义：
+                    // session_user + current_user 双双更新并清 role——
+                    // privileges.slt 145-310 段全 ok 面收编；runner 无认证面
+                    // 恒成功，DEFAULT 形态回初始值）。
+                    Set::SetSessionAuthorization(param) => {
+                        use sqlparser::ast::SetSessionAuthorizationParamKind;
+                        match &param.kind {
+                            SetSessionAuthorizationParamKind::User(id) => {
+                                pks_common::entity::extended_types::set_session_authorization(
+                                    &id.value,
+                                );
+                            }
+                            SetSessionAuthorizationParamKind::Default => {
+                                pks_common::entity::extended_types::reset_session_authorization();
+                            }
+                        }
+                        tracing::debug!(sql, "SET SESSION AUTHORIZATION 生效");
+                        return Ok(RouteResult::DataFusion(vec![]));
+                    }
+                    // plan71 批一：`SET ROLE <role>` / `SET ROLE NONE`（只动
+                    // current_role/current_user 面，session_user 不动——
+                    // privileges.slt:192 锚 session=u8, role=u9）。
+                    Set::SetRole {
+                        role_name,
+                        ..
+                    } => {
+                        match role_name {
+                            Some(r) => pks_common::entity::extended_types::set_current_role(
+                                &r.value,
+                            ),
+                            None => {
+                                pks_common::entity::extended_types::reset_current_role()
+                            }
+                        }
+                        tracing::debug!(sql, "SET ROLE 生效");
+                        return Ok(RouteResult::DataFusion(vec![]));
+                    }
                     _ => false,
                 };
                 if accepted {
+                    // plan71 批一：白名单 SET 落态 GUC 表（current_setting
+                    // 读回——guc.slt `SET work_mem='3MB'` 后
+                    // `current_setting('work_mem')`='3MB' 期望）
+                    if let Set::SingleAssignment {
+                        variable, values, ..
+                    } = &set
+                    {
+                        let full = variable
+                            .0
+                            .iter()
+                            .filter_map(|p| p.as_ident().map(|i| i.value.clone()))
+                            .collect::<Vec<_>>()
+                            .join(".");
+                        if let Some(v) = values.first().and_then(set_value_text) {
+                            crate::sql_compat::math_functions::set_guc_value(&full, &v);
+                        }
+                    }
                     tracing::debug!(sql, "SET 会话变量 no-op 接受");
                     return Ok(RouteResult::DataFusion(vec![]));
                 }
@@ -1923,6 +2229,21 @@ impl PksSqlRouter {
                 ) {
                     pks_common::entity::extended_types::reset_session_timezone();
                     tracing::debug!(sql, "RESET timezone 生效（回服务器默认）");
+                    return Ok(RouteResult::DataFusion(vec![]));
+                }
+                // plan71 批一：RESET ROLE / RESET SESSION AUTHORIZATION
+                //（privileges.slt 91/154/163/166/178/241/298 段全 ok 面收编）
+                if matches!(name.as_deref(), Some("role")) {
+                    pks_common::entity::extended_types::reset_current_role();
+                    tracing::debug!(sql, "RESET ROLE 生效");
+                    return Ok(RouteResult::DataFusion(vec![]));
+                }
+                if matches!(
+                    name.as_deref(),
+                    Some("session_authorization") | Some("session.authorization")
+                ) {
+                    pks_common::entity::extended_types::reset_session_authorization();
+                    tracing::debug!(sql, "RESET SESSION AUTHORIZATION 生效");
                     return Ok(RouteResult::DataFusion(vec![]));
                 }
             }
@@ -3378,6 +3699,42 @@ impl PksSqlRouter {
                         },
                         ..Default::default()
                     });
+                }
+                // plan71 三十三（BATCH-144）：PG `INHERITS (parent, …)` 父列
+                // 并入——sqlparser 0.62 的 CreateTable **无 inherits 字段**
+                //（语法被静默吞掉），父表列只存在于原始 SQL 文本。此处文本级
+                // 提取父表名（引号感知），从 entity_graph 克隆父表**用户列**
+                // 前插本表列（PG 列序 = 父列先、子列后；多父按声明序追加，
+                // 与子列/彼此重名列跳过——PG 同名合并取先声明者定义）。
+                // 语义边界（诚实降级，BATCH-115 INHERITS 决策沿用）：仅并入
+                // 列定义，不实现继承查询面（SELECT * FROM parent 不扫子表）；
+                // ONLY 语义天然成立（每表独立），非 ONLY 的父表查询少子行
+                // ——语料对拍 ONLY 面（aggregates student 三条实锚）主要受益。
+                if let Some(parents) = parse_inherits_parents(sql, &table_name) {
+                    let mut merged: Vec<crate::entity::FieldDef> = Vec::new();
+                    let mut seen: std::collections::HashSet<String> =
+                        std::collections::HashSet::new();
+                    for pname in &parents {
+                        let Some(parent) = self.db.entity_graph_handle().get(pname) else {
+                            return Err(RouterError::Dsqp(crate::error::PksError::ValidationError(
+                                format!("INHERITS: parent table {pname} not found"),
+                            )));
+                        };
+                        for pf in &parent.fields {
+                            if pf.name.starts_with("_pks_") || seen.contains(&pf.name) {
+                                continue;
+                            }
+                            seen.insert(pf.name.clone());
+                            merged.push(pf.clone());
+                        }
+                    }
+                    for f in fields {
+                        if !seen.contains(&f.name) {
+                            seen.insert(f.name.clone());
+                            merged.push(f);
+                        }
+                    }
+                    fields = merged;
                 }
                 let mut entity = EntityDef::default();
                 entity.table_name = table_name.clone();
@@ -8622,9 +8979,14 @@ fn rewrite_extract_era(sql: &str) -> Option<String> {
             "MILLENNIUM",
             "CASE WHEN year({inner}) >= 1 THEN floor((year({inner})-1)/1000)+1 ELSE -(floor(((-year({inner}))-1)/1000)+1) END",
         ),
+        // DECADE：floor(y/10)（Rust 负除向零，需手 floor）。负分支
+        // -((-y+9)/10)：DF 整除向零截断下 +9 偏移恰为 floor 语义
+        //（与 pg_decade_udf 同式）——初版产 `-ceiling(...)` 但 ceiling
+        // 未注册，date.slt 8 条 Invalid function 'ceiling' 实锚：自家
+        // 改写层调用了不存在的函数。
         (
             "DECADE",
-            "CASE WHEN year({inner}) >= 0 THEN floor(year({inner})/10) ELSE -ceiling((-year({inner}))/10) END",
+            "CASE WHEN year({inner}) >= 0 THEN floor(year({inner})/10) ELSE -((-year({inner})+9)/10) END",
         ),
     ];
     for (part, tmpl) in formulas {
@@ -8724,3 +9086,17 @@ fn rewrite_samp_null_guard(sql: &str) -> Option<String> {
     }
 }
 
+
+#[cfg(test)]
+mod inherits_parse_probe_tests {
+    use super::parse_inherits_parents;
+
+    #[test]
+    fn probe_basic() {
+        let r = parse_inherits_parents(
+            "CREATE TABLE child (c1 INTEGER) INHERITS (parent)",
+            "child",
+        );
+        assert_eq!(r, Some(vec!["parent".to_string()]), "probe: {r:?}");
+    }
+}

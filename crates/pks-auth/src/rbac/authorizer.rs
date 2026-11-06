@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use pks_common::error::{PksError, PksResult};
 
-use super::model::Privilege;
+use super::model::{Privilege, Resource};
 use crate::Principal;
 use pks_common::protocol_types::DsqpOperation;
 
@@ -45,6 +45,10 @@ pub struct AuthorizationContext {
     /// 行 owner 列的值（与 row_keys 一一对应；表无 owner 列 = 空 Vec）
     /// 典型用法：tenant_id / user_id 列；RLS 策略 `principal.id == row_owner`。
     pub row_owner_values: Vec<serde_json::Value>,
+    /// P1-F 列级授权：SELECT 请求的投影列（空 = 未指定/表级语义）。
+    /// 非空且主体只持 Column(t,c) 授权时，投影列 ⊆ 授权列才 Allow；
+    /// 空 Vec 走既有表级判定（`covers_table`），Column 资源不覆盖表 ⇒ 照旧拒绝。
+    pub requested_columns: Vec<String>,
 }
 
 impl Default for AuthorizationContext {
@@ -56,6 +60,7 @@ impl Default for AuthorizationContext {
             table: String::new(),
             row_keys: Vec::new(),
             row_owner_values: Vec::new(),
+            requested_columns: Vec::new(),
         }
     }
 }
@@ -159,6 +164,34 @@ impl RbacAuthorizer {
             }
         }
 
+        // 3. P1-F 列级授权：表级未命中 + SELECT 且 ctx 声明了投影列 ⇒
+        //    Column(t,c) 授权的列并集必须覆盖全部投影列（空投影视为不可证明 ⇒ None）。
+        //    deny 优先已在上方第 1 步执行（表级 deny 先于列级 allow——保守正确）。
+        if !ctx.requested_columns.is_empty() {
+            let mut granted_columns: std::collections::HashSet<String> = Default::default();
+            for role_name in &principal.roles {
+                if let Some(role) = self.registry.get(role_name) {
+                    for p in &role.permissions {
+                        if p.privilege == needed
+                            && p.grantable
+                            && let Resource::Column(t, c) = &p.resource
+                            && t == &ctx.table
+                        {
+                            granted_columns.insert(c.clone());
+                        }
+                    }
+                }
+            }
+            if !granted_columns.is_empty()
+                && ctx
+                    .requested_columns
+                    .iter()
+                    .all(|c| granted_columns.contains(&c.to_ascii_lowercase()))
+            {
+                return Some(AuthzDecision::Allow);
+            }
+        }
+
         None
     }
 }
@@ -232,6 +265,7 @@ mod authorizer_tests {
             table: table.into(),
             row_keys: vec![],
             row_owner_values: vec![],
+            requested_columns: vec![],
         }
     }
 
@@ -381,6 +415,49 @@ mod authorizer_tests {
         assert_eq!(c.operation, DsqpOperation::Insert, "默认 Insert（最常见写）");
         assert!(c.table.is_empty() && c.row_keys.is_empty() && c.row_owner_values.is_empty());
         let _unused: HashMap<String, i64> = HashMap::new();
+    }
+
+    // === P1-F：列级授权（Column 资源 + requested_columns）===
+
+    #[test]
+    fn column_grant_authorization_semantics() {
+        let hr_role = |perms: Vec<Permission>| Role {
+            name: "hr".into(),
+            permissions: perms,
+            is_builtin: false,
+        };
+        // 仅列授权（salary）
+        let authz = authz_with(vec![hr_role(vec![perm(
+            Privilege::Select,
+            Resource::Column("employees".into(), "salary".into()),
+            true,
+        )])]);
+        let p = principal(vec!["hr"], true);
+        let mut ctx = ctx(DsqpOperation::Select, "employees");
+
+        // 授权列投影 ⇒ Allow
+        ctx.requested_columns = vec!["salary".into()];
+        assert!(matches!(authz.authorize(&p, &ctx), Ok(AuthzDecision::Allow)));
+
+        // 未授权列 ⇒ Deny（fail-closed）
+        ctx.requested_columns = vec!["dept".into()];
+        assert!(matches!(authz.authorize(&p, &ctx), Ok(AuthzDecision::Deny)));
+
+        // 混合投影 ⇒ Deny
+        ctx.requested_columns = vec!["salary".into(), "dept".into()];
+        assert!(matches!(authz.authorize(&p, &ctx), Ok(AuthzDecision::Deny)));
+
+        // `SELECT *`（投影空）+ 仅列授权 ⇒ Deny（列授权不覆盖表级）
+        ctx.requested_columns = vec![];
+        assert!(matches!(authz.authorize(&p, &ctx), Ok(AuthzDecision::Deny)));
+
+        // 表级授权并存 ⇒ 任意投影 Allow（表级优先）
+        let authz_tbl = authz_with(vec![hr_role(vec![
+            perm(Privilege::Select, Resource::Column("employees".into(), "salary".into()), true),
+            perm(Privilege::Select, Resource::Table("employees".into()), true),
+        ])]);
+        ctx.requested_columns = vec!["dept".into()];
+        assert!(matches!(authz_tbl.authorize(&p, &ctx), Ok(AuthzDecision::Allow)));
     }
 }
 

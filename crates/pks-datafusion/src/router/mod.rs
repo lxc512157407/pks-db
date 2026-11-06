@@ -229,6 +229,8 @@ mod foreign_table_routing_tests;
 #[cfg(test)]
 mod alter_table_tests;
 #[cfg(test)]
+mod inherits_tests;
+#[cfg(test)]
 mod mask_conn_str_tests;
 #[cfg(test)]
 mod ctas_ndjson_null_tests;
