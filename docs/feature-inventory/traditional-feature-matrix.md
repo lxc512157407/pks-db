@@ -255,6 +255,28 @@ YB/DuckDB 并列第一梯队（90-91%）——**但这只是 16 项口径**；60
 > 判定标准（用户 2026-11-06 明确）：**只部署 PKS-DB 一个库**即可承接业务主数据
 > 写入 + 向量/全文混合查询；下列均为待补齐能力缺口，不是设计边界。
 > 本节**不改 v4 计分**，超过 7 天未刷新即视为过期快照。
+>
+> **⚠ 本节是「剩余待补清单」，不是「能力清单」**：只回答"还差哪些具体条目"，
+> **不得外推为"PG 生态为零 / 传统库能力不行"**。生态主体已落地，见 8.0。
+
+### 8.0 先读：生态主体已落地（防把缺口清单读成能力清单）
+
+> **表述勘误（2026-11-06）**：本节初稿把"60 项审计表里剩余几个打 0 分的窄条目"
+> 写成「PG 生态型 0 分项」，读起来等于"生态为零"——**这是错误表述，已作废**。
+> 下表按代码与提交实证列出已落地的生态面；缺口只是 60 项分母里的少数格子。
+
+| 面 | 已落地实证 | 锚点 |
+|:---|:---|:---|
+| **60 项审计总分** | **✓33 / ◐18 / ○1 / ✗8 = 42.5/60 = 70.8%，52/60 项有覆盖**；10-01 起生态类提交 **278 条** | `pg-docs-baseline-audit.md` §二/§三（10-26 工作树态）；`git log --since=2026-10-01` 主题计数 |
+| 查询/过程/触发器 | LATERAL 改写(A)、全文检索 SQL 面(B)、JSON 键 GIN 倒排(C-1/C-2)、PL-pgSQL 解释器(D) **四批全落地**；PROCEDURE/CALL、行级触发器、游标、SRF | 审计 §八 A~D；`procedural.rs`、`rewrite_lateral.rs`、`rewrite_pg_fulltext.rs`、`block_gin.rs` |
+| 目录与内省 | 8 张运行时目录 + information_schema 三列 + 序列注册，sysviews.slt 19/19 | BATCH-93；本文件 §一 |
+| 权限与安全 | RBAC / GRANT-REVOKE / RLS / CREATE USER 落盘 / 列级安全钩子 / 全仓 **18 个 `impl PksHook`** | `pks-auth`、`aa3ed0fd2`、AGENTS.md 挂载点清册 |
+| 线协议与多生态 | pgwire / mywire / RESP 三生态差分 harness；COPY / EXPLAIN / LISTEN·NOTIFY / 咨询锁 / SAVEPOINT / 隔离级 / 2PC 内部 | 审计 D5/D10 ✓ 行；BATCH-142/145/146 |
+| 类型与约束 | ARRAY / ENUM / DOMAIN / JSONB / RANGE(◐ 施工) / 复合类型 / CHECK·FK 双侧五动作 / MERGE / UPSERT | 本文件 §一 v2 勘误、`type_map.rs:239`、`referential.rs` |
+| 索引与存储 | 权威持久化索引等价物、ZoneMap(BRIN 类)、BM25 倒排、HNSW/IVF 向量索引、AS OF 文件级快照 | `42db6393`/`c42eef455`/`2fa03bc4f`、`0ae97a965`；审计 §七 C |
+
+**结论**：把 8.2 的清单外推成"生态为零"，与上表 52/60 覆盖、278 条生态提交、
+A/B/C/D 四批落地证据直接冲突。能力水位一律以 §一 / §四 / 60 项审计得分为准。
 
 ### 8.1 本轮证伪：60 项审计表中已过时的两格（10-26 后提交推翻）
 
@@ -275,7 +297,7 @@ YB/DuckDB 并列第一梯队（90-91%）——**但这只是 16 项口径**；60
    锚：`router/route.rs:5015-5019`（`route_savepoint_stmt` 注释留案）。
 2. **约束语义静默忽略**：DEFERRABLE、DOMAIN 域级 UNIQUE/FK deferrable 语法接受但
    不求值（`domains.rs:170` 自述诚实忽略）；审计 D4-3 / D2-5 记 ◐。属"不报错却
-   给错语义"类，优先级高于生态型 0 分项。
+   给错语义"类，优先级高于第三档的 PG DDL 窄条目。
 3. **时间深水三族**（`docs/plans/plan70-pgregress-triage.md:462-465`，均①功能缺口）：
    ① 比较运算触发的隐式 ns cast 溢出（L2148/L2153，回退的
    `unify_comparison_ts_operands_to_us` 目标面，`iso_date_part` 落地后待重评）；
@@ -295,18 +317,29 @@ YB/DuckDB 并列第一梯队（90-91%）——**但这只是 16 项口径**；60
    动态 SQL / 游标生命周期、date_trunc/date_bin 族与 DateStyle 渲染
    （审计 D2-6 / D7-5 / D1-6 / D6-1 / D8-2 + 本文件 §二）。
 
-**第三档 · PG 生态型 0 分项（本轮 `git grep` 复验仍无实现）**
+**第三档 · 60 项审计 8 个 ✗ 中本轮实证仍缺的 6 个窄条目（生态主体见 8.0）**
+
+> 8 个 ✗ = D3-3 表继承 / D4-4 EXCLUSION / D6-5 规则 / D6-6 事件触发器 /
+> D7-6 CREATE AGGREGATE / D8-6 全文检索 / D9-4 SECURITY DEFINER / D10-6
+> TABLESAMPLE。其中 D8-6、D3-3 已被 8.1 证伪（转 ◐），**实际剩余 6 项**：
+> 规则系统、事件触发器、SECURITY DEFINER、CREATE AGGREGATE、EXCLUSION 约束、
+> TABLESAMPLE。全是 PG DDL 内部/窄使用面，**不挡单库承接业务主数据**；
+> 真 GiST/SP-GiST/BRIN 在 60 项里是 ◐（GIN 已真实现）、**不是 0 分项**。
 
 7. `CreateRule` / `CreateEventTrigger` / `SecurityDefiner` / `CreateAggregate` /
-   `EXCLUDE USING` —— crates 全树 0 命中；事件触发器解析层即拒（审计 D6-5/6、
-   D9-4、D7-6、D4-4）。
-8. **真 GiST/SP-GiST/BRIN 索引 AM**：仍是映射登记（gist/spgist→fulltext、
-   brin→ZoneMap 自动），非真 AM。锚 `router/route.rs:6226`、`lib_impl/ddl.rs:1644`。
-9. **TABLESAMPLE**：`route.rs:188 reject_tablesample` 已改诚实拒绝（BATCH-115），
-   功能仍无（列存未暴露随机行抽取接口）。
-10. **管理面语义未证**：VACUUM/REINDEX/CLUSTER 执行语义、SQL `PREPARE`/`EXECUTE`、
-    两阶段提交 SQL 面、TRUNCATE CASCADE、列级 GRANT、ctid 系统列
-    （审计 D10 / D9 / D5 ◐ 与低优先挂账，本文件 §四）。
+   `EXCLUDE USING` —— 本轮 crates 全树 0 命中，事件触发器解析层即拒
+   （审计 D6-5/6、D9-4、D7-6、D4-4）。**仅这 5 个 DDL 内部符号缺席**，不等于
+   生态缺席；同类能力已由钩子挂载 / RLS / 行级触发器等承担（见 8.0）。
+8. **真 GiST/SP-GiST/BRIN AM（◐ 深化面，非 0 分）**：GIN 已真实现；
+   gist/spgist→fulltext 登记、brin→ZoneMap 自动（`route.rs:6226`、
+   `ddl.rs:1644`）。审计 §七 C 定案「不克隆 PG AM 接口，按用途补能力」，
+   这是**有意路线取舍**，不是能力归零。
+9. **TABLESAMPLE**：`route.rs:188` 已改诚实拒绝（BATCH-115），功能仍无
+   （列存未暴露随机行抽取接口）；静默忽略的质量风险已消除。
+10. **管理面 ◐ 语义未证**：VACUUM/REINDEX/CLUSTER 执行语义、SQL
+    `PREPARE`/`EXECUTE`、2PC SQL 面、TRUNCATE CASCADE、列级 GRANT、ctid
+    （本文件 §四低优先挂账）。**同域的 COPY / EXPLAIN / LISTEN·NOTIFY /
+    咨询锁 / 游标 / SAVEPOINT / 隔离级在 60 项里已是 ✓**，见 8.0。
 
 **第四档 · 生产化实测水位（是"无可引用实测"，不是"不支持"）**
 
@@ -325,12 +358,21 @@ YB/DuckDB 并列第一梯队（90-91%）——**但这只是 16 项口径**；60
   AS OF / CHECK·FK / 窗口·CTE / PL-pgSQL / ANALYZE），逐条 commit 见
   `docs/compatibility-matrix.md` §5.1；§5.2 曾误转录 10-02 旧账，已由
   `ed264b1d9` 勘误。
+- **生态四批 A/B/C/D 已全部落地**（LATERAL 改写 / 全文检索 SQL 面 / JSON 键
+  GIN 倒排 / PL-pgSQL 解释器，审计 §八），连同 pg_catalog 批 B、索引权威化、
+  AS OF 全链、CHECK·FK 全写路径强制、pgwire / mywire / RESP 三生态 harness。
+  **禁止再以「PG 生态缺口」整体挂账**；只允许逐条点名 8.2 第三档的 6 个窄条目。
 
 ### 8.4 引用规则（防再拿旧文档说事）
 
 - 回答"还差什么"以本节为起点，但**必须先 `git log --since=<本节日期>` 与代码
   grep 复核有无新提交推翻**，再逐条给锚点；本节 7 天未刷新即过期。
 - 每条缺口须带 commit 或 `file:line` 锚点 + 复核日期，**无锚点不写**。
+- **禁止外推（2026-11-06 勘误）**：8.2 只是「剩余待补条目」清单，**不得**据其
+  声称"PG 生态为零 / 传统库能力不行 / 生态没做"。能力水位须引 §一 / §四 /
+  60 项审计得分（当前 **42.5/60 = 70.8%，52/60 有覆盖**）与 8.0 盘点；
+  第三档 6 个窄条目的分母是 60 项抽样，不是整个 PG 生态。初稿「PG 生态型
+  0 分项」标题已作废，错误根源是把"打 0 分的格子"写成了"生态为零"。
 - 现状基准优先序：本节 > `pg-docs-baseline-audit.md`（60 项，10-26）> 本文件
   §一~§七（v4，10-21）> 其余历史文档；冲突以更靠近代码实证者为准。
 - **版本漂移留档（2026-11-06 复核）**：`pg-docs-baseline-audit.md` 的 10-26 §九
