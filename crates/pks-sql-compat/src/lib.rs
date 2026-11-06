@@ -358,16 +358,18 @@ mod tests {
         #[test]
         fn test_create_table_unmapped_type_rejected() {
             let p = plugin();
-            // 未映射类型 → CREATE 拒绝。原用 INTERVAL 验证，plan54 D11①
-            // （2026-09-22）已映射原生 Interval 变体——换 TSVECTOR（PG 全文
-            // 检索，显式拒绝名单）继续锚定"未映射=建表响亮报错"契约
-            let r = run(&p, "CREATE TABLE badty (c TSVECTOR)");
+            // 契约演化记录（BATCH-147 收口批 2026-11-06 同步）：
+            // - 原 INTERVAL → plan54 D11①（2026-09-22）映射原生 Interval；
+            // - 换 TSVECTOR → v7 批映射 String（test_tsvector 140 条级联解锁）；
+            // - 再之后 plan71 解锁⑱（045d255df，2026-10-28）未知 Custom
+            //   **全部**兜底 String（文本同构，级联 544 条）——"未映射类型
+            //   =建表响亮报错"契约已被有意全面取代。
+            // 本测试改锚**新契约**：未知类型文本同构可建表（Utf8 列），
+            // "响亮报错"面由语法错误（非法 DDL）继续锚定。
+            let r = run(&p, "CREATE TABLE badty (c UNKNOWN_TYPE_XYZ)");
+            assert!(r.success, "actual: {:?}", r.message);
+            let r = run(&p, "CREATE TABLE badty (c $$$)");
             assert!(!r.success);
-            assert!(
-                r.message.as_deref().unwrap().contains("type parsing failed"),
-                "actual: {:?}",
-                r.message
-            );
         }
 
         #[test]

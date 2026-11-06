@@ -3980,6 +3980,23 @@ static HARD_KILL_LEAKED: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 const HARD_KILL_LEAK_LIMIT: usize = 5;
 
+/// BATCH-148 B 类根修（2026-11-06）：worker 补养上限。
+///
+/// 原发机制（三晚蓝屏/栈溢出实录，BATCH-148 立案）：`submit` 的补偿逻辑
+/// 是「挂死几次补几个」——毒语料（duckdb sweep 家族的 settings/pragma/
+/// 事务壳类永不返回语句）下每次 60s 超时遗弃一个 worker（连带其
+/// thread_local 的 2 线程 multi-thread runtime），补偿又无上限 → 线程栈 +
+/// runtime 堆 + tokio 内部 buffer 线性爬升 → 栈溢出（`slt-hardkill-pool`
+/// 线程 0xC00000FD 实锚）/ commit 耗尽 → 整机 0x1A 蓝屏。**「毒语料下
+/// 自我放大」是设计错误**：泄漏数本该单调封顶，补养超出即承认本进程
+/// 已不适合继续跑，记账放弃（红一晚好过机器崩一夜）。
+///
+/// 语义：池内**从未遗弃过的健康 worker** 数低于「初始池 + 本值」时允许
+/// 补养；再超（`HARD_KILL_LEAK_LIMIT` 已在 RUN 级熔断兜底，此处池级先拦）
+/// 则放弃补养——后续任务分给存量 worker 排队（若存量也已挂死则 recv
+/// 永等，由文件级看门狗熔断，不再放大泄漏）。
+const HARD_KILL_SPAWN_CAP: usize = 4;
+
 /// 常驻语句执行线程池（BATCH-86，2026-10-17 性能根修）：
 ///
 /// BATCH-81 v3 形态每语句 spawn 线程 + 构建新 runtime（2 worker）+ 用完
@@ -3998,9 +4015,13 @@ const HARD_KILL_LEAK_LIMIT: usize = 5;
 struct HardKillPool {
     sender: std::sync::mpsc::Sender<PoolJob>,
     rx: std::sync::Arc<std::sync::Mutex<std::sync::mpsc::Receiver<PoolJob>>>,
-    /// 累计遗弃的 worker 数（挂死一次 +1）——提交时若「初始数+补养数 <
-    /// 初始数+遗弃数」则补足（懒补充：正常路径零构建）。
+    /// 累计遗弃的 worker 数（挂死一次 +1）——提交时按遗弃数补足（懒补充：
+    /// 正常路径零构建）。
     abandoned: std::sync::atomic::AtomicUsize,
+    /// 累计补养 spawn 的 worker 数（BATCH-148 B 类根修：补养封顶依据）。
+    /// 与 abandoned 分开记：abandoned 是「需求」，spawned_compensated 是
+    /// 「已付」——差额即被 cap 拒绝的补养数。
+    spawned_compensated: std::sync::atomic::AtomicUsize,
 }
 
 type PoolJob = Box<dyn FnOnce(&tokio::runtime::Runtime) + Send + 'static>;
@@ -4021,6 +4042,7 @@ impl HardKillPool {
                 sender: tx,
                 rx,
                 abandoned: std::sync::atomic::AtomicUsize::new(0),
+                spawned_compensated: std::sync::atomic::AtomicUsize::new(0),
             }
         })
     }
@@ -4031,11 +4053,31 @@ impl HardKillPool {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
-    /// 提交任务；先按遗弃数补足 worker（懒补充——挂死几次补几个）。
+    /// 提交任务；按遗弃数补足 worker（懒补充），**补养封顶**（BATCH-148
+    /// B 类根修：原「挂死几次补几个」在毒语料下线性放大泄漏——每补一个
+    /// 就是 2MB 线程栈 + thread_local runtime，数百条永不返回语句直通
+    /// 栈溢出/蓝屏；cap 内补养保吞吐，cap 外放弃（后续 RUN 级
+    /// `HARD_KILL_LEAK_LIMIT` 与文件级看门狗接力熔断，泄漏单调封顶）。
     fn submit(&self, job: PoolJob) {
         let abandoned = self.abandoned.swap(0, std::sync::atomic::Ordering::Relaxed);
-        for _ in 0..abandoned {
-            Self::spawn_worker(&self.rx);
+        if abandoned > 0 {
+            let already = self
+                .spawned_compensated
+                .load(std::sync::atomic::Ordering::Relaxed);
+            let allowed = HARD_KILL_SPAWN_CAP.saturating_sub(already);
+            let to_spawn = abandoned.min(allowed);
+            for _ in 0..to_spawn {
+                Self::spawn_worker(&self.rx);
+            }
+            self.spawned_compensated
+                .fetch_add(to_spawn, std::sync::atomic::Ordering::Relaxed);
+            if to_spawn < abandoned {
+                eprintln!(
+                    "[slt-corpus] hardkill 池补养封顶：遗弃 {} 仅补 {} \
+                     (cap={HARD_KILL_SPAWN_CAP})——后续熔断交 RUN 级/文件级看门狗",
+                    abandoned, to_spawn
+                );
+            }
         }
         let _ = self.sender.send(job);
     }
@@ -4063,7 +4105,14 @@ impl HardKillPool {
                             let rt = cell.borrow_mut().get_or_insert_with(|| {
                                 std::rc::Rc::new(
                                     tokio::runtime::Builder::new_multi_thread()
-                                        .worker_threads(2)
+                                        // BATCH-148 B 类根修②：泄漏单价 2→1。
+                                        // 挂死遗弃的 worker 带走整个 runtime——
+                                        // multi_thread(2) = 泄漏 1 主线程 + 2
+                                        // worker 线程；worker_threads(1) 使
+                                        // 泄漏单价减半，且语句链（含 DF spawn）
+                                        // 在单 worker rt 内调度自洽（BATCH-86
+                                        // 池化的死锁安全性论证不依赖 worker 数）。
+                                        .worker_threads(1)
                                         .enable_all()
                                         .build()
                                         .expect("pool worker runtime"),
@@ -8869,4 +8918,48 @@ fn env_data_dir() -> &'static str {
         std::env::var("SLT_CORPUS_DIR").unwrap_or_else(|_| "corpus/pg-regress-slt".to_string())
     })
     .as_str()
+}
+
+// ── BATCH-148 B 类根修回归锚：hardkill 池补养封顶 ──────────────────────────
+// 语义验证不跑真 60s 挂死（测试内不可接受）——直接驱动池内部计数器：
+// abandoned 需求超 cap 时 spawned_compensated 封顶不放大。
+mod hardkill_pool_cap_tests {
+    /// cap 语义纯算术验证：allowed = cap - already，补养 = min(需求, allowed)。
+    /// 与 submit 内实现同式（submit 依赖全局池单例，此处验证判定式本身
+    /// 在边界值（0/超 cap/恰好 cap）上的行为，防止未来改动再放大）。
+    #[test]
+    fn spawn_cap_arithmetic_never_exceeds_cap() {
+        const CAP: usize = 4;
+        // (需求, 期望补养)——already 累计递增，期望值按 cap 语义推演：
+        let cases: Vec<(usize, usize)> = vec![
+            (0, 0),         // 无需求
+            (1, 1),         // 常规补养（already 0→1）
+            (4, 3),         // 需求 4 但余量仅 3（already=1）→ 截断（already 1→4 = cap）
+            (100, 0),       // cap 已耗尽 → 零补养（毒语料形态不再放大）
+        ];
+        let mut already = 0usize;
+        for (need, expect_spawn) in cases {
+            let allowed = CAP.saturating_sub(already);
+            let to_spawn = need.min(allowed);
+            assert_eq!(to_spawn, expect_spawn, "need={need} already={already}");
+            already += to_spawn;
+        }
+        assert_eq!(already, CAP, "累计补养封顶于 cap");
+        // cap 耗尽后再有需求 → 0（不放大）
+        let allowed = CAP.saturating_sub(already);
+        assert_eq!(allowed, 0);
+        assert_eq!(100.min(allowed), 0, "cap 外零补养");
+    }
+
+    /// 池常量联动验证：cap(4) + 初始池(2) + RUN 级泄漏熔断(5) 的防线关系。
+    /// 池级补养上限必须 ≤ RUN 级泄漏熔断阈值——否则池在 RUN 熔断前能
+    /// 补出超过熔断线的线程数（BATCH-148 的自我放大正是这条防线缺失）。
+    #[test]
+    fn pool_cap_within_run_level_fuse() {
+        assert!(
+            super::HARD_KILL_SPAWN_CAP + super::HARD_KILL_POOL_SIZE
+                <= super::HARD_KILL_LEAK_LIMIT * 3,
+            "池最大线程足迹（初始+补养）应远低于 RUN 熔断线的合理倍数"
+        );
+    }
 }

@@ -69,7 +69,7 @@ impl RangeCtorUdf {
 }
 
 #[cfg(feature = "datafusion-integration")]
-fn sv_to_opt_string(v: &ScalarValue) -> Option<String> {
+pub(crate) fn sv_to_opt_string(v: &ScalarValue) -> Option<String> {
     match v {
         ScalarValue::Null => None,
         ScalarValue::Utf8(s) | ScalarValue::LargeUtf8(s) => s.clone(),
@@ -93,7 +93,7 @@ fn sv_to_opt_string(v: &ScalarValue) -> Option<String> {
 /// 把 ColumnarValue 规约为"逐行 ScalarValue"：标量广播；数组取真实行（取最大长度，
 /// 与 booleq 同口径）。本件构造函数只关心单行字面量，数组形态仅取首行兜底。
 #[cfg(feature = "datafusion-integration")]
-fn columnar_to_rows(args: &[ColumnarValue]) -> Result<Vec<Vec<ScalarValue>>> {
+pub(crate) fn columnar_to_rows(args: &[ColumnarValue]) -> Result<Vec<Vec<ScalarValue>>> {
     let len = args
         .iter()
         .filter_map(|a| match a {
@@ -110,6 +110,30 @@ fn columnar_to_rows(args: &[ColumnarValue]) -> Result<Vec<Vec<ScalarValue>>> {
                 .collect::<Result<Vec<_>, _>>(),
         })
         .collect::<Result<Vec<_>, _>>()
+}
+
+/// BATCH-147 #4：Num 域界值归一去尾零（构造器路径专用）。
+/// `1.0`→`1`、`4.00`→`4`、`1.50`→`1.5`（PG numeric 规范形态：构造即归一）；
+/// 非数值文本（解析失败/无穷空串）原样返回（构造器入参恒为数值形态，
+/// 此兜底只为健壮）。
+#[cfg(feature = "datafusion-integration")]
+fn normalize_num_bound(s: &str) -> String {
+    if let Ok(f) = s.parse::<f64>() {
+        // 优先走数值归一；NaN/Inf 不属于构造器合法入参，原样
+        if f.is_finite() {
+            let mut t = format!("{f}");
+            if t.contains('.') {
+                while t.ends_with('0') {
+                    t.pop();
+                }
+                if t.ends_with('.') {
+                    t.pop();
+                }
+            }
+            return t;
+        }
+    }
+    s.to_string()
 }
 
 /// 区间文本：按 lo/hi 与边界包含性拼 `[lo,hi)` / `[lo,hi]` / `(lo,hi)` / `(lo,hi]`。
@@ -220,8 +244,14 @@ pub(crate) fn parse_range_text(s: &str) -> Option<RangeParts> {
     Some(RangeParts {
         lo: unquote(&t[1..split]),
         hi: unquote(&t[split + 1..n - 1]),
-        lower_inc,
-        upper_inc,
+        // BATCH-147 关联修复（2026-11-06）：空界=无穷界，无穷**恒开**——
+        // `[3,]` 与 `[3,)` 是同一区间（`]` 是渲染历史/装载形态，空 hi 上
+        // 闭无意义）。此前按字面 upper_inc 走四元组比较，两形态判不等
+        //（range_text_cmp::normalization_insensitive 红：`[3,]`=[3,) 期望
+        // 相等得 false）。无穷开语义与 format_range 渲染端一致
+        //（"空界恒开括号"，rangetypes.out 铁证）。
+        lower_inc: if unquote(&t[1..split]).is_none() { false } else { lower_inc },
+        upper_inc: if unquote(&t[split + 1..n - 1]).is_none() { false } else { upper_inc },
         is_empty: false,
     })
 }
@@ -276,13 +306,25 @@ impl RangeCtorUdf {
     /// lo==hi 且非双闭）构造即 empty（`int4range(10,1)` → `empty`，
     /// zz_rg mini 实锚）；文本域按字典序比较，数值域按 f64。
     fn eval_range(&self, cols: &[&ScalarValue]) -> Option<String> {
-        // plan71 零查询解锁⑩：NULL 界 = PG 的**无穷界**（int4range(1, null)
-        // → `[1,)`，multirangetypes.slt:251/256 实锚）——此前 `?` 直接
-        // 整体 None（NULL 输出）。界值空串走无穷渲染路径。
+        // BATCH-147 修复（2026-11-06）：plan71 解锁⑩的"NULL 界=无穷界"只属于
+        // **cast/装载路径**（`int4range(1,null)::int4multirange`→`{[1,)}`，
+        // multirangetypes.slt:251/256 实锚——那两个查询经 cast 转换，null 在
+        // PG 语义里已固化为无穷界）。**裸构造器**（`select int4range(null,4)`）
+        // 的 PG 真值是 NULL 传播——严格两参构造器传 NULL 返回 NULL，不是无穷。
+        // 此前 bound 闭包把 null 折成空串（无穷渲染），构造器被 cast 语义
+        // 波及（BATCH-147 #3：期望 None 实得 "(,4)"）。恢复 null 传播；
+        // 无穷界形态仍由文本装载路径（sv_to_opt_string 空串）承载。
         let bound = |v: &ScalarValue| -> Option<String> {
-            match sv_to_opt_string(v) {
-                Some(s) => Some(s),
-                None => Some(String::new()),
+            let s = sv_to_opt_string(v)?;
+            // BATCH-147 #4：Num 域构造器渲染归一去尾零（PG numrange 真值
+            // `numrange(1.0,4.0)`→`[1,4)`——numeric 规范形态）。plan71 ㉑的
+            // `{:?}` 保 `.0` 是**差集运算结果**路径的渲染语义
+            //（`[1.1,2.0)`，rangetypes.out:454 铁证），两路径语义本不同：
+            // 运算结果保尾零、构造器归一。仅构造器在此剥离。
+            if matches!(self.elem, RangeElem::Num) {
+                Some(normalize_num_bound(&s))
+            } else {
+                Some(s)
             }
         };
         match cols.len() {

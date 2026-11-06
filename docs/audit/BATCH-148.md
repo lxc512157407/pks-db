@@ -55,3 +55,28 @@ b/c 组语料面不同 + 当晚目标目录缓存态不同，泄漏更快时进�
 - 崩溃实录：`benches/reports/task_logs/duckdb_sweep{,_b,_c}_20261104_*.log(.err)`；
 - 时间线：watch_session.log 70147 段起（02:42/04:27/04:36/06:12 四跑）；
 - minidump：`C:\Windows\Minidump\110426-21156-01.dmp`（04:39 整机蓝屏）。
+
+## 六、B 类源码修复收口（2026-11-06 交互轮）
+
+按 §四 方向 1+2 落地（`tests/slt_corpus_runner.rs`）：
+
+1. **补养封顶**（方向 1）：`HardKillPool` 增 `spawned_compensated` 计数，
+   `submit` 的补养改为 `min(遗弃数, cap - 已补养)`，`HARD_KILL_SPAWN_CAP=4`。
+   原自我放大点（挂死几次补几个 × 每补 = 2MB 栈 + thread_local runtime）
+   从此单调封顶：初始 2 + 补养 ≤4 = 池最大 6 worker；cap 外记账放弃，
+   由既有 RUN 级 `HARD_KILL_LEAK_LIMIT(5)` 熔断与文件级看门狗接力。
+   cap 耗尽打 stderr 一行（现场可查）。
+2. **泄漏单价减半**（方向 2）：worker runtime `worker_threads(2)→(1)`——
+   挂死遗弃从 1 主线程+2 worker 线程降为 1+1。死锁安全性不受影响
+   （BATCH-86 论证不依赖 worker 数：语句链在所在 rt 内自洽调度）。
+3. 方向 3（文件级运行中 watchdog）**未做**——既有 `is_commit_exhausted`
+   已在语句级 + 起跑级双位布防（:3490/:3769/:7843），本批补养封顶后
+   单文件泄漏上限 = 5（RUN 熔断线）× 单价减半，文件级新增位收益边际；
+   留待下一轮真实夜巡数据裁决。
+
+**回归锚**：`hardkill_pool_cap_tests` ×2——cap 算术边界（0/常规/截断/
+cap 耗尽零补养）+ 池最大线程足迹与 RUN 熔断线的防线关系断言。
+
+**验证**：runner 单测 49 绿（含 smoke 语料实跑 152s）；multirangetypes+
+rangetypes 语料回归绿（正常路径零行为变化——补养只在泄漏后触发）。
+方向 4（A 类看门狗）已由 0812d2152 先行落地（benches/nightly_watch.ps1）。

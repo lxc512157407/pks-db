@@ -4282,7 +4282,13 @@ pub fn jsonpath_udf() -> datafusion::logical_expr::ScalarUDF {
 
 // ═══════════════════════════ 8. 测试（语料锚点） ═══════════════════════════
 
-#[cfg(test)]
+// datafusion-integration 门控（2026-11-06 补）：本模块断言经 datafusion
+// 类型（ScalarValue/ListArray）与 crate::jsonb_functions 的门控 UDF——
+// 10-24 plan70 提交裸引用未挂门，无 feature 构建下测试目标 E0433 ×11
+//（裸 cargo test -p pks-sql-compat 编译红，13 天无人认领——BATCH-147
+// 夜巡 exit 101 的真凶候补）。门控语义 = 无 feature 时跳过这些测试，
+// 带 feature 构建照常执行。
+#[cfg(all(test, feature = "datafusion-integration"))]
 mod tests {
     use super::*;
 

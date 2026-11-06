@@ -191,7 +191,10 @@ assert_eq!(
 );
 assert_eq!(
     dbg_ft(&mysql_ddl_ft("create table t1 (a set('x','y'))")),
-    "Enum { values: [\"x\", \"y\"] }",
+    // BATCH-147 收口批（2026-11-06）：BATCH-68 给 Enum 加 is_set 字段后
+    // Debug 快照未同步（功能正确——SET 映射产 is_set:true 是 type_map:137
+    // 的既定行为；此断言滞后红挂多日）
+    "Enum { values: [\"x\", \"y\"], is_set: true }",
     "MySQL SET 多值枚举"
 );
 // PG 方言 BIT（BitVarying/VarBit 变体直接构造）
@@ -229,8 +232,11 @@ fn test_type_map_geometry_fixed_custom() {
         "String",
         "FIXED 应映射 String"
     );
-    // 未知 Custom 仍然显式报错（兜底门不被本批冲开）
-    assert!(cast_ft("UNKNOWN_TYPE_XYZ").is_err());
+    // 未知 Custom 兜底 String（plan71 解锁⑱ 045d255df 有意变更：文本同构
+    // 承载 DDL-插值-查询全链，解锁级联语料 544 条；原"显式报错"断言随之
+    // 过时——BATCH-147 收口批同步）
+    assert!(cast_ft("UNKNOWN_TYPE_XYZ").is_ok());
+    assert_eq!(dbg_ft(&cast_ft("UNKNOWN_TYPE_XYZ").unwrap()), "String");
 }
 
 /// 回归（BATCH-11，2026-09-21）：parse_sql 三级 fallback + 分区剥离链。
@@ -432,9 +438,9 @@ fn test_type_map_decimal_variants() {
 
 #[test]
 fn test_type_map_enum_and_unsigned_mysql() {
-    // ENUM('a','b') → Enum{values:[a,b]}
+    // ENUM('a','b') → Enum{values:[a,b], is_set:false}（BATCH-68 加字段后 Debug 快照同步）
     let ft = mysql_ddl_ft("CREATE TABLE t (c ENUM('a','b'))");
-    assert_eq!(dbg_ft(&ft), "Enum { values: [\"a\", \"b\"] }");
+    assert_eq!(dbg_ft(&ft), "Enum { values: [\"a\", \"b\"], is_set: false }");
     // 无符号整族 → 仍 I64
     let ft = mysql_ddl_ft("CREATE TABLE t (c BIGINT UNSIGNED)");
     assert_eq!(dbg_ft(&ft), "I64");
