@@ -1,4 +1,4 @@
-# 全语料水位盘点（2026-11-06 14:40 实测）
+# 全语料水位盘点（2026-11-06 14:40 实测 / 23:00 增量复核）
 
 > **数据来源**：直接解析 `target/slt-ledger*/slt-ledger-latest.json`（534 个目录，
 > 532 份可解析），按 `corpus_root` 归类、按 `generated_unix` 取每批最新**完整**跑批。
@@ -133,3 +133,55 @@ sysvars 直跑 `@all` 在第 530 文件处累计态崩溃，故只能分批（�
   `SLT_BOOL_STYLE=tf` / `SLT_SHARED_CATALOG=1` / 独立 `SLT_LEDGER_DIR` /
   `SLT_MAX_ENTRIES_PER_FILE=400`，并关闭 8GB 内存看门狗（否则重演 §五.1 熔断）。
   跑批口径见 `docs/design/slt-corpus-runbook-20261007.md`。
+
+## 七、14:40 后增量（23:00 复核补录）
+
+> §一~§六 的实测截止 **2026-11-06 14:40**。此后 **21:17–22:03 又产生 12 份 ledger**，
+> 本节为补录。**不改变 §六 结论**：PG 主线全量 `@all` 仍未重跑，最新可引用全量依然是
+> full46（11-01 20:39）的 **3,182 / 7,579 = 42.0%**。本节所有数字直接取各自
+> `slt-ledger-latest.json` 的 `global` 字段，未采信任何文档转述。
+
+### 7.1 新增跑批清单（全部为抽样 / 定向 / 部分集，无一份是全量 `@all`）
+
+| 时点 | ledger 锚点 | 语料根 | 文件 | query 面 | statement 面 | 口径 |
+|---|---|---|---:|---|---|---|
+| 21:17 | `slt-ledger-rotation-sqlite-slt-partial` | sqlite-slt | 10 | 92,077 / 100,000 | 120/120 | 随机抽样中途快照 |
+| 21:21 | `slt-ledger-rotation-sqlite-slt` | sqlite-slt | 15 | 138,023 / 150,000 = 92.0% | 180/180 | 随机抽样终态 |
+| 21:25 | `slt-ledger-rotation-pg-regress`（+`-partial`） | pg-regress-slt | 10 | 77 / 235 = 32.8% | 1,205 / 1,835 | 10 文件定向夜巡 |
+| 21:29 | `slt-ledger-rotation-tidb`（+`-partial`） | tidb-mtr-subdir-slt | 15 | 0 query | 3,022 / 3,368 = 89.7% | MTR statement 面 |
+| 21:33 | `slt-ledger-rotation-mysql-suite`（+`-partial`） | mysql-suite-innodb | 15 | 0 query | 383 / 469 = 81.7% | MTR statement 面 |
+| 21:37 | `slt-ledger-rotation-pgvector` | pgvector-slt | 3 | 73 / 86 = 84.9% | 89/89 | 3 文件夜巡 |
+| 21:40 | `slt-ledger-rotation-repro` | repro | 5 | 0 query | 246 / 376 = 65.4% | MTR statement 面 |
+| 21:55 | `slt-ledger` | pg-regress-slt | 14 | 563 / 1,088 = 51.7% | 1,378 / 1,469 | 标量类型 14 文件定向（int2…interval） |
+| 22:03 | `slt-ledger-partial` | **duckdb-slt（外部）** | 540 | 1,207 / 6,353 = 19.0% | 2,620 / 3,161 | `[PARTIAL 540/999]` 部分集 |
+
+同名 `-partial` 与终态目录属**同一跑批的中途 / 终态镜像，不重复计数**；§五.2 的
+「`*-partial` 为中途快照、非终态」对 22:03 这份同样适用。
+
+### 7.2 三条必须说清的口径（防误读为水位回退）
+
+1. **22:03 的 19.0% 既不是 PG 水位回退，也不是全量重跑**：语料根是
+   `../pks-corpus/external/duckdb-slt`（外部 DuckDB 语料，目录共 **4,040** 个
+   `.slt`/`.test`），本轮 `files_spec` 自带 `[PARTIAL 540/999]` —— 圈定 999 个、
+   实跑 540 个 select/join/aggregate/types/cast/cte/index/insert/limit/window 类文件。
+   语料、分母、覆盖面与 `pg-regress-slt` 全不相同，**禁与 42.0% 并列比较或推算**。
+   §二/§三 此前未列 duckdb 单独行，此处补记其存在与首次部分读数（该批次此前仅
+   在 ledger 分组中出现，无完整可引用账）。
+2. **21:55 的 51.7% 是 14 文件定向集、21:25 的 32.8% 是 10 文件夜巡**，
+   都不是 210 文件 `@all`；只能作为「该子集」的读数，不能推算全量百分比。
+3. **11-06 21:17–21:40 是新一轮夜巡**，§三 表内列的是 11-05 08:xx 那一轮；
+   sqlite 随机抽样两轮 138,055 → 138,023（同为 150,000 分母）属抽样波动，非回归。
+   §3.2 的 tidb 76.1% / innodb 88.0% 是 `@all` 分母，与本节 89.7% / 81.7% 的
+   15 文件隔离抽样**分母不同，不可直比**。
+
+### 7.3 语料文件本体状态（23:00 复核）
+
+- 今日 **无任何 `.slt` 内容改动进入提交**：`git log --since='2026-11-06 00:00' -- corpus/`
+  为空；`find corpus -name '*.slt' -newermt '2026-11-06 00:00'` 为空。
+- `git status --short -- corpus/` 显示 **218 个 `M`**，其中 **217 个是 CRLF 行尾指纹**
+  （普通 `--numstat` 等量进出，`--ignore-cr-at-eol` 后为空），不是语料变更。
+- 唯一真实内容改动 = `corpus/pg-regress-slt/sequence.slt`（+41/−103，若干
+  `statement ok` 改 `statement error` 并删一段），属**同事未提交 WIP**；按共享
+  checkout 纪律不纳入本轮提交，也不计入任何水位。
+- 所以本轮结论是：**语料文件本体未更新；更新的是跑批读数（ledger）与文档**。
+  要得到「今天的 PG 全量现价」，仍须按 §六 的前置条件重跑 `@all`。
