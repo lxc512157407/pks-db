@@ -3532,7 +3532,16 @@ impl PksSqlRouter {
                         match &opt_def.option {
                             ColumnOption::NotNull => nullable = false,
                             ColumnOption::Null => nullable = true,
-                            ColumnOption::PrimaryKey(_) => {
+                            ColumnOption::PrimaryKey(pk) => {
+                                // G-13 补漏（2026-11-06）：列级 PK 的
+                                // characteristics 与表级同源（PrimaryKeyConstraint
+                                // 带 characteristics 字段），此前 `(_)`
+                                // 吞掉——列级 `PRIMARY KEY DEFERRABLE
+                                // INITIALLY DEFERRED` 被静默当 IMMEDIATE
+                                // （G-13 要消灭的静默语义错误形态）。
+                                ensure_not_deferred(pk.characteristics.as_ref()).map_err(|e| {
+                                    RouterError::Dsqp(crate::error::PksError::ValidationError(e))
+                                })?;
                                 primary_key = true;
                                 nullable = false;
                             }
@@ -3554,7 +3563,13 @@ impl PksSqlRouter {
                             }
                             // 列级 UNIQUE / CHECK / FOREIGN KEY：现真正建模（替代原先"诚实拒绝"）。
                             // 收集到 pending_*，待 entity 构建后一并挂入 entity（随 schema 持久化）。
-                            ColumnOption::Unique { .. } => {
+                            ColumnOption::Unique(u) => {
+                                // G-13 补漏：列级 UNIQUE 同表级（UniqueConstraint
+                                // 带 characteristics），DEFERRED 拒、IMMEDIATE 类
+                                // 接受——与表级 ensure_not_deferred 同口径。
+                                ensure_not_deferred(u.characteristics.as_ref()).map_err(|e| {
+                                    RouterError::Dsqp(crate::error::PksError::ValidationError(e))
+                                })?;
                                 pending_indexes.push((None, vec![col_name.clone()], true));
                             }
                             // sqlparser 0.62：`ColumnOption::Check` 持有 `CheckConstraint`

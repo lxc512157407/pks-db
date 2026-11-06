@@ -229,22 +229,24 @@ command"；MySQL 26.10 sql-statements 清单无 MERGE/CREATE SEQUENCE；
 SQLite FK 默认 OFF = foreignkeys.html 原文；TiDB CHECK = constraints 页
 "disabled by default"（`tidb_enable_check_constraint`，v7.2.0+）。
 
-> **深档（60 项审计，2026-10-21，回答"16 项够不够"；分数同日刷新）**：以
+> **深档（60 项审计，2026-10-21 首计；2026-10-26 增量刷新，回答"16 项够不够"）**：以
 > PG 18 官方文档为分母（183 条 SQL 命令 / 21 章类型 / 31 类函数）按 10 域
 > × 6 项抽样审计见 [`pg-docs-baseline-audit.md`](pg-docs-baseline-audit.md)——
-> **PKS 70.0%（42/60；LATERAL/全文检索/GIN/PL-pgSQL/复合类型五项落地后自
-> 66.7% 上修）、YugabyteDB 85.0%（51/60）、MySQL 55.0%（33/60）**。
+> **PKS 70.8%（42.5/60；2026-10-26：RANGE 施工转 ◐ +0.5，LATERAL/全文检索/GIN/
+> PL-pgSQL/复合类型五项落地后曾自 66.7% 上修至 70.0%）、YugabyteDB 85.0%
+> （51/60）、MySQL 55.0%（33/60）**。
 > 两者**不可混用**：本节 16 项看"头部传统功能有无"（PKS 排第一的意义仅在
-> 此），深档 60 项看"文档面覆盖"（PKS 落后 YB 约 15 个百分点，短板在
-> RANGE/继承/EXCLUSION/真 GiST/规则系统/事件触发器等生态型缺口 + LATERAL
-> 相关列/PL-pgSQL 深化面）。
+> 此），深档 60 项看"文档面覆盖"（PKS 落后 YB 约 14 个百分点，短板在
+> 表继承/EXCLUSION/真 GiST/规则系统/事件触发器等生态型缺口 + RANGE 收口 +
+> LATERAL 相关列/PL-pgSQL 深化面）。
 > 对外引用必须带口径名，禁止单指标宣称"传统面完备"。
 PKS-DB 位次解读：宽口径 16 项下已列 9 库第一（93.75%），严格口径与
 YB/DuckDB 并列第一梯队（90-91%）——**但这只是 16 项口径**；60 项深档
-（见上）PKS 70.0% vs YB 85.0%，位次与差距以深档为准。反超路径 = 时区
-深水区收口（plan65 进行中，AT TIME ZONE 已落地）+ RANGE 类型（真空白）+
-静默两件（INHERITS/TABLESAMPLE）改诚实拒绝（小活高质）；真 GiST AM/
-规则系统等大件另立批次评估。
+（见上）PKS 70.8% vs YB 85.0%，位次与差距以深档为准。反超路径 = RANGE
+收口（plan71 施工中：rangetypes 18→33、multirange 2→46，余 ~538 条 +
+`::range` cast 拒点）+ 时区深水区收口（plan65/70 已清偿大半，horology/
+timestamptz 残留在档）+ INHERITS 静默件收口（留档决策，须与语料线协调；
+~~TABLESAMPLE~~ 已诚实拒绝 BATCH-115）；真 GiST AM/规则系统等大件另立批次评估。
 
 ## 八、当前缺口清单（2026-11-06 增量复核，代码 + git 双实证）
 
@@ -295,9 +297,12 @@ A/B/C/D 四批落地证据直接冲突。能力水位一律以 §一 / §四 / 6
    SAVEPOINT 直接报错）。`377c2a14a` 的隐式 BEGIN 实测全量 3019→3006 净负回退，
    收益依赖完整 COMMIT 语义与行可见性，登记「事务子系统批」。
    锚：`router/route.rs:5015-5019`（`route_savepoint_stmt` 注释留案）。
-2. **约束语义静默忽略**：DEFERRABLE、DOMAIN 域级 UNIQUE/FK deferrable 语法接受但
-   不求值（`domains.rs:170` 自述诚实忽略）；审计 D4-3 / D2-5 记 ◐。属"不报错却
-   给错语义"类，优先级高于第三档的 PG DDL 窄条目。
+2. **约束语义静默忽略**：**CREATE TABLE 的 DEFERRABLE 面已收编**（G-13 全形态：
+   表级 PK/UNIQUE/FK + 列级 FK + 列级 PK/UNIQUE（2026-11-06 补漏，`Unique{..}`/`PrimaryKey(_)`
+   匹配曾吞 characteristics）——`INITIALLY DEFERRED` 诚实拒绝、IMMEDIATE 类接受，
+   g13 测试五形态锚定）。**余 DOMAIN 域级**：域约束里的 UNIQUE/FK deferrable 语法
+   接受但不求值（`domains.rs:176` 自述诚实忽略——域级 UNIQUE/FK 需行集合层面校验）；
+   审计 D4-3 / D2-5 记 ◐。属"不报错却给错语义"类，优先级高于第三档的 PG DDL 窄条目。
 3. **时间深水三族**（`docs/plans/plan70-pgregress-triage.md:462-465`，均①功能缺口）：
    ① 比较运算触发的隐式 ns cast 溢出（L2148/L2153，回退的
    `unify_comparison_ts_operands_to_us` 目标面，`iso_date_part` 落地后待重评）；

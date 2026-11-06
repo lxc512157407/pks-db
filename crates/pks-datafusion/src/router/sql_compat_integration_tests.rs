@@ -2351,8 +2351,43 @@ async fn g13_initially_deferred_rejected() {
         "error must mention DEFERRED: {uq:?}"
     );
 
+    // G-13 补漏（2026-11-06）：列级 UNIQUE / 列级 PRIMARY KEY 的
+    // DEFERRED——ColumnOption::Unique(UniqueConstraint) /
+    // PrimaryKey(PrimaryKeyConstraint) 均带 characteristics 字段，此前
+    // `Unique { .. }` / `PrimaryKey(_)` 匹配吞掉（DEFERRED 被静默当
+    // IMMEDIATE，G-13 要消灭的形态）。
+    let col_uq = exec(
+        &router,
+        "CREATE TABLE c4 (v INT UNIQUE INITIALLY DEFERRED)",
+    )
+    .await
+    .expect_err("column-level UNIQUE INITIALLY DEFERRED must be rejected");
+    assert!(
+        col_uq.to_string().to_uppercase().contains("DEFERRED"),
+        "error must mention DEFERRED: {col_uq:?}"
+    );
+    let col_pk = exec(
+        &router,
+        "CREATE TABLE c5 (id INT PRIMARY KEY INITIALLY DEFERRED)",
+    )
+    .await
+    .expect_err("column-level PK INITIALLY DEFERRED must be rejected");
+    assert!(
+        col_pk.to_string().to_uppercase().contains("DEFERRED"),
+        "error must mention DEFERRED: {col_pk:?}"
+    );
+
+    // IMMEDIATE 类（DEFERRABLE 默认 INITIALLY IMMEDIATE）照常接受——
+    // 列级补漏不改变接受面（本引擎"语句执行时强制"与 IMMEDIATE 语义一致）
+    exec(&router, "CREATE TABLE c6 (v INT UNIQUE DEFERRABLE)")
+        .await
+        .expect("column-level DEFERRABLE (INITIALLY IMMEDIATE default) accepted");
+    exec(&router, "CREATE TABLE c7 (id INT PRIMARY KEY DEFERRABLE)")
+        .await
+        .expect("column-level PK DEFERRABLE accepted");
+
     // 拒绝后表不得存在（不静默建成 IMMEDIATE 表）
-    for t in ["c1", "c2", "c3"] {
+    for t in ["c1", "c2", "c3", "c4", "c5"] {
         assert!(!_db.table_exists(t), "rejected table {t} must not exist");
     }
 }
