@@ -245,3 +245,95 @@ YB/DuckDB 并列第一梯队（90-91%）——**但这只是 16 项口径**；60
 深水区收口（plan65 进行中，AT TIME ZONE 已落地）+ RANGE 类型（真空白）+
 静默两件（INHERITS/TABLESAMPLE）改诚实拒绝（小活高质）；真 GiST AM/
 规则系统等大件另立批次评估。
+
+## 八、当前缺口清单（2026-11-06 增量复核，代码 + git 双实证）
+
+> **时点快照，不是永久边界**。本文件 v4 计分（§四/§七）与 60 项审计
+> （`pg-docs-baseline-audit.md`，2026-10-26）均早于本节，其间共有 **94 条提交**
+> （`git log --since=2026-10-26`），引用旧分数必须并读本节。复核方法：
+> `git log` 主题检索 + `git grep` 符号 + 源码直读，**不采信旧文档描述**。
+> 判定标准（用户 2026-11-06 明确）：**只部署 PKS-DB 一个库**即可承接业务主数据
+> 写入 + 向量/全文混合查询；下列均为待补齐能力缺口，不是设计边界。
+> 本节**不改 v4 计分**，超过 7 天未刷新即视为过期快照。
+
+### 8.1 本轮证伪：60 项审计表中已过时的两格（10-26 后提交推翻）
+
+| 格 | 10-26 记 | 11-06 代码实证 | 锚点 |
+|:---|:--:|:---|:---|
+| D8-6 全文检索 | ✗「仅目录名，无 to_tsvector」 | **SQL 表面已落地**：`to_tsvector` 1/2 参 + `json[b]_to_tsvector` 三参 + english 词干化 + `to_tsquery` + `@@`/`ts_rank` 桥 BM25；仍非 PG 原生 tsvector 类型（文本承载、ranking 近似） | `pks-sql-compat/src/tsvector_functions.rs:3,212,241,424`、`math_functions/geometry.rs:324`、`parser/rewrite_pg_fulltext.rs`；`67f070b52`（11-06 二参形态收口） |
+| D3-3 表继承 INHERITS | ✗「静默接受、零语义」 | **父列并入已落地**（建表不再丢父列），**继承查询面仍无**：`SELECT * FROM parent` 不扫子表，代码注释明写诚实降级 | `router/route.rs:333 parse_inherits_parents`、`:3693-3702`（plan71 三十三 / BATCH-144） |
+
+→ **60 项审计分数未随本节重算**，对外引用须同时带本节注记；两格实际应转 ◐（非 ✗）。
+
+### 8.2 真缺口（按「是否挡住单库承接主数据」排序，每条带锚点）
+
+**第一档 · 事务与正确性（直接挡生产）**
+
+1. **隐式事务生命周期 / BEGIN-less SAVEPOINT**：当前 fail-closed（无 BEGIN 时
+   SAVEPOINT 直接报错）。`377c2a14a` 的隐式 BEGIN 实测全量 3019→3006 净负回退，
+   收益依赖完整 COMMIT 语义与行可见性，登记「事务子系统批」。
+   锚：`router/route.rs:5015-5019`（`route_savepoint_stmt` 注释留案）。
+2. **约束语义静默忽略**：DEFERRABLE、DOMAIN 域级 UNIQUE/FK deferrable 语法接受但
+   不求值（`domains.rs:170` 自述诚实忽略）；审计 D4-3 / D2-5 记 ◐。属"不报错却
+   给错语义"类，优先级高于生态型 0 分项。
+3. **时间深水三族**（`docs/plans/plan70-pgregress-triage.md:462-465`，均①功能缺口）：
+   ① 比较运算触发的隐式 ns cast 溢出（L2148/L2153，回退的
+   `unify_comparison_ts_operands_to_us` 目标面，`iso_date_part` 落地后待重评）；
+   ② Arrow/chrono 负年 BC 字面量解析（L470/L2158/L2163/L2901… 第三方 parser 不支持）；
+   ③ BC 年号写法 + 时区名显示层（L2137，DateStyle 会话渲染语义）。
+
+**第二档 · 类型与查询能力（挡迁移，不挡基本主数据）**
+
+4. **RANGE / MULTIRANGE 收口**：`::range` cast 被 DF planner 拒（~58 条）、
+   multirange 容器语义、比较算符长尾；审计 D2-4 ◐，plan71 施工中
+   （rangetypes 18→33、multirange 2→46）。锚 `translator/type_map.rs:239`、
+   `math_functions/range_constructors.rs`。
+5. **LATERAL 相关列**：`rewrite_lateral.rs` 仅剥关键字（非相关派生表 / SRF 形态），
+   相关列受 DF 55 `OuterReferenceColumn` 物理计划限制；审计 D1-2 ◐。
+6. **◐ 深化面**：复合类型列存储（`domains.rs:271` 诚实拒绝）、WITH ORDINALITY、
+   可写 CTE / UPDATE-DELETE RETURNING（现仅 INSERT RETURNING）、PL/pgSQL 异常块 /
+   动态 SQL / 游标生命周期、date_trunc/date_bin 族与 DateStyle 渲染
+   （审计 D2-6 / D7-5 / D1-6 / D6-1 / D8-2 + 本文件 §二）。
+
+**第三档 · PG 生态型 0 分项（本轮 `git grep` 复验仍无实现）**
+
+7. `CreateRule` / `CreateEventTrigger` / `SecurityDefiner` / `CreateAggregate` /
+   `EXCLUDE USING` —— crates 全树 0 命中；事件触发器解析层即拒（审计 D6-5/6、
+   D9-4、D7-6、D4-4）。
+8. **真 GiST/SP-GiST/BRIN 索引 AM**：仍是映射登记（gist/spgist→fulltext、
+   brin→ZoneMap 自动），非真 AM。锚 `router/route.rs:6226`、`lib_impl/ddl.rs:1644`。
+9. **TABLESAMPLE**：`route.rs:188 reject_tablesample` 已改诚实拒绝（BATCH-115），
+   功能仍无（列存未暴露随机行抽取接口）。
+10. **管理面语义未证**：VACUUM/REINDEX/CLUSTER 执行语义、SQL `PREPARE`/`EXECUTE`、
+    两阶段提交 SQL 面、TRUNCATE CASCADE、列级 GRANT、ctid 系统列
+    （审计 D10 / D9 / D5 ◐ 与低优先挂账，本文件 §四）。
+
+**第四档 · 生产化实测水位（是"无可引用实测"，不是"不支持"）**
+
+11. 数千并发 / TB 级分析 / 主从切换 / PITR 生态：无对外可引用的实测报告。
+    不得写成"已达标"，也不得写成"未实现"。
+12. **pg-regress 语义磨平**：文档可锚最新全量 `docs/audit/BATCH-144.md:445`
+    full45 = **3159 / 7579 ≈ 41.7%**；此后又落 plan71 二十八~三十三与 11-06
+    三笔兼容提交，**全量未重跑，当前真实水位未知**（禁止用 41.7% 当现价）。
+
+### 8.3 已收口，禁止再列为缺口
+
+- BATCH-147「pks-sql-compat 四测连续红」：2026-11-06 交互轮 100% 清偿，
+  双 feature 全量 **786 绿 / 0 红**（`docs/audit/BATCH-147.md` §五）；立案时
+  "断言红"定性不成立，真因含 13 天无人认领的 jsonpath cfg 门编译红，已一并修。
+- 10 月已落地大批传统 OLTP 能力（真 ALTER / 隔离+死锁 / 权威持久化索引 /
+  AS OF / CHECK·FK / 窗口·CTE / PL-pgSQL / ANALYZE），逐条 commit 见
+  `docs/compatibility-matrix.md` §5.1；§5.2 曾误转录 10-02 旧账，已由
+  `ed264b1d9` 勘误。
+
+### 8.4 引用规则（防再拿旧文档说事）
+
+- 回答"还差什么"以本节为起点，但**必须先 `git log --since=<本节日期>` 与代码
+  grep 复核有无新提交推翻**，再逐条给锚点；本节 7 天未刷新即过期。
+- 每条缺口须带 commit 或 `file:line` 锚点 + 复核日期，**无锚点不写**。
+- 现状基准优先序：本节 > `pg-docs-baseline-audit.md`（60 项，10-26）> 本文件
+  §一~§七（v4，10-21）> 其余历史文档；冲突以更靠近代码实证者为准。
+- **版本漂移留档（2026-11-06 复核）**：`pg-docs-baseline-audit.md` 的 10-26 §九
+  增量复核、本文件 §七 的 70.8% 刷新，目前均为**工作树未提交态**，HEAD 中
+  两处仍是 10-21 口径（70.0%）。按共享 checkout 纪律，本提交不夹带他人 WIP。
+  引用分数须以各自文件的版本行为准，**勿把 HEAD 里的旧分数当现状**。
