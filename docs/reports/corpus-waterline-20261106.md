@@ -1,4 +1,4 @@
-# 全语料水位盘点（2026-11-06 14:40 实测 / 23:00 增量复核）
+# 全语料水位盘点（2026-11-06 14:40 实测 / 23:00 增量复核 / 2026-11-07 22:01 全量重跑）
 
 > **数据来源**：直接解析 `target/slt-ledger*/slt-ledger-latest.json`（534 个目录，
 > 532 份可解析），按 `corpus_root` 归类、按 `generated_unix` 取每批最新**完整**跑批。
@@ -184,4 +184,95 @@ sysvars 直跑 `@all` 在第 530 文件处累计态崩溃，故只能分批（�
   `statement ok` 改 `statement error` 并删一段），属**同事未提交 WIP**；按共享
   checkout 纪律不纳入本轮提交，也不计入任何水位。
 - 所以本轮结论是：**语料文件本体未更新；更新的是跑批读数（ledger）与文档**。
-  要得到「今天的 PG 全量现价」，仍须按 §六 的前置条件重跑 `@all`。
+  ~~要得到「今天的 PG 全量现价」，仍须按 §六 的前置条件重跑 `@all`。~~
+  **已于 2026-11-07 22:01 重跑完成，见 §八；本句为历史状态，勿再引用。**
+
+## 八、PG 主线全量 @all 重跑（2026-11-07 22:01，现价）
+
+### 8.1 跑批口径（与 full46 严格对齐，可比）
+
+| 项 | 本轮 | full46 基线 |
+|---|---|---|
+| 语料根 | `corpus/pg-regress-slt`（210 `.slt`） | 同 |
+| `SLT_FILES` | `@all` | 同 |
+| `SLT_BOOL_STYLE` | `tf` | 同（PG regress 口径） |
+| `SLT_SHARED_CATALOG` | `0`（非共享） | 同（BATCH-144 §九：共享模式 ~95 文件熔断且部分文件负向） |
+| `SLT_MIN_AVAIL_COMMIT_MB` | 8192（默认） | 同 |
+| `SLT_MAX_ENTRIES_PER_FILE` / `SLT_EXPECT_FILES` | 400 / 210 | 护栏 |
+| 命令 | `cargo test --offline --test slt_corpus_runner --features sql-full -- --test-threads=1 --nocapture` | 同 |
+
+台账：`target/slt-ledger-full-1107b/slt-ledger-latest.json`；日志 `/tmp/pks-full-1107b.log`。
+`expand done: 210 files`、**RUN 210**、**panic 0**、**hardkill 补养封顶 0**、`EXIT=0`、569.6s
+（full46 579.3s）——**跑满，非中断轮，非熔断残账**。
+
+### 8.2 现价
+
+| 指标 | full46（11-01 20:39） | **本轮（11-07 22:01）** | 差 |
+|---|---:|---:|---:|
+| queries | 7579 | 7579 | 0 |
+| **queries_pass** | 3182 | **3369** | **+187** |
+| **pass/queries** | 42.0% | **44.45%** | **+2.47pp** |
+| `pass_rate`（含豁免） | — | 44.50% | — |
+| result_mismatch | 1335 | 1367 | +32 |
+| exec_err | 3057 | 2838 | **−219** |
+| stmts_ok / stmts | 16529 / 25191 = 65.6% | **16615 / 25191 = 65.96%** | +86 |
+
+分母两轮相同（7579 query / 25191 stmt），可直接相减。**+187 pass 的构成**：
+exec_err −219（能力面修复把「跑不起来」转成真结果）、其中 32 条转 mismatch、其余转 pass。
+11-01 之后的源码提交（11-06 三笔兼容批次 + 11-07 两笔修复）是主要来源。
+
+### 8.3 文件级对拍（210 文件，192 持平 / 15 净涨 / 3 净退）
+
+净涨 Top：`strings.slt` +54（123→177）、`regex.slt` +54（21→75，exec_err 55→0）、
+`partition_join.slt` +26（3→29）、`unicode.slt` +20（0→20）、`int8/int4` 各 +15、
+`timestamptz/numeric/int2` 各 +12、`partition_aggregate` +8、`window` +5、`date` +4、
+`aggregates` +3、`encoding` +2、`float8` +1。
+
+**3 个净退（必须如实列出，不得只报总数）**：
+
+| 文件 | full46 → 本轮 | mismatch | exec_err | 判读 |
+|---|---:|---:|---:|---|
+| `horology.slt` | 71 → **44**（−27） | 15 → 41 | 172 → 173 | pass→mismatch，能力面无变化 |
+| `rangetypes.slt` | 68 → **51**（−17） | 105 → 122 | 33 → 33 | 同上 |
+| `multirangetypes.slt` | 102 → **90**（−12） | 179 → 191 | 155 → 155 | 同上 |
+
+三者的 `stmts_ok` 与 `exec_err` 均不变，只有 pass 转 mismatch，属**结果语义/渲染漂移**
+而非能力丢失。时间窗内相关源码改动：`780742c5c`（11-06，range_constructors /
+range_text_cmp 根修）、`9b5616dc4`（11-07 21:54:56，
+`timestamptz_micros_cast.rs` +155 行「比较运算 naive ns cast → µs」）。
+**归因仅为时间窗关联，未做单文件二分复跑，不下定论**；这三族正是矩阵 §8.2
+第一档「时间深水三族」的挂账面，需单独立案。
+
+### 8.4 首轮中断实录（禁止当水位引用）
+
+- `target/slt-ledger-full-1107*` 首轮（21:21:57 起）**74/210 中断**、`EXIT=1`，
+  增量账停在 70/210。日志 `/tmp/pks-full-1107.log:11283`：
+  ```
+  thread 'slt-hardkill-pool' panicked at rewrite_substring_similar.rs:99:37:
+  end byte index 14 is not a char boundary; it is inside '¬' (bytes 13..15 of string)
+  ```
+- 根因：`find_top_kw` 逐字节推进时用 `inner[i..i+k.len()]` 切 UTF-8 字符串，
+  `i` 落在多字节字符中间即 panic；worker 线程死亡后 BATCH-148 的
+  「hardkill 池补养封顶（cap=4）」逐文件退化（日志 13 条），最终进程退出。
+  **不是内存熔断、不是能力回退**。该改写器由 `67f070b52`（11-06）引入，
+  full46（11-01）时不存在，故 11-06 后全量一直跑不满正是此回归。
+- 修复 `5ce05d459`：改用 `bytes[..].eq_ignore_ascii_case(k.as_bytes())`（关键字全 ASCII，
+  语义等价、绕开 char boundary），+2 个回归单测；
+  `cargo test -p pks-sql-compat --lib --features sql-compat rewrite_substring_similar`
+  = **12 passed / 0 failed**；重编译确认 `pks-sql-compat`/`pks-datafusion`/`pks-db`
+  均重编（41.23s，无链接错误）。
+- 首轮增量账 `target/slt-ledger-full-1107-partial/` 是 **partial 快照**，
+  433/1039 = 41.7% 只覆盖 51 文件，**禁止当全量水位**。
+
+### 8.5 现价边界（重要）
+
+- 本轮是**工作树态读数，不是纯净 HEAD 态**：共享 checkout 下 `cargo` 编译读工作树源码；
+  同事 `9b5616dc4` 的 `timestamptz_micros_cast.rs` 于 **21:50:01** 写入，二进制
+  **21:51:15** 编译完成（该提交 21:54:56 才落 HEAD），故该改动**已进入本轮二进制**。
+  工作树另有 20+ 个同事未提交源码 WIP。
+- 因此 44.45% 是「**当前代码 + 当前工作树**」的真实读数，与 full46 口径可比但
+  **不可归因到任何单一提交**；要拿纯净 HEAD 数，须等编译窗口干净再跑。
+- HEAD 链完整性已核：`9b5616dc4` 的 parent = `5ce05d459`（本轮修复未被覆盖），
+  `git merge-base --is-ancestor 5ce05d459 HEAD` = YES。
+- 其余批次（pks-native / pgvector / sqlite / MTR / RESP）**本轮未重跑**，
+  仍以 §三、§七 的读数为准。

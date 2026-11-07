@@ -350,17 +350,23 @@ A/B/C/D 四批落地证据直接冲突。能力水位一律以 §一 / §四 / 6
 
 11. 数千并发 / TB 级分析 / 主从切换 / PITR 生态：无对外可引用的实测报告。
     不得写成"已达标"，也不得写成"未实现"。
-12. **pg-regress 语义磨平**：最新可引用全量账
-    `target/slt-ledger-plan71-full46/slt-ledger-latest.json`（2026-11-01 20:39，
-    `@all` 210 文件 / 579.3s）= **3182 / 7579 = 42.0%**，mismatch 1335、
-    exec_err 3057、stmt ok 16529/25191（65.6%）。10-24 基线 2492/7579=32.9%，
-    八天净增 690 pass / +9.1pp（曲线见
-    [`corpus-waterline-20261106.md`](../reports/corpus-waterline-20261106.md) §四）。
-    此后又落 plan71 二十八~三十三与 11-06 三笔兼容提交，只验了五份单文件账
-    （jsonb 622/639、json 241/251、regex 75/81、strings 177/291、unicode 20/22），
-    **全量未重跑，当前真实水位未知**（禁止用 42.0% 当 11-06 现价）。
-    ⚠️ 11-05 `full-1105c` 的 29.1% 是内存熔断在第 41/210 文件的残账，
-    分母残缺不可引用为全量水位。
+12. **pg-regress 语义磨平**：**现价（2026-11-07 22:01 重跑）= 3369 / 7579
+    = 44.45%**（`target/slt-ledger-full-1107b/slt-ledger-latest.json`，`@all`
+    210 文件 / 569.6s / `EXIT=0` / panic 0，非共享 catalog + `SLT_BOOL_STYLE=tf`，
+    与 full46 同口径可比）。mismatch 1367、exec_err 2838、stmt ok
+    16615/25191（65.96%）。上一全量节点 full46（11-01 20:39）= 3182/7579
+    = 42.0%，**六天 +187 pass / +2.47pp**；10-24 基线 2492/7579 = 32.9%
+    （曲线见 [`corpus-waterline-20261106.md`](../reports/corpus-waterline-20261106.md)
+    §四，本轮文件级对拍与现价边界见 §八）。
+    210 文件对拍：192 持平 / 15 净涨（regex、strings 各 +54，unicode +20）/
+    **3 净退**（horology −27、rangetypes −17、multirangetypes −12，均为
+    pass→mismatch、exec_err 不变，属时间/rangetypes 结果语义漂移，归因未定）。
+    **边界**：本轮是工作树态读数（同事 `9b5616dc4` 的
+    `timestamptz_micros_cast.rs` 21:50:01 写入、21:51:15 已进二进制，
+    21:54:56 才落 HEAD），不可归因到单一提交；纯净 HEAD 数须另跑。
+    ⚠️ 11-05 `full-1105c` 的 29.1% 是内存熔断在第 41/210 文件的残账；
+    11-07 首轮 74/210 中断是 `rewrite_substring_similar.rs` UTF-8 char boundary
+    panic（已修 `5ce05d459`），其 partial 账 41.7% 也**均不可引用为全量水位**。
 
 ### 8.3 已收口，禁止再列为缺口
 
