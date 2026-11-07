@@ -96,7 +96,11 @@ fn find_top_kw(inner: &str, kw: &str) -> Option<(usize, usize)> {
             }
             continue;
         }
-        if i + k.len() <= n && inner[i..i + k.len()].to_ascii_uppercase() == k {
+        // 关键字一律 ASCII，直接在字节层做大小写无关比较：
+        // 不能写 `inner[i..i + k.len()]`——逐字节推进时 i 可能落在 UTF-8
+        // 多字节字符中间（encoding.slt 的 '¬' 等），切片会 panic：
+        // "end byte index 14 is not a char boundary"。
+        if i + k.len() <= n && bytes[i..i + k.len()].eq_ignore_ascii_case(k.as_bytes()) {
             let prev_ok = i == 0
                 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
             let next_ok = i + k.len() >= n
@@ -296,5 +300,29 @@ mod tests {
         // 模式内含 (b_d) 嵌套括号，match_paren 须正确平衡
         let sql = "SELECT SUBSTRING('abcdefg' SIMILAR 'a#\"(b_d)#\"%' ESCAPE '#') AS bcd;";
         assert!(rewrite_substring_similar(sql).contains("pks_substring_similar("));
+    }
+
+    #[test]
+    fn multibyte_text_does_not_panic_in_find_top_kw() {
+        // 回归：2026-11-07 全量 @all 在 encoding.slt 附近崩溃
+        // thread 'slt-hardkill-pool' panicked: "end byte index 14 is not a
+        // char boundary; it is inside '¬' (bytes 13..15 of string)"。
+        // 逐字节推进时 i 可能落在 UTF-8 continuation byte 上，
+        // 旧实现 `inner[i..i + k.len()]` 直接 panic。
+        // 'é' = 2 bytes，i=1 落在字符中间；必须安全跳过而非崩溃。
+        let inner = "é SIMILAR 'x'";
+        let hit = find_top_kw(inner, "SIMILAR");
+        assert_eq!(hit, Some((3, 10)));
+        assert_eq!(find_top_kw(inner, "FROM"), None);
+    }
+
+    #[test]
+    fn multibyte_literal_substring_survives_rewrite() {
+        // 端到端：多字节字面量 + SUBSTRING/SIMILAR 不得 panic，仍正常改写
+        let out = rewrite_substring_similar(
+            "SELECT SUBSTRING('café' SIMILAR 'c' ESCAPE '#') AS c;",
+        );
+        assert!(out.contains("pks_substring_similar("), "实际输出: {out}");
+        assert!(out.contains("café"), "多字节内容须原样保留: {out}");
     }
 }
