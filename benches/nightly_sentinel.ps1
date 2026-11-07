@@ -106,8 +106,20 @@ function Test-InRespawnWindow {
 # 封顶——最坏情形繁殖上限 = 每夜 2 个接替实例，可接受）。
 $respawnCount = 0
 $MaxRespawns = 2
+# FIX 2026-11-07（A 类防静默护栏）：11-06 22:14 自启的哨兵 17848 整夜静默消失
+# （无判死/无补拉/无 exit 行，死因不可考：4689 审计关、Application 无 PS 错、
+# 机器 22:09 后零重启），致夜巡缺位 21h。教训=静默死亡不可发现。两条护栏：
+# ① 每 poll 写一行 liveness（含 free mem 与窗口判定结果）——哨兵死了从日志可考；
+# ② trap 终止性异常兜底落日志（避免 CIM 会话坏掉时无声退出）。
+trap {
+    Log ("sentinel TERMINATED: " + $_.Exception.Message)
+    break
+}
 while ($true) {
     Start-Sleep -Seconds $PollSeconds
+    $t = (Get-Date).TimeOfDay
+    $inWindow = ($t -ge (Get-Date '18:55').TimeOfDay) -or ($t -lt (Get-Date '10:00').TimeOfDay)
+    Log ("alive: in_window=" + $inWindow + " respawned=" + $respawnCount)
     if (-not (Test-InRespawnWindow)) {
         # 10:00~18:00：watcher 正常收工时段，空转；到 18:00 退出（19:05 定时任务接棒）
         $t = (Get-Date).TimeOfDay
