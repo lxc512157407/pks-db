@@ -45,6 +45,21 @@
 //! 或 µs 域仍溢出（2202020 年 6.9e19 µs > i64），与 ns 域同为诚实报错
 //! （忠实 PG `date out of range`）。故规则收窄回 Some(tz)-only；naive 路径
 //! 维持 DF 原生 ns 语义，由 Fix 1 保证语料路径永不退化到 naive。
+//!
+//! ## 例外：**比较运算的 naive ns cast** 收编（2026-11-06 重评，时间深水①）
+//!
+//! plan70 triage 挂账的 L2148/L2153（`'4714-11-24 BC'::date <
+//! '2020-10-05'::timestamptz`）在 `iso_date_part` 落地后重评：DF planner 对
+//! date × timestamptz 比较做类型提升，把 date 侧 cast 成 **naive
+//! `Timestamp(ns)`**——BC 日期溢出 ns 域（`Cannot cast Date32 value
+//! -2440588 to Timestamp(ns)`，ledger 指纹 ×2 实锚）。与旧回退的破面
+//! （`date ± time` **算术**）不同：比较的隐式 cast 是 planner 注入的、
+//! 不在算术位上——把**比较算子直接操作数**中的 naive ns cast 重写 µs：
+//! - 不触碰算术链（`Timestamp(µs) + Duration(ns)` 冲突不再可能）；
+//! - date vs timestamptz 比较里另一侧是带 tz 的 µs cast（已被主规则改写），
+//!   naive µs vs tz µs 的比较内核可 coerce（同单位跨 tz）；
+//! - BC 日期落入 µs 域 → 比较正常求值（修 2 条，预期零破）。
+//! 若 ledger 实跑再现算术冲突回归，回滚本节并重新挂账（判据同 triage）。
 
 use datafusion::arrow::datatypes::{DataType, TimeUnit};
 use datafusion::common::tree_node::{Transformed, TreeNode};
@@ -52,6 +67,7 @@ use datafusion::common::Result;
 use datafusion::logical_expr::Cast;
 use datafusion::logical_expr::Expr;
 use datafusion::logical_expr::LogicalPlan;
+use datafusion::logical_expr::Operator;
 use datafusion::optimizer::{OptimizerConfig, OptimizerRule};
 use std::sync::Arc as StdArc;
 
@@ -84,6 +100,52 @@ pub(crate) fn retarget_timestamptz_cast_ns_to_us(e: Expr) -> Result<Transformed<
     }
 }
 
+/// 时间深水①（2026-11-06 重评）：比较算子直接操作数的 naive ns cast → µs。
+///
+/// 限定**比较类** BinaryExpr（= <> < <= > >=）的左右操作数上的
+/// `Cast(_, Timestamp(ns, None))`——这是 planner 对 date × timestamptz 比较
+/// 注入的类型提升（L2148/L2153 溢出源）。算术位（± 等）的 naive cast
+/// **不在本函数触达范围**（transform_down 到 BinaryExpr 节点后只重建其
+/// left/right 的直接 Cast，不递归改写算术子树——旧回退的破面）。
+pub(crate) fn retarget_comparison_naive_ns_cast_to_us(e: Expr) -> Result<Transformed<Expr>> {
+    let Expr::BinaryExpr(bin) = &e else {
+        return Ok(Transformed::no(e));
+    };
+    let is_comparison = matches!(
+        bin.op,
+        Operator::Eq
+            | Operator::NotEq
+            | Operator::Lt
+            | Operator::LtEq
+            | Operator::Gt
+            | Operator::GtEq
+    );
+    if !is_comparison {
+        return Ok(Transformed::no(e));
+    }
+    let rewrite_operand = |op: &Expr| -> Option<Expr> {
+        if let Expr::Cast(cast) = op
+            && let DataType::Timestamp(TimeUnit::Nanosecond, None) = cast.field.data_type()
+        {
+            let new_dt = DataType::Timestamp(TimeUnit::Microsecond, None);
+            Some(Expr::Cast(Cast::new(cast.expr.clone(), new_dt)))
+        } else {
+            None
+        }
+    };
+    let new_left = rewrite_operand(&bin.left);
+    let new_right = rewrite_operand(&bin.right);
+    if new_left.is_none() && new_right.is_none() {
+        return Ok(Transformed::no(e));
+    }
+    let rebuilt = Expr::BinaryExpr(datafusion::logical_expr::BinaryExpr::new(
+        Box::new(new_left.unwrap_or_else(|| *bin.left.clone())),
+        bin.op,
+        Box::new(new_right.unwrap_or_else(|| *bin.right.clone())),
+    ));
+    Ok(Transformed::yes(rebuilt))
+}
+
 /// plan70 ③：timestamp cast 目标 ns→µs 重写规则（挂在 simplify_expressions 之前）。
 #[derive(Debug, Default)]
 pub struct TimestamptzMicrosCastRule;
@@ -103,7 +165,17 @@ impl OptimizerRule for TimestamptzMicrosCastRule {
         _config: &dyn OptimizerConfig,
     ) -> Result<Transformed<LogicalPlan>> {
         plan.transform_up(|node| {
-            node.map_expressions(|expr| expr.transform_up(retarget_timestamptz_cast_ns_to_us))
+            node.map_expressions(|expr| {
+                let tz_pass = expr.transform_up(retarget_timestamptz_cast_ns_to_us)?;
+                let cmp_pass = tz_pass
+                    .data
+                    .transform_down(retarget_comparison_naive_ns_cast_to_us)?;
+                Ok(Transformed::new(
+                    cmp_pass.data,
+                    tz_pass.transformed || cmp_pass.transformed,
+                    datafusion::common::tree_node::TreeNodeRecursion::Continue,
+                ))
+            })
         })
     }
 }
@@ -297,6 +369,88 @@ mod integration_tests {
         assert!(
             err.to_string().contains("representable i64 range"),
             "报错须为域溢出指纹，得到：{err}"
+        );
+    }
+}
+
+#[cfg(test)]
+mod bc_comparison_probe_tests {
+    use super::*;
+    use crate::router::PksSqlRouter;
+    use crate::router::RouteResult;
+    use std::sync::Arc;
+    use crate::engine::PksDb;
+
+    /// L2148/2153 重评收口（时间深水①）：BC date × timestamptz 比较经
+    /// `retarget_comparison_naive_ns_cast_to_us`（比较算子直接操作数的
+    /// naive ns cast → µs）后正常求值——BC 日期落 µs 域，PG 语义 `t`。
+    #[tokio::test]
+    async fn bc_date_vs_timestamptz_comparison() {
+        let db = Arc::new(PksDb::open_memory().expect("open_memory"));
+        let router = PksSqlRouter::new(Arc::clone(&db));
+        let out = router
+            .execute("SELECT '4714-11-24 BC'::date < '2020-10-05'::timestamptz as t")
+            .await
+            .expect("比较经 µs 重写后不得再抛 ns cast 溢出");
+        let text = match &out {
+            RouteResult::DataFusion(b) | RouteResult::DataFusionCacheHit(b) => {
+                let batch = b.first().expect("结果 batch");
+                let col = batch.column(0);
+                let v = col
+                    .as_any()
+                    .downcast_ref::<datafusion::arrow::array::BooleanArray>()
+                    .expect("比较结果为 Boolean 列");
+                format!("{:?}", v.value(0))
+            }
+            RouteResult::Dsqp(resp) => format!("{:?}", resp.data),
+            RouteResult::Multi(_) => "multi".into(),
+        };
+        assert_eq!(text, "true", "BC 日期 < 2020 年，PG 语义为 t；实际: {text}");
+
+        // L2153 对称面（>= 方向，date 侧）——同经 µs 重写。
+        let out = router
+            .execute("SELECT '2020-10-05'::timestamptz >= '4714-11-24 BC'::date as t")
+            .await
+            .expect("date 侧对称比较通");
+        let text = match &out {
+            RouteResult::DataFusion(b) | RouteResult::DataFusionCacheHit(b) => {
+                let batch = b.first().expect("结果 batch");
+                let v = batch
+                    .column(0)
+                    .as_any()
+                    .downcast_ref::<datafusion::arrow::array::BooleanArray>()
+                    .expect("Boolean 列");
+                format!("{:?}", v.value(0))
+            }
+            RouteResult::Dsqp(resp) => format!("{:?}", resp.data),
+            RouteResult::Multi(_) => "multi".into(),
+        };
+        assert_eq!(text, "true", "对称方向 PG 语义 t；实际: {text}");
+
+        // **不在本规则范围**（时间深水②，triage 挂账原判不变）：naive
+        // timestamp 侧的 BC 比较（L2158/2163 `'4714-11-24 BC'::timestamp`）
+        // 死在**字符串解析层**（Arrow 拒收负年 '-4713-...'，ParseError）——
+        // 比 planner cast 更早，µs 重写救不了。锚定该边界防误判已修。
+        let naive_bc = router
+            .execute("SELECT '4714-11-24 BC'::timestamp < '2020-10-05'::timestamptz as t")
+            .await;
+        match naive_bc {
+            Err(e) => assert!(
+                e.to_string().contains("parsing") || e.to_string().contains("ParseError"),
+                "naive BC 应在解析层报错（深水②锚），实得: {e}"
+            ),
+            Ok(_) => panic!("naive BC 若已能执行说明深水②已解——应移除本锚并扩 µs 规则"),
+        }
+
+        // 远年对照（horology L2112 族 PG 真值 = date out of range 报错）：
+        // 2202020 年超 i64 µs 域——µs 重写后仍报错（域指纹），忠实 PG，
+        // 不得静默产出错误值。
+        let far = router
+            .execute("SELECT '2202020-10-05'::date > '2020-10-05'::timestamptz as t")
+            .await;
+        assert!(
+            far.is_err(),
+            "远年超域必须报错（PG date out of range），不得静默值"
         );
     }
 }
